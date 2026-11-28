@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 170;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 171;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6832,7 +6832,7 @@ const EST_COLS = ["Estimate id", "Estimate #", "Day (scheduled, else created)", 
 // (where the last read stopped), so every open one is read again within a few reads however many there are
 const EST_RECHECK_DAYS = 180, EST_RECHECK_NEW = 20, EST_RECHECK_TURN = 40, EST_RECHECK_AT = "EST_RECHECK_AT";
 const EST_ACCESS = ["estimates", "estimates-all"];   // sees every estimate he's assigned to; sees them all
-const EST_PAGES = 6, EST_AT = "EST_SYNC_AT", EST_DONE = "EST_BACKFILL_DONE", EST_SCHEMA = "EST_SCHEMA", EST_V = "5";   // 2: water/mold from tags; 3: every estimate (not only from last year), read again once; 4: each option's id (Housecall Pro's page for an estimate is its option's), read again once; 5: the day it was scheduled for, read again once
+const EST_PAGES = 6, EST_AT = "EST_SYNC_AT", EST_DONE = "EST_BACKFILL_DONE", EST_SCHEMA = "EST_SCHEMA", EST_V = "6";   // 2: water/mold from tags; 3: every estimate (not only from last year), read again once; 4: each option's id (Housecall Pro's page for an estimate is its option's), read again once; 5: the day it was scheduled for, read again once; 6: options deleted or canceled in Housecall Pro left out (each option's state kept), read again once
 function canEst_(user) { return canSee_(user, "estimates") || canSee_(user, "estimates-all"); }
 function estAll_(user) { return !!user && (user.role === "admin" || canSee_(user, "estimates-all")); }
 /** Estimates › a department's report as a PDF to download: the page the app makes of it (plain HTML, its styles inline)
@@ -6913,11 +6913,14 @@ function estSched_(e) {
 /** An estimate from Housecall Pro as a row (what was typed in the app for it kept). Its day: the day it was scheduled
  *  for (the visit), else the day it was made. */
 function estRow_(e, old, tz, at) {
-  const opts = Array.isArray(e.options) ? e.options : [];
+  // an option deleted or canceled in Housecall Pro still comes with the estimate (approved, if it was): it isn't counted,
+  // only kept on the row, marked; every option deleted or canceled: the estimate is canceled
+  const every = Array.isArray(e.options) ? e.options : [];
+  const opts = every.filter(function (o) { return !estOptGone_(o); });
   const stOf = function (o) { const v = String((o && (o.approval_status || o.status)) || "").toLowerCase(); return /approv/.test(v) ? "approved" : /declin|reject/.test(v) ? "declined" : ""; };
   const appr = opts.filter(function (o) { return stOf(o) === "approved"; }), decl = opts.filter(function (o) { return stOf(o) === "declined"; });
   const ws = String(e.work_status || "");
-  const status = appr.length ? "approved" : /cancel/i.test(ws) ? "canceled" : opts.length && decl.length === opts.length ? "declined" : /copied|convert/i.test(ws) ? "approved" : "open";
+  const status = appr.length ? "approved" : /cancel/i.test(ws) || (every.length && !opts.length) ? "canceled" : opts.length && decl.length === opts.length ? "declined" : /copied|convert/i.test(ws) ? "approved" : "open";
   const deciders = status === "approved" ? appr : status === "declined" ? decl : [];
   const by = deciders.length ? (/^\s*pro\b/i.test(String(deciders[0].approval_status || "")) ? "office" : "client") : "";   // "pro approved": the office
   const decided = deciders.map(function (o) { return String(o.approval_status_updated_at || ""); }).filter(Boolean).sort().pop() || "";
@@ -6942,10 +6945,24 @@ function estRow_(e, old, tz, at) {
   const a = e.address || {};
   const row = [String(e.id), String(e.estimate_number || ""), day, String(e.created_at || ""), hcpClient_(e), [a.street, a.city].filter(Boolean).join(", ").slice(0, 120), dept,
     dept === "r" ? kind : "", type, status, by, decided, total / 100, approved / 100,
-    JSON.stringify(opts.map(function (o) { return [String(o.name || "").slice(0, 60), cents(o.total_amount), stOf(o), String(o.status || "").slice(0, 40), String(o.id || "").slice(0, 80)]; })), ws, emps, hcpLead_(e), String(e.updated_at || ""), at,
+    JSON.stringify(every.map(function (o) { return [String(o.name || "").slice(0, 60), cents(o.total_amount), stOf(o), String(o.status || "").slice(0, 40), String(o.id || "").slice(0, 80),
+      estOptFlags_(o), estOptGone_(o) ? 1 : 0]; })), ws, emps, hcpLead_(e), String(e.updated_at || ""), at,
     "", "", "", "", "", text, tagList.join(", "), opts.map(function (o) { return String(o.status || ""); }).filter(Boolean).join(", "), sched,
     estAddress_(a), String(a.state || "").trim().slice(0, 20), estPhone_(e.customer)];
   return row;
+}
+/** An option deleted or canceled in Housecall Pro: a time it was deleted or canceled, or a status that says so ("Archived",
+ *  an option copied to a job, isn't). */
+function estOptGone_(o) {
+  if (!o || typeof o !== "object") return false;
+  if (o.deleted === true || o.is_deleted === true || o.canceled === true || o.cancelled === true || o.deleted_at || o.canceled_at || o.cancelled_at) return true;
+  return ["status", "work_status", "option_status", "state"].some(function (k) { return /cancel|delet|void/i.test(String(o[k] || "")); });
+}
+/** What Housecall Pro says of an option's state, as sent ("status=archived; work_status=…"), to check it on the app. */
+function estOptFlags_(o) {
+  if (!o || typeof o !== "object") return "";
+  return Object.keys(o).filter(function (k) { return /status|delet|cancel|archiv|void|state|active/i.test(k) && !/_updated_at$/.test(k); })
+    .map(function (k) { const v = o[k]; return k + "=" + (v === null || v === undefined ? "" : typeof v === "object" ? "{…}" : String(v)).slice(0, 30); }).join("; ").slice(0, 200);
 }
 /** Who's in charge of an estimate: of the people assigned to it in Housecall Pro, the one with the highest role in
  *  Employees (Supervisor, Estimator, tech 3, 2, 1, Assistant; anyone else last); of equals, the first assigned. */
