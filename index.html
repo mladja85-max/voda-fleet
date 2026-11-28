@@ -18972,7 +18972,12 @@ function estOwners(e) {
 }
 const estCanSee = () => canSee("estimates") || canSee("estimates-all");
 /** Housecall Pro's page for an estimate is its option's ("est_…"): the approved one, else the first (none read yet: ""). */
-const estOptId = e => { const o = Array.isArray(e.opts) ? e.opts : [], a = o.find(x => x && x[2] === "approved") || o[0]; return a && a[4] ? String(a[4]) : ""; };
+const estOptId = e => { const o = Array.isArray(e.opts) ? e.opts : [], live = o.filter(x => x && !x[6]), a = live.find(x => x[2] === "approved") || live[0] || o[0]; return a && a[4] ? String(a[4]) : ""; };
+/** Its options still in Housecall Pro (one deleted or canceled there comes too, marked: never counted). */
+const estOptsLive = e => (Array.isArray(e.opts) ? e.opts : []).filter(x => x && !x[6]);
+/** Each option as Housecall Pro sent it (for the amount's tip): name, dollars, approved or declined, its state. */
+const estOptsTip = e => (Array.isArray(e.opts) ? e.opts : []).filter(Boolean).map(x => [x[0] || "Option", lbMoney((Number(x[1]) || 0) / 100), x[2] || "", x[3] || "",
+  x[6] ? "deleted or canceled in Housecall Pro: not counted" : "", x[5] || ""].filter(Boolean).join(" · ")).join("\n");
 /** Freddy's visits: Job type "Freddy Visit" (or a "Freddy visit" tag) on an estimate that's in no department. */
 const estFreddy = e => /\bfreddy\b/i.test(`${e.type || ""} ${e.tags || ""}`);
 const estGroup = e => (e.dept === "r" ? (e.kind === "water" ? "w" : e.kind === "mold" ? "m" : e.kind === "fire" ? "f" : "u") : e.dept === "c" || e.dept === "p" ? e.dept : estFreddy(e) ? "v" : "o");
@@ -19597,7 +19602,7 @@ function estRowEl(e, today) {
         : estStage(e) ? h("i", { class: "est-stage", text: `${estStage(e)} · ` }) : null, days), mark, notes);
   };
   const row = e => {
-    const opts = Array.isArray(e.opts) ? e.opts : [], others = String(e.emps || "").split(", ").filter(n => n && n !== e.inc);
+    const opts = estOptsLive(e), gone = (Array.isArray(e.opts) ? e.opts.length : 0) - opts.length, others = String(e.emps || "").split(", ").filter(n => n && n !== e.inc);
     return h("div", { class: "est-row", "data-id": e.id, "data-g": estGroup(e), "data-st": e.st },
       h("span", { class: "est-day", text: estDayShort(e.day, today) }),
       h("span", { class: "est-no" }, hcpLink("est", estOptId(e), `#${e.n}`)),
@@ -19607,7 +19612,9 @@ function estRowEl(e, today) {
       // water or mold: the estimate's tag in Housecall Pro (locked); no tag: says so
       h("span", { class: "est-grp", title: e.tags ? `Tags in Housecall Pro: ${e.tags}` : estGroup(e) === "u" ? "No Water, Mold or Fire/Smoke tag on this estimate in Housecall Pro (or more than one)" : "" },
         h("i", { class: "est-chip " + estGroup(e) }, h("i", { class: "est-dot " + estGroup(e) }), grpName(e)), estGroup(e) === "u" ? h("small", { class: "est-notag", text: "no Water/Mold/Fire tag" }) : null),
-      visit ? h("span", { class: "est-amt" }, h("b", { class: "muted", text: "–" })) : h("span", { class: "est-amt" }, h("b", { text: lbMoney(estValue(e) / 100) }), opts.length > 1 ? h("small", { text: `${opts.length} options${e.st === "approved" && e.est !== e.appr ? `, up to ${lbMoney(e.est / 100)}` : ""}` }) : null),
+      visit ? h("span", { class: "est-amt" }, h("b", { class: "muted", text: "–" })) : h("span", { class: "est-amt", title: (e.opts || []).length > 1 || gone ? estOptsTip(e) : "" }, h("b", { text: lbMoney(estValue(e) / 100) }),
+        opts.length > 1 || gone ? h("small", { text: [opts.length > 1 ? `${opts.length} options${e.st === "approved" && e.est !== e.appr ? `, up to ${lbMoney(e.est / 100)}` : ""}` : "",
+          gone ? `${gone} deleted in Housecall Pro` : ""].filter(Boolean).join(" · ") }) : null),
       stEl(e),
       h("span", { class: "est-in" }, e.inc ? h("b", { text: e.inc }) : h("span", { class: "muted", text: "Nobody assigned" }),
         e.inc && (e.incRole || others.length) ? h("small", { text: [LB_ROLES[e.incRole] || "", others.length ? `with ${others.join(", ")}` : ""].filter(Boolean).join(" · ") }) : null));
@@ -24847,7 +24854,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 339;                   // the same number as sw.js's CACHE ("voda-fleet-v339"): both go up with every change
+const APP_BUILD = 340;                   // the same number as sw.js's CACHE ("voda-fleet-v340"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
