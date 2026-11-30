@@ -2021,6 +2021,25 @@ dialog#dlg:has(.cash-dlg) { width: min(900px, calc(100% - 24px)); }
 /* Operations › Services */
 /* Office › Estimates › Commercial clients: beside the estimates on a wide screen */
 .of-est-wrap { display: grid; gap: 16px; align-items: start; }
+/* Office Scorecard: All CSRs above the list; wide: beside it, staying in view */
+.of-score-wrap { display: grid; gap: 16px; align-items: start; }
+.of-team { display: grid; gap: 10px; align-content: start; } .of-team h3 { margin: 0; } .of-team h3 small { color: var(--muted); font-weight: 600; font-size: .8rem; }
+.of-team-head { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.of-team-head > div { display: grid; gap: 2px; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+.of-team-head small { font-size: .68rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.of-team-head b { font-family: var(--font-display); font-size: 2rem; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.of-team-head span { color: var(--muted); font-size: .78rem; font-weight: 600; }
+.of-team-by { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.of-team-by th { text-align: right; font-size: .68rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.of-team-by td { text-align: right; padding: 6px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.of-team-by th:first-child, .of-team-by td:first-child { text-align: left; font-weight: 700; }
+@media (min-width: 1400px) {
+  body[data-tab="office"] #ofView:has(.of-score-wrap) { max-width: 1480px; }
+  .of-score-wrap { grid-template-columns: minmax(0, 1000px) minmax(300px, 420px); }
+  .of-score-wrap > #ofList { grid-column: 1; grid-row: 1; }
+  .of-team { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--top-h, 74px) + 12px); }
+  .of-team .of-tots { grid-template-columns: 1fr; }   /* the four totals one under the other in the narrow column */
+}
 @media (min-width: 1400px) { body[data-tab="office"] #ofView:has(.of-est-wrap) { max-width: 1480px; } .of-est-wrap { grid-template-columns: minmax(0, 1000px) minmax(300px, 460px); } .com-box { position: sticky; top: calc(var(--top-h, 74px) + 12px); max-height: calc(100vh - var(--top-h, 74px) - 24px); overflow: auto; } }
 .com-box { display: grid; gap: 10px; align-content: start; } .com-box h3 { margin: 0; } .com-box h3 small { color: var(--muted); font-weight: 600; font-size: .8rem; }
 .com-years { flex-wrap: wrap; } .com-years .seg-btn small { color: var(--muted); font-weight: 600; } .com-years .seg-btn[aria-pressed="true"] small { color: inherit; }
@@ -22600,6 +22619,29 @@ function ofBkFootEl(bk, per, cfg) {
   out.push(howFold("ofBkHow", h("p", { class: "hint", text: `Booked jobs: the jobs on the schedule for these days in Housecall Pro (the day of their first visit; a job's visits count once), whenever they were booked. A canceled job isn't counted (it shows as canceled). Who booked it: an admin's pick (Who booked each job), else the tag "Booked: <name>" on the job, else a call she marked Booked in the app (Past clients, Office › Estimates) for that client within 3 days of booking it. Booked revenue: each job's amount when it was booked (one priced later, before the visit: that price; one booked before ${bk.since ? lbDayText(bk.since) : "the app kept them"}: its amount that day). Increase / decrease: once every visit is done (finished in Housecall Pro, or its invoice paid in full once its day has gone by), what the job came to (less a card fee line) against that; jobs booked at $0 aren't in it. Read from Housecall Pro every hour. Days before ${bk.since ? lbDayText(bk.since) : "then"}: Booked jobs is the number from the Excel's SCHEDULED / COMPLETED column (Load from Excel › Only Booked jobs), with no amounts.` }), "How booked jobs are counted"));
   return h("div", { class: "of-bk-foot", id: "ofBkFoot" }, out);
 }
+/** All CSRs, beside the Scorecard's list: the jobs they booked in all (from incoming and outbound calls) and their % of
+ *  every call, the four totals added up, and each person's booked jobs and %. */
+function ofTeamEl(rows, label) {
+  const t = { inN: 0, inBk: 0, out: 0, outBk: 0, target: 0 }, by = [];
+  for (const { p, s } of rows) {
+    const sp = ofSplit(ofRows(ofShownIn(p, s.had)), f => s.sums[f.id]);
+    t.inN += sp.inN; t.inBk += sp.inBk; t.out += s.out || 0; t.outBk += sp.outBk; t.target += s.target || 0;
+    by.push({ name: p.name, inBk: sp.inBk, outBk: sp.outBk, bk: sp.inBk + sp.outBk, calls: sp.inN + (s.out || 0) });
+  }
+  const bk = t.inBk + t.outBk, calls = t.inN + t.out;
+  by.sort((a, b) => b.bk - a.bk || a.name.localeCompare(b.name));
+  return h("aside", { class: "panel of-team", id: "ofTeam", "aria-label": "All CSRs" },
+    h("h3", null, "All CSRs", h("small", { text: ` · ${label}` })),
+    h("div", { class: "of-team-head" },
+      h("div", null, h("small", { text: "Booked jobs" }), h("b", { id: "ofTeamBk", text: fmt(bk) })),
+      h("div", null, h("small", { text: "Of every call" }), h("b", { id: "ofTeamPct", text: calls ? ofPct(bk / calls) : "–" }),
+        h("span", { text: `${fmt(bk)} booked of ${fmt(calls)} call${calls === 1 ? "" : "s"}` }))),
+    ofTotsEl({ inN: t.inN, inBk: t.inBk, out: t.out, outBk: t.outBk, max: t.target, goal: t.target ? `${ofPct(t.out / t.target)} of ${fmt(t.target)}` : "" }),
+    h("table", { class: "of-team-by" },
+      h("thead", null, h("tr", null, h("th", { text: "Booked by" }), h("th", { text: "Jobs" }), h("th", { text: "Of calls" }))),
+      h("tbody", null, by.map(x => h("tr", { "data-person": x.name, title: `${fmt(x.inBk)} from incoming, ${fmt(x.outBk)} from outbound · ${fmt(x.calls)} calls` },
+        h("td", { text: x.name }), h("td", { text: fmt(x.bk) }), h("td", { text: x.calls ? ofPct(x.bk / x.calls) : "–" }))))));
+}
 function ofScoreEl() {
   const cfg = ofCfg(), per = OF_PER[ofView.per] ? ofView.per : "week";
   const off = Math.min(0, Number(ofView.off) || 0);
@@ -22620,7 +22662,8 @@ function ofScoreEl() {
   const places = lbRanks(rows.map(x => Math.round(x.s.pct * 1000)), false, true);
   if (!rows.length) { out.push(h("p", { class: "meta", text: "No one in the office then." })); return out; }
   const editor = ofEditor(), bk = editor ? ofBkFor(r.from, to) : null;
-  out.push(h("ol", { class: "lb-list", id: "ofList" }, rows.map(({ p, s }, i) => {
+  const team = ofTeamEl(rows, r.label + (r.to >= today && r.from <= today && per !== "day" ? " (so far)" : ""));
+  out.push(h("div", { class: "of-score-wrap" }, team, h("ol", { class: "lb-list", id: "ofList" }, rows.map(({ p, s }, i) => {
     const workDays = s.days.filter(d => d.work);
     // laid out like Office Calls: the three totals, then Outbound calls, Inbound calls and Admins only (admins see it)
     const rr = ofRows(ofShownIn(p, s.had)), sp = ofSplit(rr, f => s.sums[f.id]);
@@ -22646,7 +22689,7 @@ function ofScoreEl() {
           sec("Outbound calls", lone ? rr.out.filter(f => f.kind !== "out") : rr.out, "out"),
           sec("Inbound calls", rr.in, "in"),
           editor ? sec("Admins only (checked in the CRM)", rr.admin, "admin", ofBkBoxes(p, bk, per, months, r.from, to)) : null)));
-  })));
+  }))));
   if (editor) out.push(ofBkFootEl(bk, per, cfg));
   out.push(howFold("ofGoalHow", h("p", { class: "hint", text: `The goal is ${cfg.goal} outgoing calls a day, Monday to Friday (closed on New Year's Day, July 4, Thanksgiving and Christmas), counted on the days each person has numbers. Every kind of outgoing call adds up.` }), "How it's counted"));
   return out;
@@ -24865,7 +24908,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 341;                   // the same number as sw.js's CACHE ("voda-fleet-v341"): both go up with every change
+const APP_BUILD = 342;                   // the same number as sw.js's CACHE ("voda-fleet-v342"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
