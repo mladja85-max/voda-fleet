@@ -16802,6 +16802,8 @@ function openRepMonInv() {
   const err = h("p", { class: "dlg-err", role: "alert" }), status = h("p", { class: "meta", id: "repInvStatus", role: "status" }), list = h("div", { class: "rp-invlist", id: "repInvList" });
   // with Contractor Payroll, ticked invoices also go to accounting (their PDFs and the pay stub)
   const canSend = canSee("contractors") && apiLevel >= CP_API;
+  // VODA's own work (a project of VODA's, no client job): no job to match or save it on, no share to check; only sent
+  const OWN = "__own__", ownOk = canSend && apiLevel >= CP_OWN_API, isOwn = c => c.pick === OWN;
   const save = h("button", { class: "btn" + (canSend ? "" : " primary"), type: "button", id: "repInvSave", disabled: true, onclick: () => go(false) }, "Save");
   const send = canSend ? h("button", { class: "btn primary", type: "button", id: "repInvSend", disabled: true, onclick: () => go(true) }, "Send to accounting") : null;
   const sumBox = h("div", { class: "rp-invsum", id: "repInvSum" }), toBox = h("div", { id: "repInvTo" });
@@ -16812,7 +16814,7 @@ function openRepMonInv() {
   const nOf = c => (c.n || `PDF ${c.file}`).trim().slice(0, 60);
   const jobOf = c => (c.pick ? allJobs().find(x => x.id === c.pick) : null);
   /** Does the invoice match Monumental's share of its project (within $1, or with the extra pay ticked)? */
-  const matches = c => { const j = jobOf(c); return !!j && (Math.abs(c.item.a - repSplit(j).monAmt) <= 100 || !!c.extra); };
+  const matches = c => { if (isOwn(c)) return true; const j = jobOf(c); return !!j && (Math.abs(c.item.a - repSplit(j).monAmt) <= 100 || !!c.extra); };
   /** Paid already, sent and waiting, or its job marked paid: it can't be ticked. */
   const lockOf = c => {
     const n = nOf(c), j = jobOf(c), t = cpTaken(n, allJobs(), c.item.a);
@@ -16833,11 +16835,15 @@ function openRepMonInv() {
       if (c.done) return h("div", { class: "rp-inv saved", "data-inv": c.n }, ...head, h("p", { class: "ok", text: "✓ Saved" }));
       const sel = h("select", { "data-i": i, "aria-label": "Project", onchange: e => { e.stopPropagation(); c.pick = e.target.value; c.move = false; c.extra = false; c.msg = ""; c.on = matches(c) && !lockOf(c) && !twinOn(c); draw(); }, oninput: e => e.stopPropagation() },
         h("option", { value: "", text: c.cands.length ? "— Don't save this one —" : "— Pick the project —" }),
+        ownOk ? h("option", { value: OWN, text: "VODA's own work (no client job)" }) : null,
         c.cands.length ? h("optgroup", { label: "Best matches" }, c.cands.slice(0, 5).map(x => h("option", { value: x.j.id, text: `${jobText(x.j)}  (${x.why.join(", ") || "close"})` }))) : null,
         h("optgroup", { label: "All projects" }, allJobs().map(x => h("option", { value: x.j ? x.j.id : x.id, text: jobText(x) }))));
       sel.value = c.pick || "";
       let check = null;
-      if (j) {
+      if (isOwn(c)) check = h("div", { class: "rp-invcheck rp-own" },
+        h("p", { class: "meta", text: "VODA's own work: sent to accounting with its PDF and the pay stub, not matched to a job. No booked job, revenue or 70/30 split." }),
+        c.msg ? h("p", { class: "dlg-err", text: c.msg }) : null);
+      else if (j) {
         const x = repSplit(j), dif = it.a - x.monAmt, had = (j.mon || []).some(v => v.n === nOf(c)), off = Math.abs(dif) > 100 && !c.extra;
         check = h("div", { class: "rp-invcheck" },
           Math.abs(dif) <= 100 ? h("p", { class: "ok", text: `✓ Matches Monumental's share of this job (${C(x.monAmt)}).` })
@@ -16861,13 +16867,15 @@ function openRepMonInv() {
         h("div", { class: "field" }, h("label", { text: c.cands.length ? "Project" : "Project (no match found: pick it)" }), sel), lock ? null : check);
     }));
     const ok = cards.filter(goes), tot = ok.reduce((n, c) => n + c.item.a, 0), n = ok.length, wb = canSend ? cpWaitingFor(cpVendorName()) : null;
+    const nSave = ok.filter(c => !isOwn(c)).length, nOwn = n - nSave;   // VODA's own work has no job to be saved on: only sent
     if (!cards.some(c => !c.bad)) sumBox.replaceChildren();
     else sumBox.replaceChildren(...[h("b", { text: n ? `${cpPlural(n, "invoice")} · ${C(tot)}` : "Nothing ticked" }),
       n ? h("small", { id: "repInvHow", text: !canSend ? "Saved on their jobs as “to pay”." : wb
         ? `Batch ${wb.id} is still waiting for accounting: ${n === 1 ? "this one joins" : "these join"} it (${C(wb.total)} → ${C(wb.total + tot)}, ${cpPlural(wb.items.length + n, "invoice")}). Accounting is emailed ${n === 1 ? "its PDF" : "their PDFs"} and the updated pay stub.`
         : `Send: saved on their jobs and emailed to accounting with ${n === 1 ? "its PDF" : "their PDFs"} and the pay stub.` }) : null].filter(Boolean));
-    save.textContent = n ? (canSend ? `Save ${fmt(n)} without sending` : `Save ${cpPlural(n, "invoice")}`) : "Save";
-    save.disabled = busy || !n;
+    if (nOwn && sumBox.lastChild) sumBox.appendChild(h("small", { id: "repInvOwn", text: `${nOwn === 1 ? "VODA's own work isn't" : `${fmt(nOwn)} for VODA's own work aren't`} on a job: only sent, never saved alone.` }));
+    save.textContent = nSave ? (canSend ? `Save ${fmt(nSave)} without sending` : `Save ${cpPlural(nSave, "invoice")}`) : "Save";
+    save.disabled = busy || !nSave;
     if (send) { send.textContent = n ? (wb ? `Add ${cpPlural(n, "invoice")} to batch ${wb.id}` : `Send ${cpPlural(n, "invoice")} to accounting`) : "Send to accounting"; send.disabled = busy || !n || !to; }
   };
   // who accounting is: the saved addresses, once loaded
@@ -16892,12 +16900,12 @@ function openRepMonInv() {
   };
   const cpB64 = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej({ error: "read" }); r.readAsDataURL(f); });
   const go = async sending => {
-    const pick = cards.filter(goes);
+    const pick = cards.filter(goes).filter(c => sending || !isOwn(c));   // VODA's own work: only sent
     if (!pick.length) return;
     if (sending) { const bad = to ? to.bad() : "Loading the email addresses…"; if (bad) { err.textContent = bad; return; } }
     busy = true; err.textContent = ""; draw();
     let failed = false;
-    for (const c of pick) if (!c.saved && !(await saveOne(c))) failed = true;
+    for (const c of pick) if (!c.saved && !isOwn(c) && !(await saveOne(c))) failed = true;
     if (!sending) {
       pick.forEach(c => { if (c.saved) c.done = true; });
       return finish(pick.filter(c => c.done).length ? `Saved ${cpPlural(pick.filter(c => c.done).length, "Monumental invoice")}` : "");
@@ -16912,7 +16920,9 @@ function openRepMonInv() {
         fileIds.set(c.fobj, o.id);
       }
       status.textContent = "Sending to accounting…";
-      const o = await api("cpSend", { vendor: cpVendorName(), to: to.list(), items: pick.map(c => ({ id: c.pick, n: nOf(c), f: fileIds.get(c.fobj) })), reuse: pick.filter(c => c.reuse).map(nOf) }, 170000);
+      const o = await api("cpSend", { vendor: cpVendorName(), to: to.list(), reuse: pick.filter(c => c.reuse).map(nOf),
+        items: pick.map(c => (isOwn(c) ? { own: 1, n: nOf(c), d: c.d || "", a: c.item.a / 100, name: c.item.name || "", k: c.item.desc || "", addr: c.item.addr || "", f: fileIds.get(c.fobj) }
+          : { id: c.pick, n: nOf(c), f: fileIds.get(c.fobj) })) }, 170000);
       cpTake(o);
       pick.forEach(c => { c.sent = o.batch.id; c.on = false; });
       return finish(o.added ? `Added ${cpPlural(o.added, "invoice")} to batch ${o.batch.id} (now ${cpPlural(o.batch.items.length, "invoice")})` : `Sent ${cpPlural(pick.length, "invoice")} to accounting · batch ${o.batch.id}`);
@@ -16969,9 +16979,11 @@ function openRepMonInv() {
           }
           groups.forEach((g, k) => {
             const n = groups.length > 1 ? `${inv.n} · ${k + 1}` : inv.n, cands = repMonMatch(g.item, inv.n, inv.d, allJobs());
-            const c = { file: f.name, fobj: f, n, d: inv.d, item: g.item, cands, pick: cands.length && cands[0].score >= 6 ? cands[0].j.id : "" };
+            // no project matches and its name says VODA: VODA's own work picked (not ticked: tick it to send)
+            const own = !cands.length && ownOk && /\bvoda\b/i.test(`${g.item.name || ""} ${g.item.desc || ""}`);
+            const c = { file: f.name, fobj: f, n, d: inv.d, item: g.item, cands, pick: cands.length && cands[0].score >= 6 ? cands[0].j.id : own ? OWN : "" };
             // matching ones come ticked (one per invoice #); one that doesn't match stays out unless it's ticked
-            c.on = matches(c) && !lockOf(c) && !cards.some(o => o.on && nOf(o) === nOf(c));
+            c.on = !own && matches(c) && !lockOf(c) && !cards.some(o => o.on && nOf(o) === nOf(c));
             cards.push(c);
           });
         } catch (x) { cards.push({ file: f.name, bad: x && x.message === "not_pdf" ? "That isn't a PDF file." : "Couldn't read this PDF." }); }
@@ -17027,6 +17039,7 @@ const repStreetText = a => { const p = String(a || "").split(",").map(x => x.tri
 const CP_API = 46;                                       // the Google script with Contractor Payroll
 const CP_REPLY_API = 47;                                 // ... and where vendors' questions go
 const CP_DEL_API = 48;                                   // ... and deleting a canceled batch
+const CP_OWN_API = 172;                                   // ... and invoices for VODA's own work (no client job)
 const CP_BEFORE_API = 78;                                 // ... and invoices paid before the app (and a reused number on another amount)
 const CP_BEFORE_JOBS_API = 79;                            // ... and the jobs they paid for, marked paid to Monumental
 /** A batch of invoices paid before the app: paid, with no paid day. */
@@ -17108,7 +17121,7 @@ const cpTakenText = t => (t.why === "paid" ? `Already paid${cpPaidWhen(t)}${t.b 
   : t.why === "reused" ? `Invoice #${t.n ? ` ${t.n}` : ""} is already on another invoice of ${cpCents(t.a)}, ${t.st === "paid" ? `paid${cpPaidWhen(t)}` : "waiting for accounting"}${t.b ? ` (batch ${t.b})` : ""}. ${t.st !== "paid" ? "Wait until that batch is paid." : isAdmin() ? "If this is a different invoice, tick “It's another invoice” to send it." : "If it's a different invoice, an admin can send it."}`
   : t.why === "waiting" ? `Already sent to accounting${t.on ? ` on ${cpDay(t.on)}` : ""}${t.b ? ` (batch ${t.b})` : ""}. It can't be sent twice.`
   : t.why === "job_paid" ? `This job is already marked paid to Monumental${t.on ? ` on ${cpDay(t.on)}` : ""}. Clear that date on the job first if it's still owed.`
-  : t.why === "no_pdf" ? "Its PDF didn't upload. Send again." : t.why === "twice" ? "The same invoice # is in this batch twice." : "This invoice isn't saved on its job. Save it first.");
+  : t.why === "no_pdf" ? "Its PDF didn't upload. Send again." : t.why === "twice" ? "The same invoice # is in this batch twice." : t.why === "bad" ? "No invoice # or amount read from its PDF: it can't be sent." : "This invoice isn't saved on its job. Save it first.");
 /** Who an email goes to: the saved addresses for this kind of email, and any other typed in. Accounting's email lists
  *  only accounting / payroll's addresses (all ticked); the contractor's lists only that contractor's people (a Vendor
  *  line, or a name or address with its name in it, like ...@monumentalflooring.com), ticked when they're its own. */
@@ -24908,7 +24921,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 342;                   // the same number as sw.js's CACHE ("voda-fleet-v342"): both go up with every change
+const APP_BUILD = 343;                   // the same number as sw.js's CACHE ("voda-fleet-v343"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
