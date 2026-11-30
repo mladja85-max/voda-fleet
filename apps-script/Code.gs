@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 171;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 172;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9774,6 +9774,7 @@ const CP_HOW = ["ACH", "Check", "Zelle", "Wire", "Cash", "Card", "Other"];
 /** How it was paid, with its number: "Check #1420", "ACH trace #88812", "Cash" ("" when neither is known). */
 const CP_REF_WORD = { Check: "Check #", ACH: "ACH trace #", Wire: "Wire confirmation #", Zelle: "Zelle confirmation #", Card: "Card confirmation #" };
 function cpPayRef_(how, ref) { return ref ? (CP_REF_WORD[how] ? CP_REF_WORD[how] + ref : (how ? how + " · " : "") + "Ref #" + ref) : String(how || ""); }
+const CP_OWN = "VODA (own work)";   // an invoice for VODA's own work (no client job), as its "client"
 const CP_VENDOR = "Monumental Flooring";
 const CP_COMPANY = "VODA Cleaning & Restoration";
 const CP_EMAIL = /^[^\s@,;<>"']+@[^\s@,;<>"']+\.[A-Za-z]{2,}$/;
@@ -9907,7 +9908,7 @@ const cpPlural_ = (n, w) => n + " " + w + (n === 1 ? "" : "s");
 function cpOut_(b) {
   return { id: b.id, vendor: b.vendor, status: b.status, at: b.at, by: b.by, to: b.to, total: b.total, paid: b.paid, paidOn: b.paidOn, how: b.how, ref: b.ref, last4: b.last4,
     appBy: b.appBy, appAt: b.appAt, vTo: b.vTo, vAt: b.vAt, cxBy: b.cxBy, cxAt: b.cxAt, out: b.out,
-    items: b.items.map(function (i) { return { j: i.j, n: i.n, d: i.d, a: i.a, pay: i.pay, client: i.client, addr: i.addr, day: i.day, f: i.f, fn: i.fn, at: i.at || "", by: i.by || "" }; }) };
+    items: b.items.map(function (i) { return { j: i.j, own: i.own ? 1 : 0, n: i.n, d: i.d, a: i.a, pay: i.pay, client: i.client, addr: i.addr, day: i.day, f: i.f, fn: i.fn, at: i.at || "", by: i.by || "" }; }) };
 }
 /** The pay stub, as a page: the paid one (what the contractor gets) or the one waiting for approval (accounting's). */
 function cpStubHtml_(b) {
@@ -10019,7 +10020,8 @@ function cpTaken_(n, batches, a) {
 }
 /** A batch of invoices paid before the app: paid, with no paid day. */
 function cpIsBefore_(b) { return b.status === "paid" && !b.paidOn; }
-/** Sends invoices already recorded on their jobs to accounting: { vendor, to, items: [{ id (job), n, f (file id) }] }. When a
+/** Sends invoices already recorded on their jobs to accounting: { vendor, to, items: [{ id (job), n, f (file id) }] }; one
+ *  for VODA's own work (no client job) comes whole: { own: 1, n, d, a ($), name, k, addr, f }, and is only in the batch. When a
  *  batch to the same contractor is still waiting for accounting they join it (one payment, one pay stub; accounting is
  *  emailed the new PDFs and the pay stub as it is now), else they're a new batch. Refused, with every reason, when one is
  *  paid already, waiting in a batch, on a job marked paid, or has no PDF. */
@@ -10034,6 +10036,22 @@ function cpSend_(req, user) {
   // the same number as a paid invoice for a different amount: sent only when an admin said it's another invoice
   const reuse = user.role === "admin" && Array.isArray(req.reuse) ? req.reuse.map(String) : [];
   list.forEach(function (x) {
+    if (x && x.own) {
+      // VODA's own work (no client job: no booked job, revenue or split): the invoice itself, with no job to be on
+      const n = String(x.n || "").trim().slice(0, 60), a = Math.round(Number(x.a) * 100);
+      if (!n || !(a > 0 && a < 1e11)) { problems.push({ n: n, why: "bad" }); return; }
+      if (seen[n]) { problems.push({ n: n, why: "twice" }); return; }
+      seen[n] = true;
+      const taken = cpTaken_(n, all, a);
+      if (taken && !(taken.why === "reused" && taken.st === "paid" && reuse.indexOf(n) !== -1)) { taken.n = n; problems.push(taken); return; }
+      const f = files[x.f] || cpFileOk_(x.f);
+      if (!f) { problems.push({ n: n, why: "no_pdf" }); return; }
+      files[x.f] = f;
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(String(x.d || "")) ? String(x.d) : "", what = String(x.name || x.k || "").replace(/\s+/g, " ").trim().slice(0, 100);
+      items.push({ j: "", own: 1, n: n, d: day, a: a, pay: a, client: CP_OWN + (what ? ": " + what : ""), addr: String(x.addr || "").replace(/\s+/g, " ").trim().slice(0, 160), day: day,
+        f: f.getId(), fn: f.getName() });
+      return;
+    }
     const id = String((x && x.id) || ""), n = String((x && x.n) || "").trim(), r = rows[id];
     if (!r || !n) { problems.push({ n: n, why: "gone" }); return; }
     if (seen[n]) { problems.push({ n: n, why: "twice" }); return; }
@@ -10073,14 +10091,16 @@ function cpSend_(req, user) {
   }
   const id = b.id;
   items.forEach(function (i) {
-    const r = rows[i.j], inv = repMonList_(r);
+    const r = rows[i.j];
+    if (!r) return;   // VODA's own work: no job
+    const inv = repMonList_(r);
     inv.forEach(function (v) { if (String(v.n) === i.n) { v.sent = day; v.b = id; } });
     r[32] = JSON.stringify(inv).slice(0, 45000); r[27] = who; r[28] = now;
   });
   repWrite_(s, rows);
   cpPut_(cs, row, b);
   const ids = {};
-  items.forEach(function (i) { ids[i.j] = true; });
+  items.forEach(function (i) { if (rows[i.j]) ids[i.j] = true; });
   return { ok: true, batch: cpOut_(b), added: added, jobs: Object.keys(ids).map(function (k) { return repOut_(rows[k]); }) };
 }
 /** Invoices paid before the app (Admins): { vendor, items: [{ n, d, a ($), client, addr, fn }] } (up to 100 a time). Each is
