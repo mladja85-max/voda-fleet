@@ -1484,6 +1484,13 @@ dialog#dlg:has(.at-rep-dlg) { width: min(760px, calc(100% - 24px)); }
 #revTable .col-c, .rev-strip [data-k=c], .rev-kpis .pay-kpi[data-k=c] { --tint: var(--clean); }
 #revTable .col-p, .rev-strip [data-k=p], .rev-kpis .pay-kpi[data-k=p] { --tint: var(--soon); }
 #revTable .col-r, #revTable .col-c, #revTable .col-p { background: color-mix(in srgb, var(--tint) 8%, var(--surface)); }
+/* a day (a week's total, the Total) that opens its jobs: the whole line, or one department's number */
+#revTable tr.rev-go { cursor: pointer; }
+#revTable tr.rev-go:hover > *, #revTable tr.rev-go:focus-visible > * { background-image: linear-gradient(color-mix(in srgb, var(--accent) 7%, transparent), color-mix(in srgb, var(--accent) 7%, transparent)); }
+#revTable tr.rev-go:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#revTable td.rev-go-c:hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tint, var(--accent)) 55%, transparent); border-radius: 6px; }
+#revTable .rev-go-i { margin-left: 6px; color: var(--accent); font-style: normal; font-weight: 700; }
+#revTable .rev-go-i::after { content: "›"; }
 #revTable thead .col-r, #revTable thead .col-c, #revTable thead .col-p { background: color-mix(in srgb, var(--tint) 14%, var(--surface)); color: color-mix(in srgb, var(--tint) 80%, var(--ink)); }
 #revTable tr.rev-wk .col-r, #revTable tr.rev-wk .col-c, #revTable tr.rev-wk .col-p,
 #revTable tfoot .col-r, #revTable tfoot .col-c, #revTable tfoot .col-p { background: color-mix(in srgb, var(--tint) 15%, var(--surface)); }
@@ -14507,11 +14514,17 @@ function renderRevenue() {
   const lines = r.from > last ? [] : revLines(per, r, to, last);
   const lineOld = L => (C && !L.future ? sumOf(old, revShift(L.a, cmp, per), revShift(L.b, cmp, per)) : null);
   const openMonth = k => { const t = clockNow(); revView.per = "month"; revView.off = (Number(k.slice(0, 4)) * 12 + Number(k.slice(5)) - 1) - (t.getFullYear() * 12 + t.getMonth()); revSaveView(); renderRevenue(); };
-  const attrs = L => Object.assign({ class: [L.cls, L.future ? "future" : ""].filter(Boolean).join(" ") },
-    L.day ? { "data-day": L.day } : {}, L.month ? { "data-month": L.month, tabindex: "0", title: "Show this month", onclick: () => openMonth(L.month) } : {});
+  // a day (or a week's total) tapped: its jobs, every department; one of its departments' numbers: that department's
+  const goes = L => !!L && !L.future && !L.month && (!!L.day || L.cls === "rev-wk");
+  const jobsOf = (L, k) => goJobs(k, L.a, L.b);
+  const attrs = L => Object.assign({ class: [L.cls, L.future ? "future" : "", goes(L) ? "rev-go" : ""].filter(Boolean).join(" ") },
+    L.day ? { "data-day": L.day } : {}, L.month ? { "data-month": L.month, tabindex: "0", title: "Show this month", onclick: () => openMonth(L.month) }
+      : goes(L) ? { tabindex: "0", title: `${L.day ? "This day's" : "This week's"} jobs, by department`, onclick: () => jobsOf(L, "total"),
+        onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jobsOf(L, "total"); } } } : {});
   const thOf = (L, x) => {
     const sub = L.sub || (!L.day ? "" : lbHoliday(L.day) ? `${lbHoliday(L.day)}: closed` : !L.future && !x.read ? "not read yet" : "");
-    return h("th", null, L.short ? [h("span", { class: "t-long", text: L.label }), h("span", { class: "t-short", text: L.short })] : L.label, sub ? h("small", { text: sub }) : null);
+    return h("th", null, L.short ? [h("span", { class: "t-long", text: L.label }), h("span", { class: "t-short", text: L.short })] : L.label,
+      goes(L) && x.read ? h("i", { class: "rev-go-i", "aria-hidden": "true" }) : null, sub ? h("small", { text: sub }) : null);
   };
   const dash = cls => h("td", { class: cls || null, text: "–" });
   // the departments side by side; comparing, each number has a grey box under it: the year picked, its money, the
@@ -14524,10 +14537,22 @@ function renderRevenue() {
     return h("td", { class: (cls || "") + (v[0] || v[1] ? "" : " zero"), title: lbCash(v[0] / 100) }, revCash(v[0]), v[1] ? h("small", { text: revJobs(v[1]) }) : null,
       w && (v[0] || w[0] || w[1]) ? h("div", { class: "rev-was" }, revYearTag(), revCash(w[0]), " ", vs(v[0], w[0]), h("small", { text: revJobs(w[1]) })) : null);
   };
-  const row = (L, x, o, foot) => h("tr", foot ? { class: "rev-sum" } : attrs(L), foot ? h("th", { text: "Total" }) : thOf(L, x || {}),
-    x && (x.read || foot) ? shown.map(([k]) => cell(x, o, k, k === "o" ? "oth" : `col-${k}`)) : shown.map(([k]) => dash(k === "o" ? "oth" : `col-${k}`)),
-    x && (x.read || foot) ? cell(x, o, "t", "tot") : dash("tot"),
-    h("td", { class: "pj", text: x && x.jobs ? lbMoney(x.cents / 100 / x.jobs) : "–" }));
+  // a department's number that has jobs, tapped: that department's jobs those days (the whole line: every department's)
+  const goCell = (td, L, k, name) => {
+    if (!L || !td.querySelector("small")) return td;
+    td.classList.add("rev-go-c"); td.title = `${name}: ${L.label}${L.sub ? ` (${L.sub})` : ""} · its jobs`;
+    td.onclick = e => { e.stopPropagation(); jobsOf(L, k); };
+    return td;
+  };
+  const tot = { label: revSpanText(r.from, to), a: r.from, b: to };
+  const row = (L, x, o, foot) => {
+    const at = foot ? (x ? tot : null) : goes(L) && x && x.read ? L : null;
+    return h("tr", foot ? Object.assign({ class: "rev-sum" + (at ? " rev-go" : "") }, at ? { tabindex: "0", title: "Every job of these days, by department", onclick: () => jobsOf(at, "total"),
+      onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); jobsOf(at, "total"); } } } : {}) : attrs(L), foot ? h("th", { text: "Total" }) : thOf(L, x || {}),
+      x && (x.read || foot) ? shown.map(([k, name]) => goCell(cell(x, o, k, k === "o" ? "oth" : `col-${k}`), at, k, name)) : shown.map(([k]) => dash(k === "o" ? "oth" : `col-${k}`)),
+      x && (x.read || foot) ? goCell(cell(x, o, "t", "tot"), at, "total", focus ? "Restoration" : "All departments") : dash("tot"),
+      h("td", { class: "pj", text: x && x.jobs ? lbMoney(x.cents / 100 / x.jobs) : "–" }));
+  };
   const rows = lines.map(L => row(L, L.future ? null : sumOf(days, L.a, L.b), lineOld(L)));
   const table = h("div", { class: "panel" },
     h("div", { class: "lb-scroll" }, h("table", { class: "lb-table" + (focus ? " jk-table" : ""), id: "revTable" },
@@ -24921,7 +24946,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 343;                   // the same number as sw.js's CACHE ("voda-fleet-v343"): both go up with every change
+const APP_BUILD = 344;                   // the same number as sw.js's CACHE ("voda-fleet-v344"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
