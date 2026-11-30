@@ -1050,29 +1050,32 @@ details.ord-closed .ord-qty { font-size: 1.05rem; color: var(--muted); }
 .of-bar { height: 10px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; }
 .of-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .2s ease; }
 .of-bar.done i { background: var(--ok); }
-.of-tots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.of-tots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }   /* two by two: each calls total, its booked one beside it */
 .of-tot { position: relative; display: grid; align-content: start; gap: 2px; min-width: 0; padding: 7px 10px 9px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
 .of-tot small { font-size: .68rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); line-height: 1.2; }
 .of-tot b { font-family: var(--font-display); font-size: 1.7rem; line-height: 1; font-variant-numeric: tabular-nums; }
 .of-tot span { color: var(--muted); font-weight: 600; font-size: .78rem; }
 .of-tot .of-bar { margin-top: 2px; height: 6px; }
 .of-tot.out { background: var(--surface); border-color: var(--accent); }
-@supports (grid-template-rows: subgrid) {   /* phone: the labels and numbers level across the three, however the labels wrap */
-  .of-tots { grid-template-rows: repeat(4, auto); row-gap: 0; }
+@supports (grid-template-rows: subgrid) {   /* the labels and numbers level across each pair, however the labels wrap */
+  .of-tots { grid-template-rows: repeat(8, auto); row-gap: 0; }
   .of-tot { grid-row: span 4; grid-template-rows: subgrid; row-gap: 2px; }
+  .of-tot:nth-child(n+3) { margin-top: 8px; }   /* the second pair, under the first */
 }
 /* wide: each total on one slim line (name, the goal, the number), the goal's bar along the bottom */
 @media (min-width: 900px) {
   .of-tots { grid-template-rows: none; }
+  .of-tot:nth-child(n+3) { margin-top: 0; }
   .of-tot { grid-row: auto; display: flex; align-items: baseline; gap: 10px; padding: 7px 14px 11px; }
   .of-tot small { margin-right: auto; font-size: .72rem; }
   .of-tot span { white-space: nowrap; order: 1; }
   .of-tot b { order: 2; }   /* the numbers all on the right */
   .of-tot .of-bar { position: absolute; left: 14px; right: 14px; bottom: 5px; height: 4px; margin: 0; }
 }
-/* a phone: the three totals one under the other, each a slim line (name, the goal, the number) */
+/* a phone: the four totals one under the other, each a slim line (name, the goal or %, the number) */
 @media (max-width: 600px) {
   .of-tots { grid-template-columns: 1fr; grid-template-rows: none; gap: 6px; }
+  .of-tot:nth-child(n+3) { margin-top: 0; }
   .of-tot { grid-row: auto; display: flex; align-items: baseline; gap: 8px; padding: 7px 12px 10px; }
   .of-tot small { margin-right: auto; font-size: .7rem; }
   .of-tot span { white-space: nowrap; order: 1; font-size: .74rem; }
@@ -22242,21 +22245,28 @@ function pcSetupEl() {
 const ofPct = v => `${Math.round(v * 100)}%`;
 /** The bar toward a goal: green when it's reached. */
 const ofBar = (n, goal) => h("div", { class: "of-bar" + (goal && n >= goal ? " done" : "") }, h("i", { style: `width:${goal ? Math.min(100, Math.round(n / goal * 100)) : 0}%` }));
-/** From the numbers (val: a number's value): incoming (the inbound calls, not what they booked) and booked (every
- *  "booked from …" / scheduled number, outbound and inbound). */
+/** From the numbers (val: a number's value): incoming (the inbound calls, not what they booked), booked from them, and
+ *  booked (every "booked from …" / scheduled number, outbound and inbound). */
 function ofSplit(rows, val) {
   const sum = list => list.reduce((t, f) => t + (ofNum(val(f)) || 0), 0);
-  return { inN: sum(rows.in.filter(f => !f.of)), bk: sum(rows.out.concat(rows.in).filter(f => f.of)) };
+  return { inN: sum(rows.in.filter(f => !f.of)), inBk: sum(rows.in.filter(f => f.of)), outBk: sum(rows.out.filter(f => f.of)), bk: sum(rows.out.concat(rows.in).filter(f => f.of)) };
 }
-/** The three totals, on Office Calls and the Scorecard alike: Incoming calls, Outbound calls (the goal: a line and its
- *  bar), Booked appointments. live: the day card's (filled in by ofRefreshDay). */
+/** Booked of the calls ("33% booked", "" with no calls), and its tip ("1 booked of 3 incoming calls"). */
+const ofBkPct = (bk, n) => (n ? `${ofPct((bk || 0) / n)} booked` : "");
+const ofBkTip = (bk, n, kind) => (n ? `${fmt(bk || 0)} booked of ${fmt(n)} ${kind} call${n === 1 ? "" : "s"}` : "");
+/** The four totals, on Office Calls and the Scorecard alike: Incoming calls and Booked from incoming (its % of them),
+ *  Outbound calls (the goal: a line and its bar) and Booked from outbound (its % of them). live: the day card's (filled
+ *  in by ofRefreshDay). */
 function ofTotsEl(t) {
-  const n = v => (v == null ? "" : fmt(v));
-  return h("div", { class: "of-tots", id: t.live ? "ofTots" : null },
-    h("div", { class: "of-tot", "data-t": "in" }, h("small", { text: "Incoming calls" }), h("b", { id: t.live ? "ofInNum" : null, text: n(t.inN) })),
-    h("div", { class: "of-tot out", "data-t": "out" }, h("small", { text: "Outbound calls" }), h("b", { id: t.live ? "ofOutNum" : null, text: n(t.out) }),
-      h("span", { id: t.live ? "ofOutGoal" : null, text: t.goal || "" }), ofBar(t.out || 0, t.max)),
-    h("div", { class: "of-tot", "data-t": "bk" }, h("small", { text: "Booked appointments" }), h("b", { id: t.live ? "ofBkNum" : null, text: n(t.bk) })));
+  const n = v => (v == null ? "" : fmt(v)), id = x => (t.live ? x : null);
+  return h("div", { class: "of-tots", id: id("ofTots") },
+    h("div", { class: "of-tot", "data-t": "in" }, h("small", { text: "Incoming calls" }), h("b", { id: id("ofInNum"), text: n(t.inN) })),
+    h("div", { class: "of-tot bk", "data-t": "inbk" }, h("small", { text: "Booked from incoming" }), h("b", { id: id("ofInBkNum"), text: n(t.inBk) }),
+      h("span", { id: id("ofInBkPct"), title: ofBkTip(t.inBk, t.inN, "incoming"), text: ofBkPct(t.inBk, t.inN) })),
+    h("div", { class: "of-tot out", "data-t": "out" }, h("small", { text: "Outbound calls" }), h("b", { id: id("ofOutNum"), text: n(t.out) }),
+      h("span", { id: id("ofOutGoal"), text: t.goal || "" }), ofBar(t.out || 0, t.max)),
+    h("div", { class: "of-tot bk", "data-t": "outbk" }, h("small", { text: "Booked from outbound" }), h("b", { id: id("ofOutBkNum"), text: n(t.outBk) }),
+      h("span", { id: id("ofOutBkPct"), title: ofBkTip(t.outBk, t.out, "outbound"), text: ofBkPct(t.outBk, t.out) })));
 }
 
 /* ---- my day: her calls by kind (adding up toward the goal) and her other numbers ---- */
@@ -22389,7 +22399,7 @@ function ofTodayEl() {
     h("div", { class: "lb-card-head" }, h("strong", { text: p.name }), h("span", { class: "lb-unit", text: work ? "Goal day" : lbHoliday(day) ? `${lbHoliday(day)}: closed` : "Weekend: no goal" })),
     locked ? h("p", { class: "of-locked", id: "ofLocked", text: day === today ? `Today's numbers can be typed until ${OF_UNTIL_TEXT} (New York time). To fix them now, ask Mike.`
       : `Only today's numbers can be typed. To fix ${day < today ? "a past" : "another"} day, ask Mike.` }) : null,
-    // the day's totals, counted from the boxes: Incoming calls, Outbound calls (with the goal), Booked appointments
+    // the day's totals, counted from the boxes: Incoming calls, booked from them, Outbound calls (with the goal), booked from them
     ofTotsEl({ live: true, max: goal }),
     outs.length ? [h("div", { class: "of-sec-row" }, h("h4", { class: "of-sec", id: "ofRowOut", text: "Outbound calls" }), h("p", { class: "of-sec-n", text: `The calls add up to the ${goal} goal; the booked numbers don't.` })), line(outs)] : null,
     nums.length ? [h("div", { class: "of-sec-row" }, h("h4", { class: "of-sec", id: "ofRowIn", text: "Inbound calls" })), line(nums)] : null,
@@ -22407,10 +22417,11 @@ function ofRefreshDay(day, p) {
   const o = ofOut(p, e), goal = cfg.goal;
   $("ofOutNum").textContent = fmt(o);
   $("ofOutGoal").textContent = ofWorkDay(day) ? `of ${goal} · ${o >= goal ? "goal reached" : `${goal - o} to go`}` : "no goal today";
-  // Incoming: the inbound calls (not what they booked); Booked appointments: every "booked from …" / "scheduled" number
+  // Incoming: the inbound calls (not what they booked); booked from incoming / outbound: the "booked from …" / "scheduled" numbers in each, % of their calls
   const sp = ofSplit(ofRows(ofShown(p, e)), f => e[f.id]);
   $("ofInNum").textContent = fmt(sp.inN);
-  $("ofBkNum").textContent = fmt(sp.bk);
+  $("ofInBkNum").textContent = fmt(sp.inBk); $("ofInBkPct").textContent = ofBkPct(sp.inBk, sp.inN); $("ofInBkPct").title = ofBkTip(sp.inBk, sp.inN, "incoming");
+  $("ofOutBkNum").textContent = fmt(sp.outBk); $("ofOutBkPct").textContent = ofBkPct(sp.outBk, o); $("ofOutBkPct").title = ofBkTip(sp.outBk, o, "outbound");
   const bar = card.querySelector(".of-bar");
   bar.classList.toggle("done", o >= goal);
   bar.querySelector("i").style.width = `${Math.min(100, Math.round(o / goal * 100))}%`;
@@ -22627,7 +22638,7 @@ function ofScoreEl() {
         h("span", { class: "lb-place", text: s.worked ? String(places[i]) : "–" }),
         h("span", { class: "lb-name" }, h("strong", { text: p.name })),
         h("p", { class: "lb-stats of-row-stats", text: s.worked ? `${s.worked} day${s.worked === 1 ? "" : "s"} worked × ${s.goal} · ${s.goal}+ on ${s.hit} of ${s.worked} · ${fmt(Math.round(s.avg))} a day` : "No numbers typed" }),
-        h("div", { class: "of-row-goal" }, ofTotsEl({ inN: sp.inN, out: s.out, bk: sp.bk, max: s.target, goal: s.worked ? `${ofPct(s.pct)} of ${fmt(s.target)}` : "" })),
+        h("div", { class: "of-row-goal" }, ofTotsEl({ inN: sp.inN, inBk: sp.inBk, out: s.out, outBk: sp.outBk, max: s.target, goal: s.worked ? `${ofPct(s.pct)} of ${fmt(s.target)}` : "" })),
         per === "week" || per === "month" ? h("div", { class: "of-days", "aria-label": "Outgoing calls each work day" }, workDays.map(d => h("span", {
           class: "of-dd" + (d.day > today ? " future" : !d.worked ? " none" : d.out >= s.goal ? " ok" : " low"), title: `${lbDayText(d.day)}: ${d.worked ? `${d.out} outgoing calls` : "nothing typed"}`,
           text: d.day > today ? "" : d.worked ? String(d.out) : "·" }))) : null,
@@ -24854,7 +24865,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 340;                   // the same number as sw.js's CACHE ("voda-fleet-v340"): both go up with every change
+const APP_BUILD = 341;                   // the same number as sw.js's CACHE ("voda-fleet-v341"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
