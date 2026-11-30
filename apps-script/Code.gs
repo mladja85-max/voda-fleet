@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 172;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 173;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -4201,11 +4201,11 @@ const SUP_SHEET = "Supplies";
 const SUP_COLS = ["id", "order", "section", "name", "container", "list"];
 const REQ_SHEET = "Supply orders";
 const REQ_COLS = ["id", "productId", "product", "container", "section", "qty", "status",
-  "reportedAt", "reportedBy", "orderedAt", "orderedBy", "closedAt", "closedBy", "updatedAt", "checkId", "list", "paid"];   // paid: what the order cost in all ($), typed by an admin
+  "reportedAt", "reportedBy", "orderedAt", "orderedBy", "closedAt", "closedBy", "updatedAt", "checkId", "list", "paid", "from"];   // paid: what the order cost in all ($), typed by an admin; from: where it was ordered
 const CHK_SHEET = "Supply checks";
 const CHK_COLS = ["id", "at", "by", "missing", "items", "note", "list"];
 const REQ_STATUS = ["To order", "Ordered", "Received", "Removed"];
-const SUP_SCHEMA = "4";      // bumped when the tabs above gain columns; older tabs are brought up to date once
+const SUP_SCHEMA = "5";      // bumped when the tabs above gain columns; older tabs are brought up to date once
 const SUP_MAX_QTY = 999;
 const SUP_KEEP_DAYS = 45;    // received or removed items stay in the app this long (they stay in the sheet for good)
 const SUP_CHECKS_PER_LIST = 12;
@@ -4501,7 +4501,7 @@ function suppliesForApp_(inLock, user, pre) {
     if (!r.orderedAt || r.status === "Removed" || r.productId === SUP_OTHER) return;
     const cur = lastOrdered[r.productId];
     if (cur && cur.at >= r.orderedAt) return;
-    lastOrdered[r.productId] = { at: r.orderedAt, qty: r.qty, by: r.orderedBy, status: r.status, receivedAt: r.status === "Received" ? r.closedAt : "" };
+    lastOrdered[r.productId] = { at: r.orderedAt, qty: r.qty, by: r.orderedBy, status: r.status, receivedAt: r.status === "Received" ? r.closedAt : "", from: r.from || "" };
   });
   const reqs = allReqs.filter(function (r) { return r.status === "To order" || r.status === "Ordered" || String(r.closedAt || r.updatedAt) >= cutoff; });
   const closed = reqs.filter(function (r) { return r.status === "Received" || r.status === "Removed"; })
@@ -4600,7 +4600,12 @@ function supplyStatus_(req) {
   // paid: what the order cost in all ($, up to two decimals); "" takes it away; left out: as it is
   const setPaid = req.paid !== undefined, paid = !setPaid || req.paid === "" || req.paid === null ? null : Math.round(Number(req.paid) * 100) / 100;
   if (setPaid && req.paid !== "" && req.paid !== null && !(isFinite(paid) && paid >= 0 && paid <= 1000000)) return { ok: false, error: "bad_request" };
-  if (!ids.length || (status === null && qty === null && !setPaid)) return { ok: false, error: "bad_request" };
+  // from: where it was ordered ("" takes it away); orderedOn: the day it was ordered (an ordered or received one), not after today
+  const setFrom = req.from !== undefined && req.from !== null, from = setFrom ? String(req.from).replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+  const on = req.orderedOn === undefined || req.orderedOn === null || req.orderedOn === "" ? null : String(req.orderedOn);
+  if (on !== null && !(/^\d{4}-\d{2}-\d{2}$/.test(on) && on >= "2020-01-01" && on <= today)) return { ok: false, error: "bad_request" };
+  if (!ids.length || (status === null && qty === null && !setPaid && !setFrom && on === null)) return { ok: false, error: "bad_request" };
   if (status !== null && REQ_STATUS.indexOf(status) === -1) return { ok: false, error: "bad_request" };
   if (qty !== null && !(qty >= 1 && qty <= SUP_MAX_QTY)) return { ok: false, error: "bad_request" };
   const all = supRequests_(sh.r);
@@ -4617,7 +4622,9 @@ function supplyStatus_(req) {
     const r = x.rec;
     if (qty !== null) r.qty = qty;
     if (setPaid) r.paid = paid;
+    if (setFrom) r.from = from;
     if (status !== null && status !== r.status) supSetStatus_(r, status, now, by);
+    if (on !== null && (r.status === "Ordered" || r.status === "Received")) r.orderedAt = on === today ? now : new Date(on + "T12:00:00" + Utilities.formatDate(new Date(on + "T12:00:00Z"), tz, "XXX")).toISOString();   // noon that day (today: now)
     r.updatedAt = now;
     done.push(x);
   });

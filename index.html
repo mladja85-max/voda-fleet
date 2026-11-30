@@ -852,6 +852,7 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .ord-act { grid-column: 2; justify-self: end; align-self: center; margin-top: 4px; }
 .ord-row.tappable { cursor: pointer; }
 .ord-meta .ord-paid { color: var(--ink); font-weight: 700; }
+.sl-from { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 10px; } @media (max-width: 520px) { .sl-from { grid-template-columns: 1fr; } }
 .sl-paid { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .sl-cur { font-weight: 700; color: var(--muted); } .sl-each { color: var(--muted); font-weight: 600; }
 .ord-row.tappable:hover { background: var(--surface-2); }
 .ord-tip { flex-basis: 100%; order: 9; color: var(--muted); font-size: .78rem; }
@@ -9811,6 +9812,7 @@ const supOk = () => apiLevel >= SUP_API;
 // Something else: one thing that isn't on the checklist, typed in, sent with the list (the script keeps it as "other")
 let supHistOpen = false;                                 // History open: stays open when the list is drawn again (a price put in)
 const SUP_PAID_API = 120;                               // ... and the price paid on an order
+const SUP_FROM_API = 173;                               // ... and where it was ordered, and the day
 /** What an order cost in all, and each when there's more than one ("$24.00 paid · $12.00 each"), or "". */
 const supPaidText = r => (r.paid === null || r.paid === undefined || r.paid === "" ? "" : `${lbCash(Number(r.paid))} paid` + (Number(r.qty) > 1 ? ` · ${lbCash(Number(r.paid) / Number(r.qty))} each` : ""));
 const SUP_OTHER = "other", SUP_OTHER_API = 68, SUP_OTHER_COLOR = "#475569", SUP_OTHER_MAX = 120;
@@ -10339,9 +10341,10 @@ function supOrdersBody(sc) {
   return out;
 }
 function ordRow(r, admin) {
+  const from = r.from ? ` from ${r.from}` : "";   // where it was ordered
   const meta = r.status === "To order" ? `Asked by ${r.reportedBy || "?"} · ${supWhen(r.reportedAt)}${r.pending ? " · sending…" : ""}`
-    : r.status === "Ordered" ? `Ordered ${supDayAgo(r.orderedAt)}${r.orderedBy ? " by " + r.orderedBy : ""} · asked by ${r.reportedBy || "?"} ${supDay(r.reportedAt)}`
-    : r.status === "Received" ? `Received ${supDay(r.closedAt)}${r.closedBy ? " by " + r.closedBy : ""} · ordered ${supDayAgo(r.orderedAt)} · asked by ${r.reportedBy || "?"} ${supDay(r.reportedAt)}`
+    : r.status === "Ordered" ? `Ordered ${supDayAgo(r.orderedAt)}${from}${r.orderedBy ? " by " + r.orderedBy : ""} · asked by ${r.reportedBy || "?"} ${supDay(r.reportedAt)}`
+    : r.status === "Received" ? `Received ${supDay(r.closedAt)}${r.closedBy ? " by " + r.closedBy : ""} · ordered ${supDayAgo(r.orderedAt)}${from} · asked by ${r.reportedBy || "?"} ${supDay(r.reportedAt)}`
     : `Removed ${supDay(r.closedAt)}${r.closedBy ? " by " + r.closedBy : ""} · asked by ${r.reportedBy || "?"} ${supDay(r.reportedAt)}`;
   const btn = (text, cls, onclick) => h("button", { class: "btn small" + (cls ? " " + cls : ""), type: "button", text,
     onclick: ev => { ev.stopPropagation(); onclick(); } });
@@ -10370,6 +10373,7 @@ async function supChange(data, okMsg) {
     if (!data.ids.includes(r.id)) continue;
     if (data.qty) r.qty = data.qty;
     if ("paid" in data) r.paid = data.paid === "" ? null : data.paid;
+    if ("from" in data) r.from = data.from;
     if (data.status && data.status !== r.status) {
       if (data.status === "To order") Object.assign(r, { orderedAt: "", orderedBy: "", closedAt: "", closedBy: "" });
       else if (data.status === "Ordered") Object.assign(r, { orderedAt: now, orderedBy: by, closedAt: "", closedBy: "" });
@@ -10379,6 +10383,7 @@ async function supChange(data, okMsg) {
       }
       r.status = data.status;
     }
+    if (data.orderedOn && (r.status === "Ordered" || r.status === "Received")) r.orderedAt = data.orderedOn === lbToday() ? now : new Date(`${data.orderedOn}T12:00:00`).toISOString();
   }
   supRerender();
   try {
@@ -10417,7 +10422,7 @@ async function supShare(sc) {
       h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: closeDialog, text: "Close" }))));
   }
 }
-/** Admin: one line on the order list: how many, and where it stands. */
+/** Admin: one line on the order list: how many, where it stands, the price paid, and where and when it was ordered. */
 function openSupLine(id) {
   const s = supNow(), r = s && s.requests.find(x => x.id === id);
   if (!r) return;
@@ -10434,6 +10439,13 @@ function openSupLine(id) {
   const paidNow = () => { const t = String(pIn.value).replace(/[$,\s]/g, ""); return t === "" ? "" : /^\d+(\.\d{0,2})?$|^\.\d{1,2}$/.test(t) ? Math.round(Number(t) * 100) / 100 : NaN; };
   const showEach = () => { if (!pIn) return; const v = paidNow(), q = qtyNow(); each.textContent = v !== "" && isFinite(v) && v > 0 && q > 1 ? `${lbCash(v / q)} each` : ""; };
   if (pIn) { pIn.addEventListener("input", () => { err.textContent = ""; showEach(); }); qIn.addEventListener("input", showEach); }
+  // where it was ordered (the places used before offered) and the day: once it's ordered, or as it's marked ordered
+  const withFrom = r.status !== "Removed" && apiLevel >= SUP_FROM_API, today = lbToday();
+  const places = [...new Set(s.requests.map(x => String(x.from || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const fIn = withFrom ? h("input", { id: "sl-from", type: "text", maxlength: "80", autocomplete: "off", list: "sl-from-list", placeholder: "Amazon, Staples, Home Depot…", value: r.from || "" }) : null;
+  const dayOf = iso => { const d = iso ? new Date(iso) : null; return d && !isNaN(d) ? lbDayKey(d) : ""; };
+  const day0 = dayOf(r.orderedAt) || today;   // as it is (to order: today, the day it'd be marked ordered)
+  const dIn = withFrom ? h("input", { id: "sl-on", type: "date", min: "2020-01-01", max: today, value: day0 }) : null;
   const go = (status, msg) => {
     const q = qtyNow();
     if (!(q >= 1 && q <= 999)) { err.textContent = "How many: 1 to 999."; return; }
@@ -10445,8 +10457,18 @@ function openSupLine(id) {
       if (v !== (has ? Math.round(Number(r.paid) * 100) / 100 : "")) data.paid = v;
     }
     if (status && status !== r.status) data.status = status;
+    if (fIn) {
+      const f = fIn.value.replace(/\s+/g, " ").trim();
+      if (f !== (r.from || "")) data.from = f;
+      // the day: only when it's changed (and it's ordered, or being marked ordered)
+      const on = dIn.value, then = status || r.status;
+      if ((then === "Ordered" || then === "Received") && on && on !== day0) {
+        if (!(on >= "2020-01-01" && on <= today)) { err.textContent = "The order date can't be after today."; return; }
+        data.orderedOn = on;
+      }
+    }
     closeDialog();
-    if (data.qty || data.status || "paid" in data) supChange(data, msg || `${r.product}: saved`);
+    if (data.qty || data.status || "paid" in data || "from" in data || data.orderedOn) supChange(data, msg || `${r.product}: saved`);
   };
   const b = (text, cls, onclick, idv) => h("button", { class: "btn" + (cls ? " " + cls : ""), type: "button", id: idv || null, text, onclick });
   openDialog(
@@ -10456,6 +10478,9 @@ function openSupLine(id) {
       h("div", { class: "sl-step step" }, h("button", { type: "button", "aria-label": "One less", text: "−", onclick: () => { bump(-1); showEach(); } }), qIn,
         h("button", { type: "button", "aria-label": "One more", text: "+", onclick: () => { bump(1); showEach(); } }))),
     pIn ? h("div", { class: "field" }, h("label", { for: "sl-paid", text: "Price paid, all of it ($)" }), h("div", { class: "sl-paid" }, h("span", { class: "sl-cur", text: "$" }), pIn, each)) : null,
+    fIn ? h("div", { class: "sl-from" },
+      h("div", { class: "field" }, h("label", { for: "sl-from", text: "Where it was ordered" }), fIn, h("datalist", { id: "sl-from-list" }, places.map(x => h("option", { value: x })))),
+      h("div", { class: "field" }, h("label", { for: "sl-on", text: r.status === "To order" ? "Order date (when it's marked ordered)" : "Order date" }), dIn)) : null,
     err,
     h("div", { class: "sl-acts" },
       r.status === "To order" ? b("✓ Mark ordered", "primary", () => go("Ordered", `${r.product}: ordered`), "sl-ordered") : null,
@@ -24946,7 +24971,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 344;                   // the same number as sw.js's CACHE ("voda-fleet-v344"): both go up with every change
+const APP_BUILD = 345;                   // the same number as sw.js's CACHE ("voda-fleet-v345"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
