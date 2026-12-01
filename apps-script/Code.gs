@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 174;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 175;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -311,7 +311,7 @@ function doPost(e) {
         try { supplies = supCached_(user); } catch (e) { supplies = null; }   // nor do the checklists
         let docs;   // Admins: the documents expired or expiring soon (the Documents tab's count and the notice)
         if (canDocs_(user) || canDocsOwn_(user)) { try { docs = docSummary_(user); } catch (e) { docs = undefined; } }
-        return json_({ ok: true, trucks: trucks, gps: gps, supplies: supplies, docs: docs, me: Object.assign(publicUser_(user), { owner: settingsOwner_() }), serverTime: new Date().toISOString() });
+        return json_({ ok: true, trucks: trucks, gps: gps, supplies: supplies, docs: docs, me: Object.assign(publicUser_(user), { owner: settingsOwner_(), ui: uiPrefs_(user.id) }), serverTime: new Date().toISOString() });
       }
       case "saveTruck":
         return json_(withLock_(function () { return saveTruck_(req); }));
@@ -522,7 +522,9 @@ function doPost(e) {
       case "ofBooked":
         if (!ofEditor_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(ofBooked_(req));
-      case "dashBooked":   // Leaderboard › Dashboard › Scheduled by us
+      case "uiSave":   // anyone signed in: his own layout
+        return json_(uiSave_(req, user));
+      case "dashBooked":   // Leaderboard › Dashboard › Scheduled today
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(dashBooked_(req));
       case "bkPick":
@@ -9438,6 +9440,23 @@ function bkJobsOut_(groups) {
     if (g.pf) j.pf = true;   // done by its invoice paid in full: not finished in Housecall Pro
     return j;
   }).sort(function (a, b) { return a.day < b.day ? 1 : a.day > b.day ? -1 : a.inv < b.inv ? 1 : -1; });
+}
+/* ---- Each person's own layout (Leaderboard › Dashboard › Arrange: the cards' order): one script property a login, so it
+   follows him to every phone and PC. It comes with the list (me.ui). Set back to the usual: kept as null, so another
+   device's own copy doesn't come back. ---- */
+const UI_KEYS = { dash: ["rev", "fut", "bk", "ar"] };
+function uiPrefs_(id) {
+  try { const v = JSON.parse(PropertiesService.getScriptProperties().getProperty("UI_" + id) || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; }
+  catch (e) { return {}; }
+}
+function uiSave_(req, user) {
+  const key = String(req.key || ""), keys = Object.prototype.hasOwnProperty.call(UI_KEYS, key) ? UI_KEYS[key] : null, v = req.value;
+  if (!keys || !user || !user.id) return { ok: false, error: "bad_request" };
+  if (v !== null && !(Array.isArray(v) && v.length === keys.length && keys.every(function (k) { return v.indexOf(k) !== -1; }))) return { ok: false, error: "bad_value" };
+  const ui = uiPrefs_(user.id);
+  ui[key] = v === null ? null : v.map(String);
+  PropertiesService.getScriptProperties().setProperty("UI_" + user.id, JSON.stringify(ui));
+  return { ok: true, ui: ui };
 }
 /* ---- Leaderboard › Dashboard › Scheduled by us (Operations access): the jobs put on the schedule on a day (the Bookings
    tab the hourly check keeps: a job's first visit, the day it was put on the schedule), each with the day it's for, its
