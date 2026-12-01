@@ -13539,9 +13539,9 @@ async function cashLoad(from, to, jt) {
     cashDoc = { key, items: Array.isArray(out.items) ? out.items : [], cmp, left: Number(out.left) || 0, at: out.at || "", t: Date.now() };
     cashSt.left = cashDoc.left; cashSt.err = ""; retryOk("cash");
     if (cashDoc.left && !cashSt.syncing) cashSync(false);
-  } catch (e) { cashSt.err = retryLater("cash", e, () => { if (view.tab === "revenue") renderRevenue(); }) ? "" : revErrText(e); }
+  } catch (e) { cashSt.err = retryLater("cash", e, () => { if (view.tab === "revenue") renderRevenue(); else dashRedraw(); }) ? "" : revErrText(e); }
   finally { if (cashSt.loading === key) cashSt.loading = ""; }
-  if (view.tab === "revenue") renderRevenue();
+  if (view.tab === "revenue") renderRevenue(); else dashRedraw();
 }
 /** Reads payments from Housecall Pro in turns until every job is read (force: the jobs still owing, now: Read again). */
 async function cashSync(force) {
@@ -13746,9 +13746,9 @@ function cashTotals(r, today, jt) {
 }
 /** Money in, at the bottom of Accounts receivable (the card, and its bar on a smaller screen): the period's total;
  *  tapped, Money in day by day (on it: marked, and tapped again, back to Jobs). */
-function cashArRow(r, today, jt, id, on) {
+function cashArRow(r, today, jt, id, on, onGo) {
   const t = cashTotals(r, today, jt);
-  const go = e => { e.stopPropagation(); revView.mode = on ? "jobs" : "cash"; revSaveView(); renderRevenue(); if (!on) scrollTo(0, 0); };
+  const go = e => { e.stopPropagation(); if (onGo) { onGo(); return; } revView.mode = on ? "jobs" : "cash"; revSaveView(); renderRevenue(); if (!on) scrollTo(0, 0); };   // onGo: the Dashboard's
   return h("button", { class: "rev-ar-cash" + (on ? " on" : ""), id, type: "button", "aria-pressed": String(!!on),
       title: on ? "Back to Jobs" : "Money in, day by day: each payment on the day it came in", onclick: go, onkeydown: e => e.stopPropagation() },
     h("span", { class: "l" }, h("small", { text: `Money in · ${revSpanText(r.from, t.to)}` }),
@@ -14724,13 +14724,14 @@ function revArEls(ar, s, from, to, pre) {
     h("span", { class: "r", text: busy ? "Reading…" : ar.t[1] ? `${revJobs(ar.t[1])} · ${revShort(ar.age["60"][0] + ar.age["90"][0] + ar.age["91"][0])} over 30 days` : "Nobody owes" }), h("span", { class: "go", text: "›" }));
   return { card: arCard, bar: arBar };
 }
-/* ---- Leaderboard › Dashboard (Operations access): four cards, each a big number and a chart under it. Future revenue:
-   every visit on the schedule from tomorrow on, From – To (30 days at first), by day and by department. Accounts
-   receivable: this year's, as on Operations (Year). Scheduled by us: the jobs put on the schedule on a day (today
-   first), from the Bookings the hourly check of Housecall Pro keeps, by the day they're for, against a usual day.
-   Daily revenue: today's schedule and the working days before it (what they produced), against the daily goal (the
-   month's Minimum over its working days). A bar, a department or a job opens its jobs; a job # opens in Housecall Pro. ---- */
-const DASH_API = 174;                     // the Google script version with Scheduled by us
+/* ---- Leaderboard › Dashboard (Operations access): four cards, each a big number and a chart under it, in this order
+   (two a row on a PC). Daily revenue: today's schedule and the working days before it (what they produced), against
+   the daily goal (the month's Minimum over its working days). Future revenue: every visit on the schedule from
+   tomorrow on, From – To (30 days at first), by day and by department. Scheduled today: the jobs put on the schedule on
+   a day (today first), from the Bookings the hourly check of Housecall Pro keeps, by the day they're for, against a
+   usual day. Accounts receivable: this year's, as on Operations (Year), with Money in (opening Operations › Money in).
+   A bar, a department or a job opens its jobs; a job # opens in Housecall Pro. ---- */
+const DASH_API = 174;                     // the Google script version with Scheduled today
 const DASH_FUT_DAYS = 30, DASH_REV_DAYS = 14, DASH_BK_LIST = 6, DASH_BACK = 60;
 const dashSt = { fFrom: "", fTo: "", bkDay: "", rDay: "", bk: {}, bkBusy: {}, bkErr: {} };
 const dashShown = () => !!session && view.tab === "leaderboard" && lbView.tab === "dash";
@@ -14783,9 +14784,9 @@ function dashChart(rows, o) {
       bh > 0.4 ? sv("rect", { class: "dc-bar", x: (x + bw * 0.16).toFixed(1), y: (T + ph - bh).toFixed(1), width: Math.max(1.5, bw * 0.68).toFixed(1), height: bh.toFixed(1), rx: Math.min(3, bw * 0.12).toFixed(1) }) : null));
     if (i % every === 0) kids.push(sv("text", { class: "dc-ax dc-x" + lit, x: (x + bw / 2).toFixed(1), y: H - 6, "text-anchor": "middle" }, r.label));
   });
-  // the goal: a dashed line, a step where it changes (a new month)
+  // the goal: a dashed line, a new piece where it changes (a new month)
   let d = "";
-  rows.forEach((r, i) => { if (!(r.goal > 0)) return; const x = L + i * bw, y = yv(r.goal).toFixed(1); d += `${d && rows[i - 1] && rows[i - 1].goal > 0 ? "L" : "M"}${x.toFixed(1)} ${y}H${(x + bw).toFixed(1)}`; });
+  rows.forEach((r, i) => { if (!(r.goal > 0)) return; const x = L + i * bw, y = yv(r.goal).toFixed(1); d += `${d && rows[i - 1] && rows[i - 1].goal === r.goal ? "L" : "M"}${x.toFixed(1)} ${y}H${(x + bw).toFixed(1)}`; });
   if (d) kids.push(sv("path", { class: "dc-goal", d }));
   if (o.line && rows.length) {
     const pts = rows.map((r, i) => [(L + i * bw + bw / 2).toFixed(1), yn(r.n || 0).toFixed(1)]);
@@ -14888,12 +14889,16 @@ function dashArEl() {
   const to = lbAddDays(lbToday(), -1), from = `${to.slice(0, 4)}-01-01`, days = revDaysFor(from, to);
   if (!days) return dashCard("dashArCard", "Accounts receivable", null, "…", revErr ? "" : "Loading this year's jobs…", dashErr(revErr));
   const s = revSum(days, from, to), ar = revArSum(days, from, to), els = revArEls(ar, s, from, to, "dash");
+  // Money in (each payment on the day it came in), this year to today: tapped, Operations › Money in (Year)
+  if (cashCan()) els.card.append(cashArRow({ from, to: `${from.slice(0, 4)}-12-31` }, lbToday(), to, "dashCashAr", false, () => {
+    revView.per = "year"; revView.off = 0; revView.mode = "cash"; revSaveView(); setTab("revenue");
+  }));
   return h("section", { class: "dash-card dash-ar", id: "dashArCard" }, els.card,
     dashErr(revSync.err),
-    h("p", { class: "hint dash-foot", text: `${revSync.busy ? `Reading Housecall Pro: ${revSync.what}… · ` : ""}This year's jobs, as on Operations › Year. Tap it or a department to see who owes.` }));
+    h("p", { class: "hint dash-foot", text: `${revSync.busy ? `Reading Housecall Pro: ${revSync.what}… · ` : ""}This year's jobs, as on Operations › Year. Tap it or a department to see who owes; Money in opens Operations › Money in.` }));
 }
 
-/* -- 3: Scheduled by us -- */
+/* -- 3: Scheduled today (the jobs put on the schedule on a day) -- */
 async function dashBkLoad(day, force) {
   if (!session || !canSee("revenue") || (apiLevel && apiLevel < DASH_API) || dashSt.bkBusy[day] || (!force && !retryDue(`dbk:${day}`))) return;
   dashSt.bkBusy[day] = true; dashSt.bkErr[day] = "";
@@ -14906,11 +14911,12 @@ async function dashBkLoad(day, force) {
   dashRedraw();
 }
 function dashBkEl() {
-  const today = lbToday(), lo = lbAddDays(today, -DASH_BACK), name = "Scheduled by us";
+  const today = lbToday(), lo = lbAddDays(today, -DASH_BACK);
+  const day0 = lbIsDay(dashSt.bkDay) && dashSt.bkDay < today && dashSt.bkDay >= lo ? dashSt.bkDay : today, name = day0 === today ? "Scheduled today" : "Scheduled that day";
   if (apiLevel && apiLevel < DASH_API) return dashCard("dashBk", name, null, null, null, h("p", { class: "meta", text: isAdmin()
     ? "This card needs the newest Google script. In the app's Google Sheet: Extensions > Apps Script, paste the latest Code.gs, then Deploy > Manage deployments > pencil > New version > Deploy."
     : "This card needs the newest Google script. An admin can update it." }));
-  const day = lbIsDay(dashSt.bkDay) && dashSt.bkDay < today && dashSt.bkDay >= lo ? dashSt.bkDay : today;
+  const day = day0;
   const x = dashSt.bk[day], busy = !!dashSt.bkBusy[day], err = dashSt.bkErr[day];
   if ((!x || Date.now() - x.got > (day === today ? 5 : 60) * 60e3) && !busy && !err) setTimeout(() => dashBkLoad(day, false), 0);
   const ctrl = dashDayStep("dashBkDay", day, today, lo, d => { dashSt.bkDay = d === today ? "" : d; dashRedraw(); });
@@ -14929,7 +14935,7 @@ function dashBkEl() {
   const un1 = Math.round(un / ud * 10) / 10, usual = ud >= 5 ? `usual day ${lbMoney(Math.round(uc / ud) / 100)}, ${fmt(un1)} job${un1 === 1 ? "" : "s"}` : "";
   const when = day === today ? "today" : "that day";
   const sub = `${revJobs(live.length)} put on the schedule ${when}${usual ? ` · ${usual}` : ""}`;
-  const dlgTitle = `Scheduled by us · ${day === today ? "today, " : ""}${lbDayText(day)}`;
+  const dlgTitle = `Scheduled ${day === today ? "today, " : "on "}${lbDayText(day)}`;
   const open = (title, list, s) => dashJobsDlg(title, s, list, { by: true, dayName: "For", totalName: "Booked" });
   // by the day each job is for
   const byDay = {};
@@ -15022,7 +15028,7 @@ function renderDash(box) {
   if ((!revData || revData.year !== revThisYear()) && !revErr) revLoad();
   // Today's and Future revenue: read when shown (again after 15 minutes), as on Operations
   for (const w of ["today", "future"]) if (!revBk.busy[w] && !revBk.err[w] && (!revBk[w] || Date.now() - revBk[w].got > 15 * 60e3)) setTimeout(() => revBkLoad(w, false), 0);
-  box.replaceChildren(...[top, tabs, h("div", { class: "dash", id: "dash" }, dashFutEl(), dashArEl(), dashBkEl(), dashRevEl())].filter(Boolean));
+  box.replaceChildren(...[top, tabs, h("div", { class: "dash", id: "dash" }, dashRevEl(), dashFutEl(), dashBkEl(), dashArEl())].filter(Boolean));
   // the days the cards need from Housecall Pro: this year's (with who owes) and the chart's
   const today = lbToday(), y0 = lbAddDays(today, -1), rd = lbIsDay(dashSt.rDay) && dashSt.rDay < today ? dashSt.rDay : y0;
   if (revData && revData.year === revThisYear() && !revSync.busy && !revSync.err) setTimeout(() => revEnsure([[lbAddDays(rd, -21), rd], [`${y0.slice(0, 4)}-01-01`, y0, true]], false), 0);
@@ -25350,7 +25356,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 347;                   // the same number as sw.js's CACHE ("voda-fleet-v347"): both go up with every change
+const APP_BUILD = 348;                   // the same number as sw.js's CACHE ("voda-fleet-v348"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
