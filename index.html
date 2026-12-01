@@ -1875,6 +1875,19 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .dash-x .dash-bk-cl, .dash-x .dash-bk-m, tr.dash-x td { text-decoration: line-through; color: var(--muted); }
 .dash-all { justify-self: end; margin-top: 6px; font-weight: 700; }
 .dash-foot { margin: 0; }
+/* Arrange: small tiles with their names, dragged by their bar */
+.dash-arr-hint { margin: 0; }
+.dash.arranging { align-items: stretch; }
+.dash-card.dash-tile { padding: 0; border-style: dashed; border-width: 2px; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); transition: border-color .12s, background .12s; }
+.dash-grip { display: flex; align-items: center; gap: 12px; padding: 18px 16px; min-height: 96px; box-sizing: border-box; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.dash-grip-h { font-size: 1.6rem; line-height: 1; color: var(--muted); }
+.dash-grip-t { display: grid; gap: 2px; flex: 1; min-width: 0; } .dash-grip-t b { font-size: 1.05rem; text-transform: uppercase; letter-spacing: .05em; } .dash-grip-t small { color: var(--muted); font-size: .8rem; }
+.dash-grip-btns { display: flex; gap: 6px; } .dash-grip-btns .btn { min-width: 38px; justify-content: center; font-size: 1rem; }
+.dash-mv-v { display: none; }
+@media (max-width: 1099px) { .dash-mv-h { display: none; } .dash-mv-v { display: inline; } }
+.dash-tile.dragging { position: relative; z-index: 30; opacity: .92; box-shadow: 0 12px 30px rgba(16, 24, 40, .25); cursor: grabbing; }
+.dash-tile.dragging .dash-grip { cursor: grabbing; }
+.dash-tile.drop { border-color: var(--accent); background: var(--accent-soft); }
 /* Accounts receivable: Operations' card, bigger, inside the Dashboard's */
 .dash-ar .rev-ar { display: grid; background: none; border: 0; padding: 0; box-shadow: none !important; gap: 6px; }   /* (Operations: a bar instead under 1400 px) */
 .dash-ar .rev-ar > b, .dash-ar .rev-ar-col b { font-size: clamp(2rem, 3.2vw, 2.7rem); }
@@ -6531,6 +6544,7 @@ async function refresh(quiet, timed) {
       roleChanged = session.role !== out.me.role || JSON.stringify(session.access || ["trucks"]) !== JSON.stringify(access);
       Object.assign(session, { name: out.me.name, role: out.me.role, username: out.me.username, access, owner: out.me.owner || "" });
       store.set(K_SESSION, session);
+      uiNote(out.me.ui);   // his own layout (the Dashboard's cards), from his login
     }
     trucks = sortTrucks(out.trucks || []);
     applyPendingTrucks();
@@ -6861,6 +6875,7 @@ function showSignIn(message, mode) {
     if (first && out.user.role !== "admin") { view.tmOnly = true; saveView(); }   // technicians start on the truckmounts
     const list = await api("list");
     trucks = sortTrucks(list.trucks || []); applyPendingTrucks(); noteGps(list.gps); loaded = true; lastSync = new Date(); offline = false;
+    if (list.me) uiNote(list.me.ui);
     store.set(K_CACHE, { at: lastSync.toISOString(), trucks });
     noteApi(list);
     noteSupplies(list.supplies);
@@ -14733,14 +14748,14 @@ function revArEls(ar, s, from, to, pre) {
    A bar, a department or a job opens its jobs; a job # opens in Housecall Pro. ---- */
 const DASH_API = 174;                     // the Google script version with Scheduled today
 const DASH_FUT_DAYS = 30, DASH_REV_DAYS = 14, DASH_BK_LIST = 6, DASH_BACK = 60;
-const dashSt = { fFrom: "", fTo: "", bkDay: "", rDay: "", bk: {}, bkBusy: {}, bkErr: {} };
+const dashSt = { fFrom: "", fTo: "", bkDay: "", rDay: "", bk: {}, bkBusy: {}, bkErr: {}, arrange: false, dragging: false };
 const dashShown = () => !!session && view.tab === "leaderboard" && lbView.tab === "dash";
 const dashOk = () => canSee("revenue") && !(apiLevel && apiLevel < REV_BOOKED_API);
 function dashForget() { dashSt.bk = {}; dashSt.bkBusy = {}; dashSt.bkErr = {}; }
-function dashRedraw() { if (dashShown()) renderLeaderboard(); }
+function dashRedraw() { if (dashShown() && !dashSt.dragging) renderLeaderboard(); }
 // left open: drawn again every 5 minutes, so what's due is read again (Today's and Future revenue after 15 minutes, today's
 // bookings after 5)
-setInterval(() => { if (dashShown() && !document.hidden && !dlg.open) renderLeaderboard(); }, 5 * 60e3);
+setInterval(() => { if (dashShown() && !document.hidden && !dlg.open && !dashSt.arrange) renderLeaderboard(); }, 5 * 60e3);
 const SVG_NS = "http://www.w3.org/2000/svg";
 /** An SVG element, like h(). */
 function sv(tag, attrs, ...kids) {
@@ -15018,17 +15033,106 @@ function dashReadAgain() {
   revEnsure([[lbAddDays(today, -20), lbAddDays(today, -1)]], true);
   dashRedraw();
 }
+/* -- Arrange: each person puts the cards where he wants them (dragged by their bar, or ← → / ↑ ↓). Kept on this device
+   at once and in the Google script for his login (API 175), so it follows him to every phone and PC. -- */
+const UI_API = 175;
+const DASH_KEYS = ["rev", "fut", "bk", "ar"];
+const DASH_NAMES = { rev: "Daily revenue", fut: "Future revenue", bk: "Scheduled today", ar: "Accounts receivable" };
+const K_UI = () => `voda.ui.${session ? session.id : ""}`;
+let uiChangedAt = 0, uiTimer = 0;
+const uiOk = (k, v) => k === "dash" && Array.isArray(v) && v.length === DASH_KEYS.length && DASH_KEYS.every(x => v.includes(x));
+function uiGet(k) { const v = (store.get(K_UI()) || {})[k]; return uiOk(k, v) ? v : null; }
+/** Keeps it on this device now, and for the login a moment later (v null: back to the usual). */
+function uiSet(k, v) {
+  const all = Object.assign({}, store.get(K_UI()) || {});
+  if (v) all[k] = v; else delete all[k];
+  store.set(K_UI(), all);
+  uiChangedAt = Date.now();
+  clearTimeout(uiTimer);
+  uiTimer = setTimeout(() => {
+    if (!session || (apiLevel && apiLevel < UI_API)) return;
+    api("uiSave", { key: k, value: uiGet(k) }).then(() => { uiChangedAt = Date.now(); }, () => { /* kept on this device; sent with the next change */ });
+  }, 800);
+}
+/** The login's copy (with the list) wins, unless this device changed it in the last minute; none there yet: this
+ *  device's goes up. */
+function uiNote(ui) {
+  if (!session || !ui || typeof ui !== "object" || Date.now() - uiChangedAt < 60e3) return;
+  const mine = uiGet("dash");
+  if (!("dash" in ui)) { if (mine) uiSet("dash", mine); return; }
+  const theirs = uiOk("dash", ui.dash) ? ui.dash : null;
+  if (JSON.stringify(theirs) === JSON.stringify(mine)) return;
+  const all = Object.assign({}, store.get(K_UI()) || {});
+  if (theirs) all.dash = theirs; else delete all.dash;
+  store.set(K_UI(), all);
+  dashRedraw();
+}
+const dashOrder = () => uiGet("dash") || DASH_KEYS;
+/** Card a takes card b's place, and b a's. */
+function dashSwap(a, b) {
+  const o = dashOrder().slice(), i = o.indexOf(a), j = o.indexOf(b);
+  if (i < 0 || j < 0 || i === j) return;
+  [o[i], o[j]] = [o[j], o[i]];
+  uiSet("dash", JSON.stringify(o) === JSON.stringify(DASH_KEYS) ? null : o);
+  dashRedraw();
+}
+/** Arranging: each card a small tile with its name, dragged by it (or moved with the arrows). */
+function dashTileEl(k, order) {
+  const i = order.indexOf(k), arrow = (n, h1, v1, label) => h("button", { class: "btn small", type: "button", "aria-label": label, title: label, "data-move": n < 0 ? "back" : "on",
+    disabled: i + n < 0 || i + n >= order.length, onclick: () => dashSwap(k, order[i + n]) }, h("span", { class: "dash-mv-h", text: h1 }), h("span", { class: "dash-mv-v", text: v1 }));
+  return h("section", { class: "dash-card dash-tile", id: "dashTile-" + k, "data-card": k },
+    h("div", { class: "dash-grip", title: "Drag to move", onpointerdown: e => dashDragStart(e, k) },
+      h("span", { class: "dash-grip-h", "aria-hidden": "true", text: "⠿" }),
+      h("span", { class: "dash-grip-t" }, h("b", { text: DASH_NAMES[k] }), h("small", { text: "Drag it where you want it" })),
+      h("span", { class: "dash-grip-btns" }, arrow(-1, "←", "↑", "Move it back one place"), arrow(1, "→", "↓", "Move it on one place"))));
+}
+/** A tile dragged by its bar onto another: the two change places. The page scrolls near the top and bottom. */
+function dashDragStart(e, k) {
+  if ((e.button != null && e.button > 0) || e.target.closest("button")) return;
+  const grip = e.currentTarget, card = grip.closest(".dash-card"), grid = $("dash");
+  if (!card || !grid) return;
+  e.preventDefault();
+  const x0 = e.clientX, y0 = e.clientY, sy0 = scrollY;
+  let over = null;
+  dashSt.dragging = true;
+  card.classList.add("dragging");
+  try { grip.setPointerCapture(e.pointerId); } catch (x) { /* moves still come while the pointer is on it */ }
+  const move = ev => {
+    if (ev.clientY < 70) scrollBy(0, -14); else if (ev.clientY > innerHeight - 70) scrollBy(0, 14);
+    card.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0 + scrollY - sy0}px)`;
+    const t = [...grid.querySelectorAll(".dash-card")].find(c => { if (c === card) return false; const r = c.getBoundingClientRect(); return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom; }) || null;
+    if (t !== over) { if (over) over.classList.remove("drop"); over = t; if (over) over.classList.add("drop"); }
+  };
+  const end = () => {
+    grip.removeEventListener("pointermove", move); grip.removeEventListener("pointerup", end); grip.removeEventListener("pointercancel", end);
+    card.classList.remove("dragging"); card.style.transform = "";
+    dashSt.dragging = false;
+    if (over) { over.classList.remove("drop"); dashSwap(k, over.dataset.card); } else dashRedraw();
+  };
+  grip.addEventListener("pointermove", move); grip.addEventListener("pointerup", end); grip.addEventListener("pointercancel", end);
+}
 function renderDash(box) {
-  const title = secTitle("Leaderboard");
+  if (dashSt.dragging) return;   // drawn when the tile is let go
+  const title = secTitle("Leaderboard"), arr = !!dashSt.arrange, order = dashOrder(), mine = !!uiGet("dash");
   const busy = revSync.busy || revBk.busy.today || revBk.busy.future || Object.values(dashSt.bkBusy).some(Boolean);
-  const acts = h("div", { class: "lb-acts" }, h("button", { class: "btn small", type: "button", id: "dashRead", disabled: busy, title: "Read Housecall Pro again now", onclick: () => dashReadAgain() }, busy ? "Reading…" : "Read again"));
+  const acts = h("div", { class: "lb-acts" },
+    arr && mine ? h("button", { class: "btn small", type: "button", id: "dashUsual", title: "Back to the usual order", onclick: () => { uiSet("dash", null); dashRedraw(); } }, "Usual order") : null,
+    h("button", { class: "btn small" + (arr ? " primary" : ""), type: "button", id: "dashArrange", "aria-pressed": String(arr), title: arr ? "Done arranging" : "Put the cards where you want them",
+      onclick: () => { dashSt.arrange = !arr; dashRedraw(); } }, arr ? "Done" : "Arrange"),
+    arr ? null : h("button", { class: "btn small", type: "button", id: "dashRead", disabled: busy, title: "Read Housecall Pro again now", onclick: () => dashReadAgain() }, busy ? "Reading…" : "Read again"));
   const top = title ? h("div", { class: "lb-top" }, title, acts) : null;
   const tabs = h("div", { class: "lb-tabrow" }, lbTabsEl("dash"), title ? null : acts);
   document.body.dataset.lbtab = "dash";
+  if (arr) {
+    box.replaceChildren(...[top, tabs, h("p", { class: "meta dash-arr-hint", id: "dashArrHint", text: "Drag a card by its bar, or use the arrows, to put it where you want it. It's kept for your login, on every phone and PC. Done when you're happy." }),
+      h("div", { class: "dash arranging", id: "dash" }, order.map(k => dashTileEl(k, order)))].filter(Boolean));
+    return;
+  }
   if ((!revData || revData.year !== revThisYear()) && !revErr) revLoad();
   // Today's and Future revenue: read when shown (again after 15 minutes), as on Operations
   for (const w of ["today", "future"]) if (!revBk.busy[w] && !revBk.err[w] && (!revBk[w] || Date.now() - revBk[w].got > 15 * 60e3)) setTimeout(() => revBkLoad(w, false), 0);
-  box.replaceChildren(...[top, tabs, h("div", { class: "dash", id: "dash" }, dashRevEl(), dashFutEl(), dashBkEl(), dashArEl())].filter(Boolean));
+  const make = { rev: dashRevEl, fut: dashFutEl, bk: dashBkEl, ar: dashArEl };   // in the order this person put them
+  box.replaceChildren(...[top, tabs, h("div", { class: "dash", id: "dash" }, order.map(k => { const el = make[k](); if (el) el.dataset.card = k; return el; }))].filter(Boolean));
   // the days the cards need from Housecall Pro: this year's (with who owes) and the chart's
   const today = lbToday(), y0 = lbAddDays(today, -1), rd = lbIsDay(dashSt.rDay) && dashSt.rDay < today ? dashSt.rDay : y0;
   if (revData && revData.year === revThisYear() && !revSync.busy && !revSync.err) setTimeout(() => revEnsure([[lbAddDays(rd, -21), rd], [`${y0.slice(0, 4)}-01-01`, y0, true]], false), 0);
@@ -25356,7 +25460,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 348;                   // the same number as sw.js's CACHE ("voda-fleet-v348"): both go up with every change
+const APP_BUILD = 349;                   // the same number as sw.js's CACHE ("voda-fleet-v349"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
