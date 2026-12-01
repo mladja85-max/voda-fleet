@@ -1947,6 +1947,7 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .ven-list tr.paid td, .ven-list tr.paid th { background: color-mix(in srgb, var(--ok) 4%, var(--surface)); }
 .ven-paid { margin-top: 6px; }
 .ven-list .ven-day small { display: block; white-space: nowrap; }
+.ven-job-acts { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }   /* Open in Housecall Pro, Change */
 .ven-body { grid-template-columns: minmax(0, 1fr); }   /* a wide table scrolls in its own box; the window stays the screen's width */
 .ven-top .seg, #venPayHow, .ven-paying .seg { flex-wrap: wrap; width: fit-content; max-width: 100%; box-sizing: border-box; }
 .ven-top .seg .seg-btn, #venPayHow .seg-btn, .ven-paying .seg .seg-btn { flex: 1 1 auto; white-space: normal; }
@@ -16271,13 +16272,15 @@ function venEdit(v, job, q) {
           onchange: ev => readFile(ev.target.files && ev.target.files[0]) })),
       // the job
       h("div", { class: "field" }, h("label", { for: "venQ", text: "The job" }),
-        f.job ? h("div", { class: "ven-job", id: "venJob" }, h("b", { text: `#${f.job.base} · ${f.job.client || "–"}` }),
+        f.job ? h("div", { class: "ven-job", id: "venJob" }, h("b", null, hcpLink("job", (f.job.ids || [])[0], `#${f.job.base}`), ` · ${f.job.client || "–"}`),
             h("small", { text: [f.job.day ? lbDayText(f.job.day) : "", (REV_DEPTS.find(([k]) => k === f.job.dept) || [, "Other"])[1], f.job.proj].filter(Boolean).join(" · ") }),
             f.matchedBy ? h("span", { class: "ven-why", id: "venWhy", text: `Matched by the invoice: ${f.matchedBy.join(" · ")}. Check it's the right job.` }) : null,
-            h("button", { class: "linkish", type: "button", id: "venJobChange", onclick: () => { Object.assign(f, { job: null, more: [], lines: null, picked: new Set(), found: null, matchedBy: null, adding: false }); draw(); } }, "Change"),
+            h("div", { class: "ven-job-acts" },
+              (f.job.ids || [])[0] ? h("a", { class: "linkish", id: "venJobHcp", href: `${HCP_WEB}jobs/${encodeURIComponent(f.job.ids[0])}`, target: "_blank", rel: "noopener noreferrer" }, "Open in Housecall Pro ↗") : null,
+              h("button", { class: "linkish", type: "button", id: "venJobChange", onclick: () => { Object.assign(f, { job: null, more: [], lines: null, picked: new Set(), found: null, matchedBy: null, adding: false }); draw(); } }, "Change")),
             // the other jobs on this bill (one bill for several units)
             f.more.length ? h("div", { class: "ven-more", id: "venMore" }, h("span", { class: "ec-lbl", text: `Also on this bill (${fmt(f.more.length + 1)} jobs)` }),
-              f.more.map(j => h("div", { class: "ven-more-job", "data-base": j.base }, h("b", { text: `#${j.base} · ${j.client || "–"}` }), h("small", { text: jobText(j) }),
+              f.more.map(j => h("div", { class: "ven-more-job", "data-base": j.base }, h("b", null, hcpLink("job", (j.ids || [])[0], `#${j.base}`), ` · ${j.client || "–"}`), h("small", { text: jobText(j) }),
                 h("button", { class: "linkish", type: "button", "data-drop": j.base, onclick: () => dropJob(j.base) }, "Remove")))) : null,
             f.adding ? null : h("button", { class: "linkish", type: "button", id: "venAddJob", onclick: () => { f.adding = true; f.found = null; f.q = ""; draw(); setTimeout(() => { const q = $("venQ"); if (q) q.focus(); }, 0); } }, "+ Add another job on this bill"))
           : null,
@@ -24971,7 +24974,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 345;                   // the same number as sw.js's CACHE ("voda-fleet-v345"): both go up with every change
+const APP_BUILD = 346;                   // the same number as sw.js's CACHE ("voda-fleet-v346"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
