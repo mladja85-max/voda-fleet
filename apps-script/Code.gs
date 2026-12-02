@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 175;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 176;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -445,6 +445,9 @@ function doPost(e) {
         return json_(estProbe_(req));
       case "hcpTest":
         return json_(hcpTest_(req));
+      case "titanTest":   // Settings › ServiceTitan (Admins)
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(titanTest_());
       case "revenue":
         if (!canSee_(user, "revenue") && !canSee_(user, "marketing")) return json_({ ok: false, error: "not_allowed" });
         return json_(revPrivate_(revRead_(req.year), user));
@@ -5628,6 +5631,110 @@ function hcpPages_(path, query, listOf, max) {
 /** Admin: is Housecall Pro connected, and what each job type adds up to on the days asked (their scheduled start,
  *  up to 31 days): visits, first visits (a job's later visits, "1234-2", aren't new jobs), the total of each, and
  *  what was canceled. Plus the names of the fields Housecall Pro sends (not their values), to build the rest on. */
+/* ---- ServiceTitan (VODA's CRM from December 2026): read only, through the app made in ServiceTitan's Developer Portal
+   (VODA Hub, Read scopes only). Its four keys live only in Script Properties: ST_APP_KEY, ST_CLIENT_ID,
+   ST_CLIENT_SECRET and ST_TENANT_ID. The client ID and secret get a sign-in (an access token, for minutes), kept only in
+   the script's cache; every read sends it with the app key. Nothing is ever written to ServiceTitan. ---- */
+const TITAN_AUTH = "https://auth.servicetitan.io/connect/token", TITAN_BASE = "https://api.servicetitan.io";
+const TITAN_PROPS = { app: "ST_APP_KEY", id: "ST_CLIENT_ID", secret: "ST_CLIENT_SECRET", tenant: "ST_TENANT_ID" };
+let REQ_ST_MS_ = 0;   // time spent waiting for ServiceTitan in this request
+function titanKeys_() {
+  const P = PropertiesService.getScriptProperties(), k = {};
+  Object.keys(TITAN_PROPS).forEach(function (x) { k[x] = String(P.getProperty(TITAN_PROPS[x]) || "").trim(); });
+  k.tenant = k.tenant.replace(/\D/g, "");
+  k.missing = Object.keys(TITAN_PROPS).filter(function (x) { return !k[x]; }).map(function (x) { return TITAN_PROPS[x]; });
+  return k;
+}
+const titanThrown_ = e => (/permission|authori[sz]/i.test(String(e && e.message ? e.message : e)) ? "needs_permission" : "st_unreachable");
+/** A sign-in for minutes: from the cache, or asked for with the client ID and secret (fresh: always asked for). */
+function titanToken_(k, fresh) {
+  const cache = CacheService.getScriptCache(), ck = "st_tok_" + k.id.slice(-12);
+  if (!fresh) { const t = cache.get(ck); if (t) return { token: t }; }
+  let res;
+  const t0 = Date.now();
+  try {
+    res = UrlFetchApp.fetch(TITAN_AUTH, { method: "post", muteHttpExceptions: true, contentType: "application/x-www-form-urlencoded",
+      payload: { grant_type: "client_credentials", client_id: k.id, client_secret: k.secret } });
+  } catch (e) { return { error: titanThrown_(e) }; }
+  finally { REQ_ST_MS_ += Date.now() - t0; }
+  const code = res.getResponseCode();
+  if (code === 400 || code === 401 || code === 403) return { error: "st_login", status: code };
+  if (code === 429) return { error: "st_busy", status: code };
+  if (code >= 300) return { error: "st_unreachable", status: code };
+  let o;
+  try { o = JSON.parse(res.getContentText()); } catch (e) { return { error: "st_bad_answer" }; }
+  if (!o || !o.access_token) return { error: "st_bad_answer" };
+  cache.put(ck, String(o.access_token), Math.max(60, Math.min(21600, (Number(o.expires_in) || 900) - 120)));
+  return { token: String(o.access_token) };
+}
+function titanUrl_(path, query, tenant) {
+  const qs = Object.keys(query || {}).filter(function (x) { return query[x] !== null && query[x] !== undefined && query[x] !== ""; })
+    .map(function (x) { return encodeURIComponent(x) + "=" + encodeURIComponent(query[x]); }).join("&");
+  return TITAN_BASE + String(path).replace("{tenant}", tenant) + (qs ? "?" + qs : "");
+}
+/** One read: path like /settings/v2/tenant/{tenant}/business-units → { data } or { error, status, why }. The sign-in is
+ *  asked for again once if ServiceTitan doesn't take it; "too busy" waits and tries again twice. */
+function titanGet_(path, query, keys) {
+  const k = keys || titanKeys_();
+  if (k.missing.length) return { error: "st_no_keys", missing: k.missing };
+  let tok = titanToken_(k, false);
+  if (tok.error) return tok;
+  for (let tries = 0; tries < 4; tries++) {
+    let res;
+    const t0 = Date.now();
+    try {
+      res = UrlFetchApp.fetch(titanUrl_(path, query, k.tenant), { method: "get", muteHttpExceptions: true,
+        headers: { Authorization: "Bearer " + tok.token, "ST-App-Key": k.app, Accept: "application/json" } });
+    } catch (e) { return { error: titanThrown_(e) }; }
+    finally { REQ_ST_MS_ += Date.now() - t0; }
+    const code = res.getResponseCode();
+    if (code === 401 && tries === 0) { tok = titanToken_(k, true); if (tok.error) return tok; continue; }
+    if (code === 429 && tries < 3) { Utilities.sleep(1200 * (tries + 1)); continue; }
+    if (code < 300) { try { return { data: JSON.parse(res.getContentText()) }; } catch (e) { return { error: "st_bad_answer" }; } }
+    // ServiceTitan's own words on why (its title, never anything of a client's)
+    let why = "";
+    try { const o = JSON.parse(res.getContentText()); why = String((o && (o.title || o.message || o.error)) || "").slice(0, 160); } catch (e) { /* no words */ }
+    return { error: code === 401 ? "st_login" : code === 403 ? "st_forbidden" : code === 404 ? "st_not_found" : code === 429 ? "st_busy" : code === 400 ? "st_bad_request" : "st_unreachable", status: code, why: why };
+  }
+  return { error: "st_busy" };
+}
+/** Settings › ServiceTitan › Test connection: are the four keys saved (never shown: only the tenant's last 4), does the
+ *  sign-in work, and can each area the app will use be read (how many there are; business units' and job types' names,
+ *  which the departments will be matched by). Read only. */
+function titanTest_() {
+  const k = titanKeys_();
+  const keys = { app: !!k.app, id: !!k.id, secret: !!k.secret, tenant: k.tenant ? k.tenant.slice(-4) : "" };
+  if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing, keys: keys };
+  const tok = titanToken_(k, true);
+  if (tok.error) return { ok: false, error: tok.error, status: tok.status || 0, keys: keys };
+  const since = new Date(Date.now() - 7 * 864e5).toISOString();
+  const checks = [
+    { key: "bu", name: "Business units (departments)", path: "/settings/v2/tenant/{tenant}/business-units", query: { pageSize: 100, active: "True" }, names: true },
+    { key: "jt", name: "Job types", path: "/jpm/v2/tenant/{tenant}/job-types", query: { pageSize: 100, active: "True" }, names: true },
+    { key: "tech", name: "Technicians", path: "/settings/v2/tenant/{tenant}/technicians", query: { pageSize: 1, includeTotal: true, active: "True" } },
+    { key: "emp", name: "Employees", path: "/settings/v2/tenant/{tenant}/employees", query: { pageSize: 1, includeTotal: true, active: "True" } },
+    { key: "jobs", name: "Jobs made in the last 7 days", path: "/jpm/v2/tenant/{tenant}/jobs", query: { pageSize: 1, includeTotal: true, createdOnOrAfter: since } },
+    { key: "appts", name: "Appointments made in the last 7 days", path: "/jpm/v2/tenant/{tenant}/appointments", query: { pageSize: 1, includeTotal: true, createdOnOrAfter: since } },
+    { key: "est", name: "Estimates made in the last 7 days", path: "/sales/v2/tenant/{tenant}/estimates", query: { pageSize: 1, includeTotal: true, createdOnOrAfter: since } },
+    { key: "inv", name: "Invoices made in the last 7 days", path: "/accounting/v2/tenant/{tenant}/invoices", query: { pageSize: 1, includeTotal: true, createdOnOrAfter: since } },
+    { key: "pay", name: "Payments made in the last 7 days", path: "/accounting/v2/tenant/{tenant}/payments", query: { pageSize: 1, includeTotal: true, createdOnOrAfter: since } },
+    { key: "calls", name: "Calls in the last 7 days", path: "/telecom/v3/tenant/{tenant}/calls", alt: "/telecom/v2/tenant/{tenant}/calls", query: { pageSize: 1, includeTotal: true, createdOnOrAfter: since } },
+    { key: "camp", name: "Campaigns (job sources)", path: "/marketing/v2/tenant/{tenant}/campaigns", query: { pageSize: 1, includeTotal: true } },
+    { key: "ts", name: "Non-job timesheets", path: "/payroll/v2/tenant/{tenant}/non-job-timesheets", query: { pageSize: 1, includeTotal: true } }];
+  const out = checks.map(function (c) {
+    let r = titanGet_(c.path, c.query, k);
+    if (r.error === "st_not_found" && c.alt) r = titanGet_(c.alt, c.query, k);   // an older address for it
+    const row = { key: c.key, name: c.name };
+    if (r.error) { row.error = r.error; row.status = r.status || 0; row.why = r.why || ""; return row; }
+    const d = r.data || {}, list = Array.isArray(d.data) ? d.data : [];
+    row.ok = true;
+    row.n = typeof d.totalCount === "number" ? d.totalCount : list.length;
+    row.more = !!d.hasMore && typeof d.totalCount !== "number";
+    if (c.names) row.names = list.map(function (x) { return String((x && x.name) || "").slice(0, 60); }).filter(Boolean).slice(0, 100);
+    return row;
+  });
+  return { ok: true, keys: keys, checks: out, ms: REQ_ST_MS_ };
+}
 function hcpTest_(req) {
   const day = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : ""; };
   const from = day(req.from), to = day(req.to);

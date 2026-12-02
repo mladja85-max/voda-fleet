@@ -2969,6 +2969,15 @@ dialog#dlg:has(.er) { width: min(1000px, calc(100% - 24px)); }   /* a report: ro
 .hcp-out:empty { display: none; }
 .hcp-ok { margin: 0; font-weight: 700; color: var(--ok); }
 .hcp-ok span { color: var(--ink); font-weight: 600; }
+/* ServiceTitan's test: each area, ✓ with how many (the departments' and job types' names) or ✗ with why */
+.titan-list { list-style: none; margin: 0; padding: 0; display: grid; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.titan-list li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 8px; align-items: start; padding: 8px 12px; border-top: 1px solid var(--line); }
+.titan-list li:first-child { border-top: 0; }
+.titan-ic { font-weight: 800; color: var(--ok); } .titan-list li.bad .titan-ic { color: var(--due); }
+.titan-t { display: grid; gap: 1px; min-width: 0; } .titan-t small { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
+.titan-t .titan-why { color: var(--due); }
+.titan-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+.titan-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .hcp-tech summary, .hcp-probe-box summary { cursor: pointer; color: var(--muted); font-size: .8rem; }
 #hcpTypes td { text-align: right; font-variant-numeric: tabular-nums; }
 #hcpTypes tbody th, #hcpTypes tfoot th { white-space: normal; text-transform: none; letter-spacing: 0; font-size: .86rem; color: var(--ink); }
@@ -9341,6 +9350,66 @@ function openHcpTest() {
   if (hcpLast) show(hcpLast.r, hcpLast.at);
   else out.replaceChildren(h("p", { class: "meta", id: "hcpIdle", text: "Tap Check to read those days from Housecall Pro (it takes a few seconds)." }));
 }
+/* ---------- ServiceTitan: check the connection (Admins) ----------
+   The Google script reads ServiceTitan (read only) through VODA Hub, the app made in ServiceTitan's Developer Portal,
+   with its four keys saved only in the script's Script Properties (ST_APP_KEY, ST_CLIENT_ID, ST_CLIENT_SECRET,
+   ST_TENANT_ID). Test connection signs in and reads a little of each area the app will use: how many there are, and
+   the departments' and job types' names. No key ever comes back to the app. */
+const TITAN_API = 176;                                 // the Google script version that reads ServiceTitan
+const TITAN_ERRORS = {
+  st_login: "ServiceTitan didn't take the Client ID and Client Secret. Check both were saved whole, and that the secret is still active in the Developer Portal (My Apps > App Connections > Manage).",
+  st_forbidden: "Not allowed. In the Developer Portal, edit VODA Hub's API scopes and tick Read for it, then approve it again in ServiceTitan (Settings > Integrations > API Application Access).",
+  st_not_found: "ServiceTitan doesn't know this address. Tell Claude.",
+  st_bad_request: "ServiceTitan didn't take the question. Tell Claude.",
+  st_busy: "ServiceTitan is busy right now. Try again in a minute.",
+  st_unreachable: "The script couldn't reach ServiceTitan. Try again in a minute.",
+  st_bad_answer: "ServiceTitan sent something unexpected. Try again in a minute.",
+  needs_permission: "Google hasn't let the script reach other websites yet. In Apps Script, pick connectHousecallPro in the function list, click Run and allow it. Then test again." };
+const titanErr = (e, fallback) => (e && e.error === "st_no_keys" ? `Not saved in the Google script yet: ${(e.missing || []).join(", ") || "the keys"}. Save them in Script Properties, then test again.`
+  : (e && TITAN_ERRORS[e.error]) || errText(e, fallback || "Nothing"));
+let titanLast = null;   // the last test (what came back, when), kept while the app is open
+function openTitanTest() {
+  const out = h("div", { id: "titanOut", class: "hcp-out", "aria-live": "polite" });
+  const go = async () => {
+    const b = $("titanGo");
+    if (b) b.disabled = true;
+    out.replaceChildren(h("p", { class: "meta", text: "Signing in to ServiceTitan and reading each area (up to a minute)…" }));
+    try {
+      const r = await api("titanTest", {}, 120000);
+      titanLast = { r, at: Date.now() };
+      if (out.isConnected) show(r, titanLast.at);
+    } catch (e) {
+      titanLast = null;
+      if (out.isConnected) out.replaceChildren(h("p", { class: "dlg-err", id: "titanErr", text: titanErr(e) }));
+    } finally { const b2 = $("titanGo"); if (b2) b2.disabled = false; }
+  };
+  const show = (r, at) => {
+    const rows = r.checks || [], bad = rows.filter(x => !x.ok);
+    const copyText = () => [`ServiceTitan test ${new Date(at).toLocaleString("en-US")}: signed in, tenant …${r.keys && r.keys.tenant}`,
+      ...rows.map(x => `${x.name}: ${x.ok ? `${fmt(x.n)}${x.more ? "+" : ""}${x.names ? ` (${x.names.join(", ")})` : ""}` : `${x.error}${x.status ? " " + x.status : ""}${x.why ? ` (${x.why})` : ""}`}`)].join("\n");
+    out.replaceChildren(
+      h("p", { class: "hcp-ok", id: "titanOk" }, "✓ Signed in", h("span", { text: ` to ServiceTitan${r.keys && r.keys.tenant ? ` (tenant …${r.keys.tenant})` : ""}` })),
+      h("p", { class: bad.length ? "dlg-err" : "meta", id: "titanSum", text: bad.length ? `${fmt(rows.length - bad.length)} of ${fmt(rows.length)} areas read. The ones marked ✗ say why.` : `All ${fmt(rows.length)} areas read. Read only: nothing is ever changed in ServiceTitan.` }),
+      h("ul", { class: "titan-list", id: "titanList" }, rows.map(x => h("li", { class: x.ok ? "ok" : "bad", "data-k": x.key },
+        h("span", { class: "titan-ic", "aria-hidden": "true", text: x.ok ? "✓" : "✗" }),
+        h("span", { class: "titan-t" }, h("b", { text: x.name }),
+          x.ok ? h("small", { text: x.names ? x.names.join(" · ") || "none" : `${fmt(x.n)}${x.more ? "+" : ""}` })
+            : h("small", { class: "titan-why", text: `${TITAN_ERRORS[x.error] || x.error}${x.status ? ` (${x.status}${x.why ? `: ${x.why}` : ""})` : ""}` })),
+        x.ok && x.names ? h("span", { class: "titan-n", text: fmt(x.n) }) : null))),
+      h("div", { class: "dlg-foot titan-foot" },
+        h("button", { class: "btn small", type: "button", id: "titanCopy", onclick: async () => {
+          try { await navigator.clipboard.writeText(copyText()); toast("Copied: paste it to Claude"); } catch (e) { toast("Couldn't copy. Take a screenshot instead"); }
+        } }, "Copy for Claude"),
+        h("span", { class: "meta", id: "titanAt", text: `Tested ${fmtTime(new Date(at))}${r.ms ? ` · ${(r.ms / 1000).toFixed(1)} s` : ""}` })));
+  };
+  openDialog(
+    h("h3", { id: "dlgTitle", text: "ServiceTitan" }),
+    h("p", { class: "hint", text: "Reads ServiceTitan through VODA Hub, the read-only app made in its Developer Portal, with the four keys saved in the Google script. Only counts and the departments' and job types' names come back here: no keys, no client names." }),
+    h("div", { class: "hcp-days" }, h("button", { class: "btn primary", type: "button", id: "titanGo", text: "Test connection", onclick: go })),
+    out);
+  if (titanLast) show(titanLast.r, titanLast.at);
+  else out.replaceChildren(h("p", { class: "meta", id: "titanIdle", text: "Tap Test connection to sign in and read a little of each area (it takes up to a minute)." }));
+}
 /** Settings' windows open at once: what they read is asked for as soon as Settings opens (in the background) and kept
  *  while the app is open. A window draws what's kept right away and brings it up to date behind the scenes. */
 const stPre = {};
@@ -9421,6 +9490,7 @@ function openSettings() {
     isAdmin() && apiLevel >= HCP_API ? h("p", { class: "st-grp", text: "Connections" }) : null,
     isAdmin() && apiLevel >= HCP_API ? h("div", { class: "st-list", id: "st-conn" },
       stRow("st-hcp", "plug", "Housecall Pro", "Check the connection and each job type's totals", () => openHcpTest()),
+      apiLevel >= TITAN_API ? stRow("st-titan", "plug", "ServiceTitan", "Test the connection: sign in and read each area", () => openTitanTest()) : null,
       apiLevel >= SPEED_API ? stRow("st-speed", "speed", "Speed", "How long each screen waits for the Google script, on everyone's devices", () => openSpeed()) : null) : null,
     h("p", { class: "st-grp", text: "Your account" }),
     h("div", { class: "st-list" },
@@ -25562,7 +25632,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 354;                   // the same number as sw.js's CACHE ("voda-fleet-v354"): both go up with every change
+const APP_BUILD = 355;                   // the same number as sw.js's CACHE ("voda-fleet-v355"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
