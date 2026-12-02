@@ -1340,6 +1340,12 @@ button.lb-box.of-bk:focus-visible .of-val { outline: 2px solid var(--accent); ou
 .at-grid tr.shut td, .at-grid tr.shut .at-dh { background: color-mix(in srgb, var(--muted) 12%, var(--surface)); }
 .at-grid tr.today .at-dh { background: var(--accent); color: var(--accent-ink); } .at-grid tr.today .at-dh small { color: inherit; }
 .at-grid tr.today td { box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
+/* a day the company is closed: why, across the row (the words stay in sight when the grid slides sideways) */
+.at-grid td.at-hol { cursor: pointer; height: 30px; padding: 0 12px; text-align: left; }
+.at-hol-band { position: sticky; left: 120px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-size: .86rem; }
+.at-hol-k { font-size: .68rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--muted) 35%, transparent); border-radius: 999px; }
+.at-hol-band b { color: var(--ink); font-weight: 800; } .at-hol-none { color: var(--muted); font-size: .8rem; }
+.at-grid tbody .at-dh .at-hol-t { display: block; font-style: normal; font-size: .68rem; font-weight: 700; color: var(--muted); }
 .at-cell { all: unset; box-sizing: border-box; display: block; width: 100%; min-width: 74px; min-height: 30px; padding: 5px 6px; cursor: pointer; font-size: .76rem; font-weight: 700; line-height: 1.2; text-align: center; border-radius: 6px; }
 .at-cell:hover, .at-cell:focus-visible { background: var(--accent-soft); outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: -2px; }
 .at-cell.k-late, .at-key.k-late, .at-kb.k-late[aria-checked=true] { background: var(--soon-bg); color: var(--soon); }
@@ -24214,9 +24220,28 @@ function renderAttendance() {
     const ppl = !many ? people : atPeopleFor(b.days[0], b.days[b.days.length - 1], Object.fromEntries(b.days.filter(d => days[d]).map(d => [d, days[d]])));
     if (many && !ppl.length) return null;
     const rows = b.days.map(day => {
-      const dt = lbDate(day), hol = lbHoliday(day), shut = dt.getDay() === 0 || !!hol, x = days[day] || {};
-      return h("tr", { class: (shut ? "shut" : "") + (day === today ? " today" : ""), "data-day": day },
-        h("th", { class: "at-dh", title: hol ? `${hol}: closed` : "" }, h("b", { text: String(dt.getDate()) }), h("small", { text: LB_WD[dt.getDay()] })),
+      const dt = lbDate(day), hol = lbHoliday(day), x = days[day] || {};
+      // the company closed: one of its four closed days (New Year's Day, 4th of July, Thanksgiving, Christmas), or
+      // Company closed typed for everyone (a snow day…): why, across the row (the reason typed, the one most of them
+      // have); a tap under someone's name opens his day. Someone with something else that day: the usual cells, and
+      // the closed day's name under the day.
+      const ents = ppl.map(n => x[n]).filter(Boolean), allShut = ppl.length > 0 && ents.length === ppl.length && ents.every(e => e.k === "closed");
+      const notes = {};
+      if (allShut) ents.forEach(e => { if (e.n) notes[e.n] = (notes[e.n] || 0) + 1; });
+      const typed = Object.keys(notes).sort((a, b) => notes[b] - notes[a])[0] || "";
+      const band = (hol && !ents.length) || allShut, why = typed || hol;
+      const shut = dt.getDay() === 0 || !!hol || allShut;
+      const cls = (shut ? "shut" : "") + (band ? " hol" : "") + (day === today ? " today" : "");
+      const dh = h("th", { class: "at-dh", title: hol ? `${hol}: closed` : "" }, h("b", { text: String(dt.getDate()) }), h("small", { text: LB_WD[dt.getDay()] }));
+      if (band) return h("tr", { class: cls, "data-day": day }, dh,
+        h("td", { class: "at-hol", colspan: String(ppl.length), title: `${why ? `${why}: the` : "The"} company is closed. Tap under someone's name to open his day.`,
+          onclick: ev => {
+            const th = [...ev.currentTarget.closest("table").querySelectorAll("thead th.at-ph")].find(t => { const rc = t.getBoundingClientRect(); return ev.clientX >= rc.left && ev.clientX < rc.right; });
+            if (th) openAtDay(day, th.dataset.who);
+          } }, h("span", { class: "at-hol-band" }, h("span", { class: "at-hol-k", text: "Closed" }),
+          why ? h("b", { class: "at-hol-why", text: why }) : h("em", { class: "at-hol-none", text: "no reason typed (tap a name's column to add one)" }))));
+      if (hol) dh.append(h("em", { class: "at-hol-t", text: hol }));
+      return h("tr", { class: cls, "data-day": day }, dh,
         ppl.map(n => {
           const e = x[n];
           return h("td", null, h("button", { class: "at-cell" + (e ? ` k-${e.k}` : "") + (e && e._p ? " pending" : ""), type: "button", "data-who": n, "data-day": day,
@@ -24325,7 +24350,7 @@ function openAtDay(day, name) {
   const show = () => {
     for (const b of kinds.querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.k === kind));
     fLate.hidden = kind !== "late"; fLeft.hidden = kind !== "left"; fAll.hidden = kind !== "closed";
-    note.placeholder = kind === "note" ? "What happened (started, last day…)" : "Reason (optional)";
+    note.placeholder = kind === "note" ? "What happened (started, last day…)" : kind === "closed" ? "Why (Thanksgiving, snow day…): shown across the day" : "Reason (optional)";
     save.disabled = !kind;
   };
   // on the grid at once, saved in the background (the box is faded until the Sheet has it; a day not saved says so)
@@ -25494,7 +25519,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 350;                   // the same number as sw.js's CACHE ("voda-fleet-v350"): both go up with every change
+const APP_BUILD = 351;                   // the same number as sw.js's CACHE ("voda-fleet-v351"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
