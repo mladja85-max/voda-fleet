@@ -10186,6 +10186,10 @@ const SUP_OTHER = "other", SUP_OTHER_API = 68, SUP_OTHER_COLOR = "#475569", SUP_
 const supOtherOk = () => apiLevel >= SUP_OTHER_API;
 const OPEN = r => r.status === "To order" || r.status === "Ordered";
 function saveSupDraft() { store.set(K_SUPDRAFT, supDraft); }
+/* Order list changes (Mark ordered, Mark received, Undo, a line's details) show at once and are saved one after another
+   in the background, so several can be tapped in a row without waiting. Each change waiting to be saved is laid back
+   over every copy that comes from the Google script until it's saved, so a save finishing never undoes a later tap. */
+let supQ = [], supQBusy = false;   // changes waiting to be saved: { data, okMsg, prev: the lines as they were }
 function noteSupplies(s) {
   if (!s || !Array.isArray(s.products)) return;
   const lists = Array.isArray(s.lists) ? s.lists : [{ id: DEFAULT_LIST, name: "Cleaning supplies" }];   // a copy from before checklists
@@ -10193,6 +10197,7 @@ function noteSupplies(s) {
   supplies = { ver: s.ver || "", lists, products: s.products.map(withList),
     requests: (Array.isArray(s.requests) ? s.requests : []).map(withList), checks: (Array.isArray(s.checks) ? s.checks : []).map(withList),
     lastOrdered: s.lastOrdered && typeof s.lastOrdered === "object" ? s.lastOrdered : {} };
+  supQ.forEach(x => supApply(x.data));   // taps not saved yet stay as tapped
   store.set(K_SUP, supplies);
   const ids = new Set(supplies.products.map(p => p.id));
   let gone = false;
@@ -10528,8 +10533,9 @@ function renderSupplies() {
 }
 /** Re-draw after a tap, keeping the keyboard focus where it was. */
 function supRerender() {
-  const a = document.activeElement, id = a && a.id;
+  const a = document.activeElement, id = a && a.id, y = window.scrollY;
   renderSupplies();
+  if (view.tab === "supplies" && Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);   // the page stays where it was
   const el = id && $(id);
   if (el && el !== document.activeElement) el.focus({ preventScroll: true });
 }
@@ -10739,9 +10745,9 @@ function ordRow(r, admin) {
     act ? h("span", { class: "ord-act" }, act) : null);
 }
 /** Admin changes go straight to the sheet. The screen changes at once and goes back if the sheet says no. */
-async function supChange(data, okMsg) {
+/** A change to order lines, made here (the Google script makes the same one when it's saved). */
+function supApply(data) {
   if (!supplies || !session) return;
-  const before = JSON.stringify(supplies);
   const now = new Date().toISOString(), by = session.name;
   for (const r of supplies.requests) {
     if (!data.ids.includes(r.id)) continue;
@@ -10759,19 +10765,55 @@ async function supChange(data, okMsg) {
     }
     if (data.orderedOn && (r.status === "Ordered" || r.status === "Received")) r.orderedAt = data.orderedOn === lbToday() ? now : new Date(`${data.orderedOn}T12:00:00`).toISOString();
   }
+}
+/** What the Order list shows, to redraw only when it changed (a redraw under a finger can swallow a tap). */
+function supSig() {
+  if (!supplies) return "";
+  return JSON.stringify([supplies.lists, supplies.products, supplies.checks, supplies.requests.map(r => [r.id, r.list, r.status, r.qty, r.paid, r.from, r.product,
+    r.container, r.section, r.pending, r.orderedBy, r.closedBy, r.reportedBy, supDay(r.reportedAt), supDay(r.closedAt), supDayAgo(r.orderedAt)])]);
+}
+/** Shows the change at once and saves it in the background, after any change still being saved. */
+function supChange(data, okMsg) {
+  if (!supplies || !session) return;
+  const prev = supplies.requests.filter(r => data.ids.includes(r.id)).map(r => Object.assign({}, r));
+  supApply(data);
+  store.set(K_SUP, supplies);
+  supQ.push({ data, okMsg, prev });
   supRerender();
+  supFlush();
+}
+const supOnlyStatus = d => d && d.status && Object.keys(d).every(k => k === "ids" || k === "status");
+async function supFlush() {
+  if (supQBusy || !supQ.length) return;
+  supQBusy = true;
+  // the next change; the ones after it that only set the same status go with it (one save for several taps)
+  const first = supQ[0], batch = [first];
+  if (supOnlyStatus(first.data)) for (const x of supQ.slice(1)) { if (!supOnlyStatus(x.data) || x.data.status !== first.data.status) break; batch.push(x); }
+  const data = batch.length === 1 ? first.data : { ids: [...new Set(batch.flatMap(x => x.data.ids))], status: first.data.status };
+  const sig = supSig();
+  let failed = null;
   try {
     const out = await api("supplyStatus", data);
+    supQ = supQ.filter(x => !batch.includes(x));
     noteSupplies(out.supplies);
-    if (okMsg) toast(okMsg);
+    const msgs = batch.map(x => x.okMsg).filter(Boolean);
+    if (msgs.length) toast(msgs.length === 1 ? msgs[0] : `${msgs.length} changes saved`);
   } catch (e) {
-    supplies = JSON.parse(before);
-    store.set(K_SUP, supplies);
+    failed = e;
+    supQ = supQ.filter(x => !batch.includes(x));
     if (e && e.supplies) noteSupplies(e.supplies);
-    toast(e && e.error === "offline" ? "No connection. Nothing changed; try again when you're back online."
-      : e && e.error === "bad_request" ? "That didn't save: the Google script needs updating (see the note at the top)." : errText(e));
+    else {   // back as they were, then the changes still waiting
+      batch.slice().reverse().forEach(x => x.prev.forEach(p => { const i = supplies.requests.findIndex(r => r.id === p.id); if (i >= 0) supplies.requests[i] = p; }));
+      supQ.forEach(x => supApply(x.data));
+      store.set(K_SUP, supplies);
+    }
+    const what = batch.length === 1 ? "That" : `${batch.length} changes`;
+    toast(e && e.error === "offline" ? `No connection. ${what} didn't save; try again when you're back online.`
+      : e && e.error === "bad_request" ? `${what} didn't save: the Google script needs updating (see the note at the top).` : errText(e));
   }
-  supRerender();
+  supQBusy = false;
+  if (failed || supSig() !== sig) supRerender();
+  supFlush();
 }
 function supOrderText(sc) {
   const pos = new Map(sc.products.map((p, i) => [p.id, i]));
@@ -25795,7 +25837,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 356;                   // the same number as sw.js's CACHE ("voda-fleet-v356"): both go up with every change
+const APP_BUILD = 357;                   // the same number as sw.js's CACHE ("voda-fleet-v357"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
