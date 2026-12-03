@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 177;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 178;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -470,6 +470,9 @@ function doPost(e) {
       case "setJobKind":
         if (user.role !== "admin" || !canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return setJobKind_(req, user); }));
+      case "hcpFirstDay":   // Accounts receivable's All history: where Housecall Pro's jobs start
+        if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
+        return json_(hcpFirstDay_());
       case "revSync":
         if (!canSee_(user, "revenue") && !canSee_(user, "marketing")) return json_({ ok: false, error: "not_allowed" });
         return json_(revPrivate_(revSync_(req), user));
@@ -6550,6 +6553,20 @@ function hcpClient_(job) {
   return String(cu.company || [cu.first_name, cu.last_name].filter(Boolean).join(" ") || "").replace(/\s+/g, " ").trim().slice(0, 80);
 }
 /** Everyone with Revenue: a year's days from the tab, and which years have any. */
+/** The day Housecall Pro's jobs start: the first job made there (the earlier of when it was made and its visit), so
+ *  Accounts receivable's All history reads from that year on, not from years before the company used it. Kept 6 hours. */
+function hcpFirstDay_() {
+  const cache = CacheService.getScriptCache(), had = cache.get("hcp_first_day");
+  if (had) return { ok: true, day: had === "none" ? "" : had };
+  const r = hcpGet_("/jobs", { sort_by: "created_at", sort_direction: "asc", page: 1, page_size: 1 });
+  if (!r || r.error) return { ok: false, error: (r && r.error) || "hcp_unreachable", status: (r && r.status) || 0 };
+  const j = (((r.data || {}).jobs) || [])[0], tz = Session.getScriptTimeZone();
+  const days = j ? [j.created_at, j.schedule && j.schedule.scheduled_start].filter(Boolean).map(function (v) { const d = new Date(v); return isNaN(d) ? "" : Utilities.formatDate(d, tz, "yyyy-MM-dd"); })
+    .filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= "2010-01-01"; }).sort() : [];
+  const day = days[0] || "";
+  cache.put("hcp_first_day", day || "none", 6 * 3600);
+  return { ok: true, day: day };
+}
 function revRead_(year) {
   const y = /^\d{4}$/.test(String(year || "")) ? String(year) : String(new Date().getFullYear());
   const rows = revRows_(revSheet_(false)), days = {}, years = {};

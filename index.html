@@ -2295,6 +2295,10 @@ dialog#dlg:has(.cash-cmp-dlg) { width: min(1120px, calc(100% - 24px)); }
 .ru-d:hover, .ru-d:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
 .ru-d b { font-family: var(--font-display); font-size: 1.15rem; color: var(--due); font-variant-numeric: tabular-nums; } .ru-d.zero b { color: var(--ok); } .ru-d .amt { font-size: .8rem; font-weight: 500; color: var(--muted); }
 .ru-at { display: grid; justify-items: start; } .ru-again { all: unset; cursor: pointer; font-style: normal; font-weight: 700; color: var(--accent); } .ru-again:hover, .ru-again:focus-visible { text-decoration: underline; } .ru-err { color: var(--due); }
+.rv-range { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; }
+.rv-range label { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.rv-range input[type=date] { padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: .9rem; }
+.rv-unpaid .dlg-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .ru-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; } .ru-top p { margin: 0; }
 /* a phone: every department side by side in one row, the same height: its name, then how many (or ✓), then the amount */
 @media (max-width: 760px) { .rev-unsent { display: grid; grid-template-columns: repeat(var(--ru-n, 3), minmax(0, 1fr)); align-items: stretch; } .rev-unsent .ru-h { grid-column: 1 / -1; }
@@ -6464,7 +6468,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -16476,10 +16480,14 @@ function revArSum(days, from, to) {
 /** The list: every job of the period still owed, the oldest first, by department and by how long it's been
  *  owed (up to 30 days, 31–60, 61–90, over 90): client, project, job, day, charged, paid, owes, days. */
 function revArDlg(dep, from0, to0) {
-  const st = { age: "all", dep: dep || "all" };
+  const today0 = lbToday();
+  // the dates: the period it was opened from, changed here with From and To (any days up to today)
+  const st = { age: "all", dep: dep || "all", from: from0 || lbAddDays(today0, -364), to: to0 && to0 < today0 ? to0 : today0, shown: [], ready: false };
   const box = h("div", { class: "rv-unpaid-body" });
   const draw = () => {
-    const today = lbToday(), from = from0 || lbAddDays(today, -364), end = to0 && to0 < today ? to0 : today;
+    const today = lbToday(), from = st.from, end = st.to < today ? st.to : today;
+    const span = $("rvUnpaidSpan");
+    if (span) span.textContent = revArHint(from, end);
     const days = revDaysFor(from, end);
     if (days && !revSync.busy && !revSync.err) setTimeout(() => revEnsure([[from, end, true]], false), 0);   // the period's days, read with who owes
     const all = [];
@@ -16500,8 +16508,20 @@ function revArDlg(dep, from0, to0) {
     const dayText = d => { const x = lbDate(d), old = d.slice(0, 4) !== today.slice(0, 4);
       return [h("span", { class: "t-long", text: `${MONTHS[x.getMonth()]} ${x.getDate()}${old ? `, ${d.slice(0, 4)}` : ""}` }), h("span", { class: "t-short", text: `${x.getMonth() + 1}/${x.getDate()}${old ? `/${d.slice(2, 4)}` : ""}` })]; };
     const reading = !days || missing > 0;
+    st.shown = shown; st.ready = !reading; st.end = end;
+    const dl = $("rvArCsv");
+    if (dl) { dl.disabled = reading; dl.textContent = reading ? "Download (reading…)" : "Download spreadsheet"; }
+    const pick = (k, v) => { st[k] = v; if (st.to < st.from) [st.from, st.to] = [st.to, st.from]; draw(); };
     box.replaceChildren(...[
-      reading ? h("p", { class: "meta rev-status busy", id: "rvUnpaidReading", text: revSync.busy ? `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` : !days ? "Loading…" : `${missing} day${missing === 1 ? "" : "s"} not read from Housecall Pro yet.` }) : null,
+      h("div", { class: "rv-range", id: "rvArRange" },
+        h("label", { for: "rvArFrom", text: "From" }), lbDateInput({ id: "rvArFrom", value: from, max: today, "aria-label": "From" }, v => pick("from", v), LB_FIRST_DAY, today),
+        h("label", { for: "rvArTo", text: "To" }), lbDateInput({ id: "rvArTo", value: end, max: today, "aria-label": "To" }, v => pick("to", v), LB_FIRST_DAY, today),
+        apiLevel >= AR_ALL_API ? h("button", { class: "btn small" + (st.all && from === st.all && end === today ? " primary" : ""), type: "button", id: "rvArAll", disabled: !!st.finding,
+          title: "Every job Housecall Pro has, from its first one to today", onclick: () => revArAll(st, draw) }, st.finding ? "Finding the first job…" : "All history") : null,
+        from !== (from0 || lbAddDays(today, -364)) || end !== (to0 && to0 < today ? to0 : today)
+          ? h("button", { class: "btn small ghost", type: "button", id: "rvArBack", onclick: () => { st.from = from0 || lbAddDays(today, -364); st.to = to0 && to0 < today ? to0 : today; draw(); } }, "Back to the period") : null),
+      reading ? h("p", { class: "meta rev-status busy", id: "rvUnpaidReading", text: (revSync.busy ? `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` : !days ? "Loading…" : `${missing} day${missing === 1 ? "" : "s"} not read from Housecall Pro yet.`)
+        + (revLen(from, end) > 400 ? " Years of jobs take a few minutes the first time; after that they're kept." : "") }) : null,
       seg(deps, st.dep, k => { st.dep = k; }, "Department", k => sum(byDep(all, k))),
       seg(REV_AGES, st.age, k => { st.age = k; }, "How long it's been owed", k => sum(byAge(byDep(all, st.dep), k))),
       shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table", id: "rvUnpaidTable" },
@@ -16521,10 +16541,44 @@ function revArDlg(dep, from0, to0) {
   revUnpaidRedraw = draw;
   openDialog(h("div", { class: "rp-dlg rv-unpaid" },
     h("h3", { id: "dlgTitle", text: "Accounts receivable" }),
-    h("p", { class: "hint", id: "rvUnpaidSpan", text: `Jobs from ${revSpanText(from0 || lbAddDays(lbToday(), -364), to0 && to0 < lbToday() ? to0 : lbToday())} whose client still owes (done or under way; Housecall Pro's balance), the oldest first. Days: since the job's day.` }),
+    h("p", { class: "hint", id: "rvUnpaidSpan", text: revArHint(st.from, st.to) }),
     box,
-    h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))));
+    h("div", { class: "dlg-foot" },
+      isAdmin() ? h("button", { class: "btn", type: "button", id: "rvArCsv", disabled: true, text: "Download (reading…)", title: "The jobs listed here, as a spreadsheet (opens in Excel or Google Sheets)",
+        onclick: () => { if (st.ready) revArCsv(st); } }) : null,
+      h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))));
   draw();
+}
+/** All history: from the first year Housecall Pro has jobs (asked once, kept on this device) to today. */
+const AR_ALL_API = 178, K_HCP_FIRST = "voda.hcpFirst";
+async function revArAll(st, draw) {
+  const today = lbToday(), go = day => { st.all = `${day.slice(0, 4)}-01-01`; st.from = st.all; st.to = today; draw(); };
+  const had = store.get(K_HCP_FIRST);
+  if (had && lbIsDay(had)) return go(had);
+  st.finding = true; draw();
+  try {
+    const out = await api("hcpFirstDay", {});
+    st.finding = false;
+    if (!out.day) { draw(); toast("Housecall Pro has no jobs to go back to."); return; }
+    store.set(K_HCP_FIRST, out.day);
+    go(out.day);
+  } catch (e) { st.finding = false; draw(); toast(errText(e, "Housecall Pro's first job")); }
+}
+const revArHint = (from, to) => `Jobs from ${revSpanText(from, to)} whose client still owes (done or under way; Housecall Pro's balance), the oldest first. Days: since the job's day.`;
+/** Admins: the jobs listed (the dates, department and age picked) as a spreadsheet file (.csv: opens in Excel or Google
+ *  Sheets), the oldest first, with a total. Amounts are plain numbers, so the sheet can add them up. */
+function revArCsv(st) {
+  const today = lbToday(), dep = k => (REV_DEPTS.find(([x]) => x === k) || [, "Other"])[1], age = k => (REV_AGES.find(([x]) => x === k) || [, ""])[1];
+  const txt = v => { const t = String(v == null ? "" : v); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; };   // a spreadsheet never takes a client's text as a formula
+  const amt = c => (Math.round(c) / 100).toFixed(2);
+  const rows = [["Client", "Project", "Job #", "Day", "Year", "Department", "Charged", "Paid", "Owes", "Days owed", "How long"]];
+  for (const x of st.shown) rows.push([txt(x.client), txt(x.proj), x.inv ? txt("#" + x.inv) : "", x.day, x.day.slice(0, 4), dep(x.dep), amt(x.c), amt(Math.max(0, x.c - x.owes)), amt(x.owes), String(x.age), age(revAgeOf(x.age))]);
+  const sum = f => st.shown.reduce((n, x) => n + f(x), 0);
+  rows.push([`Total: ${st.shown.length} job${st.shown.length === 1 ? "" : "s"}`, "", "", "", "", "", amt(sum(x => x.c)), amt(sum(x => Math.max(0, x.c - x.owes))), amt(sum(x => x.owes)), "", ""]);
+  rows.push([`Accounts receivable, jobs from ${st.from} to ${st.end}${st.dep !== "all" ? `, ${dep(st.dep)}` : ""}${st.age !== "all" ? `, ${age(st.age)}` : ""}. From the VODA Hub app on ${today}; days owed counted to that day.`]);
+  const name = `VODA-AR-${st.from}-to-${st.end}${st.dep !== "all" ? "-" + dep(st.dep) : ""}${st.age !== "all" ? "-" + age(st.age).replace(/[^A-Za-z0-9]+/g, "-") : ""}.csv`;
+  downloadFile(name, "\ufeff" + rows.map(r => r.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
+  toast(`Downloaded: ${fmt(st.shown.length)} job${st.shown.length === 1 ? "" : "s"}`);
 }
 
 /* Operations: invoices not sent. Finished jobs whose invoice still owes and was never sent to the client (Housecall Pro's
@@ -18565,7 +18619,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
   supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
-  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDay: "ServiceTitan", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
+  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDay: "ServiceTitan", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
   deleteService: "Truck: a service taken off", deleteTruck: "Truck taken off", supplyStatus: "Warehouse: status", saveChecklist: "Warehouse: a checklist", lbRename: "Leaderboard: a rename",
   comClients: "Commercial clients", pcAssign: "Past clients: who calls which", kpiPeople: "KPI: people", kpiImport: "KPI: import", estCall: "Estimates: a call", estCallDays: "Estimates: call days",
@@ -25837,7 +25891,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 357;                   // the same number as sw.js's CACHE ("voda-fleet-v357"): both go up with every change
+const APP_BUILD = 359;                   // the same number as sw.js's CACHE ("voda-fleet-v359"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
