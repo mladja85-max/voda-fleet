@@ -1948,6 +1948,15 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .dash-k-s { display: none; }
 @media (max-width: 1599px) { .dash-k-l { display: none; } .dash-k-s { display: inline; } .dash .dash-range .dash-date > span { display: none; } .dash .dash-date input { font-size: .92rem; padding: 6px 6px; } }
 .dash-ar-top > .rev-ar-pct { grid-row: 3; grid-column: 1; } .dash-ar-top .rev-ar-col > .rev-ar-pct { grid-row: 3; grid-column: 2; text-align: right; }
+/* the period (as on Operations): in the middle, between what's owed and what's collected; on a narrower card, a row of its own under the amounts */
+.dash-ar { container-type: inline-size; }
+.dash-ar-period { display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: default; }
+.dash-ar-period .seg-btn { padding: 4px 9px; font-size: .8rem; }
+.dash-ar-step { display: flex; align-items: center; gap: 6px; justify-content: center; flex-wrap: wrap; } .dash-ar-step strong { font-size: .9rem; white-space: nowrap; }
+.dash-ar-step .lb-paydate input { padding: 3px 6px; font-size: .82rem; } .dash-ar-step .lb-paydate span { font-size: .7rem; }
+@container (min-width: 700px) { .dash-ar-top { grid-template-columns: auto minmax(0, 1fr) auto; } .dash-ar-period { grid-column: 2; grid-row: 1 / 4; }
+  .dash-ar-top .rev-ar-col > small, .dash-ar-top .rev-ar-col > b, .dash-ar-top .rev-ar-col > .rev-ar-pct { grid-column: 3; } }
+@container (max-width: 699.98px) { .dash-ar-period { grid-column: 1 / -1; grid-row: 4; align-items: center; flex-direction: row; flex-wrap: wrap; margin: 6px 0 2px; } }   /* (under the amounts: they stay level with the card beside) */
 .dash-ar .rev-ar-age { height: 10px; }
 .dash-ar .rev-ar-ages { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 12px; font-size: .92rem; }
 .dash-ar .rev-ar-ages span { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 6px; align-items: center; }
@@ -15246,19 +15255,62 @@ function dashFutEl() {
 }
 
 /* -- 2: Accounts receivable (this year's, as on Operations › Year) -- */
+/* Accounts receivable's period, as on Operations: Day, Week, Month, Year (with ‹ ›) or Dates (From – To). Year (this
+   year, to yesterday) at first; kept on this device. */
+const K_DASH_AR = "voda.dashAr";
+function dashArView() {
+  if (!dashSt.ar) { const v = store.get(K_DASH_AR) || {}; dashSt.ar = { per: REV_PER[v.per] ? v.per : "year", off: Math.min(0, Number(v.off) || 0), from: v.from || "", to: v.to || "" }; }
+  return dashSt.ar;
+}
+function dashArRange() {
+  const v = dashArView(), today = lbToday();
+  let r;
+  if (v.per === "dates") {
+    let from = lbOkDay(v.from, today) ? v.from : `${today.slice(0, 7)}-01`, to = lbOkDay(v.to, today) ? v.to : today;
+    if (to < from) [from, to] = [to, from];
+    r = { from, to, label: revSpanText(from, to) };
+  } else r = ofRange(v.per, v.off);
+  const last = v.per === "dates" || v.per === "day" ? today : lbAddDays(today, -1);   // (as on Operations: to yesterday, unless a day or dates)
+  return Object.assign(r, { end: r.to > last ? last : r.to });
+}
+/** The period's buttons: Day … Dates, then ‹ the period › (or From – To). */
+function dashArCtrl() {
+  const v = dashArView(), r = dashArRange(), today = lbToday(), len = revLen(r.from, r.to);
+  const save = () => { store.set(K_DASH_AR, v); dashRedraw(); };
+  const step = n => { if (v.per === "dates") { v.from = lbAddDays(r.from, n * len); v.to = lbAddDays(r.to, n * len); if (v.to > today) { v.to = today; } } else v.off = Math.min(0, v.off + n); save(); };
+  const pick = (a, b) => { if (a > b) [a, b] = [b, a]; v.from = a; v.to = b; save(); };
+  const box = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }),
+    lbDateInput({ id, value, min: LB_FIRST_DAY, max: today, "aria-label": label }, onpick, LB_FIRST_DAY, today));
+  const stop = e => e.stopPropagation();   // (the card opens who owes; its buttons don't)
+  return h("div", { class: "dash-ar-period", id: "dashArPeriod", onclick: stop, onkeydown: stop },
+    lbSeg(Object.entries(REV_PER), v.per, k => { if (k === "dates" && v.per !== "dates") { v.from = r.from; v.to = r.end; } v.per = k; v.off = 0; save(); }, "Period"),
+    v.per === "dates"
+      ? h("div", { class: "lb-daybar lb-payrange dash-ar-step" },
+        h("button", { class: "btn small", type: "button", id: "dashArPrev", "aria-label": "Earlier", onclick: () => step(-1) }, "‹"),
+        box("dashArFrom", r.from, "From", x => pick(x, x > r.to ? lbAddDays(x, len - 1) : r.to)), box("dashArTo", r.to, "To", x => pick(x < r.from ? x : r.from, x)),
+        h("button", { class: "btn small", type: "button", id: "dashArNext", "aria-label": "Later", disabled: r.to >= today, onclick: () => step(1) }, "›"))
+      : h("div", { class: "of-step dash-ar-step" },
+        h("button", { class: "btn small", type: "button", id: "dashArPrev", "aria-label": "Earlier", onclick: () => step(-1) }, "‹"),
+        h("strong", { id: "dashArLabel", text: r.label }),
+        h("button", { class: "btn small", type: "button", id: "dashArNext", "aria-label": "Later", disabled: v.off >= 0, onclick: () => step(1) }, "›")));
+}
 function dashArEl() {
   if (apiLevel && apiLevel < UNPAID_API) return null;
-  const to = lbAddDays(lbToday(), -1), from = `${to.slice(0, 4)}-01-01`, days = revDaysFor(from, to);
-  if (!days) return dashCard("dashArCard", "Accounts receivable", null, "…", revErr ? "" : "Loading this year's jobs…", dashErr(revErr));
+  const v = dashArView(), r = dashArRange(), from = r.from, to = r.end;
+  const days = from > to ? {} : revDaysFor(from, to);
+  if (!days) return dashCard("dashArCard", "Accounts receivable", dashArCtrl(), "…", revErr ? "" : `Loading ${from.slice(0, 4)}…`, dashErr(revErr));
   const s = revSum(days, from, to), ar = revArSum(days, from, to), els = revArEls(ar, s, from, to, "dash");
-  // its top (the name, what's owed and what's collected) in a block of its own, laid out like the other cards' name and
-  // big number; the rest (the ages, the departments, Money in) down to the bottom of the card
+  if (ar.missing > 0 && !revSync.busy && !revSync.err) setTimeout(() => revEnsure([[from, to, true]], false), 0);   // the period's days, read with who owes
+  // its top (the name, the period, what's owed and what's collected) in a block of its own, laid out like the other
+  // cards' name and big number; the rest (the ages, the departments, Money in) down to the bottom of the card
   const top = h("div", { class: "dash-ar-top" });
   for (const el of [...els.card.children].slice(0, 4)) top.append(el);
+  top.append(dashArCtrl());
   els.card.prepend(top);
-  // Money in (each payment on the day it came in), this year to today: tapped, Operations › Money in (Year)
-  if (cashCan()) els.card.append(cashArRow({ from, to: `${from.slice(0, 4)}-12-31` }, lbToday(), to, "dashCashAr", false, () => {
-    revView.per = "year"; revView.off = 0; revView.mode = "cash"; revSaveView(); setTab("revenue");
+  // Money in (each payment on the day it came in) for the period: tapped, Operations › Money in for the same period
+  if (cashCan()) els.card.append(cashArRow({ from, to: r.to }, lbToday(), to, "dashCashAr", false, () => {
+    revView.per = v.per; revView.off = v.off; if (v.per === "dates") { revView.from = r.from; revView.to = r.to; }
+    revView.mode = "cash"; revSaveView(); setTab("revenue");
   }));
   return h("section", { class: "dash-card dash-ar", id: "dashArCard" }, els.card,
     dashErr(revSync.err));
@@ -25891,7 +25943,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 359;                   // the same number as sw.js's CACHE ("voda-fleet-v359"): both go up with every change
+const APP_BUILD = 360;                   // the same number as sw.js's CACHE ("voda-fleet-v360"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
