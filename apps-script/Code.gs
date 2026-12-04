@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 181;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 182;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -451,6 +451,9 @@ function doPost(e) {
       case "titanEst":    // the ServiceTitan tab › Estimates (Admins): a period's estimates
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanEst_(req));
+      case "titanTime":   // the ServiceTitan tab › Timesheets (Admins): a period's job and non-job timesheets
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(titanTime_(req));
       case "titanDay":    // the ServiceTitan tab (Admins): a day's jobs, straight from ServiceTitan
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanDay_(req));
@@ -5730,6 +5733,7 @@ function titanTest_() {
     { key: "calls", name: "Calls in the last 7 days", path: "/telecom/v3/tenant/{tenant}/calls", alt: "/telecom/v2/tenant/{tenant}/calls", query: { pageSize: 1, includeTotal: true, createdOnOrAfter: since } },
     { key: "camp", name: "Campaigns (job sources)", path: "/marketing/v2/tenant/{tenant}/campaigns", query: { pageSize: 1, includeTotal: true } },
     { key: "ts", name: "Non-job timesheets", path: "/payroll/v2/tenant/{tenant}/non-job-timesheets", query: { pageSize: 1, includeTotal: true } },
+    { key: "jts", name: "Job timesheets in the last 7 days", path: "/payroll/v2/tenant/{tenant}/jobs/timesheets", query: { pageSize: 1, includeTotal: true, startedOn: since } },
     { key: "cust", name: "Customers (CRM)", path: "/crm/v2/tenant/{tenant}/customers", query: { pageSize: 1, includeTotal: true } },
     { key: "asg", name: "Technicians on visits (Dispatch)", path: "/dispatch/v2/tenant/{tenant}/appointment-assignments", query: { pageSize: 1, includeTotal: true, createdOnOrAfter: since } }];
   const out = checks.map(function (c) {
@@ -5950,6 +5954,78 @@ function titanEst_(req) {
   try { const t = JSON.stringify(out); if (t.length < 95000 && !out.warn) cache.put(ck, t, to >= today ? 5 * 60 : 30 * 60); } catch (e) { /* too big to keep */ }
   return out;
 }
+/* ---------- ServiceTitan › Timesheets (Admins): who worked when, from ServiceTitan's timesheets ----------
+   Job timesheets: each technician's visit, from Dispatch to Arrive to Done (or Canceled), made by the mobile app. Non-job
+   timesheets: clock-ins that aren't a job (a meeting, the shop, a meal). Times in minutes after the local midnight of
+   the day the visit started (a visit past midnight goes over 1440). Read only. */
+const TITAN_TIME_DAYS = 400;
+/** A time as { day, min }: the local day and the minutes after its midnight; null when there's none. */
+function titanLocal_(v, tz) {
+  if (!v) return null;
+  const d = new Date(v);
+  if (isNaN(d)) return null;
+  const t = Utilities.formatDate(d, tz, "yyyy-MM-dd HH:mm");
+  return { day: t.slice(0, 10), min: Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)) };
+}
+/** { ok, from, to, today, at, ts: [[technician, day, job id, job #, business unit, dept, dispatched, arrived, done,
+ *  canceled]] (minutes; null when not tapped), nj: [[person, day, event, start, end]], warn: { jobs, nonjob: error },
+ *  more, ms }. */
+function titanTime_(req) {
+  const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
+  const ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) && !isNaN(Date.parse(d + "T12:00:00Z")); };
+  const from = String(req.from || ""), to = String(req.to || "") > today ? today : String(req.to || "");
+  if (!ok(from) || !ok(to) || from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > TITAN_TIME_DAYS) return { ok: false, error: "bad_request" };
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
+  const cache = CacheService.getScriptCache(), ck = "st_time_" + k.tenant + "_" + from + "_" + to;
+  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const dayAdd = function (d, n) { return new Date(Date.parse(d + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10); };
+  const names = titanNames_(k, !!req.fresh);
+  if (names.error) return fail(names, "names");
+  const ts = titanAll_("/payroll/v2/tenant/{tenant}/jobs/timesheets", { startedOn: titanUtc_(from), endedOn: titanUtc_(dayAdd(to, 1)), pageSize: 500 }, k, 60);
+  if (ts.error) return fail(ts, "timesheets");
+  const people = titanPeople_(k, !!req.fresh), who = function (id) { return people[String(id || "")] || (id ? "Person " + id : "No one"); };
+  const warn = {}, raw = [];
+  ts.list.forEach(function (t) {
+    if (!t || t.active === false) return;
+    const at = [t.dispatchedOn, t.arrivedOn, t.doneOn, t.canceledOn].map(function (v) { return titanLocal_(v, tz); });
+    const first = at.filter(Boolean).sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : a.min - b.min; })[0];
+    if (!first || first.day < from || first.day > to) return;
+    const rel = function (x) { return x ? x.min + Math.round((Date.parse(x.day + "T12:00:00Z") - Date.parse(first.day + "T12:00:00Z")) / 864e5) * 1440 : null; };
+    raw.push({ tech: who(t.technicianId), day: first.day, job: String(t.jobId || ""), m: at.map(rel) });
+  });
+  // the jobs: their numbers and business units (departments)
+  const jobs = {};
+  const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", raw.map(function (x) { return x.job; }), k);
+  if (jr.error) warn.jobs = jr.error;
+  else jr.list.forEach(function (j) { if (j && j.id != null) jobs[String(j.id)] = j; });
+  const rows = raw.map(function (x) {
+    const j = jobs[x.job] || {}, bu = names.bu[String(j.businessUnitId || "")] || "";
+    return [x.tech, x.day, x.job, String(j.jobNumber || x.job), bu, bu ? titanDept_(bu) : "", x.m[0], x.m[1], x.m[2], x.m[3]];
+  }).sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : (a[6] == null ? a[7] : a[6]) - (b[6] == null ? b[7] : b[6]); });
+  // non-job time: read by when it was made (a month before the first day: the office may put one on ahead), kept by its day
+  const nj = [];
+  const nr = titanAll_("/payroll/v2/tenant/{tenant}/non-job-timesheets", { createdOnOrAfter: titanUtc_(dayAdd(from, -31)), pageSize: 500 }, k, 20);
+  if (nr.error) warn.nonjob = nr.error;
+  else if (nr.list.length) {
+    const codes = {}, cr = titanAll_("/payroll/v2/tenant/{tenant}/timesheet-codes", { pageSize: 200 }, k, 3);
+    if (!cr.error) cr.list.forEach(function (c) { if (c && c.id != null) codes[String(c.id)] = String(c.description || c.code || c.name || "").slice(0, 60); });
+    nr.list.forEach(function (n) {
+      if (!n || n.active === false) return;
+      const a = titanLocal_(n.startedOn || n.startOn || n.start, tz), b = titanLocal_(n.endedOn || n.endOn || n.end, tz);
+      if (!a || a.day < from || a.day > to) return;
+      const end = b ? b.min + Math.round((Date.parse(b.day + "T12:00:00Z") - Date.parse(a.day + "T12:00:00Z")) / 864e5) * 1440 : null;
+      nj.push([who(n.employeeId || n.technicianId), a.day, codes[String(n.timesheetCodeId || "")] || "Non-job time", a.min, end]);
+    });
+    nj.sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[3] - b[3]; });
+  }
+  const out = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), ts: rows, nj: nj, warn: Object.keys(warn).length ? warn : null, more: !!ts.more, ms: REQ_ST_MS_ };
+  // kept a while (not when part couldn't be read)
+  try { const t = JSON.stringify(out); if (t.length < 95000 && !out.warn) cache.put(ck, t, to >= today ? 5 * 60 : 30 * 60); } catch (e) { /* too big to keep */ }
+  return out;
+}
+
 function hcpTest_(req) {
   const day = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : ""; };
   const from = day(req.from), to = day(req.to);
