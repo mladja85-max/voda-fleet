@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 178;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 179;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6567,6 +6567,22 @@ function hcpFirstDay_() {
   cache.put("hcp_first_day", day || "none", 6 * 3600);
   return { ok: true, day: day };
 }
+/** A job's state, two letters: its address's (a full name too: "Virginia"); else its zip's (200, 202–205: DC; 201 and
+ *  220–246: VA; 206–219: MD); else "". */
+function hcpState_(job) {
+  const a = (job && job.address) || {}, u = String(a.state || "").trim().toUpperCase().replace(/\./g, "").replace(/\s+/g, " ");
+  if (/^[A-Z]{2}$/.test(u)) return u;
+  const NAMES = { "VIRGINIA": "VA", "MARYLAND": "MD", "DISTRICT OF COLUMBIA": "DC", "WASHINGTON DC": "DC", "WASHINGTON, DC": "DC" };
+  if (NAMES[u]) return NAMES[u];
+  const z = /^(\d{3})/.exec(String(a.zip || a.postal_code || "").trim());
+  if (z) {
+    const n = Number(z[1]);
+    if (n === 200 || (n >= 202 && n <= 205)) return "DC";
+    if (n === 201 || (n >= 220 && n <= 246)) return "VA";
+    if (n >= 206 && n <= 219) return "MD";
+  }
+  return "";
+}
 function revRead_(year) {
   const y = /^\d{4}$/.test(String(year || "")) ? String(year) : String(new Date().getFullYear());
   const rows = revRows_(revSheet_(false)), days = {}, years = {};
@@ -6615,8 +6631,10 @@ function revSync_(req) {
     // still owed: done or under way (a visit still to come isn't owed yet)
     const owes = Math.round(Number(job.outstanding_balance) || 0);
     // (then, for Clients Per Month's lists: its Clients key and its Job type)
+    // (and, for Revenue per State, the state and town of its address)
     a.jobs.push([String(job.id || ""), String(job.invoice_number || ""), hcpClient_(job), k, Math.round(cents), owes,
-      String(job.description || type || "").replace(/\s+/g, " ").trim().slice(0, 80), String(job.work_status || "").slice(0, 30), first ? 1 : 0, ck, type.slice(0, 80)]);
+      String(job.description || type || "").replace(/\s+/g, " ").trim().slice(0, 80), String(job.work_status || "").slice(0, 30), first ? 1 : 0, ck, type.slice(0, 80),
+      hcpState_(job), String((job.address && job.address.city) || "").replace(/\s+/g, " ").trim().slice(0, 40)]);
     if (owes > 0 && !/^(scheduled|unscheduled|needs scheduling)$/i.test(String(job.work_status || "").trim()))
       a.unpaid.push([String(job.id || ""), String(job.invoice_number || ""), hcpClient_(job), k, Math.round(cents), owes,
         String(job.description || type || "").replace(/\s+/g, " ").trim().slice(0, 80)]);
