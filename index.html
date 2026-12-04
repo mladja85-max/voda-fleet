@@ -3012,6 +3012,17 @@ dialog#dlg:has(.er) { width: min(1000px, calc(100% - 24px)); }   /* a report: ro
 .titan-good { color: var(--ok); font-weight: 700; } .titan-bad { color: var(--due); font-weight: 700; }
 .titan-open-list summary { cursor: pointer; font-weight: 700; font-size: .9rem; color: var(--ink); padding: 4px 0; }
 .titan-wait { padding: 18px; }
+.titan-etile { text-align: left; font: inherit; color: inherit; cursor: pointer; border: 2px solid transparent; }
+.titan-etile.on { border-color: var(--accent); } .titan-etile:hover { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.titan-e-by { margin-left: 10px; font-weight: 700; color: var(--muted); font-size: .95rem; }
+.titan-ekinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.titan-etile.small .titan-big { font-size: 1.5rem; } .titan-etile.small { padding: 10px 14px; }
+.titan-etech { cursor: pointer; } .titan-etech.sel td { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.titan-est-st { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: .76rem; font-weight: 800; white-space: nowrap; }
+.titan-est-st.s { background: color-mix(in srgb, var(--ok) 16%, var(--surface)); color: var(--ok); } .titan-est-st.o { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
+.titan-est-st.d { background: color-mix(in srgb, var(--due) 13%, var(--surface)); color: var(--due); } .titan-est-st.x { background: color-mix(in srgb, var(--muted) 15%, var(--surface)); color: var(--muted); }
+.titan-tbl tr.titan-x td { opacity: .6; } .titan-chip-n { font-weight: 600; opacity: .75; }
+@media (max-width: 900px) { .titan-ekinds { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .titan-err-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 @media (max-width: 1100px) { .titan-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .titan-two { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .titan-tiles { grid-template-columns: minmax(0, 1fr); } .titan-note { font-size: .8rem; } .titan-tbl { font-size: .84rem; }
@@ -6515,7 +6526,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanEst", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -9451,8 +9462,9 @@ const TITAN_STATES = ["VA", "MD", "DC"];
 const TITAN_AREAS = { names: "Business units and job types", bu: "Business units", jt: "Job types", jobs: "Jobs", appts: "Appointments", invoices: "Invoices" };
 const TITAN_STALE = 3 * 60e3;                            // today: read again when what's on screen is older than this
 const titanJobUrl = id => `https://go.servicetitan.com/#/Job/Index/${encodeURIComponent(id)}`;
-const titanSt = { day: "", data: {}, busy: "", err: "" };   // data: what came back, by day; busy: the day being read
-function titanForget() { titanSt.data = {}; titanSt.err = ""; }
+const K_TITAN_SUB = "voda.titanSub";
+const titanSt = { day: "", data: {}, busy: "", err: "", sub: store.get(K_TITAN_SUB) === "est" ? "est" : "rev" };   // data: what came back, by day; busy: the day being read
+function titanForget() { titanSt.data = {}; titanSt.err = ""; titanE.data = {}; titanE.err = ""; }
 const titanStateOf = bu => { const m = /(?:^|\s)([A-Z]{2})$/.exec(String(bu || "").trim()); return m ? m[1] : ""; };
 function titanDayErr(e) {
   const area = e && TITAN_AREAS[e.area] ? `${TITAN_AREAS[e.area]}: ` : "";
@@ -9470,17 +9482,26 @@ async function titanLoad(day, fresh) {
 }
 /** A day's jobs added up: [¢, jobs]. */
 const titanSum = rows => rows.reduce((a, j) => [a[0] + (j[6] || 0), a[1] + 1], [0, 0]);
+/** The ServiceTitan tab's own tabs: Revenue & jobs, Estimates (then Timesheets and Calls, still to come). */
+function titanSubEl() {
+  const estOk = !apiLevel || apiLevel >= TITAN_EST_API, on = titanSt.sub === "est" && estOk ? "est" : "rev";
+  const go = k => { titanSt.sub = k; store.set(K_TITAN_SUB, k); renderTitan(); };
+  return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
+    h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "rev", "aria-selected": String(on === "rev"), onclick: () => go("rev") }, "Revenue & jobs"),
+    h("button", { class: "seg-btn" + (estOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "est", "aria-selected": String(on === "est"), disabled: !estOk,
+      title: estOk ? null : "Update the Google script first", onclick: () => go("est") }, "Estimates"),
+    ...[["Timesheets", "next"], ["Calls", "later"]].map(([t, w]) => h("button", { class: "seg-btn titan-soon", type: "button", role: "tab", "aria-selected": "false", disabled: true, title: "Coming " + w }, t, h("small", { text: w }))));
+}
 function renderTitan() {
   const box = $("titanView");
   if (!box || view.tab !== "titan" || !session) return;
+  if (titanSt.sub === "est" && (!apiLevel || apiLevel >= TITAN_EST_API)) return renderTitanEst(box);
   const today = lbToday(), lo = lbAddDays(today, -3660);
   if (!titanSt.day || titanSt.day > today) titanSt.day = today;
   const day = titanSt.day, d = titanSt.data[day], busy = titanSt.busy === day;
   if (apiLevel && !busy && !titanSt.busy && !titanSt.err && (!d || (day === today && Date.now() - (Date.parse(d.at) || 0) > TITAN_STALE))) setTimeout(() => titanLoad(day), 0);
   const pick = v => { titanSt.day = v; titanSt.err = ""; renderTitan(); };
-  const sub = h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
-    h("button", { class: "seg-btn", type: "button", role: "tab", "aria-selected": "true" }, "Revenue & jobs"),
-    ...[["Estimates", "next"], ["Timesheets", "later"], ["Calls", "later"]].map(([t, w]) => h("button", { class: "seg-btn titan-soon", type: "button", role: "tab", "aria-selected": "false", disabled: true, title: "Coming " + w }, t, h("small", { text: w }))));
+  const sub = titanSubEl();
   const bar = h("div", { class: "titan-bar" },
     h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Straight from ServiceTitan" }), " · nothing here is mixed with the Housecall Pro numbers on the other tabs · Admins only"),
     h("div", { class: "titan-when" }, dashDayStep("titanStep", day, today, lo, pick),
@@ -9556,6 +9577,142 @@ function renderTitan() {
       h("button", { class: "btn small", type: "button", onclick: () => { titanSt.err = ""; titanLoad(day, true); } }, "Try again")) : null,
     d.more ? h("p", { class: "dlg-err", id: "titanMore", text: "A very busy day: not every job could be read at once. Tell Claude." }) : null,
     tiles, h("div", { class: "titan-two" }, techCard, jobsCard)].filter(Boolean));
+}
+/* ---------- ServiceTitan › Estimates (Admins): a period's estimates, straight from ServiceTitan ----------
+   Each estimate by the day it was made: sold, open or dismissed (declined). The approval rates, as on Estimates: sold of
+   every estimate (sold, open and dismissed), by how many and by dollars (its subtotal); an estimate on a canceled job is
+   listed but never counted. Departments by business unit (Reconstruction = Repairs); Restoration's kinds by job type.
+   A technician: the ones on the job's first visit (an estimate with two counts for both). Read only. */
+const TITAN_EST_API = 181;                                // the Google script version that reads estimates
+const K_TITAN_EST = "voda.titanEst";
+const titanE = Object.assign({ per: "month", off: 0, from: "", to: "", grp: "all", st: "all", tech: "" }, store.get(K_TITAN_EST) || {}, { data: {}, busy: "", err: "", more: 0 });
+const titanESave = () => store.set(K_TITAN_EST, { per: titanE.per, off: titanE.off, from: titanE.from, to: titanE.to, grp: titanE.grp, st: titanE.st, tech: titanE.tech });
+const TITAN_E_GRPS = [["all", "All estimates"], ["r", "Restoration"], ["c", "Cleaning"], ["p", "Repairs"], ["o", "Other"]];
+const TITAN_E_KINDS = [["w", "Water damage"], ["m", "Mold"], ["f", "Fire & smoke"], ["u", "Not sorted"]];
+const TITAN_E_ST = [["all", "All"], ["s", "Sold"], ["o", "Open"], ["d", "Dismissed"], ["x", "Canceled job"]];
+const titanEStName = e => e[15] ? "Canceled job" : ({ s: "Sold", o: "Open", d: "Dismissed" })[e[4]] || "Open";
+const titanEIn = (e, g) => g === "all" || (g.length === 1 && "rcpo".includes(g) ? e[8] === g : e[8] === "r" && e[9] === g);
+function titanERange() {
+  const today = lbToday(), per = EST_PER[titanE.per] ? titanE.per : "month", off = Math.min(0, Number(titanE.off) || 0);
+  let r;
+  if (per === "dates") {
+    let from = lbOkDay(titanE.from, today) ? titanE.from : `${today.slice(0, 7)}-01`, to = lbOkDay(titanE.to, today) ? titanE.to : today;
+    if (to < from) [from, to] = [to, from];
+    r = { from, to, label: revSpanText(from, to) };
+  } else r = ofRange(per, off);
+  return Object.assign(r, { per, off, end: r.to > today ? today : r.to });
+}
+async function titanEstLoad(from, to, fresh) {
+  if (!titanCan() || !apiLevel || titanE.busy) return;
+  const key = `${from}_${to}`;
+  titanE.busy = key; titanE.err = "";
+  renderTitan();
+  try { const r = await api("titanEst", { from, to, fresh: !!fresh }, 240000); titanE.data[key] = r; }
+  catch (e) { titanE.err = titanDayErr(e); }
+  titanE.busy = "";
+  if (view.tab === "titan") renderTitan();
+}
+/** A set of estimates added up: how many (canceled jobs' left out), sold, the dollars, open, dismissed, canceled. */
+function titanESum(list) {
+  const o = { n: 0, c: 0, sn: 0, sc: 0, on: 0, dn: 0, xn: 0 };
+  for (const e of list) {
+    if (e[15]) { o.xn++; continue; }
+    o.n++; o.c += e[5] || 0;
+    if (e[4] === "s") { o.sn++; o.sc += e[5] || 0; } else if (e[4] === "d") o.dn++; else o.on++;
+  }
+  return o;
+}
+const titanPct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
+function renderTitanEst(box) {
+  const today = lbToday(), r = titanERange(), key = `${r.from}_${r.end}`, d = titanE.data[key], busy = titanE.busy === key;
+  const tooLong = revLen(r.from, r.end) > 400;
+  if (apiLevel && !busy && !titanE.busy && !titanE.err && !tooLong && r.from <= today && (!d || (r.end >= today && Date.now() - (Date.parse(d.at) || 0) > 5 * 60e3))) setTimeout(() => titanEstLoad(r.from, r.end), 0);
+  const go = () => { titanE.err = ""; titanE.more = 0; titanESave(); renderTitan(); };
+  const len = revLen(r.from, r.to);
+  const step = n => { if (r.per === "dates") { titanE.from = lbAddDays(r.from, n * len); titanE.to = lbAddDays(r.to, n * len); } else titanE.off = Math.min(0, r.off + n); go(); };
+  const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }),
+    lbDateInput({ id, value, min: LB_FIRST_DAY, max: today, "aria-label": label }, onpick, LB_FIRST_DAY, today));
+  const bar = h("div", { class: "titan-bar" },
+    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Straight from ServiceTitan" }), " · nothing here is mixed with the Housecall Pro numbers on the other tabs · Admins only"),
+    h("div", { class: "titan-when" },
+      lbSeg(Object.entries(EST_PER), r.per, k => { if (k === "dates" && r.per !== "dates") { titanE.from = r.from; titanE.to = r.end; } titanE.per = k; titanE.off = 0; go(); }, "Period"),
+      r.per === "dates"
+        ? h("div", { class: "lb-daybar lb-payrange", id: "titanEDates" }, dateBox("titanEFrom", r.from, "From", v => { titanE.from = v; go(); }), dateBox("titanETo", r.to, "To", v => { titanE.to = v; go(); }))
+        : h("div", { class: "of-step" },
+          h("button", { class: "btn small", type: "button", id: "titanEPrev", "aria-label": "Earlier", onclick: () => step(-1) }, "‹"),
+          h("strong", { id: "titanELabel", text: r.label + (r.to >= today && r.from <= today && r.per !== "day" ? " (so far)" : "") }),
+          h("button", { class: "btn small", type: "button", id: "titanENext", "aria-label": "Later", disabled: r.off >= 0, onclick: () => step(1) }, "›")),
+      h("span", { class: "meta", id: "titanAt", text: busy ? "Reading ServiceTitan…" : d ? `Read ${fmtTime(new Date(d.at))}` : "" }),
+      h("button", { class: "btn small", type: "button", id: "titanAgain", disabled: !!titanE.busy || tooLong, onclick: () => titanEstLoad(r.from, r.end, true) }, "Read again")));
+  const head = [titanSubEl(), bar];
+  if (tooLong) return box.replaceChildren(...head, h("div", { class: "panel titan-wait" }, h("p", { class: "dlg-err", id: "titanErr", text: "Pick 400 days or fewer: a year at most at a time." })));
+  if (r.from > today) return box.replaceChildren(...head, h("div", { class: "panel titan-wait" }, h("p", { class: "meta", text: "These days haven't come yet." })));
+  if (!d) return box.replaceChildren(...head, h("div", { class: "panel titan-wait" }, titanE.err
+    ? [h("p", { class: "dlg-err", id: "titanErr", text: titanE.err }), h("button", { class: "btn small", type: "button", onclick: () => { titanE.err = ""; titanEstLoad(r.from, r.end, true); } }, "Try again")]
+    : h("p", { class: "loading", text: "Reading ServiceTitan's estimates… (a year takes up to a few minutes)" })));
+  const all = d.est || [], has = g => all.some(e => titanEIn(e, g));
+  const grp = TITAN_E_GRPS.concat(TITAN_E_KINDS).some(([k]) => k === titanE.grp) && (titanE.grp === "all" || has(titanE.grp)) ? titanE.grp : "all";
+  const pickGrp = k => { titanE.grp = k; titanE.tech = ""; go(); };
+  const tile = (k, name, small) => {
+    const o = titanESum(all.filter(e => titanEIn(e, k)));
+    return h("button", { type: "button", class: "dash-card titan-tile titan-etile" + (small ? " small" : "") + (k === grp ? " on" : ""), "data-g": k, "aria-pressed": String(k === grp), onclick: () => pickGrp(k) },
+      h("div", { class: "dash-head" }, h("h3", { class: "dash-k" }, k.length === 1 && "rcpo".includes(k) ? h("i", { class: "rev-dot " + k }) : null, name), h("small", { class: "meta", text: `${fmt(o.n)} estimate${o.n === 1 ? "" : "s"}` })),
+      h("div", { class: "dash-big" }, h("b", { class: "titan-big", text: titanPct(o.sn, o.n) }), h("span", { class: "titan-e-by", text: o.c ? `${titanPct(o.sc, o.c)} by $` : "" })),
+      h("p", { class: "titan-sub-l" }, h("b", { text: fmt(o.sn) }), ` of ${fmt(o.n)} sold · `, h("b", { text: lbMoney(o.sc / 100) }), ` of ${lbMoney(o.c / 100)}`),
+      h("p", { class: "titan-open" }, `Open ${fmt(o.on)} · Dismissed ${fmt(o.dn)}${o.xn ? ` · ${fmt(o.xn)} on canceled jobs (not counted)` : ""}`));
+  };
+  const tiles = h("div", { class: "titan-tiles", id: "titanETiles" }, ...TITAN_E_GRPS.filter(([k]) => k === "all" || k !== "o" || has("o")).map(([k, n]) => tile(k, n)));
+  const kinds = has("r") ? h("div", { class: "titan-ekinds", id: "titanEKinds" }, ...TITAN_E_KINDS.filter(([k]) => k !== "u" || has("u")).map(([k, n]) => tile(k, n, true))) : null;
+  // technicians: each one's estimates in the group picked (those on the job's first visit)
+  const inGrp = all.filter(e => titanEIn(e, grp)), byTech = new Map();
+  for (const e of inGrp) for (const t of (e[12] && e[12].length ? e[12] : [""])) { if (!byTech.has(t)) byTech.set(t, []); byTech.get(t).push(e); }
+  const techRows = [...byTech.entries()].map(([t, l]) => [t, titanESum(l)]).sort((a, b) => (!a[0]) - (!b[0]) || b[1].sc - a[1].sc || b[1].n - a[1].n);
+  const tech = titanE.tech && byTech.has(titanE.tech === "none" ? "" : titanE.tech) ? titanE.tech : "";
+  const techCard = h("section", { class: "dash-card titan-card" },
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Technicians" }), h("small", { class: "meta", text: "on the job's first visit · tap one for his estimates" })),
+    d.warn && d.warn.techs ? h("p", { class: "dlg-err titan-warn", id: "titanETechWarn", text: d.warn.techs === "st_forbidden" ? "Technicians couldn't be read: in the Developer Portal, edit VODA Hub's API scopes, tick Read for Dispatch (appointment assignments), then approve it again in ServiceTitan." : `Technicians couldn't be read: ${titanErr({ error: d.warn.techs })}` }) : null,
+    techRows.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanETechs" },
+      h("thead", null, h("tr", null, h("th", { text: "Technician" }), h("th", { class: "n", text: "Estimates" }), h("th", { class: "n", text: "Sold" }), h("th", { class: "n", text: "Sold $" }),
+        h("th", { class: "n", text: "Approval" }), h("th", { class: "n", text: "By $" }), h("th", { class: "n", text: "Open" }), h("th", { class: "n", text: "Dismissed" }))),
+      h("tbody", null, techRows.map(([t, o]) => h("tr", { class: "titan-etech" + ((t || "none") === tech ? " sel" : ""), "data-tech": t || "none", role: "button", tabindex: "0",
+          onclick: () => { titanE.tech = (t || "none") === tech ? "" : (t || "none"); go(); }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } },
+        h("td", null, t || h("span", { class: "meta", text: "No technician" })), h("td", { class: "n" }, fmt(o.n), h("small", { class: "meta", text: ` · ${lbMoney(o.c / 100)}` })),
+        h("td", { class: "n", text: fmt(o.sn) }), h("td", { class: "n" }, h("b", { text: lbMoney(o.sc / 100) })), h("td", { class: "n" }, h("b", { text: titanPct(o.sn, o.n) })),
+        h("td", { class: "n", text: titanPct(o.sc, o.c) }), h("td", { class: "n", text: fmt(o.on) }), h("td", { class: "n", text: fmt(o.dn) })))))) : h("p", { class: "meta", text: "No estimates here." }));
+  // the estimates: the group (and technician) picked, by status; newest first, canceled jobs' last
+  const stK = TITAN_E_ST.some(([k]) => k === titanE.st) ? titanE.st : "all";
+  const stOf = e => (e[15] ? "x" : e[4]);
+  const listAll = inGrp.filter(e => !tech || (tech === "none" ? !(e[12] && e[12].length) : (e[12] || []).includes(tech)));
+  const list = listAll.filter(e => stK === "all" || stOf(e) === stK).sort((a, b) => (a[15] - b[15]) || (a[6] < b[6] ? 1 : a[6] > b[6] ? -1 : 0));
+  const LIM = 200 + 200 * (titanE.more || 0), tot = list.reduce((n, e) => n + (e[5] || 0), 0);
+  const stChips = h("div", { class: "rps-chips", id: "titanEStChips" }, h("span", { class: "rps-lab", text: "Status" }),
+    TITAN_E_ST.map(([k, t]) => { const n = k === "all" ? listAll.length : listAll.filter(e => stOf(e) === k).length;
+      return h("button", { type: "button", class: "rps-chip" + (k === stK ? " on" : ""), "data-k": k, "aria-pressed": String(k === stK), onclick: () => { titanE.st = k; go(); } }, t, h("small", { class: "titan-chip-n", text: ` ${fmt(n)}` })); }));
+  const name = (TITAN_E_GRPS.concat(TITAN_E_KINDS).find(([k]) => k === grp) || [, "All estimates"])[1];
+  const listCard = h("section", { class: "dash-card titan-card", id: "titanEList" },
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", id: "titanEListTitle", text: `${name}${tech ? ` · ${tech === "none" ? "No technician" : tech}` : ""}` }),
+      h("small", { class: "meta", id: "titanEListSum", text: `${fmt(list.length)} estimate${list.length === 1 ? "" : "s"} · ${lbMoney(tot / 100)} · newest first` })),
+    d.warn && d.warn.clients ? h("p", { class: "meta titan-warn", id: "titanEClientWarn", text: d.warn.clients === "st_forbidden" ? "Clients' names couldn't be read: tick Read for CRM (customers) in VODA Hub's API scopes, then approve it again in ServiceTitan." : `Clients' names couldn't be read: ${titanErr({ error: d.warn.clients })}` }) : null,
+    stChips,
+    list.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanETable" },
+      h("thead", null, h("tr", null, h("th", { text: "Made" }), h("th", { text: "Estimate" }), h("th", { text: "Job #" }), h("th", { text: "Client" }), h("th", { text: "Business unit" }),
+        h("th", { text: "Technician" }), h("th", { text: "Status" }), h("th", { class: "n", text: "Amount" }))),
+      h("tbody", null, list.slice(0, LIM).map(e => h("tr", { "data-est": e[0], class: e[15] ? "titan-x" : null },
+        h("td", { text: lbDayText(e[6]) + (e[6].slice(0, 4) !== today.slice(0, 4) ? `, ${e[6].slice(0, 4)}` : "") }),
+        h("td", { text: e[3] || "–" }),
+        h("td", null, e[1] ? h("a", { class: "titan-job", href: titanJobUrl(e[1]), target: "_blank", rel: "noopener", title: "Open the job in ServiceTitan" }, `${e[2] || e[1]} ↗`) : "–"),
+        h("td", { text: e[14] || "–" }),
+        h("td", null, h("span", { class: "titan-bu" + (e[8] === "o" ? " o" : ""), text: e[10] || "No business unit" })),
+        h("td", { text: (e[12] || []).join(", ") || "–" }),
+        h("td", null, h("span", { class: "titan-est-st " + stOf(e), text: titanEStName(e) }), e[4] === "s" && (e[13] || e[7]) ? h("small", { class: "meta", text: ` ${[e[13], e[7] ? lbDayText(e[7]) : ""].filter(Boolean).join(" · ")}` }) : null),
+        h("td", { class: "n" }, h("b", { text: lbMoney((e[5] || 0) / 100) })))))))
+      : h("p", { class: "meta", id: "titanENone", text: "No estimates here." }),
+    list.length > LIM ? h("button", { class: "btn small", type: "button", id: "titanEMore", onclick: () => { titanE.more = (titanE.more || 0) + 1; renderTitan(); } }, `Show ${fmt(Math.min(200, list.length - LIM))} more`) : null);
+  const how = howFold("titanEHow", h("p", { class: "hint", text: "Every estimate made in these days (the day it was made), straight from ServiceTitan. Approval: the estimates sold of every estimate (sold, open and dismissed), by how many and by dollars (each estimate's subtotal, before tax). Dismissed estimates (declined) count; an estimate on a canceled job is listed but never counted. Departments by the business unit (Reconstruction = Repairs); Restoration's kinds by the job type. A technician: the ones on the job's first visit; an estimate with two counts for both." }));
+  box.replaceChildren(...[...head,
+    titanE.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanE.err} Showing what was read ${fmtTime(new Date(d.at))}.` })) : null,
+    d.more ? h("p", { class: "dlg-err", id: "titanEMoreWarn", text: "So many estimates that not every one could be read at once: pick fewer days." }) : null,
+    tiles, kinds, h("div", { class: "titan-two" }, techCard, listCard), how].filter(Boolean));
 }
 /* ---------- ServiceTitan: check the connection (Admins) ----------
    The Google script reads ServiceTitan (read only) through VODA Hub, the app made in ServiceTitan's Developer Portal,
@@ -18711,7 +18868,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
   supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
-  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDay: "ServiceTitan", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
+  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDay: "ServiceTitan", titanEst: "ServiceTitan estimates", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
   deleteService: "Truck: a service taken off", deleteTruck: "Truck taken off", supplyStatus: "Warehouse: status", saveChecklist: "Warehouse: a checklist", lbRename: "Leaderboard: a rename",
   comClients: "Commercial clients", pcAssign: "Past clients: who calls which", kpiPeople: "KPI: people", kpiImport: "KPI: import", estCall: "Estimates: a call", estCallDays: "Estimates: call days",
@@ -26192,7 +26349,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 363;                   // the same number as sw.js's CACHE ("voda-fleet-v363"): both go up with every change
+const APP_BUILD = 364;                   // the same number as sw.js's CACHE ("voda-fleet-v364"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
