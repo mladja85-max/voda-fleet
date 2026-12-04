@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 182;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 183;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -451,6 +451,9 @@ function doPost(e) {
       case "titanEst":    // the ServiceTitan tab › Estimates (Admins): a period's estimates
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanEst_(req));
+      case "titanCalls":  // the ServiceTitan tab › Calls (Admins): a period's calls
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(titanCalls_(req));
       case "titanTime":   // the ServiceTitan tab › Timesheets (Admins): a period's job and non-job timesheets
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanTime_(req));
@@ -6024,6 +6027,67 @@ function titanTime_(req) {
   // kept a while (not when part couldn't be read)
   try { const t = JSON.stringify(out); if (t.length < 95000 && !out.warn) cache.put(ck, t, to >= today ? 5 * 60 : 30 * 60); } catch (e) { /* too big to keep */ }
   return out;
+}
+
+/* ---------- ServiceTitan › Calls (Admins): the calls on numbers connected to ServiceTitan ----------
+   Each call: when, in or out, how ServiceTitan classified it (booked, unbooked, abandoned, not a lead, excused), how
+   long, who took it, the campaign (the number it came in on), the reason, the client, the job booked. Read only. */
+const TITAN_CALL_DAYS = 92;
+/** A call's length in seconds: a number, or "hh:mm:ss" (with "d." days in front, sometimes). */
+function titanSecs_(v) {
+  if (typeof v === "number") return isFinite(v) && v > 0 ? Math.round(v) : 0;
+  const m = /^(?:(\d+)\.)?(\d+):(\d{1,2}):(\d{1,2})(?:\.\d+)?$/.exec(String(v || "").trim());
+  return m ? (Number(m[1] || 0) * 86400 + Number(m[2]) * 3600 + Number(m[3]) * 60 + Number(m[4])) : 0;
+}
+/** How ServiceTitan classified a call: "b" booked, "u" unbooked, "a" abandoned, "n" not a lead, "x" excused, "" other. */
+function titanCallType_(c) {
+  const t = String((c && (c.callType && typeof c.callType === "object" ? c.callType.name : c.callType)) || "").toLowerCase().replace(/[\s_-]/g, "");
+  if (/unbook/.test(t)) return "u";
+  if (/book/.test(t)) return "b";
+  if (/abandon/.test(t)) return "a";
+  if (/notlead|nolead/.test(t)) return "n";
+  if (/excus/.test(t)) return "x";
+  return c && c.reason && c.reason.lead === false ? "n" : "";
+}
+/** { ok, from, to, today, at, calls: [[id, day, minute, "i"|"o", type, seconds, agent, campaign, reason, client,
+ *  their number, job #, business unit, dept]], more, ms }. */
+function titanCalls_(req) {
+  const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
+  const ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) && !isNaN(Date.parse(d + "T12:00:00Z")); };
+  const from = String(req.from || ""), to = String(req.to || "") > today ? today : String(req.to || "");
+  if (!ok(from) || !ok(to) || from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > TITAN_CALL_DAYS) return { ok: false, error: "bad_request" };
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
+  const cache = CacheService.getScriptCache(), ck = "st_calls_" + k.tenant + "_" + from + "_" + to;
+  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const next = new Date(Date.parse(to + "T12:00:00Z") + 864e5).toISOString().slice(0, 10);
+  const q = { createdOnOrAfter: titanUtc_(from), createdBefore: titanUtc_(next), pageSize: 500 };
+  let r = titanAll_("/telecom/v3/tenant/{tenant}/calls", q, k, 60);
+  if (r.error === "st_not_found") r = titanAll_("/telecom/v2/tenant/{tenant}/calls", q, k, 60);   // an older address for it
+  if (r.error) return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: "calls" };
+  const nm = function (o) { return String((o && typeof o === "object" ? o.name : o) || "").replace(/\s+/g, " ").trim().slice(0, 60); };
+  const seen = {}, rows = [];
+  r.list.forEach(function (x) {
+    if (!x) return;
+    const c = x.leadCall && typeof x.leadCall === "object" ? x.leadCall : x;
+    const id = String(c.id != null ? c.id : x.id);
+    if (seen[id] || c.active === false) return;
+    seen[id] = 1;
+    const when = c.receivedOn || c.createdOn || x.createdOn;
+    const d = when ? new Date(when) : null;
+    if (!d || isNaN(d)) return;
+    const t = Utilities.formatDate(d, tz, "yyyy-MM-dd HH:mm");
+    if (t.slice(0, 10) < from || t.slice(0, 10) > to) return;
+    const out = /out/i.test(String(c.direction || ""));
+    const bu = nm(x.businessUnit || c.businessUnit);
+    rows.push([id, t.slice(0, 10), Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)), out ? "o" : "i", titanCallType_(c), titanSecs_(c.duration),
+      nm(c.agent) || nm(c.createdBy), nm(c.campaign), nm(c.reason), nm(c.customer), String((out ? c.to : c.from) || "").replace(/[^\d+]/g, "").slice(-15),
+      String(x.jobNumber || c.jobNumber || ""), bu, bu ? titanDept_(bu) : ""]);
+  });
+  rows.sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[2] - b[2]; });
+  const res = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), calls: rows, more: !!r.more, ms: REQ_ST_MS_ };
+  try { const s = JSON.stringify(res); if (s.length < 95000) cache.put(ck, s, to >= today ? 5 * 60 : 30 * 60); } catch (e) { /* too big to keep */ }
+  return res;
 }
 
 function hcpTest_(req) {
