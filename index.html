@@ -151,7 +151,7 @@ button { font: inherit; color: inherit; }
   body .sup, body .lb { max-width: 1000px; width: 100%; }
   body[data-tab="leaderboard"][data-lbtab="payroll"] .lb, body[data-tab="leaderboard"][data-lbtab="enter"] .lb, body[data-tab="leaderboard"][data-lbtab="dash"] .lb { max-width: none; }
   body[data-tab="estimates"] #estView { max-width: 1320px; }
-  body[data-tab="office"] .lb:has(.rps-card) { max-width: 1320px; }   /* Revenue per State: every state across without sliding sideways */
+  body[data-tab="office"] .lb:has(.rps-card) { max-width: 1880px; }   /* Revenue per State: every state across, and the zip codes beside them */
   body[data-tab="attendance"] #atView { max-width: 1900px; }   /* Attendance: everyone across, like the Excel */   /* Estimates: By person in charge's 11 columns without sliding sideways */
   /* Enter numbers: three cards a row across the whole page (from the same left edge) */
   body[data-lbtab="enter"] .lb-enter, body[data-lbtab="enter"] .lb-enter:has(.lb-jobs) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -3020,6 +3020,14 @@ dialog#dlg:has(.er) { width: min(1000px, calc(100% - 24px)); }   /* a report: ro
 .rps-bar { flex-wrap: wrap; }
 .rps-cmp select { font: inherit; font-weight: 700; padding: 5px 8px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .rps-card { display: grid; gap: 10px; }
+.rps-top { display: grid; gap: 14px; align-items: start; } .rps-top > .rps-card { margin: 0; }
+@media (min-width: 1500px) { .rps-top { grid-template-columns: minmax(0, 1fr) minmax(380px, 470px); } }
+.rps-zip-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.rps-find { flex: 1 1 140px; min-width: 0; max-width: 220px; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: .88rem; }
+.rps-zip-scroll { max-height: 640px; overflow-y: auto; }
+.rps-zip-row { cursor: pointer; } .rps-zip-row:hover td { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.rps-zip-row.sel td { background: color-mix(in srgb, var(--accent) 11%, var(--surface)); } .rps-zip-row.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.rps-zip-m { position: relative; } .rps-zip-share { display: block; height: 3px; border-radius: 2px; background: var(--accent); opacity: .45; margin: 3px 0 0 auto; }
 .rps-h { display: flex; justify-content: space-between; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; }
 .rps-h h3 { margin: 0; font-size: .82rem; letter-spacing: .07em; text-transform: uppercase; } .rps-h-r { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rps-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .rps-chips.sub { padding-left: 72px; }
@@ -14723,7 +14731,7 @@ async function revEnsure(ranges, force, src) {
   const lacks = v => !v[11] || (apiLevel >= UNPAID_API && !Array.isArray(v[12])) || (apiLevel >= JOBS_API && !Array.isArray(v[13]))
     || (src === "cpm" && apiLevel >= CPM_API && (!v[14] || typeof v[14] !== "object"))   // Clients Per Month: read before the script kept each day's clients
     || (src === "cpm" && apiLevel >= CPM_JOBS_API && Array.isArray(v[13]) && v[13].some(j => Array.isArray(j) && j.length < 10))   // ... or each job's
-    || (src === "rps" && apiLevel >= RPS_API && Array.isArray(v[13]) && v[13].some(j => Array.isArray(j) && j.length < 12));   // Revenue per State: read before the script kept each job's state
+    || (src === "rps" && apiLevel >= RPS_API && Array.isArray(v[13]) && v[13].some(j => Array.isArray(j) && j.length < rpsKeep()));   // Revenue per State: read before the script kept each job's state (or zip)
   for (let [from, to, full] of ranges) {
     if (to > today) to = today;
     for (let d = from; d <= to; d = lbAddDays(d, 1)) {
@@ -21312,10 +21320,12 @@ function renderOffice() {
    Admins download them. From Housecall Pro, as Operations: each visit's money on its day, a job counted once (its first
    visit); each job's state from its address (else its zip). Days read before the app kept the state are read again. ---- */
 const RPS_API = 179;                                      // the Google script version that keeps each job's state and town
+const RPS_ZIP_API = 180;                                  // ... and its zip code
+const rpsKeep = () => (apiLevel >= RPS_ZIP_API ? 14 : 12);   // a saved job line's length once it has all of them
 const rpsCan = () => canSee("revenue") && (!apiLevel || apiLevel >= RPS_API);
 const K_RPS = "voda.rpsView";
-const rpsView = Object.assign({ per: "month", off: 0, from: "", to: "", cmp: "prev", cf: "", ct: "", show: "all", st: "*", sv: "", more: 0 }, store.get(K_RPS) || {});
-const rpsSave = () => store.set(K_RPS, { per: rpsView.per, off: rpsView.off, from: rpsView.from, to: rpsView.to, cmp: rpsView.cmp, cf: rpsView.cf, ct: rpsView.ct, show: rpsView.show, st: rpsView.st, sv: rpsView.sv });
+const rpsView = Object.assign({ per: "month", off: 0, from: "", to: "", cmp: "prev", cf: "", ct: "", show: "all", st: "*", sv: "", zip: "*", zs: "c", zq: "", zall: false, more: 0 }, store.get(K_RPS) || {});
+const rpsSave = () => store.set(K_RPS, { per: rpsView.per, off: rpsView.off, from: rpsView.from, to: rpsView.to, cmp: rpsView.cmp, cf: rpsView.cf, ct: rpsView.ct, show: rpsView.show, st: rpsView.st, sv: rpsView.sv, zip: rpsView.zip, zs: rpsView.zs });
 const RPS_STATES = [["VA", "Virginia"], ["MD", "Maryland"], ["DC", "Washington, DC"]];
 const RPS_SV = [["rw", "Water damage"], ["rm", "Mold"], ["rf", "Fire & smoke"], ["ru", "Not sorted"]];   // Remediation's
 const RPS_DEPS = [["r", "Remediation"], ["p", "Repairs"], ["c", "Cleaning"], ["o", "Other"]];
@@ -21336,8 +21346,8 @@ function rpsLines(days, from, to) {
     let old = false;
     for (const x of v[13]) {
       if (!Array.isArray(x)) continue;
-      if (x.length < 12) old = true;
-      out.lines.push({ day: d, id: x[0], inv: x[1], client: x[2], sv: rpsSvOf(x), st: String(x[11] || ""), city: String(x[12] || ""), c: Math.round(Number(x[4]) || 0), first: x[8] ? 1 : 0, dep: x[3] });
+      if (x.length < rpsKeep()) old = true;
+      out.lines.push({ day: d, id: x[0], inv: x[1], client: x[2], sv: rpsSvOf(x), st: String(x[11] || ""), city: String(x[12] || ""), zip: String(x[13] || ""), c: Math.round(Number(x[4]) || 0), first: x[8] ? 1 : 0, dep: x[3] });
     }
     if (old) out.missing++;
   }
@@ -21408,7 +21418,7 @@ function rpsEl() {
   const has = k => all.some(x => rpsSvIn(x.sv, k) && x.c);
   const rows = [["r", "Remediation", "grp"], ...RPS_SV.filter(([k]) => k !== "ru" || has("ru")).map(([k, t]) => [k, t, "kid"]), ["p", "Repairs", ""], ["c", "Cleaning", ""]]
     .concat(has("o") ? [["o", "Other", ""]] : []).filter(([k]) => rpsView.show === "all" || rpsView.show === k || (rpsView.show === "r" && k[0] === "r"));
-  const pickCell = (k, st) => { rpsView.sv = k === "all" ? "" : k; rpsView.st = st === undefined ? "*" : st; rpsView.more = 0; rpsSave(); renderOffice(); setTimeout(() => { const el = $("rpsList"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 0); };
+  const pickCell = (k, st) => { rpsView.sv = k === "all" ? "" : k; rpsView.st = st === undefined ? "*" : st; rpsView.zip = "*"; rpsView.more = 0; rpsSave(); renderOffice(); setTimeout(() => { const el = $("rpsList"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 0); };
   const selSv = rpsView.sv || "", selSt = rpsView.st === undefined || rpsView.st === "*" ? undefined : rpsView.st;
   const cell = (k, st) => {
     const a = rpsSum(cur.lines, k === "all" ? "" : k, st), b = C ? rpsSum(old.lines, k === "all" ? "" : k, st) : null;
@@ -21433,40 +21443,82 @@ function rpsEl() {
     h("div", { class: "lb-scroll" }, h("table", { class: "rps-tbl", id: "rpsTable" }, head, body)));
   // the invoices: every visit in the box tapped (or the chips), in date order
   const stPick = selSt === undefined ? "*" : selSt;
-  const list = cur.lines.filter(x => rpsSvIn(x.sv, selSv) && (selSt === undefined || x.st === selSt)).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : String(a.inv).localeCompare(String(b.inv), undefined, { numeric: true }));
+  const inBox = x => rpsSvIn(x.sv, selSv) && (selSt === undefined || x.st === selSt), selZip = rpsView.zip === undefined ? "*" : rpsView.zip;
+  const list = cur.lines.filter(x => inBox(x) && (selZip === "*" || x.zip === selZip)).sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : String(a.inv).localeCompare(String(b.inv), undefined, { numeric: true }));
   const tot = list.reduce((a, x) => a + x.c, 0), years = r.from.slice(0, 4) !== end.slice(0, 4), LIM = 300 + 300 * (rpsView.more || 0);
   const dayText = d => { const x = lbDate(d); return `${MONTHS[x.getMonth()]} ${x.getDate()}${years ? `, ${d.slice(0, 4)}` : ""}`; };
   const svCell = x => h("span", { class: "rps-sv" }, h("i", { class: x.sv.length === 1 ? "rev-dot " + x.sv : "rps-dot", style: x.sv.length > 1 ? `background:${rpsColor(x.sv)}` : null }), rpsSvName(x.sv));
-  const stChips = chips("State", [["*", "All"]].concat(states.map(st => [st, st || "No state"])), stPick, k => { rpsView.st = k; rpsView.more = 0; rpsSave(); renderOffice(); }, "rpsStChips");
+  const stChips = chips("State", [["*", "All"]].concat(states.map(st => [st, st || "No state"])), stPick, k => { rpsView.st = k; rpsView.zip = "*"; rpsView.more = 0; rpsSave(); renderOffice(); }, "rpsStChips");
+  const zipChip = selZip !== "*" ? h("div", { class: "rps-chips", id: "rpsZipChip" }, h("span", { class: "rps-lab", text: "Zip code" }),
+    h("button", { type: "button", class: "rps-chip on", "aria-label": "Every zip code", onclick: () => { rpsView.zip = "*"; rpsView.more = 0; rpsSave(); renderOffice(); } }, selZip || "No zip", " ✕")) : null;
   const depOf = selSv[0] === "r" ? "r" : selSv;
   const svChips = chips("Service", [["", "All"], ["r", "Remediation", "r"], ["p", "Repairs", "p"], ["c", "Cleaning", "c"]].concat(has("o") ? [["o", "Other", "o"]] : []), depOf, k => { rpsView.sv = k; rpsView.more = 0; rpsSave(); renderOffice(); }, "rpsSvChips");
   const kindChips = depOf === "r" ? chips("Remediation", [["r", "All remediation"]].concat(RPS_SV.filter(([k]) => k !== "ru" || has("ru")).map(([k, t]) => [k, t, rpsColor(k)])), selSv, k => { rpsView.sv = k; rpsView.more = 0; rpsSave(); renderOffice(); }, "rpsKindChips", true) : null;
   const listCard = h("section", { class: "panel rps-card", id: "rpsList" },
-    h("div", { class: "rps-h" }, h("h3", { id: "rpsListTitle", text: `${rpsSvName(selSv)} · ${selSt === undefined ? "All states" : rpsStateName(selSt)}` }),
+    h("div", { class: "rps-h" }, h("h3", { id: "rpsListTitle", text: `${rpsSvName(selSv)} · ${selSt === undefined ? "All states" : rpsStateName(selSt)}${selZip !== "*" ? ` · ${selZip || "No zip"}` : ""}` }),
       h("span", { class: "rps-h-r" }, h("span", { class: "meta", id: "rpsListSum", text: `${fmt(list.length)} invoice${list.length === 1 ? "" : "s"} · ${lbMoney(tot / 100)} · in date order` }),
         isAdmin() ? h("button", { class: "btn small", type: "button", id: "rpsCsv", disabled: !!missing || !list.length, title: missing ? "Once every day is read" : "These invoices, as a spreadsheet (opens in Excel or Google Sheets)",
-          onclick: () => rpsCsv(list, r.from, end, selSv, selSt) }, "Download spreadsheet") : null)),
-    stChips, svChips, kindChips,
+          onclick: () => rpsCsv(list, r.from, end, selSv, selSt, selZip) }, "Download spreadsheet") : null)),
+    stChips, svChips, kindChips, zipChip,
     list.length ? h("div", { class: "lb-scroll" }, h("table", { class: "rps-inv", id: "rpsInv" },
-      h("thead", null, h("tr", null, h("th", { text: "Day" }), h("th", { text: "Invoice" }), h("th", { text: "Client" }), h("th", { text: "City, state" }), h("th", { text: "Service" }), h("th", { class: "n", text: "Amount" }))),
+      h("thead", null, h("tr", null, h("th", { text: "Day" }), h("th", { text: "Invoice" }), h("th", { text: "Client" }), h("th", { text: "City, state, zip" }), h("th", { text: "Service" }), h("th", { class: "n", text: "Amount" }))),
       h("tbody", null, list.slice(0, LIM).map(x => h("tr", { "data-inv": x.inv },
         h("td", { text: dayText(x.day) }), h("td", null, x.inv ? hcpLink("job", x.id, `#${x.inv}`) : "–"), h("td", { text: x.client || "–" }),
-        h("td", { text: [x.city, x.st].filter(Boolean).join(", ") || "–" }), h("td", null, svCell(x)), h("td", { class: "n" }, h("b", { text: lbMoney(x.c / 100) }))))),
+        h("td", { text: [x.city, [x.st, x.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || "–" }), h("td", null, svCell(x)), h("td", { class: "n" }, h("b", { text: lbMoney(x.c / 100) }))))),
       h("tfoot", null, h("tr", null, h("td", { colspan: "5", text: `${fmt(list.length)} invoice${list.length === 1 ? "" : "s"}` }), h("td", { class: "n", text: lbMoney(tot / 100) })))))
       : h("p", { class: "meta", id: "rpsNone", text: "No invoices here for these days." }),
     list.length > LIM ? h("button", { class: "btn small", type: "button", id: "rpsMore", onclick: () => { rpsView.more = (rpsView.more || 0) + 1; renderOffice(); } }, `Show ${fmt(Math.min(300, list.length - LIM))} more`) : null);
   const how = howFold("rpsHow", h("p", { class: "hint", text: "From Housecall Pro, as Operations: each visit's money on its day; a job counts once, on its first visit (a later visit, “1234-2”, adds money, not a job). The state: the job's address (else its zip: 200 and 202–205 DC, 201 and 220–246 Virginia, 206–219 Maryland); none there: No state. Remediation: Operations' Restoration, sorted into Water damage, Mold and Fire & smoke (Not sorted: nothing in Housecall Pro said which yet). The period before: the same number of days just before (a month so far against the same days of the month before)." }));
-  return [bar, status, show, table, listCard, how].filter(Boolean);
+  return [bar, status, show, h("div", { class: "rps-top" }, table, rpsZipEl(cur.lines.filter(inBox), C ? old.lines.filter(inBox) : null, selSv, selSt, selZip)), listCard, how].filter(Boolean);
+}
+/** Revenue per zip code: the box tapped's (or the chips') service and state, each zip code's money and jobs (and the
+ *  change), sorted by money, jobs, zip or change; a zip tapped lists its invoices. Its town: the one most of its jobs
+ *  are in. Find: a zip or a town. */
+const RPS_ZIP_SORT = [["c", "Revenue"], ["n", "Jobs"], ["chg", "Change"], ["z", "Zip"]];
+function rpsZipEl(lines, oldLines, sv, st, selZip) {
+  const z = new Map(), top = o => Object.entries(o).sort((a, b) => b[1] - a[1])[0];
+  const add = (x, k) => { const t = z.get(x.zip) || { zip: x.zip, c: 0, n: 0, b: 0, towns: {}, sts: {} }; t[k] += k === "n" ? x.first : x.c; if (k === "c") t.n += x.first;
+    if (x.city) t.towns[x.city] = (t.towns[x.city] || 0) + 1; if (x.st) t.sts[x.st] = (t.sts[x.st] || 0) + 1; z.set(x.zip, t); };
+  lines.forEach(x => add(x, "c"));
+  (oldLines || []).forEach(x => add(x, "b"));
+  let rows = [...z.values()].filter(t => t.c || t.n || t.b);
+  const sort = RPS_ZIP_SORT.some(([k]) => k === rpsView.zs) ? rpsView.zs : "c";
+  const ord = { c: (a, b) => b.c - a.c, n: (a, b) => b.n - a.n || b.c - a.c, chg: (a, b) => (b.c - b.b) - (a.c - a.b), z: (a, b) => (!a.zip) - (!b.zip) || a.zip.localeCompare(b.zip) }[sort];
+  rows.sort((a, b) => ord(a, b) || a.zip.localeCompare(b.zip));
+  const q = String(rpsView.zq || "").trim().toLowerCase();
+  const shown = q ? rows.filter(t => t.zip.startsWith(q) || Object.keys(t.towns).some(c => c.toLowerCase().includes(q))) : rows;
+  const LIM = 25, list = q || rpsView.zall ? shown : shown.slice(0, LIM), max = Math.max(1, ...rows.map(t => t.c));
+  const re = () => { rpsSave(); renderOffice(); };
+  const find = h("input", { type: "search", id: "rpsZipFind", class: "rps-find", placeholder: "Find a zip or town", value: rpsView.zq || "", "aria-label": "Find a zip code or town",
+    oninput: e => { rpsView.zq = e.target.value; const pos = e.target.selectionStart; renderOffice(); const f = $("rpsZipFind"); if (f) { f.focus(); try { f.setSelectionRange(pos, pos); } catch (er) { /* (search boxes in some browsers) */ } } } });
+  return h("section", { class: "panel rps-card rps-zip", id: "rpsZip" },
+    h("div", { class: "rps-h" }, h("h3", { text: "Revenue per zip code" }), h("span", { class: "meta", id: "rpsZipFor", text: `${rpsSvName(sv)} · ${st === undefined ? "All states" : rpsStateName(st)} · ${fmt(rows.filter(t => t.c || t.n).length)} zip codes` })),
+    h("div", { class: "rps-zip-bar" }, lbSeg(RPS_ZIP_SORT, sort, k => { rpsView.zs = k; re(); }, "Sort zip codes by"), find),
+    rows.length ? h("div", { class: "lb-scroll rps-zip-scroll" }, h("table", { class: "rps-inv rps-zip-tbl", id: "rpsZipTable" },
+      h("thead", null, h("tr", null, h("th", { text: "Zip" }), h("th", { text: "Town" }), h("th", { class: "n", text: "Jobs" }), h("th", { class: "n", text: "Revenue" }), oldLines ? h("th", { class: "n", text: "Change" }) : null)),
+      h("tbody", null, list.map(t => { const town = top(t.towns), stt = top(t.sts);
+        return h("tr", { class: "rps-zip-row" + (t.zip === selZip ? " sel" : ""), "data-zip": t.zip || "none", role: "button", tabindex: "0", title: `${t.zip || "No zip"}: its invoices`,
+            onclick: () => { rpsView.zip = t.zip === selZip ? "*" : t.zip; rpsView.more = 0; rpsSave(); renderOffice(); setTimeout(() => { const el = $("rpsList"); if (el && rpsView.zip !== "*") el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 0); },
+            onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } },
+          h("td", null, h("b", { text: t.zip || "No zip" })),
+          h("td", null, h("span", { text: town ? town[0] : "–" }), stt ? h("small", { class: "meta", text: ` ${stt[0]}` }) : null),
+          h("td", { class: "n", text: fmt(t.n) }),
+          h("td", { class: "n rps-zip-m" }, h("b", { text: lbMoney(t.c / 100) }), t.c > 0 ? h("i", { class: "rps-zip-share", style: `width:${Math.max(3, Math.round(t.c / max * 100))}%` }) : null),
+          oldLines ? h("td", { class: "n" }, rpsChg(t.c, t.b)) : null); }))))
+      : h("p", { class: "meta", id: "rpsZipNone", text: "No jobs here for these days." }),
+    q && !shown.length ? h("p", { class: "meta", text: `No zip code or town matches “${rpsView.zq}”.` }) : null,
+    !q && shown.length > LIM ? h("button", { class: "btn small", type: "button", id: "rpsZipAll", onclick: () => { rpsView.zall = !rpsView.zall; renderOffice(); } },
+      rpsView.zall ? "Show the top 25" : `Show all ${fmt(shown.length)}`) : null);
 }
 /** Admins: the invoices listed as a spreadsheet (.csv: opens in Excel or Google Sheets), in date order, with a total. */
-function rpsCsv(list, from, to, sv, st) {
+function rpsCsv(list, from, to, sv, st, zip) {
   const txt = v => { const t = String(v == null ? "" : v); return /^[=+\-@\t\r]/.test(t) ? "'" + t : t; };
   const dep = k => (RPS_DEPS.find(([x]) => x === k) || [, "Other"])[1];
-  const rows = [["Day", "Year", "Invoice #", "Client", "City", "State", "Department", "Service", "Amount", "New job"]];
-  for (const x of list) rows.push([x.day, x.day.slice(0, 4), x.inv ? txt("#" + x.inv) : "", txt(x.client), txt(x.city), x.st || "No state", dep(x.dep), rpsSvName(x.sv), (x.c / 100).toFixed(2), x.first ? "Yes" : ""]);
-  rows.push([`Total: ${list.length} invoice${list.length === 1 ? "" : "s"}`, "", "", "", "", "", "", "", (list.reduce((a, x) => a + x.c, 0) / 100).toFixed(2), String(list.reduce((a, x) => a + x.first, 0))]);
-  rows.push([`Revenue per state, ${rpsSvName(sv)}, ${st === undefined ? "all states" : rpsStateName(st)}, ${from} to ${to}. From the VODA Hub app on ${lbToday()}.`]);
-  downloadFile(`VODA-Revenue-per-State-${from}-to-${to}${st !== undefined ? "-" + (st || "No-state") : ""}${sv ? "-" + rpsSvName(sv).replace(/[^A-Za-z0-9]+/g, "-") : ""}.csv`, "﻿" + rows.map(rw => rw.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
+  const rows = [["Day", "Year", "Invoice #", "Client", "City", "State", "Zip", "Department", "Service", "Amount", "New job"]];
+  for (const x of list) rows.push([x.day, x.day.slice(0, 4), x.inv ? txt("#" + x.inv) : "", txt(x.client), txt(x.city), x.st || "No state", x.zip, dep(x.dep), rpsSvName(x.sv), (x.c / 100).toFixed(2), x.first ? "Yes" : ""]);
+  rows.push([`Total: ${list.length} invoice${list.length === 1 ? "" : "s"}`, "", "", "", "", "", "", "", "", (list.reduce((a, x) => a + x.c, 0) / 100).toFixed(2), String(list.reduce((a, x) => a + x.first, 0))]);
+  rows.push([`Revenue per state, ${rpsSvName(sv)}, ${st === undefined ? "all states" : rpsStateName(st)}${zip && zip !== "*" ? `, zip ${zip}` : zip === "" ? ", no zip" : ""}, ${from} to ${to}. From the VODA Hub app on ${lbToday()}.`]);
+  downloadFile(`VODA-Revenue-per-State-${from}-to-${to}${st !== undefined ? "-" + (st || "No-state") : ""}${sv ? "-" + rpsSvName(sv).replace(/[^A-Za-z0-9]+/g, "-") : ""}${zip && zip !== "*" ? "-" + zip : zip === "" ? "-No-zip" : ""}.csv`, "﻿" + rows.map(rw => rw.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
   toast(`Downloaded: ${fmt(list.length)} invoice${list.length === 1 ? "" : "s"}`);
 }
 /* ---- Clients Per Month (Office; admins and people with Revenue): each period's money and clients by where they came
@@ -26140,7 +26192,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 362;                   // the same number as sw.js's CACHE ("voda-fleet-v362"): both go up with every change
+const APP_BUILD = 363;                   // the same number as sw.js's CACHE ("voda-fleet-v363"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
