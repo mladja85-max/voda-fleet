@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 183;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 184;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -462,6 +462,7 @@ function doPost(e) {
         return json_(titanDay_(req));
       case "revenue":
         if (!canSee_(user, "revenue") && !canSee_(user, "marketing")) return json_({ ok: false, error: "not_allowed" });
+        hcpAmTrigger_();   // Housecall Pro read each morning by itself (set up the first time)
         return json_(revPrivate_(revRead_(req.year), user));
       case "revBooked": {
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
@@ -6323,15 +6324,15 @@ function cashPaysOf_(r, tz) {
   });
   return out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
 }
-/** The jobs to read (newest first): never read, charged or owed changed on the Revenue tab, or still owing and read
- *  more than 20 hours ago (force: still owing, now). A job with nothing charged has nothing to read. */
+/** The jobs to read (newest first): never read, charged or owed changed on the Revenue tab, or still owing and not read
+ *  since this morning's read (force: still owing, now). A job with nothing charged has nothing to read. */
 function cashToRead_(jobs, have, now, force) {
   return Object.keys(jobs).filter(function (id) {
     const j = jobs[id], h = have[id];
     if (!(j.c > 0)) return false;
     if (!h) return true;
     if (h.c !== j.c || h.owes !== j.owes) return true;
-    return h.owes > 0 && (force || now - h.at > CASH_AGAIN);
+    return h.owes > 0 && (force || h.at < hcpAmAt_(now));
   }).sort(function (a, b) { return jobs[a].day < jobs[b].day ? 1 : jobs[a].day > jobs[b].day ? -1 : 0; });
 }
 /** A turn of reading (about 20 seconds): { ok, read, left, done }. The app asks again until done. */
@@ -6780,6 +6781,116 @@ function hcpClient_(job) {
 /** Everyone with Revenue: a year's days from the tab, and which years have any. */
 /** The day Housecall Pro's jobs start: the first job made there (the earlier of when it was made and its visit), so
  *  Accounts receivable's All history reads from that year on, not from years before the company used it. Kept 6 hours. */
+/* ---- Housecall Pro by itself: with the move to ServiceTitan, Housecall Pro gets few new jobs, but payments still come
+   in there. So the script reads it by itself each morning (from 2 AM; a timer looks every 10 minutes until it's done
+   for the day), and the app's screens don't read it again all day (before, Operations read the last two weeks every
+   10 minutes on every screen open). In turn: Operations' days (the last 62 days, and every day someone still owes),
+   Money in (the payments of the jobs still owing), Past clients (what changed; then its history built and kept, so the
+   first look of the day doesn't wait for it). And each hour during the day (HCP_HOURLY), today and yesterday. Read
+   again on any screen still reads it right away. Set up the first time someone opens Operations or Past clients. ---- */
+const HCP_AM = "HCP_AM", HCP_AM_HOUR = 2, HCP_AM_END = 6, HCP_AM_BUDGET = 270e3, HCP_AM_DAYS = 62;
+// While scheduling moves over to ServiceTitan, Housecall Pro still gets new jobs: each hour from 6 AM to 10 PM the timer
+// also reads today and yesterday, one turn of Money in, and Past clients' changes (HCP_HOURLY: false once it's only
+// ServiceTitan). A screen reads them itself only when that hasn't happened (HCP_STALE_MS: 75 minutes).
+const HCP_HOURLY = true, HCP_HR = "HCP_HR_AT", HCP_HOUR_MS = 60 * 60e3, HCP_DAY_END = 22, HCP_STALE_MS = 75 * 60e3;
+/** When this morning's read began (2 AM today; before 2 AM, yesterday's), in ms: read since then = read today. */
+function hcpAmAt_(now) {
+  const tz = Session.getScriptTimeZone(), d = new Date(now || tmNow_().getTime());
+  let day = Utilities.formatDate(d, tz, "yyyy-MM-dd");
+  if (Number(Utilities.formatDate(d, tz, "HH")) < HCP_AM_HOUR) day = tmAddDays_(day, -1);
+  return Date.parse(hcpDayStart_(day)) + HCP_AM_HOUR * 3600e3;
+}
+/** The timer, set up once (checked at most every 6 hours). */
+function hcpAmTrigger_() {
+  const C = CacheService.getScriptCache();
+  if (C.get("hcp_am_on")) return true;
+  try {
+    if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "hcpMorning"; })) ScriptApp.newTrigger("hcpMorning").timeBased().everyMinutes(10).create();
+    C.put("hcp_am_on", "1", 6 * 3600);
+    return true;
+  } catch (e) { return false; }
+}
+/** Operations' days to read this morning, a month at a time, the newest first: the last 62 days, and older days someone
+ *  still owes on; each not read since am. */
+function hcpAmRevChunks_(today, am) {
+  const rows = revRows_(revSheet_(false)), months = {}, lo = tmAddDays_(today, -HCP_AM_DAYS);
+  const add = function (d) { const m = d.slice(0, 7), c = months[m] || (months[m] = { from: d, to: d }); if (d < c.from) c.from = d; if (d > c.to) c.to = d; };
+  for (let d = lo; d <= today; d = tmAddDays_(d, 1)) { const v = rows[d] ? revOut_(rows[d]) : null; if (!v || !(v[9] >= am)) add(d); }
+  Object.keys(rows).forEach(function (d) {
+    if (d >= lo) return;
+    const v = revOut_(rows[d]);
+    if (Array.isArray(v[12]) && v[12].length && !(v[9] >= am)) add(d);
+  });
+  return Object.keys(months).sort().reverse().map(function (m) { return months[m]; });
+}
+/** Each hour during the day: today and yesterday (Operations), one turn of Money in, Past clients' changes (its
+ *  history built again when they changed something). */
+function hcpHourly_(now, today, tz) {
+  const P = PropertiesService.getScriptProperties();
+  if (now.getTime() - (Number(P.getProperty(HCP_HR)) || 0) < HCP_HOUR_MS - 5 * 60e3) return { ok: true, skipped: "read" };
+  P.setProperty(HCP_HR, String(now.getTime()));
+  const y = tmAddDays_(today, -1), chunks = y.slice(0, 7) === today.slice(0, 7) ? [{ from: y, to: today }] : [{ from: today, to: today }, { from: y, to: y }];
+  for (let i = 0; i < chunks.length; i++) { const r = revSync_({ from: chunks[i].from, to: chunks[i].to, force: true }); if (!r.ok) return { ok: false, stage: "hour", error: r.error }; }
+  const c = cashSync_({});
+  let cur = {};
+  try { cur = JSON.parse(P.getProperty(PC_CUR) || "{}") || {}; } catch (e) { cur = {}; }
+  if (P.getProperty(PC_DONE) === "yes" && cur.stage !== "back") {
+    try { pcSync_({}, PC_READ_PAGES); pcBase_(tz); } catch (e) { /* at the next hour, or the first look */ }
+  }
+  return { ok: true, stage: "hour", cash: c && c.ok ? c.left : -1 };
+}
+/** The timer's run: the morning's read, in turns of up to 4.5 minutes, until it's done for the day; then, by day, the
+ *  hourly read. */
+function hcpMorning() {
+  const P = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), now = tmNow_();
+  const hr = Number(Utilities.formatDate(now, tz, "HH")), today = Utilities.formatDate(now, tz, "yyyy-MM-dd");
+  if (hr < HCP_AM_HOUR || hr >= HCP_DAY_END) return { ok: true, skipped: "hours" };
+  if (!hcpKey_() || P.getProperty("MOVED")) return { ok: true, skipped: "not_ready" };
+  if (hr >= HCP_AM_END) return HCP_HOURLY ? hcpHourly_(now, today, tz) : { ok: true, skipped: "hours" };
+  let st = {};
+  try { st = JSON.parse(P.getProperty(HCP_AM) || "{}") || {}; } catch (e) { st = {}; }
+  if (st.day !== today) st = { day: today, stage: "rev", n: 0 };
+  if (st.stage === "done") return { ok: true, skipped: "done" };
+  const t0 = Date.now(), am = hcpAmAt_(now.getTime()), left = function () { return HCP_AM_BUDGET - (Date.now() - t0); };
+  const save = function () { P.setProperty(HCP_AM, JSON.stringify(st)); };
+  const stop = function (r) { st.err = String((r && r.error) || "server"); save(); return { ok: false, stage: st.stage, error: st.err }; };   // tried again in 10 minutes
+  if (st.stage === "rev") {
+    if (!Array.isArray(st.chunks)) { st.chunks = hcpAmRevChunks_(today, am); save(); }
+    while (st.chunks.length && left() > 40e3) {
+      const c = st.chunks[0], r = revSync_({ from: c.from, to: c.to, force: true });
+      if (!r.ok && r.error !== "too_many") return stop(r);
+      st.chunks.shift(); st.n++; save();
+    }
+    if (st.chunks.length) return { ok: true, stage: "rev", left: st.chunks.length };
+    st.stage = "cash"; delete st.chunks; delete st.err; save();
+  }
+  if (st.stage === "cash") {
+    let done = false;
+    while (left() > 40e3) {
+      const r = cashSync_({});
+      if (!r.ok) return stop(r);
+      if (r.done || !r.read) { done = true; break; }
+    }
+    if (!done) return { ok: true, stage: "cash" };
+    st.stage = "pc"; delete st.err; save();
+  }
+  if (st.stage === "pc") {
+    let cur = {};
+    try { cur = JSON.parse(P.getProperty(PC_CUR) || "{}") || {}; } catch (e) { cur = {}; }
+    if (P.getProperty(PC_DONE) === "yes" && cur.stage !== "back") {
+      while ((Number(P.getProperty(PC_AT)) || 0) < am && left() > 60e3) {
+        const r = pcSync_({}, PC_READ_PAGES);
+        if (!r || !r.ok) return stop(r);
+      }
+      if ((Number(P.getProperty(PC_AT)) || 0) < am) return { ok: true, stage: "pc" };
+      if (left() < 30e3) return { ok: true, stage: "pc" };
+      try { pcBase_(tz); } catch (e) { /* built at the first look */ }
+    }
+    st.stage = "done"; st.at = new Date().toISOString(); delete st.err; save();
+  }
+  return { ok: true, stage: st.stage, read: st.n };
+}
+
 function hcpFirstDay_() {
   const cache = CacheService.getScriptCache(), had = cache.get("hcp_first_day");
   if (had) return { ok: true, day: had === "none" ? "" : had };
@@ -6991,13 +7102,13 @@ function rpOfTagText_(text) {
 function rpMonth_(v, tz) { return v instanceof Date ? Utilities.formatDate(v, tz, "yyyy-MM") : (RP_YM.test(String(v || "").trim()) ? String(v).trim() : ""); }
 /** Everything the page needs: who referred each customer (cust: customer id → partner), the jobs of those customers
  *  (jobs: job id → customer id), each partner's reward rule, the rewards sent, and the Excel's months. Past clients'
- *  customers and jobs are read again from Housecall Pro first when they're 15 minutes old. */
+ *  customers and jobs are read again from Housecall Pro first when the hourly read hasn't (HCP_STALE_MS). */
 function rpRead_(force) {
   const P = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), now = tmNow_().getTime();
   const ready = P.getProperty(PC_DONE) === "yes";
   let sync = null, cur = {};
   try { cur = JSON.parse(P.getProperty(PC_CUR) || "{}") || {}; } catch (e) { cur = {}; }
-  if (ready && hcpKey_() && cur.stage !== "back" && (force || now - (Number(P.getProperty(PC_AT)) || 0) > PC_STALE) && now - (Number(P.getProperty(PC_BUSY)) || 0) > 90e3) {
+  if (ready && hcpKey_() && cur.stage !== "back" && (force || now - (Number(P.getProperty(PC_AT)) || 0) > HCP_STALE_MS) && now - (Number(P.getProperty(PC_BUSY)) || 0) > 90e3) {
     P.setProperty(PC_BUSY, String(now));
     try { sync = pcSync_({}, PC_READ_PAGES); } catch (e) { sync = { ok: false, error: "server" }; }
     P.deleteProperty(PC_BUSY);
@@ -8318,7 +8429,7 @@ function pcRead_(req, user) {
   let sync = null;
   let cur = {};
   try { cur = JSON.parse(P.getProperty(PC_CUR) || "{}") || {}; } catch (e) { cur = {}; }
-  if (req.sync !== false && cur.stage !== "back" && (req.force === true || now - (Number(P.getProperty(PC_AT)) || 0) > PC_STALE) && now - (Number(P.getProperty(PC_BUSY)) || 0) > 90e3) {
+  if (req.sync !== false && cur.stage !== "back" && (req.force === true || now - (Number(P.getProperty(PC_AT)) || 0) > HCP_STALE_MS) && now - (Number(P.getProperty(PC_BUSY)) || 0) > 90e3) {
     P.setProperty(PC_BUSY, String(now));
     try { sync = pcSync_({}, PC_READ_PAGES); } catch (e) { sync = { ok: false, error: "server", message: String((e && e.message) || e).slice(0, 200) }; }
     P.deleteProperty(PC_BUSY);
@@ -8326,6 +8437,7 @@ function pcRead_(req, user) {
   const start = P.getProperty(PC_START) || today;
   const K = pcKnown_(tz), by = K.by, cust = K.cust, marks = K.marks;
   // the groups this person calls (Admins pick who calls which; a group nobody has: Admins and Office (any day) only)
+  hcpAmTrigger_();
   const A = pcAssign_(), mine = pcMine_(user, A), who = { mine: mine, assign: admin ? pcAssignNames_(A) : undefined };
   const only = function (G) { Object.keys(G).forEach(function (g) { if (mine.indexOf(Number(g)) === -1) delete G[g]; }); return G; };
   const isDay = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")); };
@@ -9643,10 +9755,11 @@ function setPriceCheck_(req) {
   if (accessText_(access) !== accessText_(parseAccess_(x.u.access))) { x.u.access = accessText_(access); writeUser_(s, x.rowIndex, x.u); }
   return { ok: true, user: publicUser_(x.u) };
 }
-/* ---- Estimates: Housecall Pro read in the background every 10 minutes (6 AM to 10 PM), what changed since the last
-   read (as Read again does), so nobody opening Estimates waits on it; the app then only loads the saved list. Set up
-   the first time someone opens Estimates. At night, or before the first full read (done from the app), it waits. ---- */
-const EST_BG_MIN = 10, EST_BG_HOURS = [6, 22], EST_BG_BUDGET_MS = 4 * 60e3;
+/* ---- Estimates: Housecall Pro read in the background once an hour from 2 AM to 10 PM (the timer looks every 10
+   minutes), what changed since the last read (as Read again does), so nobody opening Estimates waits on it; the app
+   then only loads the saved list. (It was every 10 minutes; since the move to ServiceTitan, Housecall Pro has less
+   new.) Set up the first time someone opens Estimates. Before the first full read (done from the app), it waits. ---- */
+const EST_BG_MIN = 10, EST_BG_HOURS = [2, 22], EST_BG_BUDGET_MS = 4 * 60e3, EST_BG_AT = "EST_BG_AT";
 function estBgTrigger_() {
   try {
     if (ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "estBgRead"; })) return true;
@@ -9657,17 +9770,18 @@ function estBgTrigger_() {
 /** The timed job: what changed in Housecall Pro's estimates, a few pages at a time, until done or 4 minutes. */
 function estBgRead() {
   const P = PropertiesService.getScriptProperties();
-  const hr = Number(Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "HH"));
-  if (hr < EST_BG_HOURS[0] || hr >= EST_BG_HOURS[1]) return { ok: true, skipped: "night" };
+  const hr = Number(Utilities.formatDate(tmNow_(), Session.getScriptTimeZone(), "HH"));
+  if (hr < EST_BG_HOURS[0] || hr >= EST_BG_HOURS[1]) return { ok: true, skipped: "hours" };
   if (!hcpKey_() || P.getProperty(EST_DONE) !== "yes" || P.getProperty(EST_SCHEMA) !== EST_V) return { ok: true, skipped: "not_ready" };
   if (P.getProperty("MOVED")) return { ok: true, skipped: "moved" };
+  if (tmNow_().getTime() - (Number(P.getProperty(EST_BG_AT)) || 0) < HCP_HOUR_MS - 5 * 60e3) return { ok: true, skipped: "read" };   // read in the last hour
   const t0 = Date.now();
   let page = 1, sort = "", out = null, read = 0;
   for (let i = 0; i < 20 && Date.now() - t0 < EST_BG_BUDGET_MS; i++) {
     out = estSync_(Object.assign({ page: page }, sort ? { sort: sort } : {}), null);
     if (!out || !out.ok) break;
     read += Number(out.read) || 0;
-    if (!out.next) break;
+    if (!out.next) { P.setProperty(EST_BG_AT, String(tmNow_().getTime())); break; }   // all of it: not again for an hour
     page = out.next; sort = out.by || "";
   }
   return { ok: !!(out && out.ok), read: read, error: out && !out.ok ? out.error : "" };
