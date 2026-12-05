@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 184;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 185;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -311,7 +311,9 @@ function doPost(e) {
         try { supplies = supCached_(user); } catch (e) { supplies = null; }   // nor do the checklists
         let docs;   // Admins: the documents expired or expiring soon (the Documents tab's count and the notice)
         if (canDocs_(user) || canDocsOwn_(user)) { try { docs = docSummary_(user); } catch (e) { docs = undefined; } }
-        return json_({ ok: true, trucks: trucks, gps: gps, supplies: supplies, docs: docs, me: Object.assign(publicUser_(user), { owner: settingsOwner_(), ui: uiPrefs_(user.id) }), serverTime: new Date().toISOString() });
+        let ui = {};
+        try { const v = JSON.parse(reqProp_("UI_" + user.id) || "{}"); ui = v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch (e) { ui = {}; }
+        return json_({ ok: true, trucks: trucks, gps: gps, supplies: supplies, docs: docs, me: Object.assign(publicUser_(user), { owner: reqProp_("SETTINGS_OWNER") || "", ui: ui }), serverTime: new Date().toISOString() });
       }
       case "saveTruck":
         return json_(withLock_(function () { return saveTruck_(req); }));
@@ -351,15 +353,15 @@ function doPost(e) {
       case "supplies":
         return json_({ ok: true, supplies: suppliesForApp_(false, user) });
       case "supplyReport":
-        supTouch_(); return json_(withLock_(function () { return supplyReport_(req); }));
+        supTouch_(); { const out = withLock_(function () { return supplyReport_(req); }); supTouch_(); return json_(out); }
       case "supplyStatus":
-        supTouch_(); return json_(withLock_(function () { return supplyStatus_(req); }));
+        supTouch_(); { const out = withLock_(function () { return supplyStatus_(req); }); supTouch_(); return json_(out); }
       case "saveChecklist":
-        supTouch_(); return json_(withLock_(function () { return saveChecklist_(req); }));
+        supTouch_(); { const out = withLock_(function () { return saveChecklist_(req); }); supTouch_(); return json_(out); }
       case "deleteChecklist":
-        supTouch_(); return json_(withLock_(function () { return deleteChecklist_(req); }));
+        supTouch_(); { const out = withLock_(function () { return deleteChecklist_(req); }); supTouch_(); return json_(out); }
       case "mergeChecklist":
-        supTouch_(); return json_(withLock_(function () { return mergeChecklist_(req); }));
+        supTouch_(); { const out = withLock_(function () { return mergeChecklist_(req); }); supTouch_(); return json_(out); }
       case "leaderboard":
         if (!canLb_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(lbRead_(user, req.year, req.since));
@@ -2493,7 +2495,11 @@ function backfillHrsAt_(sheet) {
 
 function readTrucks_() {
   const sheet = sheet_("Trucks");
-  ensureTruckCols_(sheet);
+  // the columns are checked once in 6 hours (and by every save), not at each open of the app
+  let C = null;
+  try { C = CacheService.getScriptCache(); } catch (e) { C = null; }
+  const colsKey = "trk_cols_" + TRUCK_COLS.length;
+  if (!C || C.get(colsKey) !== "1") { ensureTruckCols_(sheet); try { if (C) C.put(colsKey, "1", 21600); } catch (e) { /* checked again next time */ } }
   const last = sheet.getLastRow();
   if (last < 2) return [];
   const values = sheet.getRange(2, 1, last - 1, TRUCK_COLS.length).getValues();
@@ -2806,6 +2812,7 @@ function gpsSetup() {
   });
 
   sheet.clear();
+  gpsRowsForget_();
   sheet.getRange(1, 1, Math.max(sheet.getMaxRows(), 2), GPS_NCOLS).clearDataValidations();
   sheet.getRange(1, 1, 1, GPS_NCOLS).setValues([GPS_COLS]).setFontWeight("bold");
   sheet.setFrozenRows(1);
@@ -2983,6 +2990,7 @@ function gpsSync() {
     });
     // Only columns F to U are written back, so edits to Truck, Use GPS miles and Adjust are never overwritten.
     sheet.getRange(2, 6, n, GPS_NCOLS - 5).setValues(outFT);
+    gpsRowsForget_();
   });
   props.setProperties({ GPS_LAST_TRY: new Date().toISOString(), GPS_LAST_OK: new Date().toISOString() });
   props.deleteProperty("GPS_LAST_ERROR");   // removed, not left blank: the Script Properties page refuses to save a blank value
@@ -3490,11 +3498,27 @@ function gpsMatch_(name, trucks) {
 /* ---------------- GPS details for the app ---------------- */
 
 /** Adds each truck's GPS details (from the GPS tab, so opening the app never calls One Step GPS) and the sync health. */
+/** The GPS tab's rows (dates as text), kept 10 minutes: the app opens without reading the tab each time. The GPS update
+ *  (every 15 minutes) and its setup clear what's kept when they write; a change typed in the tab shows within 10 minutes.
+ *  null: no tab, or nothing in it. */
+const GPS_KEEP_SEC = 600;
+function gpsRowsKept_() {
+  const C = CacheService.getScriptCache();
+  try { const c = C.get("gps_rows"); if (c) { const o = JSON.parse(c); if (o && Array.isArray(o.rows)) return o.rows.length ? o : null; } } catch (e) { /* read the tab */ }
+  const s = SpreadsheetApp.getActive().getSheetByName("GPS"), last = s ? s.getLastRow() : 0;
+  let o = { width: 0, rows: [] };
+  if (s && last >= 2) {
+    const width = Math.min(GPS_NCOLS, s.getMaxColumns());
+    o = { width: width, rows: s.getRange(2, 1, last - 1, width).getValues().map(function (r) { return r.map(function (v) { return v instanceof Date ? v.toISOString() : v; }); }) };
+  }
+  try { const t = JSON.stringify(o); if (t.length < 95000) C.put("gps_rows", t, GPS_KEEP_SEC); } catch (e) { /* read each time */ }
+  return o.rows.length ? o : null;
+}
+function gpsRowsForget_() { try { CacheService.getScriptCache().remove("gps_rows"); } catch (e) { /* 10 minutes then */ } }
 function gpsForApp_(trucks) {
-  const s = SpreadsheetApp.getActive().getSheetByName("GPS");
-  if (!s || s.getLastRow() < 2) return null;
-  const width = Math.min(GPS_NCOLS, s.getMaxColumns());
-  const rows = s.getRange(2, 1, s.getLastRow() - 1, width).getValues();
+  const kept = gpsRowsKept_();
+  if (!kept) return null;
+  const width = kept.width, rows = kept.rows;
   const iso = function (v) { return v instanceof Date ? v.toISOString() : String(v || ""); };
   const now = Date.now();
   trucks.forEach(function (t) {
@@ -3527,8 +3551,9 @@ function gpsForApp_(trucks) {
       engineHrs: width > 20 ? num_(r[20]) : null
     };
   });
-  const p = PropertiesService.getScriptProperties();
-  return { lastOk: p.getProperty("GPS_LAST_OK") || "", lastTry: p.getProperty("GPS_LAST_TRY") || "", error: p.getProperty("GPS_LAST_ERROR") || "", shop: shopAt_() };
+  // (the settings as this request read them all at once: reqProp_)
+  const c = gpsParseCoords_(reqProp_("SHOP_AT"));
+  return { lastOk: reqProp_("GPS_LAST_OK") || "", lastTry: reqProp_("GPS_LAST_TRY") || "", error: reqProp_("GPS_LAST_ERROR") || "", shop: c ? { lat: c.lat, lng: c.lng, radius: SHOP_RADIUS_M } : null };
 }
 
 /* ---------------- shop location ---------------- */
@@ -4389,9 +4414,11 @@ function supBump_() {
   supTouch_();
   return v;
 }
-/* The checklists come with every refresh of the app (the trucks list): built from four tabs each time, they're kept 5
-   minutes for each person, until any checklist is changed or reported in the app (supTouch_: kept ones aren't used
-   again). The Warehouse's own read is always fresh; a change typed in the Sheet by hand shows within 5 minutes. */
+/* The checklists come with every refresh of the app (the trucks list): built from four tabs each time, they're kept an
+   hour for each person (it was 5 minutes: each open built them again), until any checklist is changed or reported in
+   the app (supTouch_, before the change and after it's written: kept ones aren't used again). The Warehouse's own read
+   is always fresh; a change typed in the Sheet by hand shows within the hour. */
+const SUP_KEEP_SEC = 3600;
 function supTouch_() {
   try { CacheService.getScriptCache().put("sup_stamp", String(Date.now()) + Math.random().toString(36).slice(2, 6), 21600); } catch (e) { /* the 5 minutes then */ }
 }
@@ -4401,7 +4428,7 @@ function supCached_(user) {
   const stamp = cache ? cache.get("sup_stamp") || "0" : "0", who = JSON.stringify([user.id, user.role, user.access || ""]);
   if (cache) { try { const c = JSON.parse(cache.get("sup_" + user.id) || "null"); if (c && c.stamp === stamp && c.who === who) return c.v; } catch (e) { /* built again */ } }
   const v = suppliesForApp_(false, user);
-  if (cache) { try { cache.put("sup_" + user.id, JSON.stringify({ stamp: stamp, who: who, v: v }), 300); } catch (e) { /* too big to keep: built each time */ } }
+  if (cache) { try { cache.put("sup_" + user.id, JSON.stringify({ stamp: stamp, who: who, v: v }), SUP_KEEP_SEC); } catch (e) { /* too big to keep: built each time */ } }
   return v;
 }
 
@@ -6359,16 +6386,31 @@ function cashSync_(req) {
     const now = cashRows_(s), adds = [];
     lines.forEach(function (l) { const h = now[l[0]]; if (h) s.getRange(h.row, 1, 1, CASH_COLS.length).setValues([l]); else { adds.push(l); now[l[0]] = { row: -1 }; } });
     if (adds.length) appendRows_(s, CASH_COLS.length, adds);
+    cashTouch_();
   });
   const left = Math.max(0, todo.length - read - failed);
   return { ok: true, read: read, failed: failed, left: left, done: left === 0 };
 }
 /** The payments that came in from..to (up to 2 years): items [day paid, cents, department, job day, invoice #, client,
  *  job id], oldest first; left: jobs still to read; at: when the newest was read. */
+/* Money in's answers are kept (30 minutes) so Operations and the Dashboard, which ask every few minutes on every device,
+   don't read the whole Payments tab (tens of thousands of lines) and the Revenue tab's jobs each time. They're named by
+   what they're made from: the two tabs (cash_stamp, made new whenever Money in or Operations writes them) and this
+   morning's read (a job still owing is to be read again after 2 AM). */
+function cashStamp_() { try { return CacheService.getScriptCache().get("cash_stamp") || "0"; } catch (e) { return "0"; } }
+function cashTouch_() { try { CacheService.getScriptCache().put("cash_stamp", String(Date.now()) + Math.random().toString(36).slice(2, 6), 21600); } catch (e) { /* kept ones end in 30 minutes */ } }
 function cashRead_(req) {
   const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
   const from = String(req.from || ""), to = String(req.to || "");
   if (!ok(from) || !ok(to) || to < from) return { ok: false, error: "bad_request" };
+  const C = CacheService.getScriptCache(), ck = "cashr_" + [cashStamp_(), hcpAmAt_(), from, to, String(req.jf || ""), String(req.jt || "")].join("|");
+  try { const c = C.get(ck); if (c) return JSON.parse(c); } catch (e) { /* worked out again */ }
+  const out = cashReadNow_(req, from, to);
+  try { const t = JSON.stringify(out); if (t.length < 95000) C.put(ck, t, 1800); } catch (e) { /* too big to keep */ }
+  return out;
+}
+function cashReadNow_(req, from, to) {
+  const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
   const jf = String(req.jf || ""), jt = String(req.jt || ""), cmp = ok(jf) && ok(jt) && jt >= jf;
   const have = cashRows_(cashSheet_(false)), rows = revJobCol_(), jobs = cashJobs_(rows), items = [];
   let at = 0;
@@ -7007,6 +7049,7 @@ function revSync_(req) {
       appendRows_(s, REV_COLS.length, add);
       if (add.some(function (r) { return r[0] < lastDay; })) s.getRange(2, 1, n + add.length, REV_COLS.length).sort(1);
     }
+    cashTouch_();   // Money in's kept answers: made again
     return { ok: true, days: pick(fresh) };
   });
 }
