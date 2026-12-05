@@ -14416,7 +14416,8 @@ function openLbHistory() {
 /* ======================= Revenue: each day's money and jobs, from Housecall Pro ======================= */
 // Nothing is typed here: the Google script reads Housecall Pro (with the read-only key in Script Properties) and keeps one
 // row a day on the Revenue tab. The app shows that tab, and asks for days to be read again when they're missing or may
-// have changed: the last two weeks every 10 minutes, the last two months once a day, older days once.
+// have changed: today and yesterday each hour, the last two months and days someone owes on once each morning (the
+// Google script reads them itself: hcpMorning), older days once.
 const REV_API = 39;                                     // the Google script version with the Revenue tab
 const UNPAID_API = 45;                                  // ... and with each day's unpaid visits (who still owes)
 const JOBS_API = 51;                                    // ... and with each day's jobs (the tiles' lists, and what's been collected)
@@ -15215,15 +15216,20 @@ function revMerge(days) {
   for (const [d, v] of Object.entries(days || {})) { const doc = revDoc(Number(d.slice(0, 4))); if (doc) doc.days[d] = v; }
   if (revData) { revData.connected = true; store.set(K_REV, revData); }
 }
-/** Should this day be read from Housecall Pro again? Never read; the last 2 weeks after 10 minutes; up to 2 months old
- *  (invoices still change) after 20 hours; older days are settled once read 2 months after the day. */
+/** Should this day be read from Housecall Pro again? The Google script reads it by itself (each morning: the last 2
+ *  months and every day someone still owes; each hour by day: today and yesterday), so a screen reads it only when that
+ *  hasn't happened: never read; today and yesterday not read for 75 minutes; up to 2 months old (invoices still change),
+ *  or someone still owes (payments come in), not read since this morning; older days are settled once read 2 months
+ *  after the day. (It was the last 2 weeks every 10 minutes, on every device.) */
+const HCP_STALE = 75 * 60e3, HCP_AM_HOUR = 2;
+/** When this morning's read began (2 AM today; before 2 AM, yesterday's): read since then = read today. */
+function hcpAmAt(now) { const d = new Date(now || Date.now()); if (d.getHours() < HCP_AM_HOUR) d.setDate(d.getDate() - 1); d.setHours(HCP_AM_HOUR, 0, 0, 0); return d.getTime(); }
 function revStale(day, v, now, today) {
   if (!v || !v[9]) return true;
-  if (Array.isArray(v[12]) && v[12].length && now - v[9] > 20 * 3600e3) return true;   // someone still owes: payments come in
   const age = Math.round((lbDate(today) - lbDate(day)) / 864e5);
-  if (age <= 13) return now - v[9] > 10 * 60e3;
-  if (v[9] < lbDate(lbAddDays(day, 62)).getTime()) return now - v[9] > 20 * 3600e3;
-  return false;
+  if (age <= 1) return now - v[9] > HCP_STALE;
+  if (!(Array.isArray(v[12]) && v[12].length) && v[9] >= lbDate(lbAddDays(day, 62)).getTime()) return false;   // settled
+  return v[9] < hcpAmAt(now);
 }
 function revErrText(e) {
   const code = e && e.error;
@@ -17918,8 +17924,8 @@ function repSplit(j, t) {
   const n = Math.round(jm * 0.3 / 0.7), o = c - f - jm - n, m = Math.round(o * 0.7) + jm + x;
   return { mon: true, f, j: jm, n, o, x, k, monAmt: m, owed: t.mPaidAt ? 0 : Math.max(0, m - k), voda: c - f - m, fee, feeIn };
 }
-/** Read again what may have changed, a month at a time, the newest first: the last two weeks after 10 minutes, the last
- *  two months after 20 hours (payments come in), older months once. */
+/** Read again what may have changed, a month at a time, the newest first: the last two weeks after 75 minutes, the last
+ *  two months once each morning (payments come in), older months once. */
 async function repEnsure(months, force) {
   if (repSync.busy || (!force && (repSync.err || !retryDue("repSync"))) || !session || !canSee("repairs") || !navigator.onLine) return;
   const today = lbToday(), now = Date.now(), todo = [];
@@ -17929,7 +17935,7 @@ async function repEnsure(months, force) {
     const end = `${m}-${String(lbDaysIn(m)).padStart(2, "0")}`, from = `${m}-01`;
     if (!force && repAsked[m] && performance.now() - repAsked[m] < 10 * 60e3) continue;
     const at = doc.read[m] || 0, age = Math.round((lbDate(today) - lbDate(end)) / 864e5);
-    const stale = force || !at || (age <= 13 ? now - at > 10 * 60e3 : age <= 62 || at < lbDate(lbAddDays(end, 62)).getTime() ? now - at > 20 * 3600e3 : false);
+    const stale = force || !at || (age <= 13 ? now - at > HCP_STALE : age <= 62 || at < lbDate(lbAddDays(end, 62)).getTime() ? at < hcpAmAt(now) : false);
     if (stale) todo.push({ m, from, to: end });
   }
   if (!todo.length) return;
@@ -20638,20 +20644,20 @@ async function estRun(full) {
   await Promise.all([revThisYear()].concat(Object.keys(estOther).map(Number)).map(y => estLoad(y)));
   if (view.tab === "estimates") renderEstimates();
 }
-/** Opening the tab (or coming back to it). With the Google script reading Housecall Pro in the background (every 10
- *  minutes by day): the saved list loaded again when it's 10 minutes old; read here only when the background hasn't
- *  read for 25 minutes (at night, or it isn't running), or a read that stopped is to pick up. Otherwise (an older
- *  script): read Housecall Pro again when the last read is 10 minutes old. */
+/** Opening the tab (or coming back to it). With the Google script reading Housecall Pro in the background (once an
+ *  hour, 2 AM to 10 PM): the saved list loaded again when it's 10 minutes old; read here only when the background hasn't
+ *  read for 75 minutes (at night, or it isn't running), or a read that stopped is to pick up. Otherwise (an older
+ *  script): read Housecall Pro again when the last read is 75 minutes old. */
 function estAuto() {
   const d = estData;
   if (!d || !d.connected || estSync.busy) return;
-  if (d.bg && d.done && !estSync.at && Date.now() - (Number(d.readAt) || 0) < 25 * 60e3) {
+  if (d.bg && d.done && !estSync.at && Date.now() - (Number(d.readAt) || 0) < HCP_STALE) {
     if (Date.now() - (d.loadedAt || 0) > 10 * 60e3) estLoad();
     return;
   }
   if (!retryDue("estSync") || Date.now() - estSync.tried < (estSync.err ? 120e3 : 60e3)) return;
-  // a read that stopped: picks up again by itself after 2 minutes; otherwise when the last read is 10 minutes old
-  if (estSync.at || !d.done || Date.now() - d.readAt > 10 * 60e3) setTimeout(() => estRun(), 0);
+  // a read that stopped: picks up again by itself after 2 minutes; otherwise when the last read is 75 minutes old
+  if (estSync.at || !d.done || Date.now() - d.readAt > HCP_STALE) setTimeout(() => estRun(), 0);
 }
 /** Added up: estimates (canceled ones left out), approved, open, declined; dollars estimated and approved. */
 function estStats(list) {
@@ -23624,7 +23630,7 @@ async function pcLoad(force) {
   pcLoading = true;
   try {
     const q = rg.per === "day" ? { day } : { day, per: rg.per, from: rg.from, to: rg.to };
-    if (force === true) q.force = true;   // Read again: Housecall Pro now, not up to 15 minutes later
+    if (force === true) q.force = true;   // Read again: Housecall Pro now, not up to an hour later
     const out = await api("pcRead", q, 120000);
     for (const G of Object.values(out.groups || {})) for (const r of G.callbacks || []) r.cbAt = r.m && r.m.at;   // the call-back that brought them back
     pcData = Object.assign(out, { key }); pcErr = ""; pcMarksAt = out.now || 0; pcPolledAt = pcLoadedAt = performance.now(); retryOk("pc");
@@ -23790,7 +23796,7 @@ function pcEl() {
     h("div", { class: "rev-tools rev-tools-fit" }, h("button", { class: "btn small", type: "button", id: "pcRefresh", disabled: pcLoading, title: "Read what changed in Housecall Pro now",
       onclick: () => pcLoad(true) }, pcLoading ? "Reading…" : "Read again"),
       admin && pcData.assign ? h("button", { class: "btn small", type: "button", id: "pcAssignBtn", title: "Pick who calls each group", onclick: openPcAssign }, "Who calls which") : null)));
-  out.push(h("p", { class: "lb-sub pc-upd", id: "pcUpd" }, read, read ? h("span", { class: "pc-upd-more", text: " · it reads what changed every 15 minutes while this is open, and Read again reads it now" }) : null));
+  out.push(h("p", { class: "lb-sub pc-upd", id: "pcUpd" }, read, read ? h("span", { class: "pc-upd-more", text: " · Housecall Pro's changes come in each hour, and Read again reads them now" }) : null));
   if (pcErr) out.push(h("p", { class: "dlg-err", text: pcErr }));
   if (pcData.reread && !pcData.rereading) out.push(h("div", { class: "panel pc-reread", id: "pcReread" }, h("p", { class: "meta", text: "One more step (Admins): read Housecall Pro all again once, so the lists also use the tags on jobs (moved to another state, do not call), and Commercial clients (Office › Estimates) has every year and what each client spent. A few minutes (longer the first time: every year); the lists keep working for everyone meanwhile." }),
     h("button", { class: "btn primary small", type: "button", id: "pcRereadGo", onclick: () => pcBackfill(true) }, "Read all again now")));
@@ -24555,13 +24561,13 @@ function ofEstEl() {
     return [ofEstErr ? h("p", { class: "dlg-err" }, ofEstErr, " ", h("button", { class: "btn small", type: "button", onclick: () => { ofEstErr = ""; ofEstLoad(y); renderOffice(); } }, "Try again"))
       : h("p", { class: "loading", text: "Loading the Cleaning estimates…" })];
   }
-  // the Google script reads Housecall Pro in the background (every 10 minutes by day): the saved list loaded again when
+  // the Google script reads Housecall Pro in the background (once an hour by day): the saved list loaded again when
   // it's 10 minutes old. Otherwise (at night, it isn't running, an older script): read what changed when the last read
-  // is 10 minutes old (a minute between tries; after a failure, quietly later)
-  const bgOn = doc.bg === true && doc.done && Date.now() - (Number(doc.readAt) || 0) < 25 * 60e3;
+  // is 75 minutes old (a minute between tries; after a failure, quietly later)
+  const bgOn = doc.bg === true && doc.done && Date.now() - (Number(doc.readAt) || 0) < HCP_STALE;
   if (doc.saved) { doc.saved = false; if (!ofEstLoading[y]) setTimeout(() => ofEstLoad(y), 0); }   // kept from before: read again behind it
   else if (bgOn) { if (Date.now() - (doc.loadedAt || 0) > 10 * 60e3 && !ofEstLoading[y]) setTimeout(() => { delete ofEstDocs[y].loadedAt; ofEstLoad(y); }, 0); }
-  else if (doc.connected && !ofEstSync.busy && retryDue("ofEstSync") && Date.now() - ofEstSync.tried > 60e3 && (!doc.done || Date.now() - doc.readAt > 10 * 60e3)) setTimeout(() => ofEstRun(), 0);
+  else if (doc.connected && !ofEstSync.busy && retryDue("ofEstSync") && Date.now() - ofEstSync.tried > 60e3 && (!doc.done || Date.now() - doc.readAt > HCP_STALE)) setTimeout(() => ofEstRun(), 0);
   const per = EST_PER[ofEstView.per] ? ofEstView.per : "month", off = Math.min(0, Number(ofEstView.off) || 0);
   let r;
   if (per === "dates") {
@@ -26706,7 +26712,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 366;                   // the same number as sw.js's CACHE ("voda-fleet-v366"): both go up with every change
+const APP_BUILD = 367;                   // the same number as sw.js's CACHE ("voda-fleet-v367"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
