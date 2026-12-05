@@ -2966,6 +2966,13 @@ dialog#dlg:has(.er) { width: min(1000px, calc(100% - 24px)); }   /* a report: ro
 }
 .lb-paypanel { padding: 10px; }
 .pay-list { display: grid; gap: 10px; }
+.pay-role { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; background: var(--surface-2); }
+.pay-role .pay-head strong { font-family: var(--font-display); font-size: 1.15rem; text-transform: uppercase; }
+.pay-people { display: grid; gap: 6px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.pay-role .pay-person { background: var(--surface); padding: 6px 10px; gap: 6px; }
+.pay-prow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pay-pname { font-weight: 700; } .pay-own { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: .86rem; font-weight: 700; color: var(--ink); cursor: pointer; }
+.pay-own input { width: 18px; height: 18px; } .pay-empty summary { cursor: pointer; font-weight: 700; color: var(--muted); padding: 4px 0; } .pay-empty[open] { display: grid; gap: 10px; }
 .pay-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .pay-wait { color: var(--muted); font-size: .86rem; font-weight: 600; }
 .pay-f input:disabled { opacity: .55; }
@@ -12737,13 +12744,24 @@ function lbTrucksEl(day) {
 }
 
 /* ---- a truck's jobs: revenue, sales, who worked with him, the split ---- */
-let lbRates = null, lbRatesAsked = false;   // pay rates (each person's saved share of a shared job), for Payroll admins
+let lbRates = null, lbRatesAsked = false;   // pay rates { roles, people } (each role's, and anyone's own), for Payroll admins
+/** The saved rates as { roles: { clean3: {...} }, people: { name: {...} } } (an older save had only people). */
+const payDoc = r => ({ roles: (r && r.roles && typeof r.roles === "object") ? r.roles : {}, people: (r && r.people && typeof r.people === "object") ? r.people : {} });
 function lbLoadRates() {
   if (lbRates || lbRatesAsked || !canSeePayroll() || (apiLevel && apiLevel < LB_ROLES_API)) return;
   lbRatesAsked = true;
-  api("payRead").then(out => { lbRates = ((out && out.rates) || {}).people || {}; }, () => { lbRatesAsked = false; });
+  api("payRead").then(out => { lbRates = payDoc(out && out.rates); }, () => { lbRatesAsked = false; });
 }
-const lbSavedShare = n => { const x = lbRates && Object.entries(lbRates).find(([k]) => k.toLowerCase() === n.toLowerCase()); return x ? lbVal(x[1].share) : null; };
+/** A person's role in Employees ("" when none). */
+const lbRoleOf = n => { const cfg = lbCfg(), x = ((cfg && cfg.teams) || []).concat((cfg && cfg.reviewers) || []).find(p => p.name.toLowerCase() === String(n || "").toLowerCase()); return (x && x.role) || ""; };
+/** A person's pay rates: his own when he has them, else his role's ({} when neither). */
+function payRatesOf(n, doc) {
+  doc = doc || lbRates;
+  if (!doc) return {};
+  const own = Object.entries(doc.people || {}).find(([k]) => k.toLowerCase() === String(n || "").toLowerCase());
+  return own ? own[1] : ((doc.roles || {})[lbRoleOf(n)] || {});
+}
+const lbSavedShare = n => (lbRates ? lbVal(payRatesOf(n).share) : null);
 const lbJobsOf = (day, team) => lbClone(((lbDayDoc(day).j || {})[team]) || []);
 /** A name as the roster spells it (a team or someone not on the leaderboard). */
 const lbSpell = n => { const c = lbCfg(), t = lbTeamOf(c, n) || lbReviewerOf(c, n); return t ? t.name : lbTeamName(n); };
@@ -13229,60 +13247,125 @@ function lbPayrollEl() {
       : h("p", { class: "meta", text: "No teams on a truck then." })];
 }
 
-/* ---- pay rates (Payroll admins only): each person's day rate, commissions and share of a shared job ---- */
-const PAY_FIELDS = [["day", "Day rate", "$"], ["rev", "Revenue", "%"], ["up", "Up sale", "%"], ["addon", "Add-on", "%"], ["rugs", "Rugs in plant", "%"], ["extra", "Additional", "%"], ["share", "Share of a shared job", "%"]];
+/* ---- pay rates (Payroll admins only): set for each role (Employees' roles), with anyone paid differently given his own ----
+   Each role: a day rate and an hourly rate ($), the commission on each kind of sale (%), and the usual share of a shared
+   job (%, what a % split starts with; blank = an equal share). Everyone takes his role's rates; tick Own rates for
+   someone paid differently, and type his. (The commission on revenue was taken out.) */
+const PAY_FIELDS = [["day", "Day rate", "$"], ["hour", "Hourly rate", "$"], ["up", "Up sale", "%"], ["addon", "Add-on", "%"], ["rugs", "Rugs in plant", "%"], ["extra", "Additional", "%"], ["share", "Share of a shared job", "%"]];
+const PAY_ROLES_API = 187;                              // the Google script version that keeps rates by role
+const PAY_ROLE_ORDER = ["clean3", "clean2", "clean1", "rest3", "rest2", "rest1", "assistant", "supervisor", "estimator"];
+const payMax = f => (f === "day" ? 10000 : f === "hour" ? 500 : 100);
+/** Rates saved before they were by role: a role with none takes the rates its people had, when they all had the same
+ *  (and those people follow the role from then on); otherwise each keeps his as his own. Shown, saved with Save. */
+function payByRole(doc, people) {
+  const out = { roles: Object.assign({}, doc.roles), people: Object.assign({}, doc.people) }, moved = [];
+  const pick = x => { const e = {}; PAY_FIELDS.forEach(([f]) => { if (typeof x[f] === "number") e[f] = x[f]; }); return e; };
+  if (Object.keys(doc.roles).length) return { doc: out, moved };
+  for (const k of PAY_ROLE_ORDER) {
+    const have = people.filter(p => p.role === k).map(p => [p.name, Object.entries(out.people).find(([n]) => n.toLowerCase() === p.name.toLowerCase())]).filter(([, x]) => x);
+    if (!have.length) continue;
+    const sets = have.map(([, x]) => JSON.stringify(pick(x[1])));
+    if (sets.some(v => v !== sets[0]) || sets[0] === "{}") continue;
+    out.roles[k] = pick(have[0][1][1]);
+    have.forEach(([n, x]) => { delete out.people[x[0]]; moved.push(n); });
+  }
+  return { doc: out, moved };
+}
 async function openPayRates() {
   const cfg = lbCfg(), y = lbNowYear();
   const err = h("p", { class: "dlg-err", role: "alert" });
-  if (apiLevel && apiLevel < LB_ROLES_API) {
+  if (apiLevel && apiLevel < PAY_ROLES_API) {
     openDialog(h("h3", { id: "dlgTitle", text: "Pay rates" }),
-      h("p", { class: "dlg-err", text: "Pay rates need the newest Google script: paste the latest Code.gs, then Deploy > Manage deployments > New version. Refresh the app after that." }),
+      h("p", { class: "dlg-err", text: "Pay rates by role need the newest Google script: paste the latest Code.gs, then Deploy > Manage deployments > New version. Refresh the app after that." }),
       h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
     return;
   }
   // The window opens at once: with the rates this window already has, or with empty boxes that fill in a moment.
   // The newest rates are read from the sheet either way, and nothing can be saved before they're in.
   const had = lbRates;
-  let rates = had || {};
-  // everyone this year: the teams on the board, then the people not on the leaderboard, by unit
+  // everyone with the company now: the teams on the board this year, then the people not on the leaderboard, by unit
   const months = Array.from({ length: 12 }, (_, i) => lbMonthKey(y, i + 1));
   const nowKey = lbMonthKey(clockNow().getFullYear(), clockNow().getMonth() + 1);
   const people = LB_GROUPS.flatMap(g => cfg.teams.filter(t => t.unit === g && months.some(k => lbOnBoard(t, k)) && lbCurrent(t, nowKey)).map(t => Object.assign({ off: false }, t))
     .concat(lbOffBoard(cfg, nowKey).filter(r => r.unit === g && !months.some(k => { const t = lbTeamOf(cfg, r.name); return t && lbOnBoard(t, k); })).map(r => Object.assign({ off: true }, r))));
-  const rate = (n, f) => { const x = Object.entries(rates).find(([k]) => k.toLowerCase() === n.toLowerCase()); return x && typeof x[1][f] === "number" ? String(x[1][f]) : ""; };
-  const list = h("div", { class: "pay-list", id: "payList" }, people.map(p => h("div", { class: "pay-person", "data-name": p.name },
-    h("div", { class: "pay-head" }, h("strong", { text: p.name }), h("span", { class: `lb-unit ${p.unit}`, text: [p.unit, LB_ROLES[p.role] || "", p.off ? "not ranked" : ""].filter(Boolean).join(" · ") })),
-    h("div", { class: "pay-fields" }, PAY_FIELDS.map(([f, label, unit]) => h("label", { class: "pay-f", hidden: f === "rugs" && !lbRugsOn(lbToday()) }, h("span", { text: `${label} ${unit}` }),
-      h("input", { type: "text", inputmode: "decimal", autocomplete: "off", "data-f": f, value: rate(p.name, f), placeholder: f === "share" ? "50" : "", disabled: !had, oninput: e => { e.target.dataset.typed = "1"; } })))))));
+  const val = (x, f) => (x && typeof x[f] === "number" ? String(x[f]) : "");
+  const field = (scope, key, f, label, unit, v, on) => h("label", { class: "pay-f", hidden: f === "rugs" && !lbRugsOn(lbToday()) }, h("span", { text: `${label} ${unit}` }),
+    h("input", { type: "text", inputmode: "decimal", autocomplete: "off", "data-f": f, "data-scope": scope, "data-key": key, value: v, placeholder: f === "share" ? "50" : "", disabled: !on, oninput: e => { e.target.dataset.typed = "1"; } }));
+  const fields = (scope, key, x, on) => h("div", { class: "pay-fields" }, PAY_FIELDS.map(([f, label, unit]) => field(scope, key, f, label, unit, val(x, f), on)));
+  let moved = [];
+  const buildList = (doc, on) => {
+    const own = n => Object.entries(doc.people).find(([k]) => k.toLowerCase() === n.toLowerCase());
+    const personRow = (p, roleKey) => {
+      const mine = own(p.name), forced = !roleKey;   // no role yet: his own rates (or give him a role in Employees)
+      const box = fields("person", p.name, mine ? mine[1] : (doc.roles[roleKey] || {}), on);
+      box.hidden = !(mine || forced);
+      return h("div", { class: "pay-person", "data-name": p.name },
+        h("div", { class: "pay-prow" },
+          h("strong", { class: "pay-pname", text: p.name }),
+          h("span", { class: `lb-unit ${p.unit}`, text: [p.unit, p.off ? "not ranked" : ""].filter(Boolean).join(" · ") }),
+          forced ? h("small", { class: "meta", text: "no role: give him one in Employees" })
+            : h("label", { class: "pay-own" }, h("input", { type: "checkbox", class: "pay-own-cb", checked: !!mine, disabled: !on,
+                onchange: e => { box.hidden = !e.target.checked; if (e.target.checked) box.querySelector("input")?.focus(); } }), "Own rates")),
+        box);
+    };
+    const roleCard = k => {
+      const who = people.filter(p => p.role === k);
+      return h("section", { class: "pay-role", "data-role": k },
+        h("div", { class: "pay-head" }, h("strong", { text: LB_ROLES[k] }), h("span", { class: "meta", text: who.length ? `${who.length} ${who.length === 1 ? "person" : "people"}` : "no one now" })),
+        fields("role", k, doc.roles[k] || {}, on),
+        who.length ? h("div", { class: "pay-people" }, who.map(p => personRow(p, k))) : null);
+    };
+    const used = PAY_ROLE_ORDER.filter(k => people.some(p => p.role === k)), empty = PAY_ROLE_ORDER.filter(k => !used.includes(k));
+    const noRole = people.filter(p => !p.role || !LB_ROLES[p.role]);
+    return [
+      moved.length ? h("p", { class: "hint pay-moved", id: "payMoved", text: `Set by role now: each role took the rates its people had (${moved.join(", ")}). Check them and Save.` }) : null,
+      ...used.map(roleCard),
+      noRole.length ? h("section", { class: "pay-role", "data-role": "" }, h("div", { class: "pay-head" }, h("strong", { text: "No role yet" })), h("div", { class: "pay-people" }, noRole.map(p => personRow(p, "")))) : null,
+      empty.length ? h("details", { class: "pay-empty", id: "payEmpty" }, h("summary", { text: `Roles with no one now (${empty.length})` }), ...empty.map(roleCard)) : null
+    ].filter(Boolean);
+  };
+  const start = payByRole(payDoc(had), people);
+  moved = had ? start.moved : [];
+  const list = h("div", { class: "pay-list", id: "payList" }, people.length ? buildList(start.doc, !!had) : h("p", { class: "meta", text: "No one yet. Add people in Settings › Employees." }));
   const wait = h("span", { class: "pay-wait", id: "payWait", role: "status", text: had ? "Checking the sheet for newer rates…" : "Loading the saved rates…" });
   openDialog(
     h("h3", { id: "dlgTitle", text: "Pay rates" }),
-    howFold("payHow", h("p", { class: "hint", text: "Each person's pay: the day rate, the commission on revenue and on each kind of sale, and his usual share of a shared job (what a % split starts with; blank = an equal share). Only admins switched on for Payroll see this. Roles are set in Settings › Employees." }), "How it works"),
+    howFold("payHow", h("p", { class: "hint", text: "Rates are set for each role (the roles in Settings › Employees): the day rate and the hourly rate, the commission on each kind of sale, and the usual share of a shared job (what a % split starts with; blank = an equal share). Everyone takes his role's rates. Someone paid differently: tick Own rates under his name and type his (a box left empty is empty for him, not his role's). Only admins switched on for Payroll see this." }), "How it works"),
     h("div", { class: "pay-top" }, h("button", { class: "btn small", type: "button", id: "payPeople", onclick: () => { closeDialog(); openLbTeams(); } }, "Add or remove people…"), wait),
-    people.length ? list : h("p", { class: "meta", text: "No one yet. Add people in Settings › Employees." }),
+    list,
     err,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" },
       h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Cancel" }),
       h("button", { class: "btn primary", type: "button", id: "paySave", text: "Save", disabled: true, onclick: async () => {
         err.textContent = "";
-        const out = {};
-        for (const row of list.querySelectorAll(".pay-person")) {
+        const out = { roles: {}, people: {} };
+        const readBox = (box, where) => {
           const e = {};
-          for (const i of row.querySelectorAll("input")) {
+          for (const i of box.querySelectorAll("input[data-f]")) {
             const v = i.value.replace(/[$,%\s]/g, "");
             if (v === "") continue;
             const n = Number(v), f = i.dataset.f;
-            if (!Number.isFinite(n) || n < 0 || n > (f === "day" ? 10000 : 100)) { err.textContent = `${row.dataset.name}: ${PAY_FIELDS.find(x => x[0] === f)[1]} should be ${f === "day" ? "a dollar amount" : "a percent from 0 to 100"}.`; i.focus(); return; }
+            if (!Number.isFinite(n) || n < 0 || n > payMax(f)) { err.textContent = `${where}: ${PAY_FIELDS.find(x => x[0] === f)[1]} should be ${f === "day" || f === "hour" ? "a dollar amount" : "a percent from 0 to 100"}.`; i.focus(); return null; }
             e[f] = n;
           }
-          if (Object.keys(e).length) out[row.dataset.name] = e;
+          return e;
+        };
+        for (const card of list.querySelectorAll(".pay-role[data-role]")) {
+          const k = card.dataset.role;
+          if (k) { const e = readBox(card.querySelector(":scope > .pay-fields"), LB_ROLES[k]); if (!e) return; if (Object.keys(e).length) out.roles[k] = e; }
+          for (const row of card.querySelectorAll(".pay-person")) {
+            const cb = row.querySelector(".pay-own-cb");
+            if (cb && !cb.checked) continue;
+            const e = readBox(row.querySelector(".pay-fields"), row.dataset.name); if (!e) return;
+            if (Object.keys(e).length) out.people[row.dataset.name] = e;
+          }
         }
         const b = $("paySave"); b.disabled = true; b.textContent = "Saving…";
-        try { await api("payPut", { rates: { people: out } }); lbRates = out; closeDialog(); toast("Pay rates saved"); }
+        try { await api("payPut", { rates: out }); lbRates = payDoc(out); closeDialog(); toast("Pay rates saved"); }
         catch (e) { err.textContent = e && e.error === "not_allowed" ? "Only admins switched on for Payroll can change pay rates." : errText(e, "Nothing"); b.disabled = false; b.textContent = "Save"; }
       } }))));
   let fresh;
-  try { fresh = ((await api("payRead")).rates || {}).people || {}; }
+  try { fresh = payDoc((await api("payRead")).rates); }
   catch (e) {
     if (!wait.isConnected) return;   // the window was closed meanwhile
     if (e && e.error === "not_allowed") { closeDialog(); toast("Only admins switched on for Payroll see pay rates."); return; }
@@ -13290,10 +13373,19 @@ async function openPayRates() {
     err.textContent = `The saved rates didn't load. ${errText(e, "Nothing")} Close this and open Pay rates again.`;
     return;
   }
-  lbRates = rates = fresh;
+  lbRates = fresh;
   if (!wait.isConnected) return;
-  // a box typed in while they loaded keeps what was typed; every other box shows the sheet's rate
-  for (const row of list.querySelectorAll(".pay-person")) for (const i of row.querySelectorAll("input")) { if (!i.dataset.typed) i.value = rate(row.dataset.name, i.dataset.f); i.disabled = false; }
+  // a box typed in while they loaded keeps what was typed (and an Own rates ticked stays ticked); every other box shows
+  // the sheet's rates
+  if (people.length) {
+    const typed = [...list.querySelectorAll("input[data-f][data-typed]")].map(i => [i.dataset.scope, i.dataset.key, i.dataset.f, i.value]);
+    const ticked = [...list.querySelectorAll(".pay-person")].filter(r => r.querySelector(".pay-own-cb:checked")).map(r => r.dataset.name);
+    const next = payByRole(fresh, people);
+    moved = next.moved;
+    list.replaceChildren(...buildList(next.doc, true));
+    for (const n of ticked) { const r = [...list.querySelectorAll(".pay-person")].find(x => x.dataset.name === n), cb = r && r.querySelector(".pay-own-cb"); if (cb && !cb.checked) { cb.checked = true; r.querySelector(".pay-fields").hidden = false; } }
+    for (const [sc, k, f, v] of typed) { const i = [...list.querySelectorAll(`input[data-f="${f}"][data-scope="${sc}"]`)].find(x => x.dataset.key === k); if (i) { i.value = v; i.dataset.typed = "1"; if (sc === "person") { const r = i.closest(".pay-person"), cb = r.querySelector(".pay-own-cb"); if (cb) cb.checked = true; i.closest(".pay-fields").hidden = false; } } }
+  }
   wait.textContent = "";
   const b = $("paySave");
   if (b) b.disabled = false;
@@ -26712,7 +26804,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 367;                   // the same number as sw.js's CACHE ("voda-fleet-v367"): both go up with every change
+const APP_BUILD = 368;                   // the same number as sw.js's CACHE ("voda-fleet-v368"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
