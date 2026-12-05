@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 186;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 187;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -11573,7 +11573,11 @@ function atPut_(req) {
 // technicians' and the numbers typers' app never loads it. "rates": each person's pay: day rate, commission % on
 // revenue and on each kind of sale, and his share of a shared job (%).
 const PAY_SHEET = "Payroll";
-const PAY_FIELDS = ["day", "rev", "up", "addon", "rugs", "extra", "share"];
+// pay rates: a day rate and an hourly rate in dollars, the commission on each kind of sale and the usual share of a shared
+// job in percent (the commission on revenue was taken out); set for each role (Employees' roles), and for anyone paid
+// differently from his role, his own
+const PAY_FIELDS = ["day", "hour", "up", "addon", "rugs", "extra", "share"];
+const payMax_ = function (f) { return f === "day" ? 10000 : f === "hour" ? 500 : 100; };
 function canPay_(user) { return !!user && user.role === "admin" && parseAccess_(user.access).indexOf(PAYROLL) !== -1; }
 function paySheet_(create) {
   const ss = SpreadsheetApp.getActive();
@@ -11588,17 +11592,28 @@ function paySheet_(create) {
 }
 /** Each person's pay, cleaned: a day rate up to $10,000 and percentages 0-100, blank when not set. */
 function payRates_(r) {
-  const out = { people: {} };
+  const out = { roles: {}, people: {} };
+  const clean = function (x) {
+    const e = {};
+    PAY_FIELDS.forEach(function (f) {
+      const v = x[f];
+      if (typeof v === "number" && isFinite(v) && v >= 0 && v <= payMax_(f)) e[f] = Math.round(v * 100) / 100;
+    });
+    return e;
+  };
+  const roles = r && r.roles && typeof r.roles === "object" ? r.roles : {};
+  LB_ROLES.forEach(function (k) {
+    const x = roles[k];
+    if (!x || typeof x !== "object") return;
+    const e = clean(x);
+    if (Object.keys(e).length) out.roles[k] = e;
+  });
   const people = r && r.people && typeof r.people === "object" ? r.people : {};
   Object.keys(people).slice(0, 80).forEach(function (n) {
     const name = lbTeam_(n), x = people[n];
     if (!name || !x || typeof x !== "object") return;
-    const e = {};
-    PAY_FIELDS.forEach(function (f) {
-      const v = x[f];
-      if (typeof v === "number" && isFinite(v) && v >= 0 && v <= (f === "day" ? 10000 : 100)) e[f] = Math.round(v * 100) / 100;
-    });
-    if (Object.keys(e).length) out.people[name] = e;
+    const e = clean(x);
+    if (Object.keys(e).length) out.people[name] = e;   // his own rates, instead of his role's
   });
   return out;
 }
@@ -11607,7 +11622,8 @@ function payRead_() {
   lbRows_(paySheet_(false)).forEach(function (r) { if (r.key === "rates") out.rates = lbParse_(r.json); });
   return out;
 }
-/** { rates: { people: { "Aaron": { day: 120, up: 25, ... } } } } replaces the pay rates whole. */
+/** { rates: { roles: { clean3: { day: 200, hour: 25, up: 25, ... } }, people: { "Aaron": { day: 120, ... } } } } replaces the
+ *  pay rates whole: each role's, and the own rates of anyone paid differently from his role. */
 function payPut_(req) {
   const s = paySheet_(true);
   const doc = payRates_(req.rates);
