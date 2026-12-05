@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 185;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 186;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -4060,7 +4060,7 @@ function gpsStops_(req) {
     }
   }
   // 3. the schedule, and how each stop sits with it
-  const estAll = estRows_(estSheet_(false));
+  const estAll = estRowsKept_();
   const ap = stopAppts_(from, end, tz, estAll, req.force === true);
   ap.note.forEach(function (n) { note.push(n); });
   dbg.est = ap.dbg || [];
@@ -7530,6 +7530,45 @@ function estSheet_(create) {
   return s;
 }
 /** Every estimate on the tab by id; at (if given): each one's row number on the tab. */
+/* The Estimates tab read whole (about 10,000 estimates, 32 columns: 3 to 4 seconds) by every look at Estimates, Office ›
+   Estimates, Booked jobs, Truck stops and the rebuild calendar: kept zipped in Google's cache (6 hours, as Past
+   clients' history is), named by the tab's last write (EST_W: made new by every read from Housecall Pro that changed
+   something, the only thing that writes the tab) and its row count, so it's built again after any change. The reads from
+   Housecall Pro that write it read the tab itself (they need each row's place). */
+const EST_K_PART = 90 * 1024, EST_K_MAX_PARTS = 60, EST_K_SECS = 6 * 3600;
+function estRowsKept_() {
+  const s = estSheet_(false);
+  if (!s) return {};
+  const C = CacheService.getScriptCache();
+  let w = "0";
+  try { w = C.get("EST_W") || "0"; } catch (e) { w = "0"; }
+  const key = ["ESTK1", w, s.getLastRow()].join(":");
+  try {
+    const n = Number(C.get(key + ":n")) || 0;
+    if (n > 0 && n <= EST_K_MAX_PARTS) {
+      const ks = [];
+      for (let i = 0; i < n; i++) ks.push(key + ":" + i);
+      const got = C.getAll(ks) || {};
+      if (ks.every(function (k) { return typeof got[k] === "string"; })) {
+        const zipped = Utilities.newBlob(Utilities.base64Decode(ks.map(function (k) { return got[k]; }).join("")), "application/x-gzip");
+        const rows = JSON.parse(Utilities.ungzip(zipped).getDataAsString());
+        if (rows && typeof rows === "object" && !Array.isArray(rows)) return rows;
+      }
+    }
+  } catch (e) { /* read the tab */ }
+  const rows = estRows_(s);
+  try {
+    const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(rows), "application/json")).getBytes());
+    const parts = Math.ceil(b64.length / EST_K_PART);
+    if (parts > 0 && parts <= EST_K_MAX_PARTS) {
+      const o = {};
+      for (let i = 0; i < parts; i++) o[key + ":" + i] = b64.slice(i * EST_K_PART, (i + 1) * EST_K_PART);
+      C.putAll(o, EST_K_SECS);
+      C.put(key + ":n", String(parts), EST_K_SECS);   // last: the parts are all there before it says how many
+    }
+  } catch (e) { /* not kept: read again the next time */ }
+  return rows;
+}
 function estRows_(s, at) {
   const out = {};
   if (!s || s.getLastRow() < 2) return out;
@@ -7714,7 +7753,7 @@ function estSentBy_(r) {
 function estMarkSent_(req, user) {
   const id = String(req.id || "");
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) return { ok: false, error: "bad_request" };
-  const r = estRows_(estSheet_(false))[id];
+  const r = estRowsKept_()[id];
   if (!r) return { ok: false, error: "not_found" };
   if (String(r[9] || "open") !== "open") return { ok: false, error: "not_open" };
   const was = estSentBy_(r);
@@ -7746,7 +7785,7 @@ function estSentKeep_(rows, at) {
 function estProbe_(req) {
   const n = String(req.n || "").replace(/^#/, "").trim();
   if (!/^[A-Za-z0-9-]{1,20}$/.test(n)) return { ok: false, error: "bad_request" };
-  const rows = estRows_(estSheet_(false));
+  const rows = estRowsKept_();
   const id = Object.keys(rows).filter(function (k) { return String(rows[k][1]) === n || String(rows[k][1]).split("-")[0] === n; })[0];
   if (!id) return { ok: false, error: "not_found" };
   const r = hcpGet_("/estimates/" + encodeURIComponent(id));
@@ -7824,7 +7863,7 @@ function estSentSt_(st) {
  *  and whether the first read from Housecall Pro is done. */
 function estRead_(year, user) {
   const y = /^\d{4}$/.test(String(year || "")) ? String(year) : String(new Date().getFullYear());
-  const rows = estRows_(estSheet_(false)), all = estAll_(user), years = {}, roster = estRoster_();
+  const rows = estRowsKept_(), all = estAll_(user), years = {}, roster = estRoster_();
   const list = [];
   Object.keys(rows).forEach(function (id) {
     const r = rows[id];
@@ -7886,7 +7925,7 @@ function estCallsOn_(list) {
 function estCall_(req, user) {
   const id = String(req.id || ""), r = String(req.r || "");
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !Object.prototype.hasOwnProperty.call(EST_CALL_RESULTS, r)) return { ok: false, error: "bad_request" };
-  const row = estRows_(estSheet_(false))[id];
+  const row = estRowsKept_()[id];
   if (!row) return { ok: false, error: "not_found" };
   if (!estAll_(user) && !String(row[16] || "").split(", ").some(function (n) { return estIsMe_(user, n); })) return { ok: false, error: "not_allowed" };
   const tz = Session.getScriptTimeZone(), when = tmNow_(), at = when.toISOString(), today = Utilities.formatDate(when, tz, "yyyy-MM-dd");
@@ -7913,7 +7952,7 @@ function estCall_(req, user) {
  *  charge from Employees), and which years have any of it. */
 function estReadDept_(year, dept) {
   const y = /^\d{4}$/.test(String(year || "")) ? String(year) : String(new Date().getFullYear());
-  const rows = estRows_(estSheet_(false)), years = {}, roster = estRoster_(), list = [];
+  const rows = estRowsKept_(), years = {}, roster = estRoster_(), list = [];
   Object.keys(rows).forEach(function (id) {
     const r = rows[id], e = estOut_(r, null);
     if (e.dept !== dept) return;
@@ -9005,7 +9044,7 @@ function ofEstDayMarks_(req, user) {
   pcRows_(OF_EST_CALLS, OF_EST_CALL_COLS.length).forEach(function (x) {
     if (pcDay_(x[1], tz) === day && String(x[4] || "") === who && String(x[2] || "")) last[String(x[2])] = x;
   });
-  const er = estRows_(SpreadsheetApp.getActive().getSheetByName(EST_SHEET)), list = [];
+  const er = estRowsKept_(), list = [];
   Object.keys(last).forEach(function (id) {
     const x = last[id], r = String(x[3] || ""), row = er[id];
     if (!r) return;
@@ -9256,7 +9295,7 @@ function rebuildBook_() {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
   let from = String(P.getProperty("REBUILD_CALENDAR_FROM") || "").trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) { from = today; P.setProperty("REBUILD_CALENDAR_FROM", from); }
-  const rows = estRows_(estSheet_(false)), s = rbSheet_(), have = rbRead_(s), now = new Date().toISOString();
+  const rows = estRowsKept_(), s = rbSheet_(), have = rbRead_(s), now = new Date().toISOString();
   const out = { ok: true, booked: 0, canceled: 0, back: 0, from: from };
   Object.keys(rows).forEach(function (eid) {
     const r = rows[eid], x = have[eid], approved = String(r[9]) === "approved";
@@ -10025,7 +10064,7 @@ function bkCredit_(groups, tz) {
   pcRows_(OF_EST_CALLS, OF_EST_CALL_COLS.length).forEach(function (r) { const id = String(r[2] || ""); if (id) est[id] = { r: String(r[3] || ""), who: String(r[4] || ""), day: pcDay_(r[1], tz) }; });
   const ids = Object.keys(est).filter(function (id) { return est[id].r === "booked" && est[id].who; });
   if (ids.length) {
-    const er = estRows_(SpreadsheetApp.getActive().getSheetByName(EST_SHEET));
+    const er = estRowsKept_();
     ids.forEach(function (id) {
       const m = est[id], row = er[id], keys = [id].concat(row ? priceJson_(row[14]).map(function (o) { return String((o && o[4]) || ""); }).filter(Boolean) : []);
       let g = groups.filter(function (x) { return !x.how && x.ests.some(function (e) { return keys.indexOf(e) !== -1; }); })[0];
@@ -10119,7 +10158,7 @@ function uiSave_(req, user) {
    booked $, its department and who it's credited to (as on the Office Scorecard); and each day's total for the 5 weeks
    before it, for a usual day. Today's: Housecall Pro is checked first when the last check is over 20 minutes old (Read
    again: 2 minutes). ---- */
-const DASH_BK_FRESH = 20 * 60e3, DASH_BK_BACK = 35;
+const DASH_BK_FRESH = HCP_STALE_MS, DASH_BK_BACK = 35;   // the hourly check keeps it (was 20 minutes: a check of Housecall Pro before answering)
 function dashBooked_(req) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
   const day = req.day === undefined || req.day === "" ? today : String(req.day);
