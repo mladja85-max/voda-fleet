@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 187;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 188;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -383,6 +383,9 @@ function doPost(e) {
       case "payPut":
         if (!canPay_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return payPut_(req); }));
+      case "stubPdf":     // Payroll stubs: one person's stub for a pay period, as a PDF (worked out in the app)
+        if (!canPay_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(stubPdfOut_(req));
       case "ofPut":
         if (!canOffice_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return ofPut_(req); }));
@@ -11601,6 +11604,10 @@ function payRates_(r) {
     });
     return e;
   };
+  // a shared job: each kind of sale's commission (e.g. up sale 20%), split among everyone on the job
+  const sh = r && r.shared && typeof r.shared === "object" ? clean(r.shared) : {};
+  ["day", "hour", "share"].forEach(function (f) { delete sh[f]; });
+  if (Object.keys(sh).length) out.shared = sh;
   const roles = r && r.roles && typeof r.roles === "object" ? r.roles : {};
   LB_ROLES.forEach(function (k) {
     const x = roles[k];
@@ -11634,6 +11641,79 @@ function payPut_(req) {
   if (row) s.getRange(row.row, 2, 1, 3).setValues([[text, now, req.by]]);
   else appendRows_(s, LB_COLS.length, [["rates", text, now, req.by]]);
   return { ok: true, rates: doc };
+}
+
+/* ---------------- Payroll stubs: one person's pay for a pay period (two weeks, Sunday to Saturday) ----------------
+   Worked out in the app from Production (each day's work day, sales, who helped) and Pay rates; the script only lays
+   it out as the timecard (VODA's "Employee timecard biweekly": each day's salary pay, commissions by who he worked
+   with, OT pay, bonus, total; each week's total and the two weeks') and makes the PDF. Payroll admins only. */
+const STUB_COLS_TECH = [["pay", "Salary pay"], ["tech", "Technician"], ["wa", "Tech with assistant"], ["wt", "Tech with technician"], ["ot", "OT pay"], ["bonus", "Bonus"]];
+const STUB_COLS_ASST = [["pay", "Salary pay"], ["swt", "Sale with tech"], ["ot", "OT pay"], ["bonus", "Bonus"]];
+const STUB_WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** The stub as sent by the app, checked: { name, role, asst, from, to, rows: 14 × { day, off, pay, tech, wa, wt, swt, ot,
+ *  bonus } in cents }, or null. Totals are added here, never taken from the app. */
+function stubClean_(x) {
+  if (!x || typeof x !== "object") return null;
+  const name = lbTeam_(x.name), from = String(x.from || "");
+  if (!name || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !Array.isArray(x.rows) || x.rows.length !== 14) return null;
+  const days = [];
+  for (let i = 0; i < 14; i++) days.push(new Date(Date.parse(from + "T12:00:00Z") + i * 864e5).toISOString().slice(0, 10));
+  if (new Date(from + "T12:00:00Z").getUTCDay() !== 0) return null;   // a pay period starts on a Sunday
+  const c = function (v) { const n = Math.round(Number(v) || 0); return n >= 0 && n <= 10000000 ? n : 0; };
+  const rows = x.rows.map(function (r, i) {
+    r = r && typeof r === "object" ? r : {};
+    return { day: days[i], off: !!r.off, pay: c(r.pay), tech: c(r.tech), wa: c(r.wa), wt: c(r.wt), swt: c(r.swt), ot: c(r.ot), bonus: c(r.bonus) };
+  });
+  return { name: name, role: supText_(x.role, 40), asst: !!x.asst, from: from, to: days[13], rows: rows };
+}
+function stubSpan_(from, to) {
+  const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(from), b = /^(\d{4})-(\d{2})-(\d{2})$/.exec(to);
+  return a[2] === b[2] ? CP_MONTHS[Number(a[2]) - 1] + " " + Number(a[3]) + " – " + Number(b[3]) + ", " + b[1]
+    : CP_MONTHS[Number(a[2]) - 1] + " " + Number(a[3]) + (a[1] === b[1] ? "" : ", " + a[1]) + " – " + CP_MONTHS[Number(b[2]) - 1] + " " + Number(b[3]) + ", " + b[1];
+}
+function stubHtml_(st) {
+  const cols = st.asst ? STUB_COLS_ASST : STUB_COLS_TECH;
+  const rowTotal = function (r) { return cols.reduce(function (n, c) { return n + r[c[0]]; }, 0); };
+  const th = "font-size:8.5px;letter-spacing:.04em;text-transform:uppercase;color:#5b6474;padding:5px 6px;border-bottom:2px solid #1f4fc7;text-align:right";
+  const td = "padding:4px 6px;border-bottom:1px solid #eef0f4;font-size:10.5px;text-align:right;white-space:nowrap";
+  const money = function (n) { return n ? cpMoney_(n) : '<span style="color:#9aa1ad">–</span>'; };
+  const sumRows = function (list) { const o = {}; cols.forEach(function (c) { o[c[0]] = list.reduce(function (n, r) { return n + r[c[0]]; }, 0); }); return o; };
+  const totalRow = function (label, o, strong) {
+    const bg = strong ? "background:#1f4fc7;color:#fff;" : "background:#eef3ff;";
+    return '<tr><td colspan="2" style="' + td + ';text-align:left;font-weight:bold;' + bg + '">' + label + "</td>" +
+      cols.map(function (c) { return '<td style="' + td + ';font-weight:bold;' + bg + '">' + cpMoney_(o[c[0]]) + "</td>"; }).join("") +
+      '<td style="' + td + ';font-weight:bold;' + bg + '">' + cpMoney_(cols.reduce(function (n, c) { return n + o[c[0]]; }, 0)) + "</td></tr>";
+  };
+  const week = function (list, label) {
+    return list.map(function (r) {
+      const d = new Date(r.day + "T12:00:00Z"), md = (d.getUTCMonth() + 1) + "/" + d.getUTCDate();
+      const off = r.off && !rowTotal(r);
+      return "<tr><td style=\"" + td + ';text-align:left">' + STUB_WD[d.getUTCDay()] + '</td><td style="' + td + ';text-align:left;color:#5b6474">' + md + "</td>" +
+        cols.map(function (c, i) { return '<td style="' + td + '">' + (i === 0 && off ? '<span style="color:#9aa1ad;font-weight:bold">DAY OFF</span>' : money(r[c[0]])) + "</td>"; }).join("") +
+        '<td style="' + td + ';font-weight:bold">' + money(rowTotal(r)) + "</td></tr>";
+    }).join("") + totalRow(label, sumRows(list), false);
+  };
+  const w1 = st.rows.slice(0, 7), w2 = st.rows.slice(7);
+  const head = '<tr><th style="' + th + ';text-align:left">Day</th><th style="' + th + ';text-align:left">Date</th>' + cols.map(function (c) { return '<th style="' + th + '">' + c[1] + "</th>"; }).join("") + '<th style="' + th + '">Total pay</th></tr>';
+  return '<html><head><meta charset="utf-8"><style>@page{size:letter landscape;margin:14mm}</style></head><body style="font-family:Arial,Helvetica,sans-serif;color:#111827;margin:0">' +
+    '<table style="width:100%;border-collapse:collapse;border-bottom:3px solid #1f4fc7;margin-bottom:10px"><tr><td style="padding-bottom:8px"><div style="font-size:18px;font-weight:bold">' + cpEsc_(CP_COMPANY) + '</div><div style="font-size:11px;color:#5b6474">Employee pay stub · biweekly</div></td>' +
+    '<td style="padding-bottom:8px;text-align:right"><div style="font-size:18px;font-weight:bold;text-transform:uppercase">' + cpEsc_(st.name) + '</div><div style="font-size:11px;color:#5b6474">' + cpEsc_([st.role, "Pay period " + stubSpan_(st.from, st.to)].filter(Boolean).join(" · ")) + "</div></td></tr></table>" +
+    '<table style="width:100%;border-collapse:collapse">' + head + week(w1, "Week of " + stubSpan_(w1[0].day, w1[6].day)) +
+      '<tr><td colspan="' + (cols.length + 3) + '" style="height:8px"></td></tr>' + head + week(w2, "Week of " + stubSpan_(w2[0].day, w2[6].day)) +
+      '<tr><td colspan="' + (cols.length + 3) + '" style="height:8px"></td></tr>' + totalRow("Total 2 weeks", sumRows(st.rows), true) + "</table>" +
+    '<p style="font-size:9px;color:#5b6474;margin-top:12px">Salary pay: the day rate for each work day. Commissions: each sale made alone at your own rate; a sale on a job shared with someone at the shared rate, split equally among everyone on the job. OT pay is added once timesheets are read.</p>' +
+    "</body></html>";
+}
+function stubName_(st) {
+  return (CP_COMPANY + " - Pay stub - " + st.name + " - " + stubSpan_(st.from, st.to)).replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150) + ".pdf";
+}
+function stubPdf_(st) { return Utilities.newBlob(stubHtml_(st), "text/html", "stub.html").getAs("application/pdf").setName(stubName_(st)); }
+/** { stub } → { ok, name, data: the PDF in base64 } (to look at before the stubs are emailed). */
+function stubPdfOut_(req) {
+  const st = stubClean_(req.stub);
+  if (!st) return { ok: false, error: "bad_request" };
+  const pdf = stubPdf_(st);
+  return { ok: true, name: pdf.getName(), mime: "application/pdf", data: Utilities.base64Encode(pdf.getBytes()) };
 }
 
 /* ---------------- nightly backup ----------------
