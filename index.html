@@ -2311,6 +2311,14 @@ dialog#dlg:has(.cash-cmp-dlg) { width: min(1120px, calc(100% - 24px)); }
 .rv-range label { font-size: .78rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .rv-range input[type=date] { padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: .9rem; }
 .rv-unpaid .dlg-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rev-pick .ru-d.calm b { color: var(--ink); } .rev-pick .ru-d.pk-sched .amt { color: var(--due); font-weight: 700; }
+.pk-table th, .pk-table td { text-align: left; } .pk-table .rv-age { text-align: right; } .pk-table .rv-sm { display: block; font-size: .76rem; font-weight: 500; color: var(--muted); }
+.pk-segs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.pk-table tr.late .pk-day, .pk-late { color: var(--due); font-weight: 700; } .pk-table .pk-item { font-size: .84rem; color: var(--muted); } .pk-table .pk-visits { white-space: nowrap; font-size: .86rem; }
+.pk-table .pk-act { text-align: right; white-space: nowrap; } .pk-table .pk-act > span { display: inline-flex; gap: 8px; align-items: center; }
+.pk-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: .88rem; }
+.pk-bulk input[type=date] { padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--surface); color: var(--ink); }
+@media (max-width: 760px) { .pk-table .pk-visits, .pk-table .pk-item { display: none; } }
 .ru-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; } .ru-top p { margin: 0; }
 /* a phone: every department side by side in one row, the same height: its name, then how many (or ✓), then the amount */
 @media (max-width: 760px) { .rev-unsent { display: grid; grid-template-columns: repeat(var(--ru-n, 3), minmax(0, 1fr)); align-items: stretch; } .rev-unsent .ru-h { grid-column: 1 / -1; }
@@ -16005,7 +16013,7 @@ function renderRevenue() {
   if (slot === "side") { if (aside) aside.prepend(gbox); else aside = h("aside", { class: "rev-aside", id: "revAvg", "aria-label": "Company goal" }, gbox); }
   box.classList.toggle("goal3", slot === "wide");
   const cashParts = cash ? [cashHeadEl()].concat(cashEl(per, r, today, r.from > last ? null : to)) : null;
-  box.replaceChildren(h("div", { class: "rev-main" }, ...[top, bar, cash ? null : status, err, revPriceEl(), slot === "top" ? gbox : null, cash ? cashParts : r.from > last ? (r.from <= today ? h("div", { class: "panel lb-empty", id: "revNone" }, h("p", { class: "meta", text: `Nothing counted yet: ${r.label} counts up to yesterday, so its first day shows tomorrow. For today, pick Dates.` })) : null) : [tiles, tilesWas, strip, avgStrip, focus ? jkBothEl(S, r.from, to) : xkOn ? jkBothEl(xk, r.from, to) : null], canSee("revenue") ? unsentEl() : null, arBar, cash || r.from > today ? null : table, ...(cash ? [] : notes)].flat().filter(Boolean)),
+  box.replaceChildren(h("div", { class: "rev-main" }, ...[top, bar, cash ? null : status, err, revPriceEl(), slot === "top" ? gbox : null, cash ? cashParts : r.from > last ? (r.from <= today ? h("div", { class: "panel lb-empty", id: "revNone" }, h("p", { class: "meta", text: `Nothing counted yet: ${r.label} counts up to yesterday, so its first day shows tomorrow. For today, pick Dates.` })) : null) : [tiles, tilesWas, strip, avgStrip, focus ? jkBothEl(S, r.from, to) : xkOn ? jkBothEl(xk, r.from, to) : null], canSee("revenue") ? pickEl() : null, canSee("revenue") ? unsentEl() : null, arBar, cash || r.from > today ? null : table, ...(cash ? [] : notes)].flat().filter(Boolean)),
     ...(aside ? [aside] : []), ...(slot === "wide" ? [gbox] : []));
   if (r.from <= last && !revSync.busy && !revSync.err) setTimeout(() => revEnsure(ranges().concat(goal ? revUnread(`${to.slice(0, 4)}-01-01`, to) : []), false), 0);
   // Restoration's kinds: sorted now when the days on screen have jobs never sorted (else every 10 minutes)
@@ -16015,7 +16023,7 @@ function renderRevenue() {
     else if (unk && !jk.err && !jk.timer) jk.timer = setTimeout(() => { jk.timer = 0; if (view.tab === "revenue") renderRevenue(); }, 8e3 - wait + 50);
   }
   // after the days on screen are read (their jobs tell each invoice's department)
-  if (canSee("revenue")) setTimeout(() => { if (!revSync.busy) unsentLoad(false); }, 0);
+  if (canSee("revenue")) setTimeout(() => { if (!revSync.busy) { unsentLoad(false); pickLoad(false); } }, 0);
 }
 /** Accounts receivable's card (and its bar for a smaller screen) for from..to: ar (revArSum), s (revSum, what the period
  *  charged); pre: the ids' start ("rev": Operations, "dash": the Dashboard). A tap opens who owes. */
@@ -17682,6 +17690,131 @@ function unsentDlg(dep) {
   if (!unsentDoc) unsentLoad(false);
 }
 
+/* Operations: equipment to pick up (Restoration). Every Restoration job in Housecall Pro and whether any of its visits has
+   a pickup service ("Final Inspection/Equipment Pick Up", "VODA - Drying Equipment Pickup": a line item named with "pick
+   up" or "pickup"), read by the Google script (the first time is a lot: it reads a few minutes at a time, and the app asks
+   again until it's all read). A row under the tiles: how many have no pickup at all (Not scheduled) and how many have
+   one on the calendar (Pickup scheduled); each opens the list, every job # a link to it in Housecall Pro. A job that
+   never had equipment (or was picked up without the pickup service): No pickup needed (kept, with who; undo any time). */
+const PICK_API = 191;
+let pickDoc = store.get("voda.pick") || null;              // { items, cleared, at, done, left, jobs, picked }
+const pickSt = { busy: false, err: "", t: 0, rounds: 0 };
+let pickRedraw = null;
+const pickOf = st => ((pickDoc && pickDoc.items) || []).filter(x => x.st === st);
+const pickLate = x => x.st === "sched" && x.pick && x.pick.day < lbToday();   // its pickup day went by, not marked done
+function pickPaint() {
+  const el = $("revPick");
+  if (el) el.replaceWith(pickEl());
+  if (pickRedraw && dlg.open) pickRedraw();
+}
+async function pickLoad(force) {
+  if (!session || !canSee("revenue") || pickSt.busy || (apiLevel && apiLevel < PICK_API)) return;
+  if (!force && (Date.now() - pickSt.t < 5 * 60 * 1000 || !retryDue("pick"))) return;
+  if (!navigator.onLine) return;
+  pickSt.busy = true; pickSt.err = ""; pickSt.rounds = 0; pickPaint();
+  try {
+    // the first time is a lot to read: a few minutes a call, asked again while Operations (or the list) is open
+    for (let again = !!force; ; again = true) {
+      const out = await api("pickRead", { force: again }, 175000);
+      pickSt.rounds++;
+      pickDoc = { items: Array.isArray(out.items) ? out.items : [], cleared: Array.isArray(out.cleared) ? out.cleared : [], at: out.at || new Date().toISOString(),
+        done: !!out.done, left: out.left || {}, jobs: Number(out.jobs) || 0, picked: Number(out.picked) || 0 };
+      store.set("voda.pick", pickDoc);
+      pickPaint();
+      if (out.done || pickSt.rounds >= 12 || !(view.tab === "revenue" || (pickRedraw && dlg.open))) break;
+    }
+    retryOk("pick");
+  } catch (e) { pickSt.err = retryLater("pick", e, () => { pickSt.t = 0; if (view.tab === "revenue") pickLoad(false); }) ? "" : revErrText(e); }
+  finally { pickSt.busy = false; pickSt.t = Date.now(); pickPaint(); }
+}
+const pickLeftText = () => { const l = (pickDoc && pickDoc.left) || {}, parts = [];
+  if (l.days) parts.push(`${fmt(l.days)} ${l.days === 1 ? "month" : "months"} of visits`); if (l.jobs) parts.push(`${fmt(l.jobs)} jobs`);
+  return parts.length ? `still reading Housecall Pro: ${parts.join(" and ")} to go` : ""; };
+/** The row under the tiles. */
+function pickEl() {
+  if (apiLevel && apiLevel < PICK_API) return isAdmin() ? h("p", { class: "rev-unsent-old meta", id: "revPick", text: "Equipment to pick up: update the Google script (paste the latest Code.gs, then Deploy › Manage deployments › New version)." }) : h("span", { id: "revPick", hidden: true });
+  const have = !!pickDoc, none = pickOf("none"), sched = pickOf("sched"), late = sched.filter(pickLate).length;
+  const at = pickSt.busy ? (have && !pickDoc.done ? `Reading Housecall Pro… ${pickLeftText().replace(/^still reading Housecall Pro: /, "")}` : "Checking Housecall Pro…")
+    : pickSt.err ? h("span", { class: "ru-err", text: pickSt.err }) : have ? `Restoration · checked ${revReadText(pickDoc.at)}${pickDoc.done ? "" : " · not all read yet"}` : "Restoration jobs";
+  return h("div", { class: "rev-unsent rev-pick", id: "revPick", style: "--ru-n:2" },
+    h("span", { class: "ru-h" }, h("small", { text: "Equipment to pick up" }),
+      h("em", { class: "ru-at" }, at, !pickSt.busy ? h("button", { class: "ru-again", type: "button", id: "revPickAgain", onclick: () => pickLoad(true) }, pickSt.err ? "Try again" : "Check now") : null)),
+    h("button", { class: "ru-d" + (have && !none.length ? " zero" : ""), type: "button", id: "revPickNone", "aria-label": `${none.length} Restoration jobs with no pickup scheduled`, onclick: () => pickDlg("none") },
+      h("i", { class: "rev-dot r" }), h("span", { class: "nm" }, h("span", { class: "t-long", text: "Not scheduled" }), h("span", { class: "t-short", text: "No pickup" })), h("b", { text: have ? (none.length ? fmt(none.length) : "✓") : "…" })),
+    h("button", { class: "ru-d pk-sched" + (late ? "" : " calm"), type: "button", id: "revPickSched", "aria-label": `${sched.length} pickups scheduled${late ? `, ${late} past their day` : ""}`, onclick: () => pickDlg("sched") },
+      h("span", { class: "nm" }, h("span", { class: "t-long", text: "Pickup scheduled" }), h("span", { class: "t-short", text: "Scheduled" })), h("b", { text: have ? fmt(sched.length) : "…" }),
+      late ? h("span", { class: "amt", text: `${late} past due` }) : null));
+}
+/** The list: Not scheduled (no pickup visit), Pickup scheduled, No pickup needed; the latest jobs first. */
+function pickDlg(which) {
+  const st = { k: which || "none", span: "all" };
+  const box = h("div", { class: "rv-unpaid-body" });
+  const draw = () => {
+    const today = lbToday(), y0 = `${today.slice(0, 4)}-01-01`, d90 = lbAddDays(today, -90);
+    const inSpan = x => st.span === "all" || (st.span === "year" ? x.last >= y0 : x.last >= d90);
+    const lists = { none: pickOf("none"), sched: pickOf("sched"), clear: (pickDoc && pickDoc.cleared) || [] };
+    const shown = lists[st.k].filter(inSpan);
+    const age = d => (d ? Math.round((lbDate(today) - lbDate(d)) / 864e5) : null);
+    const dayText = d => { if (!d) return "–"; const x = lbDate(d), old = d.slice(0, 4) !== today.slice(0, 4);
+      return [h("span", { class: "t-long", text: `${MONTHS[x.getMonth()]} ${x.getDate()}${old ? `, ${d.slice(0, 4)}` : ""}` }), h("span", { class: "t-short", text: `${x.getMonth() + 1}/${x.getDate()}${old ? `/${d.slice(2, 4)}` : ""}` })]; };
+    const status = pickSt.busy ? `Reading Housecall Pro… ${pickLeftText().replace(/^still reading Housecall Pro: /, "")}` : pickSt.err ? pickSt.err
+      : pickDoc ? `Checked ${revReadText(pickDoc.at)}: ${fmt(pickDoc.jobs)} Restoration jobs, ${fmt(pickDoc.picked)} picked up.${pickDoc.done ? "" : ` Not all read yet (${pickLeftText()}).`}` : "Not checked yet.";
+    const setClear = async (jobs, on, note) => {
+      if (!jobs.length) return;
+      try {
+        const out = await api("pickClear", { jobs, on, note: note || "" });
+        const set = new Set(out.cleared || []), me = (session && session.name) || "";
+        // move them here at once (the next read says the same)
+        const all = (pickDoc.items || []).concat(pickDoc.cleared || []);
+        pickDoc.items = all.filter(x => x.st === "sched" || !set.has(x.job)).map(x => (x.st === "clear" ? Object.assign({}, x, { st: "none" }) : x));
+        pickDoc.cleared = all.filter(x => x.st !== "sched" && set.has(x.job)).map(x => (x.st === "clear" ? x : Object.assign({}, x, { st: "clear", by: me, when: new Date().toISOString(), note: note || "" })));
+        pickDoc.items.sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
+        store.set("voda.pick", pickDoc);
+        toast(on ? `No pickup needed: ${jobs.length === 1 ? `#${jobs[0]}` : `${fmt(jobs.length)} jobs`}, off the list.` : `#${jobs[0]} is back on the list.`);
+        pickPaint();
+      } catch (e) { toast(`Not saved. ${errText(e, "It")}`); }
+    };
+    const head = st.k === "sched" ? ["Job", "Client", "Visits", "Pickup", "Service", ""] : ["Job", "Client", "Visits", "Last visit", "Days", ""];
+    const row = x => h("tr", { "data-job": x.job, class: pickLate(x) ? "late" : "" },
+      h("th", null, hcpLink("job", x.id, `#${x.job}`), h("small", { class: "rv-sm", text: x.proj || "" })),
+      h("td", { text: x.client || "–" }),
+      h("td", { class: "pk-visits", text: `${x.n} · ${x.from === x.last ? "" : `${lbDayText(x.from).replace(/^\w+, /, "")} – `}${lbDayText(x.last).replace(/^\w+, /, "")}` }),
+      st.k === "sched" ? [h("td", { class: "pk-day" }, x.pick ? hcpLink("job", x.pick.id, dayText(x.pick.day)) : "–", pickLate(x) ? h("small", { class: "pk-late", text: " past due" }) : null),
+        h("td", { class: "pk-item", text: (x.pick && x.pick.item) || "" })]
+        : [h("td", { class: "rv-day" }, dayText(x.last), h("small", { class: "rv-sm", text: revStatus(x.ws) })), h("td", { class: "rv-age " + (age(x.last) > 30 ? "old" : age(x.last) > 7 ? "mid" : ""), title: age(x.last) < 0 ? "Its last visit is still ahead: the job is still going" : "", text: age(x.last) === null ? "–" : age(x.last) < 0 ? "ahead" : String(age(x.last)) })],
+      h("td", { class: "pk-act" }, st.k === "none" ? h("button", { class: "btn small ghost", type: "button", "data-job": x.job, onclick: () => { const n = prompt(`No pickup needed for #${x.job}${x.client ? ` (${x.client})` : ""}? Why (optional):`, ""); if (n !== null) setClear([x.job], true, n.trim()); } }, "No pickup needed")
+        : st.k === "clear" ? h("span", null, h("small", { class: "rv-sm", text: `${x.by || ""}${x.when ? `, ${lbDayText(String(x.when).slice(0, 10))}` : ""}${x.note ? `: ${x.note}` : ""}` }),
+          h("button", { class: "btn small ghost", type: "button", "data-job": x.job, onclick: () => setClear([x.job], false) }, "Back on the list")) : null));
+    // everything last visited before a day: No pickup needed in one go (old jobs from before the pickup service was used)
+    const before = h("input", { type: "date", id: "pkBefore", value: lbAddDays(today, -365), max: today });
+    const bulk = st.k === "none" && lists.none.length > 1 ? h("div", { class: "pk-bulk" }, h("span", { text: "No pickup needed for every job last visited before" }), before,
+      h("button", { class: "btn small", type: "button", id: "pkBulk", onclick: () => { const d = before.value, jobs = lists.none.filter(x => x.last < d).map(x => x.job);
+        if (!d || !jobs.length) { toast("No job on the list was last visited before that day."); return; }
+        if (confirm(`No pickup needed for ${fmt(jobs.length)} jobs last visited before ${lbDayText(d)}? They move to No pickup needed; each can go back on the list.`)) setClear(jobs, true, `last visited before ${d}`); } }, "Clear them")) : null;
+    box.replaceChildren(...[
+      h("div", { class: "ru-top" }, h("p", { class: "meta" + (pickSt.busy ? " rev-status busy" : ""), id: "pkStatus", text: status }),
+        !pickSt.busy ? h("button", { class: "btn small", type: "button", id: "pkAgain", onclick: () => pickLoad(true) }, "Check again") : null),
+      h("div", { class: "pk-segs" },
+        h("div", { class: "seg rv-seg", role: "tablist", "aria-label": "Which" }, [["none", "Not scheduled"], ["sched", "Pickup scheduled"], ["clear", "No pickup needed"]].map(([k, t]) =>
+          h("button", { class: "seg-btn", type: "button", "data-k": k, "aria-pressed": String(k === st.k), onclick: () => { st.k = k; draw(); } }, t, h("em", { text: ` ${fmt(lists[k].filter(inSpan).length)}` })))),
+        h("div", { class: "seg rv-seg", role: "tablist", "aria-label": "Last visit" }, [["all", "All"], ["year", "This year"], ["d90", "Last 90 days"]].map(([k, t]) =>
+          h("button", { class: "seg-btn", type: "button", "data-span": k, "aria-pressed": String(k === st.span), onclick: () => { st.span = k; draw(); } }, t)))),
+      shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table pk-table", id: "pkTable" },
+        h("thead", null, h("tr", null, head.map((t, i) => h("th", { class: i === 2 ? "pk-visits" : "", text: t })))),
+        h("tbody", null, shown.map(row)),
+        h("tfoot", null, h("tr", null, h("th", { colspan: String(head.length), text: `${fmt(shown.length)} job${shown.length === 1 ? "" : "s"}` })))))
+        : h("p", { class: "meta", id: "pkNone", text: !pickDoc ? "" : st.k === "none" ? "✓ Every Restoration job has a pickup visit (or is marked No pickup needed)." : st.k === "sched" ? "No pickup on the calendar." : "No job marked No pickup needed." }),
+      bulk].filter(Boolean));
+  };
+  pickRedraw = draw;
+  openDialog(h("div", { class: "rp-dlg rv-unpaid rv-pick" },
+    h("h3", { id: "dlgTitle", text: "Equipment to pick up" }),
+    h("p", { class: "hint", text: "Restoration jobs in Housecall Pro, and whether any visit has a pickup service (Final Inspection/Equipment Pick Up, VODA - Drying Equipment Pickup: a service named with \"pick up\"). Not scheduled: no pickup visit at all, so the equipment may still be out. Pickup scheduled: on the calendar (past due: its day went by and it isn't marked done). A job # opens it in Housecall Pro. The latest jobs first." }),
+    box,
+    h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))));
+  draw();
+  if (!pickDoc) pickLoad(false);
+}
 /** A link that opens an estimate, a job (its invoice) or a customer in Housecall Pro, in a new tab; just the text without its id. */
 const HCP_WEB = "https://pro.housecallpro.com/app/";
 function hcpLink(kind, id, text) {
@@ -27146,7 +27279,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 371;                   // the same number as sw.js's CACHE ("voda-fleet-v371"): both go up with every change
+const APP_BUILD = 372;                   // the same number as sw.js's CACHE ("voda-fleet-v372"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
