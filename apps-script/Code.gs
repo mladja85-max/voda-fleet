@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 189;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 190;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -383,6 +383,9 @@ function doPost(e) {
       case "payPut":
         if (!canPay_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return payPut_(req); }));
+      case "stubEdit":    // Payroll stubs: numbers typed by hand for one person's pay period (Payroll admins)
+        if (!canPay_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return stubEditPut_(req, user); }));
       case "stubPdf":     // Payroll stubs: one person's stub for a pay period, as a PDF (worked out in the app)
         if (!canPay_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(stubPdfOut_(req));
@@ -11667,6 +11670,7 @@ function payRead_() {
   const out = { ok: true, rates: { people: {} } };
   lbRows_(paySheet_(false)).forEach(function (r) { if (r.key === "rates") out.rates = lbParse_(r.json); });
   out.closed = atClosedRead_();   // the closed days, paid or not (set in Attendance): a paid one pays the day rate
+  out.edits = stubEditsRead_();   // the stubs' numbers typed by hand, by pay period
   return out;
 }
 /** { rates: { roles: { clean3: { day: 200, hour: 25, up: 25, ... } }, people: { "Aaron": { day: 120, ... } } } } replaces the
@@ -11700,7 +11704,7 @@ function stubClean_(x) {
   const days = [];
   for (let i = 0; i < 14; i++) days.push(new Date(Date.parse(from + "T12:00:00Z") + i * 864e5).toISOString().slice(0, 10));
   if (new Date(from + "T12:00:00Z").getUTCDay() !== 0) return null;   // a pay period starts on a Sunday
-  const c = function (v) { const n = Math.round(Number(v) || 0); return n >= 0 && n <= 10000000 ? n : 0; };
+  const c = function (v) { const n = Math.round(Number(v) || 0); return n >= -10000000 && n <= 10000000 ? n : 0; };   // (a number typed by hand may take some off)
   const rows = x.rows.map(function (r, i) {
     r = r && typeof r === "object" ? r : {};
     const o = { day: days[i], off: !!r.off, pay: c(r.pay), tech: c(r.tech), wa: c(r.wa), wt: c(r.wt), swt: c(r.swt), ot: c(r.ot), bonus: c(r.bonus) };
@@ -11709,6 +11713,57 @@ function stubClean_(x) {
     return o;
   });
   return { name: name, role: supText_(x.role, 40), asst: !!x.asst, from: from, to: days[13], rows: rows };
+}
+/* Numbers typed by hand on a stub (Payroll admins): when something is off, an amount for a day and a column (Salary pay,
+   a commission column, OT pay, Bonus) in place of the one worked out, with a note why. Kept on the Payroll tab, a row for
+   each pay period ("edits:2026-12-06": { people: { name: { cells: { day: { col: cents } }, note, at, by } } }). */
+const STUB_EDIT_COLS = ["pay", "tech", "wa", "wt", "swt", "ot", "bonus"];
+/** One person's typed numbers, cleaned: days of that pay period, known columns, whole cents (±$100,000). */
+function stubEditClean_(x, from) {
+  const days = {};
+  for (let i = 0; i < 14; i++) days[new Date(Date.parse(from + "T12:00:00Z") + i * 864e5).toISOString().slice(0, 10)] = true;
+  const cells = {}, src = x && x.cells && typeof x.cells === "object" ? x.cells : {};
+  let n = 0;
+  Object.keys(src).forEach(function (day) {
+    if (!days[day] || !src[day] || typeof src[day] !== "object") return;
+    STUB_EDIT_COLS.forEach(function (c) {
+      const v = src[day][c];
+      if (v === null || v === undefined || v === "" || !isFinite(Number(v))) return;
+      const cents = Math.round(Number(v));
+      if (cents < -10000000 || cents > 10000000) return;
+      (cells[day] = cells[day] || {})[c] = cents; n++;
+    });
+  });
+  return n ? cells : null;
+}
+/** Every pay period's typed numbers: { "2026-12-06": { "Aaron": { cells, note, at, by } } }. */
+function stubEditsRead_() {
+  const out = {};
+  lbRows_(paySheet_(false)).forEach(function (r) {
+    const m = /^edits:(\d{4}-\d{2}-\d{2})$/.exec(r.key);
+    if (m) out[m[1]] = ((lbParse_(r.json) || {}).people) || {};
+  });
+  return out;
+}
+/** { from (the pay period's Sunday), name, cells: { day: { col: cents } }, note } puts one person's typed numbers for the
+ *  pay period in whole (no cells: back to the numbers worked out). → { ok, people: that period's }. */
+function stubEditPut_(req, user) {
+  const from = String(req.from || ""), name = lbTeam_(req.name);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || new Date(from + "T12:00:00Z").getUTCDay() !== 0 || !name) return { ok: false, error: "bad_request" };
+  const s = paySheet_(true), byKey = {}, key = "edits:" + from;
+  lbRows_(s).forEach(function (r) { byKey[r.key] = r; });
+  const doc = (lbParse_(byKey[key] ? byKey[key].json : "") || {});
+  const people = doc.people && typeof doc.people === "object" ? doc.people : {};
+  Object.keys(people).forEach(function (k) { if (k.toLowerCase() === name.toLowerCase()) delete people[k]; });
+  const cells = stubEditClean_(req, from), now = new Date().toISOString();
+  if (cells) {
+    const e = { cells: cells, at: now, by: req.by || (user && user.name) || "" };
+    const note = supText_(req.note, 200);
+    if (note) e.note = note;
+    people[name] = e;
+  }
+  lbSaveRow_(s, byKey, key, JSON.stringify({ people: people }), now, req.by);
+  return { ok: true, people: people };
 }
 function stubSpan_(from, to) {
   const a = /^(\d{4})-(\d{2})-(\d{2})$/.exec(from), b = /^(\d{4})-(\d{2})-(\d{2})$/.exec(to);
