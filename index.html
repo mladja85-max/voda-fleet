@@ -2313,6 +2313,18 @@ dialog#dlg:has(.cash-cmp-dlg) { width: min(1120px, calc(100% - 24px)); }
 .rv-unpaid .dlg-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .rev-pick .ru-d.calm b { color: var(--ink); } .rev-pick .ru-d.pk-sched .amt { color: var(--due); font-weight: 700; }
 .pk-table th, .pk-table td { text-align: left; } .pk-table .rv-age { text-align: right; } .pk-table .rv-sm { display: block; font-size: .76rem; font-weight: 500; color: var(--muted); }
+dialog#dlg[open] .rv-pick .rv-unpaid-body { overflow-y: auto; }   /* the whole list scrolls (a phone had room for one row) */
+dialog#dlg[open] .rv-pick .rv-unpaid-body > .lb-scroll { flex: none; overflow-y: visible; }
+.pk-cl strong { display: block; } .pk-map { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
+.pk-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pk-card { display: grid; gap: 3px; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--rev-r, #1d4ed8); border-radius: 10px; background: var(--surface); }
+.pk-card.late { border-left-color: var(--due); }
+.pk-c-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; } .pk-c-top .hcp-link { font-weight: 800; white-space: nowrap; }
+.pk-client { font-size: 1rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-addr { font-size: .9rem; } .pk-proj { font-size: .8rem; color: var(--muted); }
+.pk-c-last, .pk-c-pick { font-size: .86rem; } .pk-c-last .rv-age.old { color: var(--due); } .pk-c-last .rv-age.mid { color: #b7791f; }
+.pk-c-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 3px; } .pk-c-visits, .pk-c-by { font-size: .8rem; color: var(--muted); }
+.pk-bulk-f summary { cursor: pointer; font-weight: 700; color: var(--muted); font-size: .88rem; padding: 4px 0; } .pk-bulk-f .pk-bulk { margin-top: 6px; }
 .pk-segs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
 .pk-table tr.late .pk-day, .pk-late { color: var(--due); font-weight: 700; } .pk-table .pk-item { font-size: .84rem; color: var(--muted); } .pk-table .pk-visits { white-space: nowrap; font-size: .86rem; }
 .pk-table .pk-act { text-align: right; white-space: nowrap; } .pk-table .pk-act > span { display: inline-flex; gap: 8px; align-items: center; }
@@ -17775,22 +17787,36 @@ function pickDlg(which) {
       } catch (e) { toast(`Not saved. ${errText(e, "It")}`); }
     };
     const head = st.k === "sched" ? ["Job", "Client", "Visits", "Pickup", "Service", ""] : ["Job", "Client", "Visits", "Last visit", "Days", ""];
+    const mapLink = a => h("a", { class: "pk-map", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(a)}`, target: "_blank", rel: "noopener noreferrer", title: "Open in Maps", onclick: ev => ev.stopPropagation() }, a);
+    const visitsText = x => `${x.n} ${x.n === 1 ? "visit" : "visits"} · ${x.from === x.last ? "" : `${lbDayText(x.from).replace(/^\w+, /, "")} – `}${lbDayText(x.last).replace(/^\w+, /, "")}`;
+    const actBtn = x => st.k === "none" ? h("button", { class: "btn small ghost", type: "button", "data-job": x.job, onclick: () => { const n = prompt(`No pickup needed for #${x.job}${x.client ? ` (${x.client})` : ""}? Why (optional):`, ""); if (n !== null) setClear([x.job], true, n.trim()); } }, "No pickup needed")
+      : st.k === "clear" ? h("button", { class: "btn small ghost", type: "button", "data-job": x.job, onclick: () => setClear([x.job], false) }, "Back on the list") : null;
+    const card = x => { const a = age(x.last);
+      return h("li", { class: "pk-card" + (pickLate(x) ? " late" : ""), "data-job": x.job },
+        h("div", { class: "pk-c-top" }, hcpLink("job", x.id, `#${x.job}`), h("strong", { class: "pk-client", text: x.client || "–" })),
+        x.addr ? h("div", { class: "pk-addr" }, mapLink(x.addr)) : null,
+        x.proj ? h("div", { class: "pk-proj", text: x.proj }) : null,
+        st.k === "sched" && x.pick ? h("div", { class: "pk-c-pick" }, "Pickup ", hcpLink("job", x.pick.id, dayText(x.pick.day)), x.pick.item ? ` · ${x.pick.item}` : "", pickLate(x) ? h("b", { class: "pk-late", text: " · past due" }) : null)
+          : h("div", { class: "pk-c-last" }, `Last visit ${lbDayText(x.last).replace(/^\w+, /, "")}${x.last.slice(0, 4) !== today.slice(0, 4) ? `, ${x.last.slice(0, 4)}` : ""} · ${revStatus(x.ws)}`,
+            a !== null ? h("b", { class: "rv-age " + (a > 30 ? "old" : a > 7 ? "mid" : ""), text: a < 0 ? " · still going" : a === 0 ? " · today" : ` · ${a} ${a === 1 ? "day" : "days"} ago` }) : null),
+        h("div", { class: "pk-c-foot" }, h("span", { class: "pk-c-visits", text: visitsText(x) }),
+          st.k === "clear" ? h("small", { class: "pk-c-by", text: `${x.by || ""}${x.when ? `, ${lbDayText(String(x.when).slice(0, 10))}` : ""}${x.note ? `: ${x.note}` : ""}` }) : null, actBtn(x))); };
+    const phone = window.innerWidth <= 640;
     const row = x => h("tr", { "data-job": x.job, class: pickLate(x) ? "late" : "" },
       h("th", null, hcpLink("job", x.id, `#${x.job}`), h("small", { class: "rv-sm", text: x.proj || "" })),
-      h("td", { text: x.client || "–" }),
+      h("td", { class: "pk-cl" }, h("strong", { text: x.client || "–" }), x.addr ? h("small", { class: "rv-sm" }, mapLink(x.addr)) : null),
       h("td", { class: "pk-visits", text: `${x.n} · ${x.from === x.last ? "" : `${lbDayText(x.from).replace(/^\w+, /, "")} – `}${lbDayText(x.last).replace(/^\w+, /, "")}` }),
       st.k === "sched" ? [h("td", { class: "pk-day" }, x.pick ? hcpLink("job", x.pick.id, dayText(x.pick.day)) : "–", pickLate(x) ? h("small", { class: "pk-late", text: " past due" }) : null),
         h("td", { class: "pk-item", text: (x.pick && x.pick.item) || "" })]
         : [h("td", { class: "rv-day" }, dayText(x.last), h("small", { class: "rv-sm", text: revStatus(x.ws) })), h("td", { class: "rv-age " + (age(x.last) > 30 ? "old" : age(x.last) > 7 ? "mid" : ""), title: age(x.last) < 0 ? "Its last visit is still ahead: the job is still going" : "", text: age(x.last) === null ? "–" : age(x.last) < 0 ? "ahead" : String(age(x.last)) })],
-      h("td", { class: "pk-act" }, st.k === "none" ? h("button", { class: "btn small ghost", type: "button", "data-job": x.job, onclick: () => { const n = prompt(`No pickup needed for #${x.job}${x.client ? ` (${x.client})` : ""}? Why (optional):`, ""); if (n !== null) setClear([x.job], true, n.trim()); } }, "No pickup needed")
-        : st.k === "clear" ? h("span", null, h("small", { class: "rv-sm", text: `${x.by || ""}${x.when ? `, ${lbDayText(String(x.when).slice(0, 10))}` : ""}${x.note ? `: ${x.note}` : ""}` }),
-          h("button", { class: "btn small ghost", type: "button", "data-job": x.job, onclick: () => setClear([x.job], false) }, "Back on the list")) : null));
+      h("td", { class: "pk-act" }, st.k === "clear" ? h("span", null, h("small", { class: "rv-sm", text: `${x.by || ""}${x.when ? `, ${lbDayText(String(x.when).slice(0, 10))}` : ""}${x.note ? `: ${x.note}` : ""}` }), actBtn(x)) : actBtn(x)));
     // everything last visited before a day: No pickup needed in one go (old jobs from before the pickup service was used)
     const before = h("input", { type: "date", id: "pkBefore", value: lbAddDays(today, -365), max: today });
-    const bulk = st.k === "none" && lists.none.length > 1 ? h("div", { class: "pk-bulk" }, h("span", { text: "No pickup needed for every job last visited before" }), before,
+    const bulk = st.k === "none" && lists.none.length > 1 ? h("details", { class: "pk-bulk-f", id: "pkBulkFold" }, h("summary", { text: "Clear old jobs in one go" }), h("div", { class: "pk-bulk" }, h("span", { text: "No pickup needed for every job last visited before" }), before,
       h("button", { class: "btn small", type: "button", id: "pkBulk", onclick: () => { const d = before.value, jobs = lists.none.filter(x => x.last < d).map(x => x.job);
         if (!d || !jobs.length) { toast("No job on the list was last visited before that day."); return; }
-        if (confirm(`No pickup needed for ${fmt(jobs.length)} jobs last visited before ${lbDayText(d)}? They move to No pickup needed; each can go back on the list.`)) setClear(jobs, true, `last visited before ${d}`); } }, "Clear them")) : null;
+        if (confirm(`No pickup needed for ${fmt(jobs.length)} jobs last visited before ${lbDayText(d)}? They move to No pickup needed; each can go back on the list.`)) setClear(jobs, true, `last visited before ${d}`); } }, "Clear them"))) : null;
+    const keepTop = box.scrollTop, keepFold = !!(box.querySelector("#pkBulkFold") || {}).open;   // a read coming in while scrolling: stay put
     box.replaceChildren(...[
       h("div", { class: "ru-top" }, h("p", { class: "meta" + (pickSt.busy ? " rev-status busy" : ""), id: "pkStatus", text: status }),
         !pickSt.busy ? h("button", { class: "btn small", type: "button", id: "pkAgain", onclick: () => pickLoad(true) }, "Check again") : null),
@@ -17799,17 +17825,20 @@ function pickDlg(which) {
           h("button", { class: "seg-btn", type: "button", "data-k": k, "aria-pressed": String(k === st.k), onclick: () => { st.k = k; draw(); } }, t, h("em", { text: ` ${fmt(lists[k].filter(inSpan).length)}` })))),
         h("div", { class: "seg rv-seg", role: "tablist", "aria-label": "Last visit" }, [["all", "All"], ["year", "This year"], ["d90", "Last 90 days"]].map(([k, t]) =>
           h("button", { class: "seg-btn", type: "button", "data-span": k, "aria-pressed": String(k === st.span), onclick: () => { st.span = k; draw(); } }, t)))),
+      shown.length && phone ? h("ul", { class: "pk-cards", id: "pkCards" }, shown.map(card)) :
       shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table pk-table", id: "pkTable" },
         h("thead", null, h("tr", null, head.map((t, i) => h("th", { class: i === 2 ? "pk-visits" : "", text: t })))),
         h("tbody", null, shown.map(row)),
         h("tfoot", null, h("tr", null, h("th", { colspan: String(head.length), text: `${fmt(shown.length)} job${shown.length === 1 ? "" : "s"}` })))))
         : h("p", { class: "meta", id: "pkNone", text: !pickDoc ? "" : st.k === "none" ? "✓ Every Restoration job has a pickup visit (or is marked No pickup needed)." : st.k === "sched" ? "No pickup on the calendar." : "No job marked No pickup needed." }),
       bulk].filter(Boolean));
+    box.scrollTop = keepTop;
+    if (keepFold && $("pkBulkFold")) $("pkBulkFold").open = true;
   };
   pickRedraw = draw;
   openDialog(h("div", { class: "rp-dlg rv-unpaid rv-pick" },
     h("h3", { id: "dlgTitle", text: "Equipment to pick up" }),
-    h("p", { class: "hint", text: "Restoration jobs in Housecall Pro, and whether any visit has a pickup service (Final Inspection/Equipment Pick Up, VODA - Drying Equipment Pickup: a service named with \"pick up\"). Not scheduled: no pickup visit at all, so the equipment may still be out. Pickup scheduled: on the calendar (past due: its day went by and it isn't marked done). A job # opens it in Housecall Pro. The latest jobs first." }),
+    howFold("pkHow", h("p", { class: "hint", text: "Restoration jobs in Housecall Pro, and whether any visit has a pickup service (Final Inspection/Equipment Pick Up, VODA - Drying Equipment Pickup: a service named with \"pick up\"). Not scheduled: no pickup visit at all, so the equipment may still be out. Pickup scheduled: on the calendar (past due: its day went by and it isn't marked done). A job # opens it in Housecall Pro; an address opens it in Maps. The latest jobs first." }), "How it works"),
     box,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))));
   draw();
@@ -27279,7 +27308,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 372;                   // the same number as sw.js's CACHE ("voda-fleet-v372"): both go up with every change
+const APP_BUILD = 373;                   // the same number as sw.js's CACHE ("voda-fleet-v373"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
