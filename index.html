@@ -1352,6 +1352,7 @@ button.lb-box.of-bk:focus-visible .of-val { outline: 2px solid var(--accent); ou
 .at-hol-band { position: sticky; left: 84px; right: 12px; display: inline-block; white-space: nowrap; font-size: .95rem; color: var(--hol-ink); }
 .at-hol-band b { font-weight: 800; } .at-hol-cc { font-weight: 600; opacity: .78; }
 @media (max-width: 700px) { .at-grid td.at-hol { text-align: left; } }
+@media (max-width: 560px) { .at-hol-band:has(.at-paid) .at-hol-cc { display: none; } .at-hol-band .at-paid { margin-left: 8px; } }   /* a phone: the day's name and Paid day fit */
 .at-grid tbody .at-dh .at-hol-t { display: block; font-style: normal; font-size: .68rem; font-weight: 700; color: var(--muted); }
 .at-cell { all: unset; box-sizing: border-box; display: block; width: 100%; min-width: 74px; min-height: 30px; padding: 5px 6px; cursor: pointer; font-size: .76rem; font-weight: 700; line-height: 1.2; text-align: center; border-radius: 6px; }
 .at-cell:hover, .at-cell:focus-visible { background: var(--accent-soft); outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: -2px; }
@@ -2983,6 +2984,11 @@ dialog#dlg:has(.stub-body) { width: min(1120px, calc(100% - 24px)); }   /* a stu
 .stub-checks { margin: 0 0 8px; padding-left: 18px; color: var(--due); font-weight: 700; font-size: .88rem; }
 .stub-lines summary { cursor: pointer; font-weight: 700; color: var(--muted); margin-top: 10px; } .stub-lines ul { font-size: .84rem; padding-left: 18px; display: grid; gap: 4px; }
 .pay-shared { background: color-mix(in srgb, var(--accent) 6%, var(--surface-2)); }
+.stub-hol { display: block; font-size: .7rem; font-weight: 800; color: #b7791f; white-space: nowrap; }
+.at-paid { all: unset; box-sizing: border-box; display: inline-block; margin-left: 10px; padding: 2px 10px; border-radius: 999px; border: 1.5px solid var(--hol-ink); color: var(--hol-ink); font-size: .78rem; font-weight: 800; line-height: 1.5; cursor: default; vertical-align: middle; }
+button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.at-paid.on { background: var(--hol-ink); color: var(--hol-bg); }
+.at-paid.mini { display: block; margin: 3px 0 0; padding: 0 6px; font-size: .64rem; width: max-content; }
 @media (max-width: 560px) { .stub-list .ph-no, .stub-list .lb-unit { display: none; } .stub-card th, .stub-card td { padding: 6px 5px; font-size: .82rem; } }
 .pay-role { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; background: var(--surface-2); }
 .pay-role .pay-head strong { font-family: var(--font-display); font-size: 1.15rem; text-transform: uppercase; }
@@ -4454,6 +4460,14 @@ function lbHoliday(day) {
   if (md === "12-25") return "Christmas";
   if (md.startsWith("11-") && d >= 22 && d <= 28 && new Date(day + "T00:00:00Z").getUTCDay() === 4) return "Thanksgiving";
   return "";
+}
+/** A day the company is closed and whether it's paid (set in Office › Attendance by Admins): { name, paid, set } or null.
+ *  Not set: the four closed days are paid; any other day the company closed (Company closed typed for everyone: a snow
+ *  day, its reason as `why`) isn't. `map`: the closed days as saved { day: { paid, n } }. */
+function closedDay(day, map, why) {
+  const e = map && map[day], hol = lbHoliday(day);
+  if (!e && !hol && !why) return null;
+  return { name: (e && e.n) || hol || why || "Company closed", paid: e ? !!e.paid : !!hol, set: !!e };
 }
 /** A unit's working days a week: Cleaning technicians work Monday to Friday, Restoration Monday to Saturday. */
 const LB_UNIT_DAYS = { Cleaning: 5, Restoration: 6 };
@@ -13283,6 +13297,17 @@ const STUB_KINDS = ["up", "addon", "rugs", "extra"];             // LB_SALE's or
 const STUB_COLS = [["pay", "Salary pay"], ["tech", "Technician"], ["wa", "Tech with assistant"], ["wt", "Tech with technician"], ["ot", "OT pay"], ["bonus", "Bonus"]];
 const STUB_COLS_ASST = [["pay", "Salary pay"], ["swt", "Sale with tech"], ["ot", "OT pay"], ["bonus", "Bonus"]];
 const stubShared = () => Object.assign({}, STUB_SHARED, (lbRates && lbRates.shared) || {});
+let stubClosed = {};                       // the closed days as set in Attendance (paid or not), from the pay read
+/** A closed day on one of his working days (not a Sunday; a Saturday only for a 6-day unit), while he's here: { name, paid }
+ *  or null. */
+function stubClosedFor(day, t) {
+  const cd = closedDay(day, stubClosed);
+  if (!cd) return null;
+  const w = lbDate(day).getDay();
+  if (w === 0 || (w === 6 && lbWeekOf(t && t.unit) !== 6)) return null;
+  if (t && ((t.on && day < t.on) || (t.left && day > t.left) || (t.off && day > t.off) || (t.from && day.slice(0, 7) < t.from))) return null;
+  return cd;
+}
 /** The pay period a day is in: { from (a Sunday), to }. */
 function stubPeriod(day) {
   const off = Math.round((Date.parse(day + "T12:00:00Z") - Date.parse(STUB_FIRST + "T12:00:00Z")) / 864e5), from = lbAddDays(STUB_FIRST, 14 * Math.floor(off / 14));
@@ -13350,21 +13375,27 @@ function stubAll(r, months) {
   for (const d of days) { const doc = docOf(d); if (!doc) continue; for (const k of ["t", "s", "j", "h"]) Object.keys(doc[k] || {}).forEach(addName); lbJobShares(doc, lbSpell).forEach(x => addName(x.who)); }
   const out = [];
   for (const name of names) {
-    const role = lbRoleOf(name), asst = role === "assistant", rates = payRatesOf(name);
-    const list = days.map(d => { const x = stubDay(docOf(d), name, asst, rates, shared); x.day = d; x.pay = x.work ? lbVal(rates.day) || 0 : 0; return x; });
-    const work = list.filter(x => x.work).length, comm = lbRound2(list.reduce((a, x) => a + x.tech + x.wa + x.wt + x.swt, 0));
+    const role = lbRoleOf(name), asst = role === "assistant", rates = payRatesOf(name), dayRate = lbVal(rates.day) || 0;
+    const t = (cfg.teams || []).concat(cfg.reviewers || []).find(x => x.name.toLowerCase() === name.toLowerCase());
+    const list = days.map(d => {
+      const x = stubDay(docOf(d), name, asst, rates, shared);
+      x.day = d; x.pay = x.work ? dayRate : 0;
+      const cd = x.work ? null : stubClosedFor(d, t);   // the company closed: paid or not (Attendance)
+      if (cd) { x.hol = `${cd.name} · ${cd.paid ? "paid" : "not paid"}`; if (cd.paid) { x.holPaid = true; x.pay = dayRate; } }
+      return x;
+    });
+    const work = list.filter(x => x.work).length, hols = list.filter(x => x.holPaid).length, comm = lbRound2(list.reduce((a, x) => a + x.tech + x.wa + x.wt + x.swt, 0));
     if (!work && !comm) continue;
     const pay = lbRound2(list.reduce((a, x) => a + x.pay, 0)), checks = [...new Set(list.flatMap(x => x.checks))];
-    if (work && !(lbVal(rates.day) > 0)) checks.unshift("No day rate in Pay rates");
+    if ((work || hols) && !(dayRate > 0)) checks.unshift("No day rate in Pay rates");
     if (comm === 0 && list.some(x => x.lines.length)) checks.push("Sales with no commission %: check Pay rates");
-    const t = (cfg.teams || []).concat(cfg.reviewers || []).find(x => x.name.toLowerCase() === name.toLowerCase());
-    out.push({ name, unit: (t && t.unit) || "", role, asst, rates, days: list, work, pay, comm, total: lbRound2(pay + comm), checks });
+    out.push({ name, unit: (t && t.unit) || "", role, asst, rates, days: list, work, hols, pay, comm, total: lbRound2(pay + comm), checks });
   }
   return out.sort((a, b) => (LB_GROUPS.indexOf(a.unit) + 1 || 9) - (LB_GROUPS.indexOf(b.unit) + 1 || 9) || a.name.localeCompare(b.name));
 }
 /** A stub as the Google script takes it (cents). */
 const stubForPdf = (st, r) => ({ name: st.name, role: LB_ROLES[st.role] || "", asst: st.asst, from: r.from,
-  rows: st.days.map(x => ({ off: !x.work, pay: Math.round(x.pay * 100), tech: Math.round(x.tech * 100), wa: Math.round(x.wa * 100), wt: Math.round(x.wt * 100), swt: Math.round(x.swt * 100), ot: 0, bonus: 0 })) });
+  rows: st.days.map(x => ({ off: !x.work && !x.holPaid, hol: x.hol || "", pay: Math.round(x.pay * 100), tech: Math.round(x.tech * 100), wa: Math.round(x.wa * 100), wt: Math.round(x.wt * 100), swt: Math.round(x.swt * 100), ot: 0, bonus: 0 })) });
 /** Production's numbers for every year a period touches (a period across New Year: last year's loaded too). */
 async function stubMonths(r) {
   for (const y of [...new Set([r.from.slice(0, 4), r.to.slice(0, 4)])].map(Number)) {
@@ -13386,7 +13417,7 @@ async function openPayStubs() {
   stubView.who = "";
   const body = h("div", { class: "stub-body", id: "stubBody" }, h("p", { class: "loading", text: "Working out the stubs…" }));
   openDialog(h("h3", { id: "dlgTitle", text: "Payroll stubs" }), body);
-  try { lbRates = payDoc((await api("payRead")).rates); }
+  try { const pr = await api("payRead"); lbRates = payDoc(pr.rates); stubClosed = pr.closed || {}; }
   catch (e) {
     if (e && e.error === "not_allowed") { closeDialog(); toast("Only admins switched on for Payroll see the stubs."); return; }
     body.replaceChildren(h("p", { class: "dlg-err", text: `The pay rates didn't load. ${errText(e, "Nothing")}` })); return;
@@ -13414,12 +13445,12 @@ async function stubRender() {
         h("thead", null, h("tr", null, ["Person", "Role", "Work days", "Salary pay", "Commissions", "Total pay", ""].map((t, i) => h("th", { class: (i >= 2 && i <= 5 ? "n" : "") + (i >= 1 && i <= 4 ? " ph-no" : ""), text: t })))),
         h("tbody", null, all.map(x => h("tr", { "data-name": x.name, role: "button", tabindex: "0", onclick: () => { stubView.who = x.name; stubRender(); }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } },
           h("td", null, h("strong", { text: x.name }), x.unit ? h("small", { class: `lb-unit ${x.unit}`, text: ` ${x.unit}` }) : null),
-          h("td", { class: "ph-no", text: LB_ROLES[x.role] || "No role" }), h("td", { class: "n ph-no", text: fmt(x.work) }), h("td", { class: "n ph-no", text: money(x.pay) }), h("td", { class: "n ph-no", text: money(x.comm) }),
+          h("td", { class: "ph-no", text: LB_ROLES[x.role] || "No role" }), h("td", { class: "n ph-no", text: fmt(x.work) + (x.hols ? ` + ${x.hols} paid` : ""), title: x.hols ? `${x.work} work days and ${x.hols} paid ${x.hols === 1 ? "holiday" : "holidays"}` : "" }), h("td", { class: "n ph-no", text: money(x.pay) }), h("td", { class: "n ph-no", text: money(x.comm) }),
           h("td", { class: "n" }, h("b", { text: lbCash(x.total) })),
           h("td", null, x.checks.length ? h("span", { class: "stub-flag", title: x.checks.join("\n"), text: `⚑ ${x.checks.length === 1 ? "check" : x.checks.length + " checks"}` }) : null)))),
         h("tfoot", null, h("tr", { class: "tot" }, h("th", { text: `Total · ${all.length} ${all.length === 1 ? "person" : "people"}` }), h("td", { class: "ph-no" }), h("td", { class: "n ph-no", text: fmt(tot.work) }),
           h("td", { class: "n ph-no", text: lbCash(tot.pay) }), h("td", { class: "n ph-no", text: lbCash(tot.comm) }), h("td", { class: "n", text: lbCash(tot.total) }), h("td"))))) : h("p", { class: "meta", id: "stubNone", text: "No work days or sales in Production for this pay period." }),
-      howFold("stubHow", h("p", { class: "hint", text: "From Production and Pay rates. Salary pay: the day rate for each work day (a day he helped on counts). Commissions: a sale he made alone at his own rate (his role's, or his Own rates); a sale on a job someone helped on at the Shared job rate (Up sale 20%, Add-on 20%, Additional 10%), split equally among everyone on it: two people, 10% / 10% / 5% each. On a day typed as totals with a helper, the helper's part of each sale is what's typed on his + Help line, and the tech's part is as much again; anything the tech sold beyond that, he sold alone. Columns: alone → Technician; shared with an assistant → Tech with assistant; with a technician → Tech with technician; an assistant's → Sale with tech. OT pay comes from the timesheets, later. Tap a name for his stub." }), "How it's worked out"),
+      howFold("stubHow", h("p", { class: "hint", text: "From Production and Pay rates. Salary pay: the day rate for each work day (a day he helped on counts), and for a day the company closed when it's set as a Paid day in Office › Attendance (the four holidays are paid unless set Not paid), on his working days. Commissions: a sale he made alone at his own rate (his role's, or his Own rates); a sale on a job someone helped on at the Shared job rate (Up sale 20%, Add-on 20%, Additional 10%), split equally among everyone on it: two people, 10% / 10% / 5% each. On a day typed as totals with a helper, the helper's part of each sale is what's typed on his + Help line, and the tech's part is as much again; anything the tech sold beyond that, he sold alone. Columns: alone → Technician; shared with an assistant → Tech with assistant; with a technician → Tech with technician; an assistant's → Sale with tech. OT pay comes from the timesheets, later. Tap a name for his stub." }), "How it's worked out"),
       h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
     return;
   }
@@ -13428,8 +13459,9 @@ async function stubRender() {
   const sumOf = list => Object.fromEntries(cols.map(([c]) => [c, lbRound2(list.reduce((a, x) => a + val(x, c), 0))]));
   const totRow = (label, o, cls) => h("tr", { class: cls }, h("th", { colspan: "2", text: label }), cols.map(([c]) => h("td", { class: "n", text: lbCash(o[c]) })), h("td", { class: "n", text: lbCash(lbRound2(cols.reduce((a, [c]) => a + o[c], 0))) }));
   const week = (list, label) => [...list.map(x => { const dt = lbDate(x.day);
-    return h("tr", { "data-day": x.day, class: x.work ? "" : "off" }, h("th", { text: LB_WD[dt.getDay()] }), h("td", { class: "dt", text: `${dt.getMonth() + 1}/${dt.getDate()}` }),
-      cols.map(([c], i) => h("td", { class: "n", "data-c": c }, i === 0 && !x.work && !rowTot(x) ? h("span", { class: "stub-off", text: "DAY OFF" }) : money(val(x, c)))),
+    return h("tr", { "data-day": x.day, class: (x.work || x.holPaid ? "" : "off") + (x.hol ? " hol" : "") }, h("th", { text: LB_WD[dt.getDay()] }),
+      h("td", { class: "dt" }, `${dt.getMonth() + 1}/${dt.getDate()}`, x.hol ? h("small", { class: "stub-hol", text: x.hol }) : null),
+      cols.map(([c], i) => h("td", { class: "n", "data-c": c }, i === 0 && !x.work && !x.holPaid && !rowTot(x) ? h("span", { class: "stub-off", text: x.hol ? "CLOSED" : "DAY OFF" }) : money(val(x, c)))),
       h("td", { class: "n" }, h("b", { text: money(rowTot(x)) }))); }), totRow(label, sumOf(list), "wk")];
   const w1 = st.days.slice(0, 7), w2 = st.days.slice(7);
   const head = h("tr", null, h("th", { text: "Day" }), h("th", { text: "Date" }), cols.map(([, t]) => h("th", { class: "n", text: t })), h("th", { class: "n", text: "Total pay" }));
@@ -25528,6 +25560,7 @@ function openOfExcel() {
    time and the reason; the totals per person for the month or the year. Everyone with Attendance ticked types it;
    Admins set up the people and bring in the Excel's history. ---------- */
 const AT_API = 73;                                      // the Google script version with Attendance
+const AT_PAID_API = 189;                                // ... and with closed days set paid or not (Payroll stubs)
 const AT_KINDS = { late: "Late", left: "Left early", sick: "Sick", vac: "Vacation", off: "Off", noshow: "No call / no show", closed: "Company closed", note: "Note" };
 const AT_DAYS_OFF = ["sick", "vac", "off", "noshow", "closed"];   // a whole day away
 const K_AT = "voda.at1", K_AT_VIEW = "voda.atView1";
@@ -25564,7 +25597,7 @@ async function atLoad(year) {
   atLoading = true;
   try {
     const out = await api("attendance", { year: y });
-    atData = { year: y, config: out.config || { people: [] }, months: out.months || {}, years: out.years || [], admin: !!out.admin, at: new Date().toISOString() };
+    atData = { year: y, config: out.config || { people: [] }, months: out.months || {}, years: out.years || [], admin: !!out.admin, closed: out.closed || {}, at: new Date().toISOString() };
     atReapply();
     store.set(K_AT, atData);
     atErr = ""; atOld = false; retryOk(`at:${y}`);
@@ -25734,14 +25767,15 @@ function renderAttendance() {
       const shut = dt.getDay() === 0 || !!hol || allShut;
       const cls = (shut ? "shut" : "") + (band ? " hol" : "") + (day === today ? " today" : "");
       const dh = h("th", { class: "at-dh", title: hol ? `${hol}: closed` : "" }, h("b", { text: String(dt.getDate()) }), h("small", { text: LB_WD[dt.getDay()] }));
+      const cd = closedDay(day, atData && atData.closed, band ? why : "");
       if (band) return h("tr", { class: cls, "data-day": day }, dh,
         h("td", { class: "at-hol", colspan: String(ppl.length), title: `${why ? `${why}: the` : "The"} company is closed. Tap under someone's name to open his day.`,
           onclick: ev => {
             const th = [...ev.currentTarget.closest("table").querySelectorAll("thead th.at-ph")].find(t => { const rc = t.getBoundingClientRect(); return ev.clientX >= rc.left && ev.clientX < rc.right; });
             if (th) openAtDay(day, th.dataset.who);
           } }, h("span", { class: "at-hol-band" }, why ? h("b", { class: "at-hol-why", text: why }) : h("b", { text: "Company closed" }),
-          h("span", { class: "at-hol-cc", text: why ? " · company closed" : " · no reason typed" }))));
-      if (hol) dh.append(h("em", { class: "at-hol-t", text: hol }));
+          h("span", { class: "at-hol-cc", text: why ? " · company closed" : " · no reason typed" }), cd ? atPaidChip(day, cd) : null)));
+      if (hol) dh.append(h("em", { class: "at-hol-t", text: hol }), cd ? atPaidChip(day, cd, true) : null);
       return h("tr", { class: cls, "data-day": day }, dh,
         ppl.map(n => {
           const e = x[n];
@@ -25803,6 +25837,31 @@ function atApply(doc, days) {
 }
 /** What was read from the Sheet, with the days still being saved put back on top. */
 function atReapply() { for (const j of atInflight) { const hd = atHolder(j.key); if (hd) hd[j.key] = atApply(lbClone(hd[j.key] || { days: {} }), j.days); } }
+/** A closed day's Paid day / Not paid: Admins tap to change it (Payroll stubs pay the day rate for a paid one); everyone
+ *  else sees it. */
+function atPaidChip(day, cd, mini) {
+  const text = cd.paid ? "✓ Paid day" : "Not paid", tip = `${cd.name}: ${cd.paid ? "a paid day (Payroll stubs pay the day rate)" : "not paid"}${cd.set ? "" : " — the usual for this day"}`;
+  const cls = `at-paid${cd.paid ? " on" : ""}${mini ? " mini" : ""}`;
+  if (!(atData && atData.admin)) return h("span", { class: cls, title: tip, text });
+  return h("button", { class: cls, type: "button", "data-day": day, "aria-pressed": String(cd.paid), title: `${tip}. Tap to change.`,
+    onclick: ev => { ev.stopPropagation(); atSetPaid(day, cd); } }, text);
+}
+async function atSetPaid(day, cd) {
+  if (apiLevel && apiLevel < AT_PAID_API) { toast("Paid days need the newest Google script: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
+  const paid = !cd.paid, before = atData.closed || {};
+  atData.closed = Object.assign({}, before, { [day]: { paid, n: cd.name } });
+  renderAttendance();
+  try {
+    const out = await api("atPut", { writes: [{ key: "closed", patch: { days: { [day]: { paid, n: cd.name } } } }] });
+    if (out.closed) atData.closed = out.closed;
+    store.set(K_AT, atData);
+    toast(`${cd.name}, ${lbDayText(day)}: ${paid ? "a paid day. Payroll stubs pay the day rate to everyone due to work that day." : "not paid."}`);
+  } catch (e) {
+    atData.closed = before;
+    toast(`Not saved. ${errText(e, "The paid day")}`);
+  }
+  if (view.tab === "attendance" && !dlg.open) renderAttendance();
+}
 async function atSaveDays(key, days) {
   const hold = atHolder(key);
   if (!hold) return;
@@ -27020,7 +27079,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 369;                   // the same number as sw.js's CACHE ("voda-fleet-v369"): both go up with every change
+const APP_BUILD = 370;                   // the same number as sw.js's CACHE ("voda-fleet-v370"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
