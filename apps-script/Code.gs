@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 188;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 189;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -11513,13 +11513,36 @@ function atMonth_(d, key) {
   });
   return out;
 }
-/** The people and one year's months; which years have any. */
+/** The company's closed days, paid or not: { "2026-11-26": { paid: true, n: "Thanksgiving", at, by } }, as set in Attendance
+ *  (Admins). Not set: the four closed days (New Year's Day, 4th of July, Thanksgiving, Christmas) are paid; any other day
+ *  the company closed (Company closed typed for everyone: a snow day) isn't. Payroll stubs pay the day rate for a paid one. */
+function atClosed_(x) {
+  const out = {}, days = x && typeof x === "object" ? x : {};
+  Object.keys(days).slice(0, 3000).forEach(function (day) {
+    const e = days[day];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !e || typeof e !== "object" || typeof e.paid !== "boolean") return;
+    const o = { paid: e.paid }, n = supText_(e.n, 40);
+    if (n) o.n = n;
+    if (e.at) o.at = supText_(e.at, 40);
+    if (e.by) o.by = supText_(e.by, 40);
+    out[day] = o;
+  });
+  return out;
+}
+/** The closed days as saved (Attendance's "closed" row). */
+function atClosedRead_() {
+  let out = {};
+  lbRows_(atSheet_(false)).forEach(function (r) { if (r.key === "closed") out = atClosed_((lbParse_(r.json) || {}).days); });
+  return out;
+}
+/** The people and one year's months; which years have any; the closed days, paid or not. */
 function atRead_(user, year) {
   const y = /^\d{4}$/.test(String(year || "")) ? String(year) : String(new Date().getFullYear());
-  const out = { ok: true, config: { people: [] }, months: {}, years: [], admin: user.role === "admin" };
+  const out = { ok: true, config: { people: [] }, months: {}, years: [], admin: user.role === "admin", closed: {} };
   const ys = {};
   lbRows_(atSheet_(false)).forEach(function (r) {
     if (r.key === "config") out.config = atConfig_(lbParse_(r.json));
+    else if (r.key === "closed") out.closed = atClosed_((lbParse_(r.json) || {}).days);
     else if (lbYm_(r.key)) {
       ys[r.key.slice(0, 4)] = true;
       if (r.key.indexOf(y + "-") === 0) out.months[r.key] = atMonth_(lbParse_(r.json), r.key);
@@ -11530,11 +11553,12 @@ function atRead_(user, year) {
 }
 /** Saves changes: { writes: [{ key: "2026-11", patch: { days: { day: { name: entry | null } } } }] } puts each person's
  *  day in whole (null takes it off), stamped with who and when; Admins may also replace a month or the people ("config")
- *  whole ({ key, data }: the Excel's history, People). Up to 24 writes a call. */
+ *  whole ({ key, data }: the Excel's history, People), and set a closed day paid or not ({ key: "closed", patch: { days:
+ *  { day: { paid, n } | null } } }). Up to 24 writes a call. */
 function atPut_(req) {
   const admin = req.user.role === "admin";
   const writes = (Array.isArray(req.writes) ? req.writes : []).slice(0, 24);
-  if (!admin && writes.some(function (w) { return w && (w.key === "config" || (w.data && typeof w.data === "object")); })) return { ok: false, error: "not_allowed" };
+  if (!admin && writes.some(function (w) { return w && (w.key === "config" || w.key === "closed" || (w.data && typeof w.data === "object")); })) return { ok: false, error: "not_allowed" };
   const s = atSheet_(true);
   const byKey = {};
   lbRows_(s).forEach(function (r) { byKey[r.key] = r; });
@@ -11544,7 +11568,22 @@ function atPut_(req) {
     const key = String((w && w.key) || "");
     const whole = w && w.data && typeof w.data === "object";
     const change = whole ? w.data : (w && w.patch && typeof w.patch === "object" ? w.patch : null);
-    if (!change || (key !== "config" && !lbYm_(key))) return;
+    if (!change || (key !== "config" && key !== "closed" && !lbYm_(key))) return;
+    if (key === "closed") {   // a closed day paid or not (Payroll stubs)
+      const cur = atClosed_((lbParse_(byKey.closed ? byKey.closed.json : "") || {}).days);
+      const days = change.days && typeof change.days === "object" ? change.days : {};
+      Object.keys(days).slice(0, 60).forEach(function (day) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+        if (days[day] === null) { delete cur[day]; return; }
+        const one = {};
+        one[day] = Object.assign({}, days[day], { at: now, by: req.by });
+        const e = atClosed_(one)[day];
+        if (e) cur[day] = e;
+      });
+      lbSaveRow_(s, byKey, "closed", JSON.stringify({ days: cur }), now, req.by);
+      out.closed = cur;
+      return;
+    }
     let doc;
     if (key === "config") { doc = atConfig_(change); doc.at = now; doc.by = req.by; }
     else if (whole) doc = atMonth_(change, key);
@@ -11627,6 +11666,7 @@ function payRates_(r) {
 function payRead_() {
   const out = { ok: true, rates: { people: {} } };
   lbRows_(paySheet_(false)).forEach(function (r) { if (r.key === "rates") out.rates = lbParse_(r.json); });
+  out.closed = atClosedRead_();   // the closed days, paid or not (set in Attendance): a paid one pays the day rate
   return out;
 }
 /** { rates: { roles: { clean3: { day: 200, hour: 25, up: 25, ... } }, people: { "Aaron": { day: 120, ... } } } } replaces the
@@ -11651,7 +11691,8 @@ const STUB_COLS_TECH = [["pay", "Salary pay"], ["tech", "Technician"], ["wa", "T
 const STUB_COLS_ASST = [["pay", "Salary pay"], ["swt", "Sale with tech"], ["ot", "OT pay"], ["bonus", "Bonus"]];
 const STUB_WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 /** The stub as sent by the app, checked: { name, role, asst, from, to, rows: 14 × { day, off, pay, tech, wa, wt, swt, ot,
- *  bonus } in cents }, or null. Totals are added here, never taken from the app. */
+ *  bonus } in cents, and hol: a closed day's name, paid or not ("Thanksgiving · paid") }, or null. Totals are added here,
+ *  never taken from the app. */
 function stubClean_(x) {
   if (!x || typeof x !== "object") return null;
   const name = lbTeam_(x.name), from = String(x.from || "");
@@ -11662,7 +11703,10 @@ function stubClean_(x) {
   const c = function (v) { const n = Math.round(Number(v) || 0); return n >= 0 && n <= 10000000 ? n : 0; };
   const rows = x.rows.map(function (r, i) {
     r = r && typeof r === "object" ? r : {};
-    return { day: days[i], off: !!r.off, pay: c(r.pay), tech: c(r.tech), wa: c(r.wa), wt: c(r.wt), swt: c(r.swt), ot: c(r.ot), bonus: c(r.bonus) };
+    const o = { day: days[i], off: !!r.off, pay: c(r.pay), tech: c(r.tech), wa: c(r.wa), wt: c(r.wt), swt: c(r.swt), ot: c(r.ot), bonus: c(r.bonus) };
+    const hol = supText_(r.hol, 60);
+    if (hol) o.hol = hol;
+    return o;
   });
   return { name: name, role: supText_(x.role, 40), asst: !!x.asst, from: from, to: days[13], rows: rows };
 }
@@ -11688,8 +11732,9 @@ function stubHtml_(st) {
     return list.map(function (r) {
       const d = new Date(r.day + "T12:00:00Z"), md = (d.getUTCMonth() + 1) + "/" + d.getUTCDate();
       const off = r.off && !rowTotal(r);
-      return "<tr><td style=\"" + td + ';text-align:left">' + STUB_WD[d.getUTCDay()] + '</td><td style="' + td + ';text-align:left;color:#5b6474">' + md + "</td>" +
-        cols.map(function (c, i) { return '<td style="' + td + '">' + (i === 0 && off ? '<span style="color:#9aa1ad;font-weight:bold">DAY OFF</span>' : money(r[c[0]])) + "</td>"; }).join("") +
+      return "<tr><td style=\"" + td + ';text-align:left">' + STUB_WD[d.getUTCDay()] + (r.hol ? '<div style="font-size:8.5px;font-weight:bold;color:#a16207">' + cpEsc_(r.hol) + "</div>" : "") +
+        '</td><td style="' + td + ';text-align:left;color:#5b6474">' + md + "</td>" +
+        cols.map(function (c, i) { return '<td style="' + td + '">' + (i === 0 && off ? '<span style="color:#9aa1ad;font-weight:bold">' + (r.hol ? "CLOSED" : "DAY OFF") + "</span>" : money(r[c[0]])) + "</td>"; }).join("") +
         '<td style="' + td + ';font-weight:bold">' + money(rowTotal(r)) + "</td></tr>";
     }).join("") + totalRow(label, sumRows(list), false);
   };
@@ -11701,7 +11746,7 @@ function stubHtml_(st) {
     '<table style="width:100%;border-collapse:collapse">' + head + week(w1, "Week of " + stubSpan_(w1[0].day, w1[6].day)) +
       '<tr><td colspan="' + (cols.length + 3) + '" style="height:8px"></td></tr>' + head + week(w2, "Week of " + stubSpan_(w2[0].day, w2[6].day)) +
       '<tr><td colspan="' + (cols.length + 3) + '" style="height:8px"></td></tr>' + totalRow("Total 2 weeks", sumRows(st.rows), true) + "</table>" +
-    '<p style="font-size:9px;color:#5b6474;margin-top:12px">Salary pay: the day rate for each work day. Commissions: each sale made alone at your own rate; a sale on a job shared with someone at the shared rate, split equally among everyone on the job. OT pay is added once timesheets are read.</p>' +
+    '<p style="font-size:9px;color:#5b6474;margin-top:12px">Salary pay: the day rate for each work day, and for a paid holiday. Commissions: each sale made alone at your own rate; a sale on a job shared with someone at the shared rate, split equally among everyone on the job. OT pay is added once timesheets are read.</p>' +
     "</body></html>";
 }
 function stubName_(st) {
