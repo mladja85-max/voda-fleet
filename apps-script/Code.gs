@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 190;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 191;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -530,6 +530,12 @@ function doPost(e) {
       case "unsentRead":
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(unsentRead_(req));
+      case "pickRead":    // Operations: Restoration jobs with equipment to pick up (no pickup visit)
+        if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
+        return json_(pickRead_(req));
+      case "pickClear":   // ... a job set as No pickup needed (or back on the list)
+        if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return pickClear_(req); }));
       case "priceList":
         if (user.role !== "admin" && !canPriceCheck_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(priceList_(user, false));
@@ -6666,6 +6672,222 @@ function unsentJobFrom_(job, tz) {
 function unsentItem_(i, j) {
   return { id: j ? j.id : String(i.job_id || ""), inv: String(i.invoice_number || (j && j.inv) || ""), client: (j && j.client) || "", dep: j ? j.dep : "o",
     amt: Math.round(Number(i.amount) || 0), due: Math.round(Number(i.due_amount) || 0), proj: j ? j.proj : "", ws: j ? j.ws : "", day: (j && j.day) || "" };
+}
+/* ---- Equipment to pick up (Operations, Restoration): every Restoration job in Housecall Pro, its visits ("26519-1",
+   "-2", "-3"…) as the Revenue tab keeps them (every day read; days never read are read here first, and the visits
+   scheduled up to PICK_AHEAD days ahead), and whether any visit has a pickup service: a line item named with "pick up" or
+   "pickup" ("Final Inspection/Equipment Pick Up", "Final Inspection/Pick Up", "VODA - Drying Equipment Pickup"). None:
+   the equipment may still be out, or its pickup isn't scheduled. A visit's line items are read once it's finished (kept
+   on the Pickups tab), and again while it isn't (every PICK_OPEN_MS). It's a lot to read the first time: each call reads
+   for PICK_BUDGET_MS and says what's left; the app asks again until it's all read. A job that never had equipment (or
+   was picked up without the pickup service): No pickup needed, kept on the Pickups cleared tab with who and when. ---- */
+const PICK_SHEET = "Pickups", PICK_COLS = ["Visit id", "Job #", "Pickup", "Item", "Checked", "Work status"];
+const PICK_CLR_SHEET = "Pickups cleared", PICK_CLR_COLS = ["Job #", "Cleared by", "When", "Note"];
+const PICK_BUDGET_MS = 150000, PICK_AHEAD = 120, PICK_OPEN_MS = 6 * 3600 * 1000;
+const PICK_CACHE = "pick_out_v1", PICK_CACHE_PART = 90000, PICK_CACHE_MAX = 20;
+/** The last full answer, kept 5 minutes (zipped, in parts: the whole list can be over the cache's 100 KB a key). */
+function pickCacheGet_(C) {
+  try {
+    const n = Number(C.get(PICK_CACHE + ":n")) || 0;
+    if (!(n > 0 && n <= PICK_CACHE_MAX)) return null;
+    const ks = [];
+    for (let i = 0; i < n; i++) ks.push(PICK_CACHE + ":" + i);
+    const got = C.getAll(ks) || {};
+    if (!ks.every(function (k) { return typeof got[k] === "string"; })) return null;
+    return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(ks.map(function (k) { return got[k]; }).join("")), "application/x-gzip")).getDataAsString());
+  } catch (e) { return null; }
+}
+function pickCachePut_(C, out) {
+  try {
+    const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(out), "application/json")).getBytes());
+    const parts = Math.ceil(b64.length / PICK_CACHE_PART);
+    if (!(parts > 0 && parts <= PICK_CACHE_MAX)) return;
+    const o = {};
+    for (let i = 0; i < parts; i++) o[PICK_CACHE + ":" + i] = b64.slice(i * PICK_CACHE_PART, (i + 1) * PICK_CACHE_PART);
+    C.putAll(o, 300);
+    C.put(PICK_CACHE + ":n", String(parts), 300);   // last: the parts are all there before it says how many
+  } catch (e) { /* not kept: read again next time */ }
+}
+const pickItem_ = name => /pick\s*-?\s*up/i.test(String(name || ""));
+/** A visit's line items' names, every one ($0 ones too: a pickup is usually $0). */
+function pickNames_(d) {
+  d = d || {};
+  const list = Array.isArray(d) ? d : Array.isArray(d.data) ? d.data : Array.isArray(d.line_items) ? d.line_items : [];
+  return list.map(function (it) { return String((it && (it.name || it.service_name || it.title)) || "").replace(/\s+/g, " ").trim().slice(0, 80); }).filter(String);
+}
+function pickTab_(name, cols, create) {
+  const ss = SpreadsheetApp.getActive();
+  let s = ss.getSheetByName(name);
+  if (!s && create) {
+    s = ss.insertSheet(name);
+    s.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight("bold");
+    s.setFrozenRows(1);
+    s.getRange("A:B").setNumberFormat("@");   // ids and job numbers stay text
+  }
+  return s;
+}
+/** The Pickups tab: { visit id: { row, p (a pickup service), item, at (ms), ws } }. */
+function pickRows_(s) {
+  const out = {};
+  if (!s || s.getLastRow() < 2) return out;
+  s.getRange(2, 1, s.getLastRow() - 1, PICK_COLS.length).getValues().forEach(function (r, i) {
+    const id = String(r[0] || "");
+    if (id) out[id] = { row: i + 2, p: String(r[2]) === "Yes", item: String(r[3] || ""), at: Date.parse(r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "")) || 0, ws: String(r[5] || "") };
+  });
+  return out;
+}
+/** The Pickups cleared tab: { job #: { row, by, at, note } }. */
+function pickCleared_(s) {
+  const out = {};
+  if (!s || s.getLastRow() < 2) return out;
+  s.getRange(2, 1, s.getLastRow() - 1, PICK_CLR_COLS.length).getValues().forEach(function (r, i) {
+    const k = String(r[0] || "").trim();
+    if (k) out[k] = { row: i + 2, by: String(r[1] || ""), at: r[2] instanceof Date ? r[2].toISOString() : String(r[2] || ""), note: String(r[3] || "") };
+  });
+  return out;
+}
+/** Every visit on the Revenue tab: { visits: { id: { id, inv, job, n, client, dep, ws, day, proj } }, read: { day: ms } }
+ *  (a visit on two days, moved: the day read last). */
+function pickVisits_() {
+  const s = revSheet_(false), visits = {}, read = {}, when = {};
+  if (!s || s.getLastRow() < 2) return { visits: visits, read: read };
+  const n = s.getLastRow() - 1, days = s.getRange(2, 1, n, 1).getValues(), at = s.getRange(2, REV_COLS.indexOf("Read from Housecall Pro") + 1, n, 1).getValues(),
+    jobs = s.getRange(2, REV_COLS.indexOf("Jobs") + 1, n, 1).getValues();
+  days.forEach(function (r, i) {
+    const d = revDayKey_(r[0]);
+    if (!d) return;
+    const t = Date.parse(at[i][0] instanceof Date ? at[i][0].toISOString() : String(at[i][0] || "")) || 1;
+    read[d] = t;
+    let js = null;
+    try { js = JSON.parse(String(jobs[i][0] || "null")); } catch (e) { js = null; }
+    (Array.isArray(js) ? js : []).forEach(function (x) {
+      const id = String(x[0] || ""), inv = String(x[1] || "");
+      if (!id || (when[id] && when[id] > t)) return;
+      const m = /^(.*?)-(\d+)$/.exec(inv);
+      when[id] = t;
+      visits[id] = { id: id, inv: inv, job: m ? m[1] : inv || id, n: m ? Number(m[2]) : 1, client: String(x[2] || ""), dep: String(x[3] || ""), ws: String(x[7] || ""), day: d,
+        proj: String(x[6] || "") };
+    });
+  });
+  return { visits: visits, read: read };
+}
+/** The days gone by never read (from Housecall Pro's first): read into the Revenue tab (as Operations' Year and Compare
+ *  read them), 31 days at a time, until the deadline. → { left: windows still to read, error } */
+function pickFill_(today, read, deadline) {
+  const add = function (d, n) { return new Date(new Date(d + "T12:00:00Z").getTime() + n * 864e5).toISOString().slice(0, 10); };
+  const first = hcpFirstDay_(), start = first.ok && first.day ? first.day : today, end = add(today, -1), wins = [];
+  let w = null;
+  for (let d = start; d <= end; d = add(d, 1)) {
+    const need = !read[d];
+    if (need && w && w.to === add(d, -1) && w.n < HCP_MAX_DAYS) { w.to = d; w.n++; }
+    else if (need) { w = { from: d, to: d, n: 1 }; wins.push(w); }
+  }
+  let i = 0, error = "";
+  for (; i < wins.length && Date.now() < deadline; i++) {
+    const r = revSync_({ from: wins[i].from, to: wins[i].to, force: true });
+    if (!r.ok) { error = r.error || "hcp_failed"; break; }
+  }
+  return { left: wins.length - i, error: error };
+}
+/** { force } → { ok, at, done (all read), left: { days, visits }, items: [{ job #, id (its last visit), client, proj, from,
+ *  last, ws (last visit's), n (visits), st: "none" | "sched", pick: { day, id, inv, item, ws } }], cleared: [...] (as
+ *  items, with by, when, note), jobs (Restoration jobs), picked (picked up) }. */
+function pickRead_(req) {
+  let cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
+  if (!req.force && cache) { const c = pickCacheGet_(cache); if (c) return Object.assign(c, { cached: true }); }
+  if (!hcpKey_()) return { ok: false, error: "no_key" };
+  const deadline = Date.now() + PICK_BUDGET_MS, tz = Session.getScriptTimeZone(), today = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+  let V = pickVisits_();
+  const fill = pickFill_(today, V.read, deadline - 60000);
+  if (fill.error && fill.error !== "too_many" && !Object.keys(V.visits).length) return { ok: false, error: fill.error };
+  V = pickVisits_();
+  // today and the days ahead: read as they are now (not kept on the Revenue tab: its days are the ones gone by)
+  const add = function (d, n) { return new Date(new Date(d + "T12:00:00Z").getTime() + n * 864e5).toISOString().slice(0, 10); };
+  for (let f = today; f <= add(today, PICK_AHEAD); f = add(f, HCP_MAX_DAYS)) {
+    const got = hcpJobsIn_(f, add(f, HCP_MAX_DAYS - 1));
+    if (got.error) { if (!Object.keys(V.visits).length) return { ok: false, error: got.error }; break; }
+    got.jobs.forEach(function (job) {
+      if (!job || !job.id || /cancel/i.test(String(job.work_status || ""))) return;
+      const start = new Date((job.schedule && job.schedule.scheduled_start) || "");
+      if (isNaN(start.getTime())) return;
+      const inv = String(job.invoice_number || ""), m = /^(.*?)-(\d+)$/.exec(inv), type = hcpJobType_(job);
+      V.visits[String(job.id)] = { id: String(job.id), inv: inv, job: m ? m[1] : inv || String(job.id), n: m ? Number(m[2]) : 1, client: hcpClient_(job), dep: revDept_(type),
+        ws: String(job.work_status || "").slice(0, 30), day: Utilities.formatDate(start, tz, "yyyy-MM-dd"), proj: String(job.description || type || "").replace(/\s+/g, " ").trim().slice(0, 80) };
+    });
+  }
+  // the Restoration jobs: their visits, first to last
+  const byJob = {};
+  Object.keys(V.visits).forEach(function (id) { const v = V.visits[id]; (byJob[v.job] = byJob[v.job] || []).push(v); });
+  const jobs = Object.keys(byJob).map(function (k) {
+    const vs = byJob[k].sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : a.n - b.n; });
+    return { job: k, visits: vs, last: vs[vs.length - 1].day };
+  }).filter(function (g) { return g.visits.some(function (v) { return v.dep === "r"; }); })
+    .sort(function (a, b) { return a.last < b.last ? 1 : a.last > b.last ? -1 : 0; });   // the latest jobs read first
+  // the line items: visits of jobs with no pickup known, the last visit first; a visit not finished, again after a while
+  const tab = pickTab_(PICK_SHEET, PICK_COLS, true), rows = pickRows_(tab), now = Date.now();
+  const stale = function (v) { const r = rows[v.id]; return !r || r.ws !== v.ws || (!unsentDone_(v.ws) && now - r.at > PICK_OPEN_MS); };
+  const hasPick = function (g) { return g.visits.some(function (v) { return rows[v.id] && rows[v.id].p; }); };
+  const want = [];
+  jobs.forEach(function (g) { if (!hasPick(g)) g.visits.slice().reverse().forEach(function (v) { if (stale(v)) want.push({ v: v, g: g }); }); });
+  const put = [], at = new Date().toISOString();
+  let i = 0, failed = 0, hcpErr = "";
+  while (i < want.length && Date.now() < deadline) {
+    const part = [];
+    while (i < want.length && part.length < HCP_PAR * 6) { const x = want[i++]; if (!hasPick(x.g)) part.push(x); }
+    if (!part.length) break;
+    hcpGetAll_(part.map(function (x) { return { path: "/jobs/" + encodeURIComponent(x.v.id) + "/line_items" }; })).forEach(function (r, k) {
+      const v = part[k].v;
+      if (!r || (r.error && r.status !== 404)) { failed++; hcpErr = (r && r.error) || "hcp_failed"; return; }
+      const names = r.error ? [] : pickNames_(r.data), hit = names.filter(pickItem_)[0] || "";
+      const one = { id: v.id, inv: v.inv, p: !!hit, item: hit || (r.error ? "(visit not found)" : ""), at: Date.now(), ws: v.ws };
+      put.push(one);
+      rows[v.id] = Object.assign({ row: rows[v.id] ? rows[v.id].row : 0 }, one);
+    });
+    if (failed && failed >= part.length && !put.length) break;   // Housecall Pro not answering: stop for now
+  }
+  if (put.length) withLock_(function () {
+    const s = pickTab_(PICK_SHEET, PICK_COLS, true), add = [];
+    put.forEach(function (x) {
+      const line = [x.id, x.inv, x.p ? "Yes" : "No", x.item, at, x.ws];
+      if (rows[x.id].row) s.getRange(rows[x.id].row, 1, 1, PICK_COLS.length).setValues([line]); else add.push(line);
+    });
+    appendRows_(s, PICK_COLS.length, add);
+  });
+  if (failed && !put.length && want.length && !jobs.some(function (g) { return g.visits.every(function (v) { return rows[v.id]; }); })) return { ok: false, error: hcpErr };
+  // each job: picked up, its pickup scheduled, or none (unless cleared); a job not all read yet waits
+  const cl = pickCleared_(pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, false)), items = [], cleared = [];
+  let picked = 0, waiting = 0, leftVisits = 0;
+  jobs.forEach(function (g) {
+    const first = g.visits[0], last = g.visits[g.visits.length - 1];
+    const it = { job: g.job, id: last.id, client: last.client || first.client, proj: first.proj, from: first.day, last: last.day, ws: last.ws, n: g.visits.length };
+    const pv = g.visits.filter(function (v) { return rows[v.id] && rows[v.id].p; });
+    if (pv.length) {
+      const pk = pv[pv.length - 1];
+      if (unsentDone_(pk.ws)) { picked++; return; }
+      it.st = "sched"; it.pick = { day: pk.day, id: pk.id, inv: pk.inv, item: rows[pk.id].item, ws: pk.ws };
+      items.push(it); return;
+    }
+    const unread = g.visits.filter(function (v) { return !rows[v.id]; }).length;
+    if (unread) { waiting++; leftVisits += unread; return; }
+    if (cl[g.job]) { cleared.push(Object.assign(it, { st: "clear", by: cl[g.job].by, when: cl[g.job].at, note: cl[g.job].note })); return; }
+    it.st = "none"; items.push(it);
+  });
+  const out = { ok: true, at: new Date().toISOString(), done: !fill.left && !waiting, left: { days: fill.left, jobs: waiting, visits: leftVisits },
+    items: items, cleared: cleared, jobs: jobs.length, picked: picked };
+  if (fill.error) out.fillError = fill.error;
+  if (out.done && cache) pickCachePut_(cache, out);
+  return out;
+}
+/** { jobs: ["26519"], on (No pickup needed) | off (back on the list), note } → { ok, cleared: [job #] }. */
+function pickClear_(req) {
+  const list = (Array.isArray(req.jobs) ? req.jobs : []).map(function (x) { return String(x || "").trim(); }).filter(function (x, i, a) { return /^[A-Za-z0-9_-]{1,40}$/.test(x) && a.indexOf(x) === i; }).slice(0, 3000);
+  if (!list.length) return { ok: false, error: "bad_request" };
+  const s = pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, true), have = pickCleared_(s), at = new Date().toISOString(), note = supText_(req.note, 160);
+  if (req.on) appendRows_(s, PICK_CLR_COLS.length, list.filter(function (k) { return !have[k]; }).map(function (k) { return [k, req.by || "", at, note]; }));
+  else list.map(function (k) { return have[k] ? have[k].row : 0; }).filter(Boolean).sort(function (a, b) { return b - a; }).forEach(function (r) { s.deleteRow(r); });
+  try { CacheService.getScriptCache().remove(PICK_CACHE + ":n"); } catch (e) { /* read again anyway */ }
+  return { ok: true, cleared: Object.keys(pickCleared_(s)) };
 }
 function unsentRead_(req) {
   let cache = null;
