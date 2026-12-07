@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 192;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 193;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -530,6 +530,9 @@ function doPost(e) {
       case "unsentRead":
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(unsentRead_(req));
+      case "teamHcp":     // Team members: Housecall Pro's team (names, emails, phones) to fill Personal details
+        if (!canLbEdit_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(teamHcp_(req));
       case "pickRead":    // Operations: Restoration jobs with equipment to pick up (no pickup visit)
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(pickRead_(req));
@@ -6673,6 +6676,27 @@ function unsentItem_(i, j) {
   return { id: j ? j.id : String(i.job_id || ""), inv: String(i.invoice_number || (j && j.inv) || ""), client: (j && j.client) || "", dep: j ? j.dep : "o",
     amt: Math.round(Number(i.amount) || 0), due: Math.round(Number(i.due_amount) || 0), proj: j ? j.proj : "", ws: j ? j.ws : "", day: (j && j.day) || "" };
 }
+/* ---- Team members (Settings): Housecall Pro's team, read only — each person's name, email and mobile phone, so the app
+   can offer them for Personal details (Employees) where they're missing or different. Kept 10 minutes. ---- */
+const TEAM_HCP_CACHE = "team_hcp_v1";
+function teamHcp_(req) {
+  let C = null;
+  try { C = CacheService.getScriptCache(); } catch (e) { C = null; }
+  if (!req.force && C) { try { const c = C.get(TEAM_HCP_CACHE); if (c) return Object.assign(JSON.parse(c), { cached: true }); } catch (e) { /* read again */ } }
+  if (!hcpKey_()) return { ok: false, error: "no_key" };
+  const got = hcpPages_("/employees", { page_size: 100 }, function (d) { return (d && (Array.isArray(d.employees) ? d.employees : Array.isArray(d.data) ? d.data : [])) || []; }, 10);
+  if (got.error) return { ok: false, error: got.error };
+  const t = function (v, n) { return String(v || "").replace(/\s+/g, " ").trim().slice(0, n); };
+  const people = got.items.map(function (e) {
+    e = e || {};
+    return { name: t([t(e.first_name, 30), t(e.last_name, 30)].filter(String).join(" "), 60), email: t(e.email, 120).toLowerCase(), phone: t(e.mobile_number || e.phone_number || e.phone, 30),
+      role: t(e.role, 30) };
+  }).filter(function (x) { return x.name; });
+  const out = { ok: true, people: people, at: new Date().toISOString() };
+  if (C) { try { C.put(TEAM_HCP_CACHE, JSON.stringify(out), 600); } catch (e) { /* read again next time */ } }
+  return out;
+}
+
 /* ---- Equipment to pick up (Operations, Restoration): every Restoration job in Housecall Pro, its visits ("26519-1",
    "-2", "-3"…) as the Revenue tab keeps them (every day read; days never read are read here first, and the visits
    scheduled up to PICK_AHEAD days ahead), and whether any visit has a pickup service: a line item named with "pick up" or
