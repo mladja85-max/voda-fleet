@@ -7121,7 +7121,7 @@ const HOW = [
   ["Van engine hours", "from One Step GPS are shown for reference only. TM hours are always the ones you type in."],
   ["After an oil change or service", "open the truck and tap Log oil change / service so the countdown restarts. It's added to the truck's service history too."],
   ["Service history", "everything done to a truck, in its details. Add tires, brakes, repairs and the like with + Add record; tap a record to fix it."],
-  ["Stops (Admins)", "open a truck with GPS, then Stops: every stop it made that day or week, next to the Housecall Pro jobs and estimates of the person driving it. The same street (any house number) counts as his appointment; anything else is flagged to ask about. Mark his home or the supply store as places not to flag."],
+  ["Stops (Admins)", "open a truck with GPS, then Stops: every stop it made that day or week, next to the Housecall Pro jobs and estimates of the person driving it. The same street (any house number) counts as their appointment; anything else is flagged to ask about. Mark their home or the supply store as places not to flag."],
   ["Monday TM hrs check", "every Monday, type or confirm the TM hrs on each truckmount truck. Not done shows amber on Monday; from Tuesday it's red, the trucks missed are listed at the top of Trucks, and a red number on Warehouse and Trucks counts them until each is done. When the company is closed on a Monday, it's due Tuesday. A truck that isn't there can be marked Not available this week. Saving only miles doesn't count. Settings › TM hrs email sends the list each morning."]
 ];
 function howList() { return h("ul", null, HOW.map(([b, t]) => h("li", null, h("strong", { text: b + ": " }), t))); }
@@ -7839,7 +7839,7 @@ function shopButton(t, here) {
 }
 
 /* ---------- Stops (Admins): every stop a truck made (One Step GPS), next to the schedule of the person driving it ----------
- * Same street as one of his jobs or estimates that day (any house number), or right next to it: his. The shop and the
+ * Same street as one of their jobs or estimates that day (any house number), or right next to it: his. The shop and the
  * places marked "not to flag": never flagged. Someone else's job, or only the same zip code: worth a look. Anything
  * else: flagged, to ask him about. */
 const STOPS_API = 127;
@@ -7887,11 +7887,11 @@ function stopsSection(t) {
 const stopsFirst = name => String(name || "").trim().split(/\s+/)[0] || "";
 /** [class, what it is, which appointment] for a stop. */
 function stopsWhy(s, who) {
-  const a = s.appt, his = who ? `${stopsFirst(who)}'s` : "his", what = a ? (a.kind === "est" ? "estimate" : "job") : "";
+  const a = s.appt, his = who ? `${stopsFirst(who)}'s` : "their", what = a ? (a.kind === "est" ? "estimate" : "job") : "";
   const ref = a ? [`${a.kind === "est" ? "Estimate" : "Job"} #${a.n}`, a.client, a.time ? stopsHm(a.time) : "", a.st && !/^(scheduled|open|needs scheduling)$/i.test(a.st) ? a.st : ""].filter(Boolean).join(" · ") : "";
   if (s.kind === "his" && s.how === "client") return ["ok", `${his.charAt(0).toUpperCase() + his.slice(1)} ${what} (another address of the client)`, [ref, `the ${what} in Housecall Pro: ${a.addr}`].filter(Boolean).join(" · ")];
   if (s.kind === "his") return ["ok", s.how === "street" ? `Same street as ${his} ${what} (another number)` : s.how === "near" ? `Next to ${his} ${what}` : `${his.charAt(0).toUpperCase() + his.slice(1)} ${what}`, ref];
-  if (s.kind === "other") return ["warn", `${a.who || "Someone else"}'s ${what}, not ${who ? stopsFirst(who) + "'s" : "his"}`, ref];
+  if (s.kind === "other") return ["warn", `${a.who || "Someone else"}'s ${what}, not ${who ? stopsFirst(who) + "'s" : "theirs"}`, ref];
   if (s.kind === "zip") return ["warn", `Same zip code as ${his} ${what}, another street`, [ref, a.addr].filter(Boolean).join(" · ")];
   if (s.kind === "gone") return ["warn", `${s.mine ? his.charAt(0).toUpperCase() + his.slice(1) : a.who ? a.who + "'s" : "Someone's"} ${what} here was ${/delet/i.test(a.st) ? "deleted" : "canceled"}`, ref];   // canceled: he went anyway (or before it was)
   if (s.kind === "past") {   // no one's that day, but a VODA job or estimate at this address on another day
@@ -7911,7 +7911,7 @@ function stopsSum(stops, who) {
   const trips = stops.filter(s => s.trip && s.trip.ask).map(s => s.trip), extra = trips.reduce((a, t) => a + (t.cost || 0), 0);
   const drove = trips.some(t => t.direct !== undefined);
   const parts = [`${stops.length} stop${stops.length === 1 ? "" : "s"}`];
-  const his = n(["his"]).length; if (his) parts.push(`${his} on ${who ? stopsFirst(who) + "'s" : "his"} schedule`);
+  const his = n(["his"]).length; if (his) parts.push(`${his} on ${who ? stopsFirst(who) + "'s" : "their"} schedule`);
   if (bad.length) parts.push(h("strong", { class: "stp-badtext", text: `${bad.length} to ask about (${stopsDur(mins)}${drove ? ` there, about ${stopsDur(extra)} with the driving` : ""})` }));
   if (look.length) parts.push(`${look.length} worth a look`);
   const quiet = n(["shop", "place"]).length; if (quiet) parts.push(`${quiet} at the shop or a known place`);
@@ -8023,7 +8023,7 @@ function stopsDraw(id) {
     else if (!list.length) sec.push(h("p", { class: "meta stp-none", text: "Nothing flagged." }));
     else sec.push(h("ol", { class: "stp-list" }, items));
     if (x.missed.length) sec.push(h("div", { class: "stp-missed" },
-      h("strong", { text: `On ${who ? stopsFirst(who) + "'s" : "his"} schedule, no stop found` }),
+      h("strong", { text: `On ${who ? stopsFirst(who) + "'s" : "their"} schedule, no stop found` }),
       h("ul", null, x.missed.map(m => h("li", { text: [`${m.kind === "est" ? "Estimate" : "Job"} #${m.n}`, m.client, stopsHm(m.time), m.addr].filter(Boolean).join(" · ") })))));
     out.push(h("div", { class: "stp-dayblock", "data-day": x.day }, ...sec));
   }
@@ -8033,7 +8033,7 @@ function stopsDraw(id) {
   (d.note || []).forEach(n => out.push(h("p", { class: "meta", text: n })));
   if (d.dbg) out.push(h("details", { class: "stp-shape", id: "stpDbg" }, h("summary", { text: "Details (for Claude)" }), h("pre", { text: stopsDbgText(d) })));
   out.push(h("p", { class: "hint", text: "A side trip: from leaving the stop before a flagged stop (or a few in a row) to reaching the stop after it, the drive there, the time there and the drive on; less how long driving straight between those two takes (Google Maps, without traffic), that's what it cost. Stops under 5 minutes count as driving." }));
-  out.push(h("p", { class: "hint", text: "Same street as one of his jobs or estimates that day (any house number), or right next to it, counts as that appointment; so does another address Housecall Pro has for that client. Someone else's job that day, or the exact address of a VODA job or estimate on another day, is worth a look. A canceled job or estimate isn't on anyone's schedule; a stop there says it was canceled. Stops of 5 minutes and longer, as One Step GPS records them." }));
+  out.push(h("p", { class: "hint", text: "Same street as one of their jobs or estimates that day (any house number), or right next to it, counts as that appointment; so does another address Housecall Pro has for that client. Someone else's job that day, or the exact address of a VODA job or estimate on another day, is worth a look. A canceled job or estimate isn't on anyone's schedule; a stop there says it was canceled. Stops of 5 minutes and longer, as One Step GPS records them." }));
   el.replaceChildren(...out);
 }
 /** What was read, to check a day against One Step and Housecall Pro: the script's version, One Step's items (type, start,
@@ -8047,7 +8047,7 @@ function stopsDbgText(d) {
     g.os.forEach(r => L.push(`  ${r[0] || "(no type)"} · ${t(r[1])} – ${r[2] ? t(r[2]) : "no end"}`));
   } else L.push("One Step wasn't read (every day from the saved copy).");
   if (g.cust && g.cust.length) {
-    L.push("His clients' addresses (Housecall Pro):");
+    L.push("Their clients' addresses (Housecall Pro):");
     g.cust.forEach(c => L.push(`  ${c.kind === "est" ? "Estimate" : "Job"} #${c.n} · ${c.client}: ${c.addrs.join(" | ") || "none"}`));
   }
   L.push(`Estimates around these days (the Estimates tab → Housecall Pro now): ${(g.est || []).length ? "" : "none"}`);
@@ -8082,7 +8082,7 @@ function stopsCopy(d) {
 }
 /** "Don't flag this place": a name for the spot of a stop; stops there aren't flagged from now on. */
 function stopsNoFlag(id, s) {
-  const name = h("input", { type: "text", id: "stpPlaceName", placeholder: "e.g. his home, the supply store, the gas station", maxlength: "40" });
+  const name = h("input", { type: "text", id: "stpPlaceName", placeholder: "e.g. their home, the supply store, the gas station", maxlength: "40" });
   const err = h("p", { class: "warn", id: "stpPlaceErr", hidden: true });
   const save = async e => {
     const b = e.currentTarget; b.disabled = true; err.hidden = true;
@@ -8115,7 +8115,7 @@ function stopsPlacesDlg(id, places) {
   const a = h("input", { type: "text", id: "stpNewAddr", placeholder: "Address", maxlength: "120" });
   draw();
   openDialog(h("h3", { id: "dlgTitle", text: "Places not to flag" }),
-    h("p", { class: "hint", text: "Stops within about 500 ft of these are never flagged, on any truck: his home, the supply store, the gas station. The shop never is." }),
+    h("p", { class: "hint", text: "Stops within about 500 ft of these are never flagged, on any truck: someone's home, the supply store, the gas station. The shop never is." }),
     box,
     h("div", { class: "stp-add" }, n, a, h("button", { class: "btn", type: "button", id: "stpAdd", text: "Add", onclick: e => {
       if (!a.value.trim()) { a.focus(); return; }
@@ -9801,7 +9801,7 @@ function renderTitanEst(box) {
   const techRows = [...byTech.entries()].map(([t, l]) => [t, titanESum(l)]).sort((a, b) => (!a[0]) - (!b[0]) || b[1].sc - a[1].sc || b[1].n - a[1].n);
   const tech = titanE.tech && byTech.has(titanE.tech === "none" ? "" : titanE.tech) ? titanE.tech : "";
   const techCard = h("section", { class: "dash-card titan-card" },
-    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Technicians" }), h("small", { class: "meta", text: "on the job's first visit · tap one for his estimates" })),
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Technicians" }), h("small", { class: "meta", text: "on the job's first visit · tap one for their estimates" })),
     d.warn && d.warn.techs ? h("p", { class: "dlg-err titan-warn", id: "titanETechWarn", text: d.warn.techs === "st_forbidden" ? "Technicians couldn't be read: in the Developer Portal, edit VODA Hub's API scopes, tick Read for Dispatch (appointment assignments), then approve it again in ServiceTitan." : `Technicians couldn't be read: ${titanErr({ error: d.warn.techs })}` }) : null,
     techRows.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanETechs" },
       h("thead", null, h("tr", null, h("th", { text: "Technician" }), h("th", { class: "n", text: "Estimates" }), h("th", { class: "n", text: "Sold" }), h("th", { class: "n", text: "Sold $" }),
@@ -9985,7 +9985,7 @@ function renderTitanTime(box) {
       k !== "all" ? h("i", { class: "rev-dot " + k }) : null, t))) : null;
   const warnEl = (id, w, what, fix) => (w ? h("p", { class: "dlg-err titan-warn", id, text: w === "st_forbidden" ? `${what} couldn't be read: ${fix}` : `${what} couldn't be read: ${titanErr({ error: w })}` }) : null);
   const peopleCard = h("section", { class: "dash-card titan-card" },
-    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "People" }), h("small", { class: "meta", text: "tap one for his days" })),
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "People" }), h("small", { class: "meta", text: "tap one for their days" })),
     grpChips,
     shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanTPeople" },
       h("thead", null, h("tr", null, h("th", { text: "Technician" }), h("th", { class: "n", text: "Days" }), h("th", { class: "n", text: "Hours" }), h("th", { class: "n ph-no", text: "On jobs" }),
@@ -10017,7 +10017,7 @@ function renderTitanTime(box) {
           o.jobs.map(j => h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: "_blank", rel: "noopener", title: "Open the job in ServiceTitan" }, `${j[1]} ↗`)),
           o.njl.map(n => h("span", { class: "titan-nj", text: `${n[2]} ${n[4] == null ? "(open)" : titanDur(n[4] - n[3])}` })))))))) : h("p", { class: "meta", text: "No days here." }),
     list.length > LIM ? h("button", { class: "btn small", type: "button", id: "titanTMore", onclick: () => { titanT.more = (titanT.more || 0) + 1; renderTitan(); } }, `Show ${fmt(Math.min(200, list.length - LIM))} more`) : null);
-  const how = howFold("titanTHow", h("p", { class: "hint", text: "From the technicians' ServiceTitan app: each visit's Dispatch, Arrive and Done (or Canceled), and non-job time (a meeting, the shop). A day, as ServiceTitan counts it: from the first dispatch (or clock-in) to the last job done (or clock-out). On jobs: Arrive to Done. Driving: Dispatch to Arrive (or to Canceled). Idle: the rest of the day, between jobs. A visit never closed (no Done or Canceled) is flagged and its time on the job isn't counted. A person's department: where most of his visits were. Edits made in ServiceTitan show after Read again." }));
+  const how = howFold("titanTHow", h("p", { class: "hint", text: "From the technicians' ServiceTitan app: each visit's Dispatch, Arrive and Done (or Canceled), and non-job time (a meeting, the shop). A day, as ServiceTitan counts it: from the first dispatch (or clock-in) to the last job done (or clock-out). On jobs: Arrive to Done. Driving: Dispatch to Arrive (or to Canceled). Idle: the rest of the day, between jobs. A visit never closed (no Done or Canceled) is flagged and its time on the job isn't counted. A person's department: where most of their visits were. Edits made in ServiceTitan show after Read again." }));
   box.replaceChildren(...[...head,
     titanT.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanT.err} Showing what was read ${fmtTime(new Date(d.at))}.` })) : null,
     d.more ? h("p", { class: "dlg-err", id: "titanTMoreWarn", text: "So many timesheets that not every one could be read at once: pick fewer days." }) : null,
@@ -10354,10 +10354,10 @@ async function openUsers(opts = {}) {
     err.textContent = "";
     try { const out = await api(action, data); if (okMsg) toast(okMsg); await load(true); return out; }
     catch (e) { err.textContent = e && e.error === "name_taken" ? "Someone else already has that name. Add a last name or an initial." : e && e.error === "bad_name" ? "Type a name (up to 40 letters)."
-      : e && e.error === "self" ? "You can't change your own account here." : e && e.error === "owner" ? "Only the owner of Settings changes his own account."
+      : e && e.error === "self" ? "You can't change your own account here." : e && e.error === "owner" ? "Only the owner of Settings changes their own account."
       : e && e.error === "not_allowed" && action === "setPriceBulk" ? "Only the owner of Settings can switch Check now and Mark all checked."
       : e && e.error === "not_allowed" && action === "setDocs" ? (data && data.flag === "vendors" ? "Only the owner of Settings can switch Vendor invoices." : "Only the owner of Settings can switch Documents.")
-      : e && e.error === "not_allowed" && !["setPayroll", "setPriceCheck"].includes(action) ? "Only the owner of Settings and the people he picks can change that." : e && e.error === "not_allowed" && action === "setPayroll" ? "Only an admin who sees Payroll can switch it."
+      : e && e.error === "not_allowed" && !["setPayroll", "setPriceCheck"].includes(action) ? "Only the owner of Settings and the people they pick can change that." : e && e.error === "not_allowed" && action === "setPayroll" ? "Only an admin who sees Payroll can switch it."
       : e && e.error === "not_allowed" && action === "setPriceCheck" ? "Only an admin who sees VODA Payroll or checks price changes can switch it." : errText(e, "Nothing"); return null; }
   };
   // A change to someone (a tick, a job, on or off): on the screen at once, saved behind it. Taps made while one is
@@ -10394,8 +10394,8 @@ async function openUsers(opts = {}) {
       }
     } catch (e) {
       delete pend[id]; busy[id] = false;
-      err.textContent = e && e.error === "self" ? "You can't change your own account here." : e && e.error === "owner" ? "Only the owner of Settings changes his own account."
-        : e && e.error === "not_allowed" ? "Only the owner of Settings and the people he picks can change that." : "That wasn't saved: " + errText(e, "Nothing");
+      err.textContent = e && e.error === "self" ? "You can't change your own account here." : e && e.error === "owner" ? "Only the owner of Settings changes their own account."
+        : e && e.error === "not_allowed" ? "Only the owner of Settings and the people they pick can change that." : "That wasn't saved: " + errText(e, "Nothing");
       await load(true);   // back to what's saved
       return;
     }
@@ -10565,7 +10565,7 @@ async function openUsers(opts = {}) {
            isAdmin() ? h("button", { class: "btn small primary", type: "button", id: "stClaim", onclick: async () => {
              if (!confirm("Make you the owner of Settings? Only you, and the people you pick, will change users and what each one sees.")) return;
              const r = await call("settingsOwner", { claim: true }, "You own Settings now"); if (r) refresh(true); } }, "Make me the owner") : null]
-        : [h("p", { class: "meta", id: "stWho", text: `${ownerName || "The owner"} owns Settings: only ${session.id === owner ? "you" : ownerName || "the owner"} and the people ${session.id === owner ? "you tap Changes settings on" : "he picks"} change users and what each one sees.${can ? "" : " You can see them here."}` })]));
+        : [h("p", { class: "meta", id: "stWho", text: `${ownerName || "The owner"} owns Settings: only ${session.id === owner ? "you" : ownerName || "the owner"} and the people ${session.id === owner ? "you tap Changes settings on" : "they pick"} change users and what each one sees.${can ? "" : " You can see them here."}` })]));
       newBtn.hidden = !can;
       const pays = u => u.role === "admin" && u.status === "active" && Array.isArray(u.access) && u.access.includes("payroll");
       payAny = users.some(pays); payMe = users.some(u => session && u.id === session.id && pays(u));
@@ -10618,7 +10618,7 @@ async function openUsers(opts = {}) {
   openDialog(
     h("h3", { id: "dlgTitle", text: "Users and invites" }),
     howFold("usersHow", h("p", { text: apiLevel >= SUP_API
-      ? "Tap someone to open what he sees. A Job (Technician, Supervisor, Office / CSR, Manager, Admin) sets what that job usually sees in one go; any of it can still be changed after (then his Job shows Custom). Admins see and do everything. Non-admins see only what you tick for them: Trucks (they can update TM hours), each checklist (they can send what's missing), Leaderboard (they see the standings), Leaderboard numbers (they type each day's numbers and set up the teams) and Leaderboard reviews (they type only the 5-star reviews and see nothing else there)." + (apiLevel >= PRICE_SW_API ? " Tap VODA Payroll (admins) or Checks price changes (anyone) to switch it on or off (✓ means on). Whoever checks price changes sees them on Operations and marks them checked." : "") + (apiLevel >= CSR_API ? " CSRs are Non-admins in the office: picking CSR ticks Office, you can tick more for them the same way, and only CSRs can be linked under Office › People." : "")
+      ? "Tap someone to open what they see. A Job (Technician, Supervisor, Office / CSR, Manager, Admin) sets what that job usually sees in one go; any of it can still be changed after (then their Job shows Custom). Admins see and do everything. Non-admins see only what you tick for them: Trucks (they can update TM hours), each checklist (they can send what's missing), Leaderboard (they see the standings), Leaderboard numbers (they type each day's numbers and set up the teams) and Leaderboard reviews (they type only the 5-star reviews and see nothing else there)." + (apiLevel >= PRICE_SW_API ? " Tap VODA Payroll (admins) or Checks price changes (anyone) to switch it on or off (✓ means on). Whoever checks price changes sees them on Operations and marks them checked." : "") + (apiLevel >= CSR_API ? " CSRs are Non-admins in the office: picking CSR ticks Office, you can tick more for them the same way, and only CSRs can be linked under Office › People." : "")
       : "Admins can do everything. Non-admins can view everything and update only TM hours on truckmount trucks." }), "How access works"),
     stBox,
     newBtn,
@@ -11710,7 +11710,7 @@ function accessItems() {
     apiLevel >= OF_EDIT_API ? [["office-edit", "Office (any day)", "of"]] : [],
     apiLevel >= AT_API ? [["attendance", "Attendance", "more"]] : [],
     apiLevel >= REV_API ? [["revenue", "Operations", "more"]] : [],
-    apiLevel >= EST_API ? [["estimates", "Estimates (his own)", "est"], ["estimates-all", "Estimates (all)", "est"]] : [],
+    apiLevel >= EST_API ? [["estimates", "Estimates (their own)", "est"], ["estimates-all", "Estimates (all)", "est"]] : [],
     apiLevel >= REP_API ? [["repairs", "Repairs Payroll", "more"]] : [],
     apiLevel >= MKT_API ? [["marketing", "Marketing", "more"]] : [],
     apiLevel >= CP_API ? [["contractors", "Contractor Payroll", "more"]] : [],
@@ -11763,9 +11763,9 @@ function accessEditor(access, set, off, prefix) {
     h("select", { id: `${prefix}-${key}`, "data-lvl": key, disabled: off, "aria-label": label, onchange: ev => apply(ev.target.value) },
       opts.map(([v, t]) => h("option", { value: v, text: t, selected: v === cur }))));
   const sec = (title, kids) => (kids = kids.filter(Boolean)).length ? h("div", { class: "acc-sec" }, h("p", { class: "acc-h", text: title }), ...kids) : null;
-  const est = has("estimates") ? lvl("est", "Estimates", [["", "None"], ["estimates", "His own"], ["estimates-all", "All"]],
+  const est = has("estimates") ? lvl("est", "Estimates", [["", "None"], ["estimates", "Their own"], ["estimates-all", "All"]],
     a.includes("estimates-all") ? "estimates-all" : a.includes("estimates") ? "estimates" : "",
-    v => set(order(without(["estimates", "estimates-all"]).concat(v ? [v] : [])), v === "estimates-all" ? "Estimates (all)" : v ? "Estimates (his own)" : "Estimates", !!v)) : null;
+    v => set(order(without(["estimates", "estimates-all"]).concat(v ? [v] : [])), v === "estimates-all" ? "Estimates (all)" : v ? "Estimates (their own)" : "Estimates", !!v)) : null;
   const office = has("office") ? lvl("office", "Office", [["", "None"], ["office", "Today only"]].concat(has("office-edit") ? [["office-edit", "Any day"]] : []),
     a.includes("office-edit") ? "office-edit" : a.includes("office") ? "office" : "",
     v => set(order(without(["office", "office-edit"]).concat(v === "office-edit" ? ["office", "office-edit"] : v ? ["office"] : [])), v === "office-edit" ? "Office (any day)" : "Office", !!v)) : null;
@@ -12300,9 +12300,9 @@ function lbFocusEl() {
 
   const stale = lbToday() > lbAddDays(f.asOf, 3);
   const how = h("details", { class: "lbf-how" }, h("summary", { text: "How this is worked out" }),
-    h("p", { text: `More revenue looks at the last 4 weeks and compares each truck only with the rest of its own unit, since Restoration always brings in more than Cleaning (a truck needs ${F.minDays} work days to be judged). Each unit lists the furthest behind first. A truck making under ${Math.round(F.slow * 100)}% of their revenue a day is listed with the reason: fewer jobs a day, a lower per job (under ${Math.round(F.low * 100)}% of theirs), or both. A truck doing fine with fewer jobs but a higher per job is the best place for an extra job. "Matching them" is what the gap a day adds up to in his usual work days a week.` }),
-    h("p", { text: `Technician sales holds every technician to the same ${lbMoney(f.goal)} goal's pace (the goal × working days done ÷ working days in the month: Cleaning works Monday to Friday, Restoration Monday to Saturday). Under ${Math.round(F.pace * 100)}% of the pace is listed, with the kind of sale where he's furthest under the other technicians in his own unit a job: the chance to sell is much bigger on Cleaning, so Restoration is only compared with Restoration.` }),
-    h("p", { text: "An estimator (ticked in Teams) isn't in Today's focus at all, and isn't part of the others' numbers. He's still ranked on revenue in Performance." }),
+    h("p", { text: `More revenue looks at the last 4 weeks and compares each truck only with the rest of its own unit, since Restoration always brings in more than Cleaning (a truck needs ${F.minDays} work days to be judged). Each unit lists the furthest behind first. A truck making under ${Math.round(F.slow * 100)}% of their revenue a day is listed with the reason: fewer jobs a day, a lower per job (under ${Math.round(F.low * 100)}% of theirs), or both. A truck doing fine with fewer jobs but a higher per job is the best place for an extra job. "Matching them" is what the gap a day adds up to in their usual work days a week.` }),
+    h("p", { text: `Technician sales holds every technician to the same ${lbMoney(f.goal)} goal's pace (the goal × working days done ÷ working days in the month: Cleaning works Monday to Friday, Restoration Monday to Saturday). Under ${Math.round(F.pace * 100)}% of the pace is listed, with the kind of sale where they're furthest under the other technicians in their own unit a job: the chance to sell is much bigger on Cleaning, so Restoration is only compared with Restoration.` }),
+    h("p", { text: "An estimator (ticked in Teams) isn't in Today's focus at all, and isn't part of the others' numbers. They're still ranked on revenue in Performance." }),
     h("p", { text: "Only admins and whoever types the numbers see this. It isn't in the presentation." }));
   const el = h("details", { class: "panel lb-focus", id: "lbFocus", open: !lbView.fshut },
     h("summary", null, h("h2", { text: "Today's focus" }), h("span", { class: "lbf-asof" }, "From the numbers through ", h("strong", { text: lbDayText(f.asOf) }))),
@@ -12544,7 +12544,7 @@ function lbTruckCard(t, day) {
   if (apiLevel < LB_JOBS_API) return lbCard(t, "t", day, LB_TRUCK, lbEntry((d.t || {})[t.name], LB_TRUCK.length), lbTruckFoot(day, t.name), lbHelpEl(day, t.name));
   return ((d.j || {})[t.name] || []).length ? lbJobsCard(t, day) : lbTotalCard(t, day);
 }
-/* ---- a day total: Jobs, Work day, Revenue, # of techs. + Sale opens his sales that day in the card. + Help opens a
+/* ---- a day total: Jobs, Work day, Revenue, # of techs. + Sale opens their sales that day in the card. + Help opens a
    line for each person who worked with him: the jobs he was on and his dollars, typed by hand (the truck keeps the
    rest). No windows: everything is typed in the card and saved as it's typed ---- */
 const lbDayHelpOf = (day, team) => lbCleanHelp((lbDayDoc(day).h || {})[team], team);
@@ -12575,8 +12575,8 @@ function lbTotalLines(day, team) {
 }
 /** + Sale and + Help, at the top right of a day total. */
 const lbDayActs = (day, team, saleOn) => h("span", { class: "lbt-acts" },
-  h("button", { class: "btn small lbt-sale" + (saleOn ? " on" : ""), type: "button", "aria-expanded": String(!!saleOn), title: "His sales that day", onclick: () => lbSaleToggle(day, team) }, "+ Sale"),
-  h("button", { class: "btn small lbt-help", type: "button", title: "Who worked with him that day", onclick: () => lbHelpAdd(day, team) }, "+ Help"));
+  h("button", { class: "btn small lbt-sale" + (saleOn ? " on" : ""), type: "button", "aria-expanded": String(!!saleOn), title: "Sales that day", onclick: () => lbSaleToggle(day, team) }, "+ Sale"),
+  h("button", { class: "btn small lbt-help", type: "button", title: "Who worked with them that day", onclick: () => lbHelpAdd(day, team) }, "+ Help"));
 function lbTotalCard(t, day) {
   const team = t.name, d = lbDayDoc(day), e = lbEntry((d.t || {})[team], LB_TRUCK.length), s = lbEntry((d.s || {})[team], LB_SALE.length);
   const saleOn = !!lbSaleOpen[`${day}|${team}`] || s.slice(0, 4).some(v => v != null) || lbSaleJobsTyped(s, e) != null;
@@ -12617,7 +12617,7 @@ function lbSaleRow(day, team) {
   const d = lbDayDoc(day), s = lbEntry((d.s || {})[team], LB_SALE.length), t = lbEntry((d.t || {})[team], LB_TRUCK.length), kinds = lbDayKinds(day, s);
   const typed = () => lbDaySaleTyped(day, team);
   // Sale jobs: how many of the day's jobs he sold on. Left blank it's the day's Jobs (shown in grey)
-  const jobs = lbBox("Sale jobs", lbSaleJobsTyped(s, t), { "data-k": "4", inputmode: "numeric", title: "How many of the day's jobs he sold on. Left blank: all the day's jobs", oninput: typed });
+  const jobs = lbBox("Sale jobs", lbSaleJobsTyped(s, t), { "data-k": "4", inputmode: "numeric", title: "How many of the day's jobs they sold on. Left blank: all the day's jobs", oninput: typed });
   jobs.classList.add("lbt-sj");
   return h("div", { class: `lbt-row lbt-sales n${kinds.length + 1}` }, kinds.map(k => lbBox(`${LB_JOB_SALES[k]} $`, s[k], { "data-k": String(k), oninput: typed })), jobs);
 }
@@ -12700,14 +12700,14 @@ function lbHelpRow(day, team, x, open) {
   pick.value = x ? (known ? techs.concat(asst).find(p => p.name.toLowerCase() === x.n.toLowerCase()).name : x.n) : "";
   const box = (cls, label, value, data) => { const b = lbBox(label, value, Object.assign({ oninput: typed }, data)); b.classList.add(cls); return b; };
   row.append(
-    h("button", { class: "lbh-fold", type: "button", "aria-expanded": String(!!open), title: "Open his boxes", onclick: () => lbHelpShow(day, team, row) }, h("span", { class: "lbh-sum" }), h("span", { class: "lbh-chev", "aria-hidden": "true", text: "▾" })),
+    h("button", { class: "lbh-fold", type: "button", "aria-expanded": String(!!open), title: "Open the boxes", onclick: () => lbHelpShow(day, team, row) }, h("span", { class: "lbh-sum" }), h("span", { class: "lbh-chev", "aria-hidden": "true", text: "▾" })),
     h("div", { class: `lbh-f k${kinds.length}` },
       h("label", { class: "lb-box lbh-who" }, h("span", { text: "Who helped" }), pick),
-      box("lbh-j", "Jobs", x ? x.j : null, { "data-f": "j", inputmode: "numeric", title: "The jobs he was on. Left blank: 1" }),
+      box("lbh-j", "Jobs", x ? x.j : null, { "data-f": "j", inputmode: "numeric", title: "The jobs they were on. Left blank: 1" }),
       box("lbh-a", "Revenue $", x ? x.a : null, { "data-f": "a" }),
       kinds.map(k => box("lbh-b", `${LB_JOB_SALES[k]} $`, x && x.b ? x.b[k] : null, { "data-f": "b", "data-k": String(k) })),
       h("button", { class: "btn ghost small lbh-x", type: "button", "aria-label": x ? `Take ${x.n} off` : "Remove this line", onclick: () => lbHelpOff(day, team, row) }, "✕"),
-      h("button", { class: "btn ghost small lbh-up", type: "button", "aria-label": "Close his boxes", title: "Close his boxes", onclick: () => lbHelpShow(day, team, null) }, "▴")));
+      h("button", { class: "btn ghost small lbh-up", type: "button", "aria-label": "Close the boxes", title: "Close the boxes", onclick: () => lbHelpShow(day, team, null) }, "▴")));
   return row;
 }
 /** Everyone who helped on a day total, and the new line when + Help was tapped. */
@@ -12791,10 +12791,10 @@ function lbHelpTyped(day, team) {
   lbTotalSync(day, team);
   return true;
 }
-/** ✕ on a helper's line: take him off (asked first when he has dollars typed). His part goes back to the truck. */
+/** ✕ on a helper's line: take him off (asked first when he has dollars typed). Their part goes back to the truck. */
 function lbHelpOff(day, team, row) {
   const who = row.dataset.who, x = who ? lbDayHelpOf(day, team).find(y => y.n.toLowerCase() === who.toLowerCase()) : null;
-  if (x && (x.a || (x.b || []).some(Boolean)) && !confirm(`Take ${x.n} off ${team}'s ${lbDayText(day)}? His part goes back to ${team}.`)) return;
+  if (x && (x.a || (x.b || []).some(Boolean)) && !confirm(`Take ${x.n} off ${team}'s ${lbDayText(day)}? Their part goes back to ${team}.`)) return;
   if (lbHelpOpen[`${day}|${team}`] === (who || "").toLowerCase()) delete lbHelpOpen[`${day}|${team}`];
   row.remove();
   if (lbHelpTyped(day, team)) lbFlush();
@@ -12831,7 +12831,7 @@ function lbTrucksEl(day) {
   return h("div", { class: "lb-enter", id: "lbEnter" },
     h("p", { class: "lb-sub", id: "lbDayTotal", text: lbDayTotalText(day) }),
     teams.length ? teams.map(card) : h("p", { class: "meta", text: `No teams on the board in ${lbMonthLong(Number(key.slice(5)))}. Check Settings › Employees.` }),
-    howFold("lbDayHow", h("p", { class: "hint", text: jobs ? "Work day: 1 for a full day, 0.5 for half. Every card starts with the day's totals: its number of jobs and its revenue. + Sale opens his sales that day in the card; Sale jobs is how many of the day's jobs he sold on (left blank: all of them). + Help adds who worked with him: type his jobs and his dollars by hand, the truck keeps the rest. The days above: the left half turns green once the day's revenue is typed, the right half blue once a sale is." : "Work day: 1 for a full day, 0.5 for half. Shared job? Type it for each truck, as in the sheet." }), "How it works"),
+    howFold("lbDayHow", h("p", { class: "hint", text: jobs ? "Work day: 1 for a full day, 0.5 for half. Every card starts with the day's totals: its number of jobs and its revenue. + Sale opens their sales that day in the card; Sale jobs is how many of the day's jobs they sold on (left blank: all of them). + Help adds who worked with them: type their jobs and their dollars by hand, the truck keeps the rest. The days above: the left half turns green once the day's revenue is typed, the right half blue once a sale is." : "Work day: 1 for a full day, 0.5 for half. Shared job? Type it for each truck, as in the sheet." }), "How it works"),
     jobs ? h("p", { class: "hint lbj-hist" }, "Every job, sale and split is kept. ", h("button", { class: "btn small", type: "button", id: "lbJobHist", onclick: () => openJobHistory({ from: `${key}-01`, to: day }) }, "Job history")) : null);
 }
 
@@ -13159,7 +13159,7 @@ function lbSalesEl(day) {
       : lbCard(t, "s", day, LB_SALE, lbEntry((d.s || {})[t.name], LB_SALE.length), lbSaleFoot(day, t.name), lbHelpEl(day, t.name, true),
         i => i === 2 && !lbDayKinds(day, lbEntry((d.s || {})[t.name], LB_SALE.length)).includes(2)))
       : h("p", { class: "meta", text: `No teams on the board in ${lbMonthLong(Number(key.slice(5)))}. Check Settings › Employees.` }),
-    howFold("lbSaleHow", h("p", { class: "hint", text: apiLevel >= LB_JOBS_API ? "Jobs: how many of his jobs that day he sold on, for sale per job (the same number as Sale jobs on Revenue & sales). A truck typed by job on Revenue & sales gets his sales from his jobs; when a shared job's sales are split, each helper's share shows on his own card." : "Jobs: the technician's jobs that day, for sale per job." }), "How it works"));
+    howFold("lbSaleHow", h("p", { class: "hint", text: apiLevel >= LB_JOBS_API ? "Jobs: how many of their jobs that day they sold on, for sale per job (the same number as Sale jobs on Revenue & sales). A truck typed by job on Revenue & sales gets their sales from their jobs; when a shared job's sales are split, each helper's share shows on their own card." : "Jobs: the technician's jobs that day, for sale per job." }), "How it works"));
 }
 /** A team's 5-star reviews: that day, the month (with any total typed for the whole month the older way) and the year. */
 /** A person's 5-star reviews so far: in the day's month, and in its year up to that month (typed days and earlier totals). */
@@ -13483,10 +13483,10 @@ function stubAll(r, months) {
     const isWd = d => { const w = lbDate(d).getDay(); return w !== 0 && (w !== 6 || wk === 6); };
     const here = d => !(t && ((lbFirstOn(t) && d < lbFirstOn(t)) || (t.left && d > t.left)));
     const wds = days.filter(isWd).length || 1;
-    // a day's pay: the day rate, the two weeks' salary spread over his working days, or hourly × his hours a day
+    // a day's pay: the day rate, the two weeks' salary spread over their working days, or hourly × their hours a day
     const dayPay = lbRound2(type === "salary" ? (lbVal(su.salary) || 0) / wds : type === "hour" ? (lbVal(rates.hour) || 0) * (lbVal(su.hpd) || 8) : lbVal(rates.day) || 0);
     const attName = stubAttName(name, su);
-    // a salary to the cent: the two weeks' cents spread over his working days, the odd cents on the first ones
+    // a salary to the cent: the two weeks' cents spread over their working days, the odd cents on the first ones
     const wdList = days.filter(isWd), salC = Math.round((lbVal(su.salary) || 0) * 100), perC = Math.floor(salC / wds), remC = salC - perC * wds;
     const payOf = d => (type === "salary" ? (perC + (wdList.indexOf(d) > -1 && wdList.indexOf(d) < remC ? 1 : 0)) / 100 : dayPay);
     const list = days.map(d => {
@@ -13516,7 +13516,7 @@ function stubAll(r, months) {
     if (!work && !hols && !comm && !typedN && !pay) { idle.push({ name, unit, role, why: "No work days" }); continue; }
     if ((work || hols) && !(dayPay > 0)) checks.unshift(type === "salary" ? "No salary set" : type === "hour" ? "No hourly rate set" : "No day rate in Pay rates");
     if (comm === 0 && list.some(x => x.lines.length)) checks.push("Sales with no commission %: check Pay rates");
-    if (basis === "att" && !attName && stubAttPeople().length) checks.push("Not found in Attendance: every working day counts (set his Attendance name in Team members › Pay)");
+    if (basis === "att" && !attName && stubAttPeople().length) checks.push("Not found in Attendance: every working day counts (set their employee name in Attendance in Team members › Pay)");
     out.push({ name, unit, role, kind, asst, basis, type, rates, days: list, work, hols, pay, comm, extra, total: lbRound2(pay + comm + extra), checks, typed: typedN, edit: ed });
   }
   const order = [...LB_GROUPS, "Office"], kinds = ["tech", "asst", "office"];
@@ -13589,8 +13589,8 @@ async function stubRender() {
       all.idle && all.idle.length ? h("details", { class: "stub-idle", id: "stubIdle", open: all.idle.some(x => x.why === "No pay set") },
         h("summary", null, `Not on this period's stubs · ${all.idle.length}`, h("small", { text: " (no pay set yet, or no work days)" })),
         h("ul", null, all.idle.map(x => h("li", { "data-name": x.name }, h("strong", { text: x.name }), h("small", { text: ` ${x.unit}${LB_ROLES[x.role] ? " · " + LB_ROLES[x.role] : ""} · ${x.why}` }),
-          typeof openTeamOne === "function" ? h("button", { class: "btn small ghost", type: "button", onclick: () => openTeamOne(x.name, "$") }, x.why === "No pay set" ? "Set up pay" : "His pay") : null)))) : null,
-      howFold("stubHow", h("p", { class: "hint", text: "Everyone on payroll: the people in Employees and everyone who signs in to the app (Team members), each paid as set on his Pay tab there: a day rate, a salary for the two weeks (spread over his working days), or hourly × his hours a day. Work days: technicians' from Production; everyone else's from Attendance (every working day of his week counts unless Attendance marks him Off, Sick, Vacation, No call / no show or Company closed; days still to come don't count yet); Vacation and Sick paid as set for him. Salary pay: the day rate for each work day (a day he helped on counts), and for a day the company closed when it's set as a Paid day in Office › Attendance (the four holidays are paid unless set Not paid), on his working days; worked on a paid holiday, the day rate twice. Anything off: open his stub, ✎ Change numbers, and type the right amount (it's used in place of the one worked out, on the PDF too). Commissions: a sale he made alone at his own rate (his role's, or his Own rates); a sale on a job someone helped on at the Shared job rate (Up sale 20%, Add-on 20%, Additional 10%), split equally among everyone on it: two people, 10% / 10% / 5% each. On a day typed as totals with a helper, the helper's part of each sale is what's typed on his + Help line, and the tech's part is as much again; anything the tech sold beyond that, he sold alone. Columns: alone → Technician; shared with an assistant → Tech with assistant; with a technician → Tech with technician; an assistant's → Sale with tech. OT pay comes from the timesheets, later. Tap a name for his stub." }), "How it's worked out"),
+          typeof openTeamOne === "function" ? h("button", { class: "btn small ghost", type: "button", onclick: () => openTeamOne(x.name, "$") }, x.why === "No pay set" ? "Set up pay" : "Their pay") : null)))) : null,
+      howFold("stubHow", h("p", { class: "hint", text: "Everyone on payroll: the people in Employees and everyone who signs in to the app (Team members), each paid as set on their Pay tab there: a day rate, a salary for the two weeks (spread over their working days), or hourly × their hours a day. Work days: technicians' from Production; everyone else's from Attendance (every working day of their week counts unless Attendance marks them Off, Sick, Vacation, No call / no show or Company closed; days still to come don't count yet); Vacation and Sick paid as set for them. Salary pay: the day rate for each work day (a day they helped on counts), and for a day the company closed when it's set as a Paid day in Office › Attendance (the four holidays are paid unless set Not paid), on their working days; worked on a paid holiday, the day rate twice. Anything off: open their stub, ✎ Change numbers, and type the right amount (it's used in place of the one worked out, on the PDF too). Commissions: a sale made alone at their own rate (their role's, or their Own rates); a sale on a job someone helped on at the Shared job rate (Up sale 20%, Add-on 20%, Additional 10%), split equally among everyone on it: two people, 10% / 10% / 5% each. On a day typed as totals with a helper, the helper's part of each sale is what's typed on their + Help line, and the tech's part is as much again; anything the tech sold beyond that counts as sold alone. Columns: alone → Technician; shared with an assistant → Tech with assistant; with a technician → Tech with technician; an assistant's → Sale with tech. OT pay comes from the timesheets, later. Tap a name for their stub." }), "How it's worked out"),
       h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
     return;
   }
@@ -13744,7 +13744,7 @@ function teamList() {
       t, h("em", { text: ` ${counts[k] || 0}` }))));
   const find = h("input", { type: "search", id: "tmFind", placeholder: "Search a name", "aria-label": "Search a name", value: teamView.q, autocomplete: "off", "data-nodirty": "1", oninput: ev => { teamView.q = ev.target.value; draw(); } });
   openDialog(h("h3", { id: "dlgTitle", text: "Team members" }),
-    howFold("tmHow", h("p", { class: "hint", text: "Everyone in one list: the people in Employees (on the leaderboard or not) and everyone who signs in to the app, matched by name. Tap a person: Personal details (Employees), Permissions (Users and invites) and Pay (Pay rates; Payroll admins only). Each Edit opens that screen straight to him; Back comes back here. Someone listed twice has a different name in Employees and in Users: rename one so they match." }), "How it works"),
+    howFold("tmHow", h("p", { class: "hint", text: "Everyone in one list: the people in Employees (on the leaderboard or not) and everyone who signs in to the app, matched by name. Tap a person: Personal details (Employees), Permissions (Users and invites) and Pay (Pay rates; Payroll admins only). Each Edit opens that screen straight to them; Back comes back here. Someone listed twice has a different name in Employees and in Users: rename one so they match." }), "How it works"),
     h("div", { class: "tm-bar" }, find, seg),
     box,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
@@ -13772,8 +13772,8 @@ function teamPaySetup(x, role, tech) {
       !role ? num("tmOwnHour", "Hourly rate $", ownR.hour) : null,
       num("tmHpd", "Hours a day", su.hpd, "8"),
       sel("tmBasis", "Work days from", [["prod", "Production"], ["att", "Attendance"]], st.basis),
-      sel("tmWk", "His week", [[5, "Mon – Fri"], [6, "Mon – Sat"]], st.wk),
-      sel("tmAtt", "His name in Attendance", attOpts, su.att && su.att !== guess ? su.att : su.att === "-" ? "-" : "")),
+      sel("tmWk", "Work week", [[5, "Mon – Fri"], [6, "Mon – Sat"]], st.wk),
+      sel("tmAtt", "Employee name in Attendance", attOpts, su.att && su.att !== guess ? su.att : su.att === "-" ? "-" : "")),
     h("div", { class: "tm-cbs" }, h("label", { class: "tm-cb" }, h("input", { type: "checkbox", id: "tmVac", checked: st.vac }), " Vacation days paid"),
       h("label", { class: "tm-cb" }, h("input", { type: "checkbox", id: "tmSick", checked: st.sick }), " Sick days paid")),
     h("p", { class: "dlg-err", id: "tmSetupErr", role: "alert" }),
@@ -13787,7 +13787,7 @@ function teamPaySetup(x, role, tech) {
       if (sal !== undefined) nx.salary = sal;
       if (hpd) nx.hpd = hpd;
       if (q("tmAtt").value) nx.att = q("tmAtt").value;
-      if (nx.type === "salary" && !(sal > 0) && !nx.off) { errEl.textContent = "Type his salary for the two weeks."; q("tmSalary").focus(); return; }
+      if (nx.type === "salary" && !(sal > 0) && !nx.off) { errEl.textContent = "Type the salary for the two weeks."; q("tmSalary").focus(); return; }
       const doc = payDoc(JSON.parse(JSON.stringify(lbRates || {})));
       for (const k of Object.keys(doc.setup)) if (teamKey(k) === teamKey(x.name)) delete doc.setup[k];
       doc.setup[x.name] = nx;
@@ -13795,8 +13795,8 @@ function teamPaySetup(x, role, tech) {
         for (const k of Object.keys(doc.people)) if (teamKey(k) === teamKey(x.name)) delete doc.people[k];
         const o = {}; if (d !== undefined) o.day = d; if (hr !== undefined) o.hour = hr;
         if (Object.keys(o).length) doc.people[x.name] = o;
-        if (nx.type === "day" && !(d > 0) && !nx.off) { errEl.textContent = "Type his day rate (or pick Salary or Hourly)."; q("tmOwnDay").focus(); return; }
-        if (nx.type === "hour" && !(hr > 0) && !nx.off) { errEl.textContent = "Type his hourly rate."; q("tmOwnHour").focus(); return; }
+        if (nx.type === "day" && !(d > 0) && !nx.off) { errEl.textContent = "Type the day rate (or pick Salary or Hourly)."; q("tmOwnDay").focus(); return; }
+        if (nx.type === "hour" && !(hr > 0) && !nx.off) { errEl.textContent = "Type the hourly rate."; q("tmOwnHour").focus(); return; }
       }
       ev.currentTarget.disabled = true;
       try { const out = await api("payPut", { rates: doc }); lbRates = payDoc(out.rates || doc); dlgDirty = false; toast(`${x.name}: payroll saved`); openTeamOne(x.name, "$"); }
@@ -13838,13 +13838,13 @@ function openTeamOne(name, tab) {
         x.left ? kv("Left the company", lbDayText(e.left).replace(/^\w+, /, "") + `, ${e.left.slice(0, 4)}`) : null),
       offer,
       canEditLb() ? h("button", { class: "btn", type: "button", id: "tmEditD", onclick: () => openLbTeams({ focus: e.name, back: true }) }, pencilIcon(), h("span", { text: " Edit in Employees" })) : null]
-      : [h("p", { class: "meta", text: "Not in Employees yet: no unit, role, email or phone here (the email is where his pay stub goes)." }), offer,
+      : [h("p", { class: "meta", text: "Not in Employees yet: no unit, role, email or phone here (the email is where their pay stub goes)." }), offer,
         canEditLb() && !offer ? h("button", { class: "btn", type: "button", id: "tmAddEmp", onclick: () => openLbTeams({ add: x.name, back: true }) }, "Add to Employees") : null];
   } else if (teamView.tab === "p") {
     body = u ? [h("div", { class: "tm-grid" }, kv("Job", teamJob(u)), kv("Status", u.status === "invited" ? `Invited (until ${fmtWhen(u.inviteUntil)})` : u.status === "disabled" ? "Turned off" : "Can sign in"),
         kv("Last sign-in", u.lastLogin ? `${fmtWhen(u.lastLogin)} ${fmtTime(new Date(u.lastLogin))}` : "never"), kv("Username", u.username ? "@" + u.username : "")),
       h("div", { class: "tm-kv tm-wide" }, h("span", { class: "tm-k", text: "Sees" }), h("span", { class: "tm-v", id: "tmSees", text: accessSummary(u) })),
-      h("button", { class: "btn", type: "button", id: "tmEditP", onclick: () => openUsers({ focus: u.id }) }, pencilIcon(), h("span", { text: stCan() ? " Edit what he sees" : " Open in Users and invites" }))]
+      h("button", { class: "btn", type: "button", id: "tmEditP", onclick: () => openUsers({ focus: u.id }) }, pencilIcon(), h("span", { text: stCan() ? " Edit what they see" : " Open in Users and invites" }))]
       : [h("p", { class: "meta", text: "No app sign-in yet." }),
         stCan() ? h("button", { class: "btn", type: "button", id: "tmInvite", onclick: () => openUsers({ invite: x.name }) }, "Invite to the app") : null];
   } else {
@@ -13853,7 +13853,7 @@ function openTeamOne(name, tab) {
     const money = v => (typeof v === "number" ? lbCash(v) : ""), pct = v => (typeof v === "number" ? `${v}%` : "");
     const tech = /^(clean|rest)[123]$/.test(role);
     body = !lbRates ? [h("p", { class: "meta", text: "Loading the pay rates…" })]
-      : [role ? h("p", { class: "tm-src", id: "tmSrc" }, "Uses ", h("b", { text: own ? "his own rates" : `${LB_ROLES[role]} rates` })) : null,
+      : [role ? h("p", { class: "tm-src", id: "tmSrc" }, "Uses ", h("b", { text: own ? "their own rates" : `${LB_ROLES[role]} rates` })) : null,
         role ? h("div", { class: "tm-grid" }, kv("Day rate", money(r.day), "tmDay"), kv("Hourly rate (overtime)", money(r.hour)),
           tech || role === "assistant" ? [kv("Up sale", pct(r.up)), kv("Add-on", pct(r.addon)), lbRugsOn(lbToday()) ? kv("Rugs in plant", pct(r.rugs)) : null, kv("Additional", pct(r.extra)), kv("Share of a shared job", pct(r.share))] : null) : null,
         role && e ? h("button", { class: "btn", type: "button", id: "tmEditPay", onclick: () => openPayRates({ focus: x.name, back: true }) }, pencilIcon(), h("span", { text: " Edit rates" })) : null,
@@ -13926,7 +13926,7 @@ async function openPayRates(opts = {}) {
         h("div", { class: "pay-prow" },
           h("strong", { class: "pay-pname", text: p.name }),
           h("span", { class: `lb-unit ${p.unit}`, text: [p.unit, p.off ? "not ranked" : ""].filter(Boolean).join(" · ") }),
-          forced ? h("small", { class: "meta", text: "no role: give him one in Employees" })
+          forced ? h("small", { class: "meta", text: "no role: give them one in Employees" })
             : h("label", { class: "pay-own" }, h("input", { type: "checkbox", class: "pay-own-cb", checked: !!mine, disabled: !on,
                 onchange: e => { box.hidden = !e.target.checked; if (e.target.checked) box.querySelector("input")?.focus(); } }), "Own rates")),
         box);
@@ -13959,7 +13959,7 @@ async function openPayRates(opts = {}) {
   const wait = h("span", { class: "pay-wait", id: "payWait", role: "status", text: had ? "Checking the sheet for newer rates…" : "Loading the saved rates…" });
   openDialog(
     h("h3", { id: "dlgTitle", text: "Pay rates" }),
-    howFold("payHow", h("p", { class: "hint", text: "Rates are set for each role (the roles in Settings › Employees): the day rate and the hourly rate, the commission on each kind of sale, and the usual share of a shared job (what a % split starts with; blank = an equal share). Everyone takes his role's rates. Someone paid differently: tick Own rates under his name and type his (a box left empty is empty for him, not his role's). Only admins switched on for Payroll see this." }), "How it works"),
+    howFold("payHow", h("p", { class: "hint", text: "Rates are set for each role (the roles in Settings › Employees): the day rate and the hourly rate, the commission on each kind of sale, and the usual share of a shared job (what a % split starts with; blank = an equal share). Everyone takes their role's rates. Someone paid differently: tick Own rates under their name and type theirs (a box left empty is empty for them, not their role's). Only admins switched on for Payroll see this." }), "How it works"),
     h("div", { class: "pay-top" }, h("button", { class: "btn small", type: "button", id: "payPeople", onclick: () => { closeDialog(); openLbTeams(); } }, "Add or remove people…"), wait),
     list,
     err,
@@ -14073,7 +14073,7 @@ function openJobHistory(range) {
       h("label", null, h("span", { text: "From" }), fromI),
       h("label", null, h("span", { text: "To" }), toI),
       h("label", { class: "jh-who" }, h("span", { text: "Who" }), whoI)),
-    h("p", { class: "meta", text: "Someone picked: every job he was on, with everyone on it." }),
+    h("p", { class: "meta", text: "Someone picked: every job they were on, with everyone on it." }),
     err,
     h("div", { class: "jh-opts" },
       h("button", { class: "btn primary", type: "button", id: "jhJobs", onclick: async e => {
@@ -14287,7 +14287,7 @@ function lbPerformanceEl() {
       : lbRankTable("lbsReviews", [{ k: "name", label: "Team" }, { k: "reviews", label: [lbMonthLong(month), lbMonthLong(month).slice(0, 3)], def: true, v: rvOf, f: t => fmt(rvOf(t)) },
         { k: "ytd", label: [lbYtdText(month), "Year"], v: t => ytdRv(t.name), f: t => fmt(ytdRv(t.name)) }], rvBoard, () => true, ["Total", fmt(rvTotal), fmt(rvBoard.reduce((n, t) => n + ytdRv(t.name), 0))]));
   const offEl = off.length ? h("div", { class: "panel", id: "lbsOff" }, h("h2", { text: "Not ranked" }),
-    h("p", { class: "meta", text: `Typed in ${lbMonthLong(month)} for days someone wasn't on the leaderboard: ${off.map(r => `${r.team} (${lbMoney(r.revenue)} revenue, ${lbMoney(r.sales)} sales, ${fmt(r.reviews)} reviews)`).join("; ")}. That revenue and those sales aren't ranked; the reviews count toward his year once he's on the leaderboard. If a day should be ranked, change his Since day in Settings › Employees.` })) : null;
+    h("p", { class: "meta", text: `Typed in ${lbMonthLong(month)} for days someone wasn't on the leaderboard: ${off.map(r => `${r.team} (${lbMoney(r.revenue)} revenue, ${lbMoney(r.sales)} sales, ${fmt(r.reviews)} reviews)`).join("; ")}. That revenue and those sales aren't ranked; the reviews count toward their year once they're on the leaderboard. If a day should be ranked, change their Since day in Settings › Employees.` })) : null;
   // jobs to check, for those who type the numbers: sales that add up to more than the job's revenue
   const flagged = edit ? lbToCheck() : [];
   const openJob = f => { lbView.tab = "enter"; lbView.part = "trucks"; lbView.day = f.day; lbJobOpen[`${f.day}|${f.truck}`] = f.job - 1; lbSaveView(); renderLeaderboard(); };
@@ -14418,7 +14418,7 @@ function openLbTeams(opts = {}) {
       if (!to) { say("Names take letters only (spaces, ' and - are fine)."); return; }
       if (to === name) { cancel(); return; }
       if (to.toLowerCase() !== name.toLowerCase() && cfg.teams.concat(cfg.reviewers).some(x => x.name.toLowerCase() === to.toLowerCase())) { say(`There's already a ${to}. To give one person's numbers to another, use Move numbers.`); return; }
-      if (!confirm(`Rename ${name} to ${to} everywhere? Every year's numbers, the jobs he helped on, his reviews and his pay rates follow.`)) return;
+      if (!confirm(`Rename ${name} to ${to} everywhere? Every year's numbers, the jobs they helped on, their reviews and their pay rates follow.`)) return;
       go.disabled = true; go.textContent = "Renaming…";
       try {
         await api("lbRename", { from: name, to }, 120000);
@@ -14588,7 +14588,7 @@ function openLbTeams(opts = {}) {
   const cntBox = (row, ...ticks) => h("div", { class: "lb-cnt-box" },
     h("div", { class: "lb-cnt-head" }, h("b", { text: "Counts in" }),
       h("label", { class: "lb-cnt-as" }, h("span", { text: "Counts as" }),
-        h("select", { class: "c-as", "aria-label": "Counts as", title: "Technician: everything (on the leaderboard, sales, reviews, Production). Estimator: nowhere. Reviews only: his 5-star reviews.",
+        h("select", { class: "c-as", "aria-label": "Counts as", title: "Technician: everything (on the leaderboard, sales, reviews, Production). Estimator: nowhere. Reviews only: their 5-star reviews.",
           // on its own input (before the card reads its ticks again), once
           oninput: ev => cntAs(ev), onchange: ev => cntAs(ev) },
           [["tech", "Technician"], ["est", "Estimator"], ["rv", "Reviews only"], ["custom", "Custom"]].map(([k, t]) => h("option", { value: k, text: t }))))),
@@ -14629,7 +14629,7 @@ function openLbTeams(opts = {}) {
     // on the leaderboard: his days are typed in Production, so Production stays ticked
     const prodLock = () => { const p = q(".c-prod"), on = q(".t-on").checked;
       if (on && !p.checked) { p.checked = true; p.dispatchEvent(new Event("change")); }
-      p.disabled = on; p.closest("label").title = on ? "On the leaderboard: his days are typed in Production" : ""; };
+      p.disabled = on; p.closest("label").title = on ? "On the leaderboard: their days are typed in Production" : ""; };
     prodLock();
     q(".t-on").addEventListener("change", prodLock);
     q(".t-on").addEventListener("change", () => {
@@ -14657,7 +14657,7 @@ function openLbTeams(opts = {}) {
   const offList = h("div", { class: "lb-teams", id: "lbOffList" });
   // left the company: his past months stay in the standings as they were
   const formerList = h("div", { class: "lb-teams", id: "lbFormerList" });
-  const formerBox = h("details", { class: "lb-former", id: "lbFormer" }, h("summary"), h("p", { class: "hint", text: "Left the company. Their past months stay in the standings as they were; after their last month they're left out of Production, Pay rates, Worked with and Job history. Someone who's still here but off a truck (a supervisor, an estimator): untick Left the company and he moves to Not on the leaderboard." }), formerList);
+  const formerBox = h("details", { class: "lb-former", id: "lbFormer" }, h("summary"), h("p", { class: "hint", text: "Left the company. Their past months stay in the standings as they were; after their last month they're left out of Production, Pay rates, Worked with and Job history. Someone who's still here but off a truck (a supervisor, an estimator): untick Left the company and they move to Not on the leaderboard." }), formerList);
   const formerCount = () => { const n = formerList.children.length; formerBox.hidden = !n; formerBox.querySelector("summary").textContent = `Former employees (${n})`; };
   /** Remove: someone added by mistake (no numbers in any year) comes off the list; someone with numbers is marked as
    *  left the company instead, so his past months stay as they are. */
@@ -14675,12 +14675,12 @@ function openLbTeams(opts = {}) {
       if (btn) { btn.disabled = false; btn.textContent = "Remove"; }
     }
     if (!lastNum[k] && !used.has(k)) { row.remove(); filter(); toast(`${t.name} comes off the list when you tap Save.`); return; }
-    if (row.querySelector(".t-left").checked) { toast(`${t.name} has numbers, so he stays under Former employees.`); return; }
+    if (row.querySelector(".t-left").checked) { toast(`${t.name} has numbers, so they stay under Former employees.`); return; }
     const m = lastNum[k] ? (lastNum[k] > nowKey ? nowKey : lastNum[k]) : prevKey;   // his last month with numbers
     let day = m === nowKey ? today : lbLastDay(m);
     const since = row.querySelector(".t-since").value;
     if (since && day < since) day = since;
-    if (!confirm(`${t.name} has numbers, so his past months stay as they are. Mark him as left the company, last day ${dayLong(day)}?`)) return;
+    if (!confirm(`${t.name} has numbers, so their past months stay as they are. Mark them as left the company, last day ${dayLong(day)}?`)) return;
     row.querySelector(".t-leftday").value = day;
     row.querySelector(".t-left").checked = true;
     row.querySelector(".t-left").dispatchEvent(new Event("change"));
@@ -14723,8 +14723,8 @@ function openLbTeams(opts = {}) {
     h("div", { class: "lb-emp-bar" }, find, h("div", { class: "seg lb-empseg", role: "group", "aria-label": "Unit" }, unitBtn("all", "All"), LB_GROUPS.map(g => unitBtn(g, g))), allBtn),
     // the long explanations, folded away
     h("details", { class: "lb-howto", id: "lbHowTo" }, h("summary", { text: "How Employees works" }),
-    h("p", { class: "hint", text: "On the leaderboard: ranked in Performance from the day under Since. Revenue, jobs, work days and sales count only on the days someone is on it; his 5-star reviews count from his first one. Untick the check mark to take someone off from a day you pick; tick Left the company when he's gone. ↑ ↓ set the order of the cards in Production and of the columns in Payroll." }),
-      h("p", { class: "hint", text: "Counts in: a tick for each list someone counts in: Revenue ranking (on the leaderboard), Technician sales (the sales goal and Today's focus), 5-star reviews, and Production (someone to pick to work with a truck). Untick one to leave him out from a month (this month to start; empty: always), so the months before stay as they were. Quick picks: Technician (everything), Estimator (nowhere), Reviews only. Payroll doesn't change." }),
+    h("p", { class: "hint", text: "On the leaderboard: ranked in Performance from the day under Since. Revenue, jobs, work days and sales count only on the days someone is on it; their 5-star reviews count from their first one. Untick the check mark to take someone off from a day you pick; tick Left the company when they're gone. ↑ ↓ set the order of the cards in Production and of the columns in Payroll." }),
+      h("p", { class: "hint", text: "Counts in: a tick for each list someone counts in: Revenue ranking (on the leaderboard), Technician sales (the sales goal and Today's focus), 5-star reviews, and Production (someone to pick to work with a truck). Untick one to leave them out from a month (this month to start; empty: always), so the months before stay as they were. Quick picks: Technician (everything), Estimator (nowhere), Reviews only. Payroll doesn't change." }),
       h("p", { class: "hint", text: "Not on the leaderboard: still with the company, not ranked: helpers and techs who don't compete for a spot yet, and anyone who came off the leaderboard (a tech who became a supervisor). Their reviews and the jobs they help on count. Tick On the leaderboard to rank someone from that day. Removing a helper's name keeps what was typed for it." })),
     onHead,
     list,
@@ -14782,10 +14782,10 @@ function openLbTeams(opts = {}) {
             let until = onTick ? "" : row.querySelector(".t-until").value;
             const left = gone ? row.querySelector(".t-leftday").value : "";
             if ((since && !lbIsDay(since)) || (until && !lbIsDay(until)) || (left && !lbIsDay(left))) { err.textContent = `${name}: one of the dates isn't a day.`; return; }
-            if (gone && !left) { err.textContent = `${name}: pick his last day with the company.`; return; }
-            if (!onTick && !until && !left) { err.textContent = `${name}: pick his last day on the leaderboard.`; return; }
+            if (gone && !left) { err.textContent = `${name}: pick their last day with the company.`; return; }
+            if (!onTick && !until && !left) { err.textContent = `${name}: pick their last day on the leaderboard.`; return; }
             if (left && (!until || until > left)) until = left;      // off the leaderboard once he's left
-            if (since && until && until < since) { err.textContent = `${name}: his last day on the leaderboard is before his first.`; return; }
+            if (since && until && until < since) { err.textContent = `${name}: their last day on the leaderboard is before their first.`; return; }
             const team = { name, unit: row.querySelector(".t-unit").value, from: since.slice(0, 7), to: until.slice(0, 7), on: since, off: until };
             if (left) team.left = left;
             // someone who came off and is back on from a later day: the earlier stretch is kept, so its months stay
@@ -21744,7 +21744,7 @@ function renderEstimates() {
       // water damage, mold, the supervisors, then the ones not sorted
       h("div", { class: "est-row2" + (subN > 8 ? " many" : ""), id: "estRestRow", style: `--c:${subN}` }, row2.filter(([k]) => k !== "u").map(kindTile), crew.map(crewTile),
         row2.filter(([k]) => k === "u").map(kindTile))] : null);
-  const how = howFold("estHow", h("p", { class: "lb-sub est-how" }, "Each estimate counts on the day it was scheduled for in Housecall Pro (its visit), or the day it was made if it has no schedule. Approval rate: estimates approved (by the client or the office) out of every estimate in these days, canceled ones left out; open ones count until they're decided. Dollars: what was approved out of what was estimated (an estimate with options counts its largest, or the one approved). Water damage, Mold or Fire/Smoke: the estimate's tag in Housecall Pro (two kinds of tag: not sorted). In charge: of the people assigned to it in Housecall Pro, the highest role in Employees (Supervisor, Estimator, tech 3, 2, 1, Assistant). A department's tile: all of its estimates (Restoration's are water damage, mold and the ones not sorted), with its In charge from Reports. A supervisor's tile: someone under With in Reports, with the estimates he's assigned to in Housecall Pro (the department's In charge has the rest); tap one to see only his, then Water damage, Mold or Fire/Smoke for only his of that kind (those tiles show his numbers while he's picked). Tap tiles to pick any mix. Freddy's Visits: Job type Freddy Visit (or the tag) in no department: visits, not estimates, so they're counted (done, to come) and left out of every rate and of All estimates."), "How it's counted");
+  const how = howFold("estHow", h("p", { class: "lb-sub est-how" }, "Each estimate counts on the day it was scheduled for in Housecall Pro (its visit), or the day it was made if it has no schedule. Approval rate: estimates approved (by the client or the office) out of every estimate in these days, canceled ones left out; open ones count until they're decided. Dollars: what was approved out of what was estimated (an estimate with options counts its largest, or the one approved). Water damage, Mold or Fire/Smoke: the estimate's tag in Housecall Pro (two kinds of tag: not sorted). In charge: of the people assigned to it in Housecall Pro, the highest role in Employees (Supervisor, Estimator, tech 3, 2, 1, Assistant). A department's tile: all of its estimates (Restoration's are water damage, mold and the ones not sorted), with its In charge from Reports. A supervisor's tile: someone under With in Reports, with the estimates they're assigned to in Housecall Pro (the department's In charge has the rest); tap one to see only theirs, then Water damage, Mold or Fire/Smoke for only theirs of that kind (those tiles show their numbers while they're picked). Tap tiles to pick any mix. Freddy's Visits: Job type Freddy Visit (or the tag) in no department: visits, not estimates, so they're counted (done, to come) and left out of every rate and of All estimates."), "How it's counted");
   // the people (whoever sees them all): a tile each, under the groups; without names in Reports, a word on where to set them
   const inGrp = allOn ? list : listAll.filter(e => sel.some(k => inKey(grpOf.get(e), k)));
   const onlyVisits = sel.length === 1 && sel[0] === "v";   // Freddy's visits alone: no estimate statuses
@@ -22253,7 +22253,7 @@ async function estReportsDlg() {
       isAdmin() ? h("div", { class: "er-edit" }, h("label", null, h("span", { text: "In charge" }), lead.el), h("div", { class: "er-with" }, h("span", { text: "With" }), team.el), save) : null);
   };
   openDialog(h("h3", { id: "dlgTitle", text: "Reports" }),
-    howFold("erDlgHow", h("p", { class: "hint", text: "A department's estimates for the meeting: a week, a month or a year; what was created, approved and produced, the goal, what the open estimates are likely to bring, and who to follow up. The names also decide By person in charge on Estimates: each one under With gets the estimates he's assigned to in Housecall Pro; In charge gets the rest. Everyone under With is in the report; tick Tile on the ones who should also have a tile on the Estimates screen." }), "How it works"),
+    howFold("erDlgHow", h("p", { class: "hint", text: "A department's estimates for the meeting: a week, a month or a year; what was created, approved and produced, the goal, what the open estimates are likely to bring, and who to follow up. The names also decide By person in charge on Estimates: each one under With gets the estimates they're assigned to in Housecall Pro; In charge gets the rest. Everyone under With is in the report; tick Tile on the ones who should also have a tile on the Estimates screen." }), "How it works"),
     h("div", { class: "er-list" }, EST_REP_DEPTS.map(row)),
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: closeDialog, text: "Close" }))));
 }
@@ -23856,13 +23856,13 @@ function trcCardsEl() {
   const tot = { name: "All techs", jobs: 0, vm: 0, ok: 0, items: {} };
   for (const k of keys) { const t = by[k]; tot.jobs += t.jobs; tot.vm += t.vm; tot.ok += t.ok; for (const [i, n] of Object.entries(t.items)) tot.items[i] = (tot.items[i] || 0) + n; }
   const pctCell = (n, of, plain) => h("td", { class: "trc-pct" + (!plain && of && n / of >= .8 ? " hi" : "") }, h("b", { text: of ? `${Math.round(n / of * 100)}%` : "–" }), h("small", { text: fmt(n) }));
-  const row = (t, k) => h("tr", Object.assign({ "data-tech": t.name }, k ? { class: "trc-open", tabindex: "0", title: "His jobs", onclick: () => trcTechDlg(t, r.label), onkeydown: e => { if (e.key === "Enter") trcTechDlg(t, r.label); } } : { class: "trc-tot" }),
+  const row = (t, k) => h("tr", Object.assign({ "data-tech": t.name }, k ? { class: "trc-open", tabindex: "0", title: "Their jobs", onclick: () => trcTechDlg(t, r.label), onkeydown: e => { if (e.key === "Enter") trcTechDlg(t, r.label); } } : { class: "trc-tot" }),
     h("th", { class: "trc-name", text: t.name }), h("td", { class: "trc-n", text: fmt(t.jobs) }), pctCell(t.ok, t.jobs), pctCell(t.vm, t.jobs, true),
     TRC_ITEMS.map(([i]) => pctCell(t.items[i] || 0, t.jobs)));
   out.push(h("div", { class: "lb-scroll" }, h("table", { class: "lb-table trc-table", id: "trcTable" },
     h("thead", null, h("tr", null, h("th", { text: "Tech" }), h("th", { text: "Jobs" }), h("th", { text: "Reached" }), h("th", { text: "Voicemail" }), TRC_ITEMS.map(([, t]) => h("th", { text: t })))),
     h("tbody", null, keys.map(k => row(by[k], k)), keys.length > 1 ? row(tot, "") : null))));
-  out.push(howFold("trcHow", h("p", { class: "hint", text: "Jobs: each tech's cleaning and restoration jobs the CSRs called (reached or voicemail); a job with two techs counts for both. Each item: how many of those jobs the client said yes to, and the % of his jobs (as on the Excel). Months before the app come from the Excel (Load from Excel), all departments together." }), "How it's counted"));
+  out.push(howFold("trcHow", h("p", { class: "hint", text: "Jobs: each tech's cleaning and restoration jobs the CSRs called (reached or voicemail); a job with two techs counts for both. Each item: how many of those jobs the client said yes to, and the % of their jobs (as on the Excel). Months before the app come from the Excel (Load from Excel), all departments together." }), "How it's counted"));
   return out;
 }
 function trcTechDlg(t, period) {
@@ -24067,7 +24067,7 @@ function kpiEl() {
   const admin = !!kpiData.admin, to = ask.to;
   const people = (kpiData.people || []).filter(p => !p.off || kpiHas(p.name, r.from, to));
   if (!people.length) return [bar, h("div", { class: "panel lb-empty", id: "kpiNobody" }, h("h2", { text: admin ? "Nobody on the KPI yet" : "You're not on the KPI yet" }),
-    h("p", { class: "meta", text: admin ? "Tap Load from Excel to bring in the KPI Excel (each person and his months), or People to add each person and the login that types for him." : "An admin adds you under Office › KPI › People." }))];
+    h("p", { class: "meta", text: admin ? "Tap Load from Excel to bring in the KPI Excel (each person and their months), or People to add each person and the login that types for them." : "An admin adds you under Office › KPI › People." }))];
   const who = admin ? (people.some(p => p.name === kpiView.who) ? kpiView.who : "") : people.some(p => p.name === kpiView.who) ? kpiView.who : people[0].name;
   const pick = admin || people.length > 1 ? lbSeg((admin ? [["", "Everyone"]] : []).concat(people.map(p => [p.name, p.name])), who,
     k => { kpiView.who = k; redraw(); }, "Person") : null;
@@ -24213,7 +24213,7 @@ async function openKpiPeople() {
     p.old ? h("b", { class: "kpi-pname", text: p.name }) : h("input", { type: "text", class: "kpi-pname", maxlength: "40", value: p.name, placeholder: "Name (as on the Excel)", "aria-label": "Name", oninput: e => { p.name = e.target.value; } }),
     h("select", { class: "kpi-puser", "aria-label": "The login that types for this person", onchange: e => { p.user = e.target.value; } },
       h("option", { value: "", text: "No login" }), named.map(u => h("option", { value: u.id, text: u.name + (u.username ? ` (@${u.username})` : ""), selected: u.id === p.user }))),
-    h("input", { type: "color", class: "kpi-pcolor", value: /^#[0-9a-f]{6}$/i.test(p.color || "") ? p.color : "#9aa5b1", title: "His color (the Excel's tab color)", "aria-label": "Color",
+    h("input", { type: "color", class: "kpi-pcolor", value: /^#[0-9a-f]{6}$/i.test(p.color || "") ? p.color : "#9aa5b1", title: "Color (the Excel's tab color)", "aria-label": "Color",
       oninput: e => { p.color = e.target.value; } }),
     h("label", { class: "check" }, h("input", { type: "checkbox", class: "kpi-poff", checked: !!p.off, onchange: e => { p.off = e.target.checked; } }), h("span", { text: "Left" })),
     p.old ? null : h("button", { class: "btn small", type: "button", "aria-label": "Remove", onclick: () => { list.splice(i, 1); draw(); } }, "✕"))),
@@ -24222,7 +24222,7 @@ async function openKpiPeople() {
   draw();
   openDialog(h("div", { class: "rp-dlg" },
     h("h3", { id: "dlgTitle", text: "KPI people" }),
-    howFold("kpiPeopleHow", h("p", { class: "hint", text: "Each person on the KPI, and the login that types for him: that login sees and types only his own (give it the KPI tick in Settings › Users and invites). Admins see and type everyone's. Left: off the list, his numbers stay. A name already on the KPI stays as it is (his lines go by it)." }), "How it works"),
+    howFold("kpiPeopleHow", h("p", { class: "hint", text: "Each person on the KPI, and the login that types for them: that login sees and types only their own (give it the KPI tick in Settings › Users and invites). Admins see and type everyone's. Left: off the list, their numbers stay. A name already on the KPI stays as it is (their lines go by it)." }), "How it works"),
     box,
     h("button", { class: "btn small", type: "button", id: "kpiAddPerson", onclick: () => { list.push({ name: "", user: "", off: false }); draw(); const ins = box.querySelectorAll("input.kpi-pname"); if (ins.length) ins[ins.length - 1].focus(); } }, "+ Add a person"),
     err,
@@ -24392,7 +24392,7 @@ function openKpiExcel() {
       found.skipped.length || found.note.length ? h("details", { class: "lb-hist-more" }, h("summary", { text: `Details (${found.skipped.length + found.note.length})` }),
         found.skipped.length ? h("p", { class: "meta", text: `Tabs that aren't a person's month, left out: ${found.skipped.join(", ")}.` }) : null,
         found.note.map(t => h("p", { class: "meta", text: t }))) : null,
-      howFold("kpiXlHow", h("p", { class: "hint", text: `Each ticked month replaces that person's month in the app with the Excel's lines. Months the app already has numbers for are unticked: tick one to replace it. Someone whose last month is 3 or more months before ${MONTHS[Number(newest.slice(5, 7)) - 1]} ${newest.slice(0, 4)} is marked Left (his numbers stay).` }), "How it works"));
+      howFold("kpiXlHow", h("p", { class: "hint", text: `Each ticked month replaces that person's month in the app with the Excel's lines. Months the app already has numbers for are unticked: tick one to replace it. Someone whose last month is 3 or more months before ${MONTHS[Number(newest.slice(5, 7)) - 1]} ${newest.slice(0, 4)} is marked Left (their numbers stay).` }), "How it works"));
     foot();
   };
   const go = h("button", { class: "btn primary", type: "button", id: "kpiXlGo", disabled: true }, "Load");
@@ -26316,7 +26316,7 @@ function renderAttendance() {
       const dh = h("th", { class: "at-dh", title: hol ? `${hol}: closed` : "" }, h("b", { text: String(dt.getDate()) }), h("small", { text: LB_WD[dt.getDay()] }));
       const cd = closedDay(day, atData && atData.closed, band ? why : "");
       if (band) return h("tr", { class: cls, "data-day": day }, dh,
-        h("td", { class: "at-hol", colspan: String(ppl.length), title: `${why ? `${why}: the` : "The"} company is closed. Tap under someone's name to open his day.`,
+        h("td", { class: "at-hol", colspan: String(ppl.length), title: `${why ? `${why}: the` : "The"} company is closed. Tap under someone's name to open their day.`,
           onclick: ev => {
             const th = [...ev.currentTarget.closest("table").querySelectorAll("thead th.at-ph")].find(t => { const rc = t.getBoundingClientRect(); return ev.clientX >= rc.left && ev.clientX < rc.right; });
             if (th) openAtDay(day, th.dataset.who);
@@ -26511,7 +26511,7 @@ function openAtPeople() {
         !isNew && last[1] && last[1] < now ? h("button", { class: "btn ghost small at-back", type: "button", text: "Came back", title: "Back on the grid from this month (their earlier time stays)", onclick: ev => {
           earlier.push([from.value, to.value]); from.value = now; to.value = ""; drawWas(); dlgDirty = true;
           ev.currentTarget.remove(); $("atPeopleList").append(el); } }) : null,
-        h("button", { class: "btn ghost small", type: "button", text: "Remove", onclick: ev => { if (isNew || confirm(`Take ${p.name} off the list? Her or his days stay saved and still show in the months they have any.`)) ev.currentTarget.closest(".at-person").remove(); } })),
+        h("button", { class: "btn ghost small", type: "button", text: "Remove", onclick: ev => { if (isNew || confirm(`Take ${p.name} off the list? Their days stay saved and still show in the months they have any.`)) ev.currentTarget.closest(".at-person").remove(); } })),
       was);
     el._spans = () => earlier.concat([[from.value, to.value]]);
     return el;
@@ -27626,7 +27626,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 375;                   // the same number as sw.js's CACHE ("voda-fleet-v375"): both go up with every change
+const APP_BUILD = 376;                   // the same number as sw.js's CACHE ("voda-fleet-v376"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
