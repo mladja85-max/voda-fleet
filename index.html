@@ -3003,6 +3003,27 @@ dialog#dlg:has(.stub-body) { width: min(1120px, calc(100% - 24px)); }   /* a stu
 .stub-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; } .stub-name { font-family: var(--font-display); font-size: 1.3rem; text-transform: uppercase; }
 .stub-checks { margin: 0 0 8px; padding-left: 18px; color: var(--due); font-weight: 700; font-size: .88rem; }
 .stub-lines summary { cursor: pointer; font-weight: 700; color: var(--muted); margin-top: 10px; } .stub-lines ul { font-size: .84rem; padding-left: 18px; display: grid; gap: 4px; }
+.tm-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tm-bar input[type=search] { flex: 1 1 180px; min-width: 0; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.tm-seg { flex-wrap: wrap; } .tm-seg em { font-style: normal; opacity: .7; }
+.tm-list { display: grid; gap: 6px; }
+.tm-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.tm-row:hover { background: var(--surface-2); } .tm-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tm-main { flex: 1; min-width: 0; display: grid; gap: 3px; } .tm-main > strong { font-family: var(--font-display); text-transform: uppercase; font-size: 1.02rem; letter-spacing: .02em; }
+.tm-chips { display: flex; flex-wrap: wrap; gap: 5px; } .tm-chip { font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.tm-chip.mu { background: var(--surface-2); color: var(--muted); } .tm-chip.mu.none { font-style: italic; } .tm-chip.left { background: color-mix(in srgb, var(--due) 14%, transparent); color: var(--due); }
+.tm-chip.lb-unit { background: color-mix(in srgb, currentColor 12%, transparent); letter-spacing: .04em; }
+.tm-chip.lb-unit.Office { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #6d28d9; }
+.tm-head { display: flex; align-items: center; gap: 12px; } .tm-head h3 { margin: 0 0 4px; } .tm-av { width: 46px; height: 46px; font-size: 1rem; }
+.tm-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin: 6px 0 2px; overflow-x: auto; }
+.tm-tab { all: unset; cursor: pointer; padding: 9px 12px; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; white-space: nowrap; }
+.tm-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); } .tm-tab:focus-visible { outline: 2px solid var(--accent); }
+.tm-body { display: grid; gap: 12px; align-content: start; } .tm-body > .btn { justify-self: start; }
+.tm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 18px; }
+.tm-kv { display: grid; gap: 2px; min-width: 0; } .tm-k { font-size: .76rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; } .tm-v { overflow-wrap: anywhere; }
+.tm-hcp { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); font-size: .9rem; }
+.tm-src { margin: 0; } .pay-person.pay-hl { outline: 2px solid var(--accent); outline-offset: 2px; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+input.emp-filled { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .pay-shared { background: color-mix(in srgb, var(--accent) 6%, var(--surface-2)); }
 .stub-card td.man { background: color-mix(in srgb, #f5c542 26%, var(--surface)); box-shadow: inset 3px 0 0 #d69e2e; } .stub-card td.man::before { content: "✎ "; font-size: .7rem; color: #b7791f; }
 .stub-card.editing td.man::before { content: none; }
@@ -10256,6 +10277,7 @@ function openSettings() {
   };
   const lbOk = !apiLevel || apiLevel >= LB_API;
   const team = [
+    (isAdmin() || stCan() || canEditLb() || canSeePayroll()) && lbOk ? stRow("st-teamm", "users", "Team members", "Everyone in one place: details, what they see, pay", ev => stWithLb(ev.currentTarget, () => openTeam())) : null,
     isAdmin() || stCan() ? stRow("st-users", "users", "Users and invites", stCan() ? "Who can sign in and what each one sees" : "Who can sign in (only the owner of Settings changes it)", openUsers) : null,
     canEditLb() && lbOk ? stRow("st-emp", "emp", "Employees", "Who's on the leaderboard, their unit and role", ev => stWithLb(ev.currentTarget, () => openLbTeams())) : null,
     canSeePayroll() && lbOk ? stRow("st-rates", "pay", "Pay rates", "Everyone's day rate and commissions", ev => stWithLb(ev.currentTarget, () => openPayRates())) : null,
@@ -10302,7 +10324,7 @@ function stCan() {
 }
 /** Admin: everyone's account, invites, roles, turning accounts off, and passcode resets (only the owner of Settings and
  *  whoever he lets change them; the other admins see the list). */
-async function openUsers() {
+async function openUsers(opts = {}) {
   const err = h("p", { class: "dlg-err", role: "alert" });
   const listBox = h("div", { style: "display:grid;gap:8px" }, h("p", { class: "meta", text: "Loading…" }));
   const codeBox = h("div");
@@ -10544,12 +10566,15 @@ async function openUsers() {
       listBox.replaceChildren(...users.map(row));
       // the person's window drawn again in place (a new name is a new title, not a new window)
       if (oneOpen && users.some(u => u.id === one.dataset.id)) { dlgNoPush = true; try { openOne(one.dataset.id); } finally { dlgNoPush = false; } }
+      // from Team members: that person's window in place of the list (Back goes to his page there), or an invite
+      else if (opts.focus && !opts.done) { opts.done = true; if (users.some(u => u.id === opts.focus)) { dlgNoPush = true; try { openOne(opts.focus); } finally { dlgNoPush = false; } } }
+      else if (opts.invite && !opts.done) { opts.done = true; if (can) openInvite(opts.invite); }
     }
   };
   let drawn = false;
   const stBox = h("div", { class: "st-own", id: "stOwn" });
-  const openInvite = () => {
-    const state = { name: "", job: "tech", role: "tech", access: jobSet("tech").access.slice() };
+  const openInvite = nm => {
+    const state = { name: typeof nm === "string" ? nm : "", job: "tech", role: "tech", access: jobSet("tech").access.slice() };
     const draw2 = () => {
       const jobSel = h("select", { id: "u-job", "aria-label": "Job", onchange: ev => { state.job = ev.target.value; const j = jobSet(state.job); if (j) { state.role = j.role; state.access = j.access.slice(); } draw2(); } },
         USER_JOBS.filter(([k]) => k !== "csr" || apiLevel >= CSR_API).map(([k, t]) => h("option", { value: k, text: t })));
@@ -13574,6 +13599,137 @@ async function stubRender() {
       h("div", { class: "right" }, pdfBtn, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))].filter(Boolean));
   if (editing) body.querySelector("input.stub-in")?.focus();
 }
+/* ---- Team members (Settings): everyone in one place, the way Housecall Pro shows a team member: a list of everyone
+   (Employees, on the leaderboard or not, and the app's users, matched by name), and each person's page with three tabs:
+   Personal details (Employees: unit, role, email, phone, since; Housecall Pro's email and phone offered where they're
+   missing or different), Permissions (Users and invites: job, what he sees, last sign-in; Invite to the app) and Pay
+   (Pay rates, Payroll admins only). Each tab's Edit opens that screen straight to him; Back comes back to his page. */
+const TEAM_API = 193;                     // the Google script version that reads Housecall Pro's team
+let teamHcpPeople = null, teamHcpAt = 0;
+const teamView = { f: "all", q: "", tab: "d" };
+const teamKey = n => String(n || "").trim().toLowerCase();
+const teamDigits = v => String(v || "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+const teamCanPerm = () => isAdmin() || stCan();
+const teamJob = u => (u.role === "admin" ? "Admin" : (USER_JOBS.find(x => x[0] === jobOf(u)) || [, "Custom"])[1]);
+const teamIni = n => String(n || "?").split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase();
+/** Housecall Pro's line for a name (the same name, or as the leaderboard spells it). */
+const teamHcpOf = n => (teamHcpPeople || []).find(x => teamKey(x.name) === teamKey(n) || teamKey(x.name) === teamKey(lbSpell(n))) || null;
+/** Everyone: [{ name, emp (Employees' line), user (the app's), hcp (Housecall Pro's) }]. */
+function teamPeople() {
+  const cfg = lbCleanConfig((lbData && lbData.config) || {}), out = [], by = new Map(), today = lbToday(), month = today.slice(0, 7);
+  const put = (k, x) => { if (k && !by.has(k)) by.set(k, x); };
+  const teams = cfg.teams || [];
+  const emps = teams.map(t => Object.assign({ ranked: lbOnBoard(t, month) && !(t.left && t.left < today) }, t))
+    .concat((cfg.reviewers || []).filter(r => !teams.some(t => teamKey(t.name) === teamKey(r.name))).map(r => Object.assign({ ranked: false }, r)));
+  for (const e of emps) { const x = { name: e.name, emp: e, user: null }; out.push(x); put(teamKey(e.name), x); (e.aka || []).forEach(a => put(teamKey(a), x)); }
+  for (const u of ((stHave("users") || {}).users || [])) {
+    const x = by.get(teamKey(u.name)) || by.get(teamKey(lbSpell(u.name)));
+    if (x && !x.user) x.user = u; else out.push({ name: u.name, emp: null, user: u });
+  }
+  for (const x of out) { x.hcp = teamHcpOf(x.name); x.left = !!(x.emp && x.emp.left && x.emp.left <= today); x.unit = x.emp ? x.emp.unit : "Office"; }
+  const order = [...LB_GROUPS, "Office"];
+  return out.sort((a, b) => a.left - b.left || order.indexOf(a.unit) - order.indexOf(b.unit) || (b.emp && b.emp.ranked) - (a.emp && a.emp.ranked) || a.name.localeCompare(b.name));
+}
+const teamChips = x => [
+  h("span", { class: `tm-chip lb-unit ${x.unit}`, text: x.unit }),
+  x.emp ? h("span", { class: "tm-chip mu", text: LB_ROLES[x.emp.role] || "No role" }) : null,
+  teamCanPerm() || x.user ? h("span", { class: "tm-chip mu" + (x.user ? "" : " none"), text: !x.user ? "No app sign-in" : x.user.status === "invited" ? "Invited" : x.user.status === "disabled" ? "App: turned off" : `App: ${teamJob(x.user)}` }) : null,
+  x.left ? h("span", { class: "tm-chip left", text: `Left ${fmtMonth(x.emp.left)}` }) : null].filter(Boolean);
+/** Read behind the window: the users, the pay rates, Housecall Pro's team; the open page drawn again with them. */
+async function teamLoad() {
+  const tasks = [];
+  if (teamCanPerm()) tasks.push(stFetch("users", () => api("users")).catch(() => null));
+  if (canSeePayroll() && (!apiLevel || apiLevel >= PAY_ROLES_API)) tasks.push(api("payRead").then(o => { lbRates = payDoc(o.rates); }).catch(() => null));
+  if (canEditLb() && (!apiLevel || apiLevel >= TEAM_API) && Date.now() - teamHcpAt > 10 * 60 * 1000)
+    tasks.push(api("teamHcp").then(o => { teamHcpPeople = Array.isArray(o.people) ? o.people : []; teamHcpAt = Date.now(); }).catch(() => null));
+  if (!tasks.length) return;
+  await Promise.all(tasks);
+  const f = dlg.open && dlg.querySelector(":scope > form.dlg");
+  if (!f || dlgDirty) return;
+  dlgNoPush = true;
+  try { if (f.querySelector("#tmList")) teamList(); else if (f.dataset.teamOne) openTeamOne(f.dataset.teamOne); } finally { dlgNoPush = false; }
+}
+function openTeam() { teamList(); teamLoad(); }
+/** The list: everyone, by unit (the office last, those who left at the bottom); search; a tap opens his page. */
+function teamList() {
+  const all = teamPeople();
+  const box = h("div", { class: "tm-list", id: "tmList" });
+  const counts = { all: all.filter(x => !x.left).length, Office: all.filter(x => !x.left && !x.emp).length, left: all.filter(x => x.left).length };
+  LB_GROUPS.forEach(g => { counts[g] = all.filter(x => !x.left && x.emp && x.emp.unit === g).length; });
+  const draw = () => {
+    const q = teamKey(teamView.q);
+    const shown = all.filter(x => (teamView.f === "left" ? x.left : !x.left && (teamView.f === "all" || x.unit === teamView.f)) && (!q || teamKey(x.name).includes(q)));
+    box.replaceChildren(...(shown.length ? shown.map(x => h("button", { class: "tm-row", type: "button", "data-name": x.name, onclick: () => openTeamOne(x.name, "d") },
+      h("span", { class: "ul-av", "aria-hidden": "true", text: teamIni(x.name) }),
+      h("span", { class: "tm-main" }, h("strong", { text: x.name }), h("span", { class: "tm-chips" }, ...teamChips(x))),
+      h("span", { class: "ul-go", "aria-hidden": "true", text: "›" }))) : [h("p", { class: "meta", id: "tmNone", text: q ? "No one by that name." : "No one here." })]));
+  };
+  const seg = h("div", { class: "seg tm-seg", role: "group", "aria-label": "Who" }, [["all", "All"], ...LB_GROUPS.map(g => [g, g]), ["Office", "Office"], ["left", "Left"]].map(([k, t]) =>
+    h("button", { class: "seg-btn", type: "button", "data-f": k, "aria-pressed": String(k === teamView.f), onclick: ev => { teamView.f = k; seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === ev.currentTarget))); draw(); } },
+      t, h("em", { text: ` ${counts[k] || 0}` }))));
+  const find = h("input", { type: "search", id: "tmFind", placeholder: "Search a name", "aria-label": "Search a name", value: teamView.q, autocomplete: "off", "data-nodirty": "1", oninput: ev => { teamView.q = ev.target.value; draw(); } });
+  openDialog(h("h3", { id: "dlgTitle", text: "Team members" }),
+    howFold("tmHow", h("p", { class: "hint", text: "Everyone in one list: the people in Employees (on the leaderboard or not) and everyone who signs in to the app, matched by name. Tap a person: Personal details (Employees), Permissions (Users and invites) and Pay (Pay rates; Payroll admins only). Each Edit opens that screen straight to him; Back comes back here. Someone listed twice has a different name in Employees and in Users: rename one so they match." }), "How it works"),
+    h("div", { class: "tm-bar" }, find, seg),
+    box,
+    h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
+  dlg.querySelector(":scope > form.dlg")._rebuild = teamList;
+  draw();
+}
+/** A person's page: Personal details | Permissions | Pay. */
+function openTeamOne(name, tab) {
+  const x = teamPeople().find(p => teamKey(p.name) === teamKey(name));
+  if (!x) { teamList(); return; }
+  if (tab) teamView.tab = tab;
+  const tabs = [["d", "Personal details"], teamCanPerm() ? ["p", "Permissions"] : null, canSeePayroll() ? ["$", "Pay"] : null].filter(Boolean);
+  if (!tabs.some(([k]) => k === teamView.tab)) teamView.tab = "d";
+  const kv = (k, v, id) => h("div", { class: "tm-kv", id }, h("span", { class: "tm-k", text: k }), h("span", { class: "tm-v", text: v || "–" }));
+  const e = x.emp, u = x.user, hc = x.hcp;
+  let body;
+  if (teamView.tab === "d") {
+    const fill = {};
+    if (hc && hc.email && hc.email !== teamKey(e && e.email)) fill.email = hc.email;
+    if (hc && hc.phone && teamDigits(hc.phone) !== teamDigits(e && e.phone)) fill.phone = hc.phone;
+    const offer = hc && (fill.email || fill.phone) && canEditLb() ? h("div", { class: "tm-hcp", id: "tmHcp" },
+      h("span", null, h("b", { text: "Housecall Pro has " }), [fill.email ? `email ${fill.email}` : "", fill.phone ? `phone ${fill.phone}` : ""].filter(Boolean).join(" and "),
+        e && (e.email || e.phone) ? h("small", { text: " (different from here)" }) : null),
+      h("button", { class: "btn small", type: "button", id: "tmUseHcp", onclick: () => (e ? openLbTeams({ focus: e.name, back: true, fill }) : openLbTeams({ add: x.name, back: true, fill })) }, e ? "Use these" : "Add with these")) : null;
+    body = e ? [h("div", { class: "tm-grid" }, kv("Unit", e.unit), kv("Role", LB_ROLES[e.role] || "No role yet"), kv("Email", e.email, "tmEmail"), kv("Phone", e.phone, "tmPhone"),
+        kv("Since", lbFirstOn(e) ? lbDayText(lbFirstOn(e)).replace(/^\w+, /, "") + `, ${lbFirstOn(e).slice(0, 4)}` : ""), kv("Leaderboard", e.ranked ? "Ranked" : "Not ranked"),
+        x.left ? kv("Left the company", lbDayText(e.left).replace(/^\w+, /, "") + `, ${e.left.slice(0, 4)}`) : null),
+      offer,
+      canEditLb() ? h("button", { class: "btn", type: "button", id: "tmEditD", onclick: () => openLbTeams({ focus: e.name, back: true }) }, pencilIcon(), h("span", { text: " Edit in Employees" })) : null]
+      : [h("p", { class: "meta", text: "Not in Employees yet: no unit, role, email or phone here (the email is where his pay stub goes)." }), offer,
+        canEditLb() && !offer ? h("button", { class: "btn", type: "button", id: "tmAddEmp", onclick: () => openLbTeams({ add: x.name, back: true }) }, "Add to Employees") : null];
+  } else if (teamView.tab === "p") {
+    body = u ? [h("div", { class: "tm-grid" }, kv("Job", teamJob(u)), kv("Status", u.status === "invited" ? `Invited (until ${fmtWhen(u.inviteUntil)})` : u.status === "disabled" ? "Turned off" : "Can sign in"),
+        kv("Last sign-in", u.lastLogin ? `${fmtWhen(u.lastLogin)} ${fmtTime(new Date(u.lastLogin))}` : "never"), kv("Username", u.username ? "@" + u.username : "")),
+      h("div", { class: "tm-kv tm-wide" }, h("span", { class: "tm-k", text: "Sees" }), h("span", { class: "tm-v", id: "tmSees", text: accessSummary(u) })),
+      h("button", { class: "btn", type: "button", id: "tmEditP", onclick: () => openUsers({ focus: u.id }) }, pencilIcon(), h("span", { text: stCan() ? " Edit what he sees" : " Open in Users and invites" }))]
+      : [h("p", { class: "meta", text: "No app sign-in yet." }),
+        stCan() ? h("button", { class: "btn", type: "button", id: "tmInvite", onclick: () => openUsers({ invite: x.name }) }, "Invite to the app") : null];
+  } else {
+    const own = !!(lbRates && Object.keys(lbRates.people || {}).some(k => teamKey(k) === teamKey(x.name)));
+    const role = e ? e.role : "", r = lbRates ? payRatesOf(x.name) : null;
+    const money = v => (typeof v === "number" ? lbCash(v) : ""), pct = v => (typeof v === "number" ? `${v}%` : "");
+    body = !lbRates ? [h("p", { class: "meta", text: "Loading the pay rates…" })]
+      : !e ? [h("p", { class: "meta", text: "Not in Employees: no pay rates yet (office pay comes later)." })]
+      : [h("p", { class: "tm-src", id: "tmSrc" }, "Uses ", h("b", { text: own ? "his own rates" : role ? `${LB_ROLES[role]} rates` : "no rates: give him a role in Personal details" })),
+        h("div", { class: "tm-grid" }, kv("Day rate", money(r.day), "tmDay"), kv("Hourly rate (overtime)", money(r.hour)), kv("Up sale", pct(r.up)), kv("Add-on", pct(r.addon)),
+          lbRugsOn(lbToday()) ? kv("Rugs in plant", pct(r.rugs)) : null, kv("Additional", pct(r.extra)), kv("Share of a shared job", pct(r.share))),
+        h("button", { class: "btn", type: "button", id: "tmEditPay", onclick: () => openPayRates({ focus: x.name, back: true }) }, pencilIcon(), h("span", { text: " Edit pay" }))];
+  }
+  openDialog(
+    h("div", { class: "tm-head" }, h("span", { class: "ul-av tm-av", "aria-hidden": "true", text: teamIni(x.name) }),
+      h("div", null, h("h3", { id: "dlgTitle", text: x.name }), h("span", { class: "tm-chips" }, ...teamChips(x)))),
+    h("div", { class: "tm-tabs", role: "tablist" }, tabs.map(([k, t]) => h("button", { class: "tm-tab", type: "button", role: "tab", "data-tab": k, "aria-selected": String(k === teamView.tab),
+      onclick: () => { if (k !== teamView.tab) openTeamOne(x.name, k); } }, t))),
+    h("div", { class: "tm-body", id: "tmBody" }, ...body.filter(Boolean)),
+    h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
+  const f = dlg.querySelector(":scope > form.dlg");
+  f.dataset.teamOne = x.name;
+  f._rebuild = () => openTeamOne(x.name);
+}
 /* ---- pay rates (Payroll admins only): set for each role (Employees' roles), with anyone paid differently given his own ----
    Each role: a day rate and an hourly rate ($), the commission on each kind of sale (%), and the usual share of a shared
    job (%, what a % split starts with; blank = an equal share). Everyone takes his role's rates; tick Own rates for
@@ -13598,7 +13754,7 @@ function payByRole(doc, people) {
   }
   return { doc: out, moved };
 }
-async function openPayRates() {
+async function openPayRates(opts = {}) {
   const cfg = lbCfg(), y = lbNowYear();
   const err = h("p", { class: "dlg-err", role: "alert" });
   if (apiLevel && apiLevel < PAY_ROLES_API) {
@@ -13668,7 +13824,7 @@ async function openPayRates() {
     list,
     err,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" },
-      h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Cancel" }),
+      h("button", { class: "btn", type: "button", onclick: () => { if (opts.back) { dlgDirty = false; dlgBack(); } else closeDialog(); }, text: "Cancel" }),
       h("button", { class: "btn primary", type: "button", id: "paySave", text: "Save", disabled: true, onclick: async () => {
         err.textContent = "";
         const out = { roles: {}, people: {}, shared: {} };
@@ -13696,10 +13852,14 @@ async function openPayRates() {
           }
         }
         const b = $("paySave"); b.disabled = true; b.textContent = "Saving…";
-        try { await api("payPut", { rates: out }); lbRates = payDoc(out); closeDialog(); toast("Pay rates saved"); }
+        try { await api("payPut", { rates: out }); lbRates = payDoc(out); if (opts.back) { dlgDirty = false; dlgBack(); } else closeDialog(); toast("Pay rates saved"); }
         catch (e) { err.textContent = e && e.error === "not_allowed" ? "Only admins switched on for Payroll can change pay rates." : errText(e, "Nothing"); b.disabled = false; b.textContent = "Save"; }
       } }))));
   let fresh;
+  // from Team members: his line, in sight and marked
+  const payFocus = () => { const r = opts.focus ? [...list.querySelectorAll(".pay-person")].find(x => (x.dataset.name || "").toLowerCase() === String(opts.focus).toLowerCase()) : null;
+    if (r) { r.classList.add("pay-hl"); r.scrollIntoView({ block: "center" }); } };
+  payFocus();
   try { fresh = payDoc((await api("payRead")).rates); }
   catch (e) {
     if (!wait.isConnected) return;   // the window was closed meanwhile
@@ -13722,6 +13882,7 @@ async function openPayRates() {
     for (const [sc, k, f, v] of typed) { const i = [...list.querySelectorAll(`input[data-f="${f}"][data-scope="${sc}"]`)].find(x => x.dataset.key === k); if (i) { i.value = v; i.dataset.typed = "1"; if (sc === "person") { const r = i.closest(".pay-person"), cb = r.querySelector(".pay-own-cb"); if (cb) cb.checked = true; i.closest(".pay-fields").hidden = false; } } }
   }
   wait.textContent = "";
+  payFocus();
   const b = $("paySave");
   if (b) b.disabled = false;
 }
@@ -14072,7 +14233,7 @@ const lbRoleSelect = (cls, role, name) => h("select", { class: cls, "aria-label"
 
 /* ---- teams: who's on the board, in which unit, from which month ---- */
 let empAll = !!store.get("voda.empOpenAll");            // Employees: everyone's fields open (else one person at a time)
-function openLbTeams() {
+function openLbTeams(opts = {}) {
   const y = lbYear(), cfg = lbCleanConfig(lbData.config);
   const err = h("p", { class: "dlg-err", role: "alert" });
   const used = new Set(), lastNum = {};   // names with numbers, and the last month each has them
@@ -14441,7 +14602,7 @@ function openLbTeams() {
     err,
     h("div", { class: "dlg-foot lb-emp-foot" },
       h("div", { class: "right" },
-        h("button", { class: "btn", type: "button", id: "lbTeamsCancel", text: "Cancel", onclick: () => { if (empOne) { dlgDirty = false; openLbTeams(); } else closeDialog(); } }),
+        h("button", { class: "btn", type: "button", id: "lbTeamsCancel", text: "Cancel", onclick: () => { if (opts.back) { dlgDirty = false; dlgBack(); } else if (empOne) { dlgDirty = false; openLbTeams(); } else closeDialog(); } }),
         h("button", { class: "btn primary", type: "button", id: "lbTeamsSave", text: "Save", onclick: async () => {
           const teams = [], names = new Set();
           // each person's email and phone (blank clears them) and the names he had before a rename
@@ -14524,12 +14685,26 @@ function openLbTeams() {
             for (const c of Object.values(lbYearCache)) c.config = lbData.config;   // one roster for every year
             if (out.names) lbData.names = Object.assign(lbData.names || {}, out.names);
             lbTouch();
-            if (empOne) { const who = empOne.dataset.name || "Employees"; dlgDirty = false; openLbTeams(); toast(`${who} saved`); }   // a person's page: back to the list
+            if (opts.back) { const who = (empOne && (empOne.dataset.name || (empOne.querySelector(".r-name, .t-name") || {}).value)) || "Employees"; dlgDirty = false; dlgBack(); toast(`${who} saved`); }   // from Team members: back to his page there
+            else if (empOne) { const who = empOne.dataset.name || "Employees"; dlgDirty = false; openLbTeams(); toast(`${who} saved`); }   // a person's page: back to the list
             else { closeDialog(); toast("Teams saved"); }
             renderLeaderboard();
           } catch (e) { err.textContent = errText(e, "Nothing"); b.disabled = false; b.textContent = "Save"; }
         } }))));
   filter();
+  // from Team members: his page here (or a new line for someone not in Employees yet), Housecall Pro's email and phone
+  // typed in when asked (Save keeps them); Back goes to his page there
+  if (opts.focus || opts.add) {
+    let row = opts.focus ? [...list.children, ...offList.children, ...formerList.children].find(r => (r.dataset.name || "").toLowerCase() === String(opts.focus).toLowerCase()) : null;
+    if (!row && opts.add) { rvList.append(rvRow({ name: opts.add, unit: opts.unit || LB_GROUPS[0] }, true)); row = rvList.lastElementChild; }
+    if (row) {
+      empFocus(row);
+      const fill = opts.fill || {};
+      for (const [sel, v] of [[".t-email, .r-email", fill.email], [".t-phone, .r-phone", fill.phone]]) { const i = v ? row.querySelector(sel) : null; if (i) { i.value = v; i.classList.add("emp-filled"); dlgDirty = true; } }
+      if (opts.add) dlgDirty = true;
+      if (opts.back) { dlgBackTo = null; dlgBarAgain(); }
+    }
+  }
 }
 /** The reviews-only people's 5-star reviews from the REVIEWS tables of 5. Revenue per truck: adds them to Reviews only
  *  and saves their month counts, every year in the file. Nothing else changes (trucks, sales, teams' reviews). */
@@ -27308,7 +27483,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 373;                   // the same number as sw.js's CACHE ("voda-fleet-v373"): both go up with every change
+const APP_BUILD = 374;                   // the same number as sw.js's CACHE ("voda-fleet-v374"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
