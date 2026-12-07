@@ -3022,6 +3022,14 @@ dialog#dlg:has(.stub-body) { width: min(1120px, calc(100% - 24px)); }   /* a stu
 .tm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 18px; }
 .tm-kv { display: grid; gap: 2px; min-width: 0; } .tm-k { font-size: .76rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; } .tm-v { overflow-wrap: anywhere; }
 .tm-hcp { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--surface-2)); font-size: .9rem; }
+.tm-setup { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.tm-setup h4 { margin: 0; } .tm-form.dim, .tm-cbs.dim { opacity: .45; pointer-events: none; }
+.tm-f { display: grid; gap: 4px; font-size: .8rem; font-weight: 700; color: var(--muted); } .tm-f[hidden] { display: none; }
+.tm-f input, .tm-f select { font: inherit; font-weight: 400; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; min-width: 0; }
+.tm-cbs { display: flex; flex-wrap: wrap; gap: 6px 18px; } .tm-cb { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+#tmSetupSave { justify-self: start; }
+.stub-idle summary { cursor: pointer; font-weight: 700; color: var(--muted); margin-top: 4px; } .stub-idle ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.stub-idle li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; } .stub-idle li small { color: var(--muted); } .stub-idle li .btn { margin-left: auto; }
 .tm-src { margin: 0; } .pay-person.pay-hl { outline: 2px solid var(--accent); outline-offset: 2px; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
 input.emp-filled { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .pay-shared { background: color-mix(in srgb, var(--accent) 6%, var(--surface-2)); }
@@ -12831,7 +12839,9 @@ function lbTrucksEl(day) {
 let lbRates = null, lbRatesAsked = false;   // pay rates { roles, people } (each role's, and anyone's own), for Payroll admins
 /** The saved rates as { roles: { clean3: {...} }, people: { name: {...} } } (an older save had only people). */
 const payDoc = r => ({ roles: (r && r.roles && typeof r.roles === "object") ? r.roles : {}, people: (r && r.people && typeof r.people === "object") ? r.people : {},
-  shared: (r && r.shared && typeof r.shared === "object") ? r.shared : {} });
+  shared: (r && r.shared && typeof r.shared === "object") ? r.shared : {}, setup: (r && r.setup && typeof r.setup === "object") ? r.setup : {} });
+/** Someone's payroll setup ({ type, salary, hpd, basis, wk, att, vac, sick, off }), or {}. */
+const paySetupOf = (n, doc) => { const e = Object.entries(((doc || lbRates) || {}).setup || {}).find(([k]) => k.toLowerCase() === String(n || "").toLowerCase()); return e ? e[1] : {}; };
 function lbLoadRates() {
   if (lbRates || lbRatesAsked || !canSeePayroll() || (apiLevel && apiLevel < LB_ROLES_API)) return;
   lbRatesAsked = true;
@@ -13348,6 +13358,33 @@ const STUB_SHARED = { up: 20, addon: 20, rugs: 0, extra: 10 };   // a shared job
 const STUB_KINDS = ["up", "addon", "rugs", "extra"];             // LB_SALE's order
 const STUB_COLS = [["pay", "Salary pay"], ["tech", "Technician"], ["wa", "Tech with assistant"], ["wt", "Tech with technician"], ["ot", "OT pay"], ["bonus", "Bonus"]];
 const STUB_COLS_ASST = [["pay", "Salary pay"], ["swt", "Sale with tech"], ["ot", "OT pay"], ["bonus", "Bonus"]];
+const STUB_COLS_OFFICE = [["pay", "Salary pay"], ["ot", "OT pay"], ["bonus", "Bonus"]];   // the office, supervisors: no commissions
+const STUB_ALL_API = 194;                  // the Google script version with everyone's payroll setup (and the office's stub)
+/* Attendance for the stubs (everyone without Production numbers: a working day counts unless Attendance marks him Off, Sick,
+   Vacation, No call / no show or Company closed): each year's months and its people's names, read when the stubs open. */
+const stubAtt = {};
+async function stubAttLoad(r) {
+  if (!(isAdmin() || canSee("attendance")) || (apiLevel && apiLevel < AT_API)) return;
+  for (const y of [...new Set([r.from.slice(0, 4), r.to.slice(0, 4)])].map(Number)) {
+    if (stubAtt[y] && Date.now() - stubAtt[y].at < 3 * 60 * 1000) continue;
+    try { const out = await api("attendance", { year: y }); stubAtt[y] = { months: out.months || {}, people: (((out.config || {}).people) || []).map(p => p.name), at: Date.now() }; }
+    catch (e) { /* no Attendance: every working day counts */ }
+  }
+}
+const stubAttPeople = () => [...new Set(Object.values(stubAtt).flatMap(x => x.people || []))];
+const stubLev = (a, b) => { a = a.toLowerCase(); b = b.toLowerCase(); const d = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } } return d[b.length]; };
+/** His name in Attendance: as set in his Pay tab, else the same name, else his first name (spelled within 2 letters:
+ *  "Johnatan" for Jonathan), when only one fits. "" not found; "-" not in Attendance. */
+function stubAttName(name, su) {
+  if (su && su.att) return su.att;
+  const ppl = stubAttPeople(), k = String(name).toLowerCase(), first = k.split(/\s+/)[0];
+  const exact = ppl.find(p => p.toLowerCase() === k);
+  if (exact) return exact;
+  const one = list => (list.length === 1 ? list[0] : "");
+  return one(ppl.filter(p => p.toLowerCase() === first)) || one(ppl.filter(p => !/\s/.test(p) && first.length > 3 && stubLev(p, first) <= 2));
+}
+const stubAttOf = (who, day) => { if (!who || who === "-") return null; const y = stubAtt[Number(day.slice(0, 4))]; const d = y && ((y.months[day.slice(0, 7)] || {}).days || {})[day]; return (d && d[who]) || null; };
 const stubShared = () => Object.assign({}, STUB_SHARED, (lbRates && lbRates.shared) || {});
 let stubClosed = {};                       // the closed days as set in Attendance (paid or not), from the pay read
 let stubEdits = {};                        // numbers typed by hand on the stubs: { "2026-12-06": { name: { cells: { day: { col: cents } }, note, at, by } } }
@@ -13355,13 +13392,13 @@ const STUB_EDIT_API = 190;                 // the Google script version that kee
 const STUB_EDIT_COLS = ["pay", "tech", "wa", "wt", "swt", "ot", "bonus"];
 /** Someone's typed numbers for a pay period, or null. */
 const stubEditOf = (from, name) => { const e = Object.entries(stubEdits[from] || {}).find(([n]) => n.toLowerCase() === String(name).toLowerCase()); return e ? e[1] : null; };
-/** A closed day on one of his working days (not a Sunday; a Saturday only for a 6-day unit), while he's here: { name, paid }
+/** A closed day on one of his working days (not a Sunday; a Saturday only for a 6-day week), while he's here: { name, paid }
  *  or null. */
-function stubClosedFor(day, t) {
+function stubClosedFor(day, t, wk) {
   const cd = closedDay(day, stubClosed);
   if (!cd) return null;
   const w = lbDate(day).getDay();
-  if (w === 0 || (w === 6 && lbWeekOf(t && t.unit) !== 6)) return null;
+  if (w === 0 || (w === 6 && (wk || lbWeekOf(t && t.unit)) !== 6)) return null;
   if (t && ((t.on && day < t.on) || (t.left && day > t.left) || (t.off && day > t.off) || (t.from && day.slice(0, 7) < t.from))) return null;
   return cd;
 }
@@ -13424,24 +13461,49 @@ function stubDay(d, me, asst, rates, shared) {
 /** Everyone's stubs for a pay period: [{ name, role, asst, rates, days: 14 × stubDay + { day, pay }, work, pay, comm,
  *  total, checks }], those with a work day or a commission, by unit then name. */
 function stubAll(r, months) {
-  const cfg = lbCfg(), shared = stubShared(), days = [];
+  const cfg = lbCfg(), shared = stubShared(), days = [], today = lbToday();
   for (let d = r.from; d <= r.to; d = lbAddDays(d, 1)) days.push(d);
   const docOf = d => ((months[d.slice(0, 7)] || {}).days || {})[d] || null;
   const names = [];
   const addName = n => { const nm = lbSpell(n); if (nm && !names.some(x => x.toLowerCase() === nm.toLowerCase())) names.push(nm); };
   for (const d of days) { const doc = docOf(d); if (!doc) continue; for (const k of ["t", "s", "j", "h"]) Object.keys(doc[k] || {}).forEach(addName); lbJobShares(doc, lbSpell).forEach(x => addName(x.who)); }
   Object.keys(stubEdits[r.from] || {}).forEach(addName);   // someone with only numbers typed by hand
-  const out = [];
+  // everyone on payroll: Employees (on the leaderboard or not) and the app's users (Team members), unless set Not on
+  // payroll, or gone before the period (left) or not started by its end
+  const roster = typeof teamPeople === "function" && lbData ? teamPeople() : [];
+  for (const p of roster) if (!(p.emp && ((p.emp.left && p.emp.left < r.from) || (lbFirstOn(p.emp) && lbFirstOn(p.emp) > r.to))) && !(p.user && !p.emp && p.user.status !== "active")) addName(p.name);
+  Object.keys(((lbRates || {}).setup) || {}).forEach(addName);
+  const out = [], idle = [];
   for (const name of names) {
-    const role = lbRoleOf(name), asst = role === "assistant", rates = payRatesOf(name), dayRate = lbVal(rates.day) || 0, ed = stubEditOf(r.from, name);
+    const role = lbRoleOf(name), rates = payRatesOf(name), su = paySetupOf(name), ed = stubEditOf(r.from, name);
+    const tech = /^(clean|rest)[123]$/.test(role), kind = tech ? "tech" : role === "assistant" ? "asst" : "office", asst = kind === "asst";
     const t = (cfg.teams || []).concat(cfg.reviewers || []).find(x => x.name.toLowerCase() === name.toLowerCase());
+    const unit = (t && t.unit) || "Office", wk = su.wk || (unit === "Restoration" ? 6 : 5), basis = su.basis || (tech ? "prod" : "att"), type = su.type || "day";
+    if (su.off && !ed) continue;   // not on payroll
+    const isWd = d => { const w = lbDate(d).getDay(); return w !== 0 && (w !== 6 || wk === 6); };
+    const here = d => !(t && ((lbFirstOn(t) && d < lbFirstOn(t)) || (t.left && d > t.left)));
+    const wds = days.filter(isWd).length || 1;
+    // a day's pay: the day rate, the two weeks' salary spread over his working days, or hourly × his hours a day
+    const dayPay = lbRound2(type === "salary" ? (lbVal(su.salary) || 0) / wds : type === "hour" ? (lbVal(rates.hour) || 0) * (lbVal(su.hpd) || 8) : lbVal(rates.day) || 0);
+    const attName = stubAttName(name, su);
+    // a salary to the cent: the two weeks' cents spread over his working days, the odd cents on the first ones
+    const wdList = days.filter(isWd), salC = Math.round((lbVal(su.salary) || 0) * 100), perC = Math.floor(salC / wds), remC = salC - perC * wds;
+    const payOf = d => (type === "salary" ? (perC + (wdList.indexOf(d) > -1 && wdList.indexOf(d) < remC ? 1 : 0)) / 100 : dayPay);
     const list = days.map(d => {
       const x = stubDay(docOf(d), name, asst, rates, shared);
-      x.day = d; x.pay = x.work ? dayRate : 0; x.ot = 0; x.bonus = 0;
-      // the company closed (Attendance): a paid day pays the day rate; worked as well, the day rate twice
-      const cd = stubClosedFor(d, t);
-      if (cd && x.work) { x.hol = `${cd.name} · ${cd.paid ? "paid + worked" : "worked"}`; if (cd.paid) { x.holPaid = true; x.pay = lbRound2(2 * dayRate); } }
-      else if (cd) { x.hol = `${cd.name} · ${cd.paid ? "paid" : "not paid"}`; if (cd.paid) { x.holPaid = true; x.pay = dayRate; } }
+      x.day = d; x.ot = 0; x.bonus = 0;
+      const a = stubAttOf(attName, d), away = !!(a && AT_DAYS_OFF.includes(a.k));
+      // a work day: Production's (his truck, or a day he helped on); for those paid from Attendance, every working day
+      // of his week too, unless Attendance marks him away (Off, Sick, Vacation, No call / no show, Company closed)
+      const cd = stubClosedFor(d, t, wk);
+      if (!x.work && basis === "att" && here(d) && isWd(d) && !away && !cd && d <= today) { x.work = true; x.att = true; }
+      x.pay = x.work ? payOf(d) : 0;
+      // the company closed (Attendance): a paid day pays a day's pay; worked as well, twice
+      if (cd && x.work) { x.hol = `${cd.name} · ${cd.paid ? "paid + worked" : "worked"}`; if (cd.paid) { x.holPaid = true; x.pay = lbRound2(2 * payOf(d)); } }
+      else if (cd) { x.hol = `${cd.name} · ${cd.paid ? "paid" : "not paid"}`; if (cd.paid) { x.holPaid = true; x.pay = payOf(d); } }
+      // away (Attendance): Vacation and Sick paid as set for him (his Pay tab); Off, No call / no show: nothing
+      else if (!x.work && a && (a.k === "vac" || a.k === "sick")) { const paid = a.k === "vac" ? !!su.vac : !!su.sick; x.hol = `${AT_KINDS[a.k]} · ${paid ? "paid" : "not paid"}`; if (paid && here(d) && isWd(d)) { x.holPaid = true; x.pay = payOf(d); } }
+      else if (!x.work && a && (a.k === "off" || a.k === "noshow" || a.k === "closed")) x.hol = a.k === "closed" ? "Company closed · not paid" : AT_KINDS[a.k];
       // numbers typed by hand (✎ Change numbers): in place of the ones worked out
       const typed = ed && ed.cells && ed.cells[d];
       if (typed) for (const c of STUB_EDIT_COLS) if (typeof typed[c] === "number") { (x.calc = x.calc || {})[c] = x[c] || 0; x[c] = typed[c] / 100; (x.man = x.man || {})[c] = true; }
@@ -13449,16 +13511,21 @@ function stubAll(r, months) {
     });
     const work = list.filter(x => x.work).length, hols = list.filter(x => x.holPaid).length, comm = lbRound2(list.reduce((a, x) => a + x.tech + x.wa + x.wt + x.swt, 0));
     const extra = lbRound2(list.reduce((a, x) => a + x.ot + x.bonus, 0)), typedN = list.reduce((a, x) => a + Object.keys(x.man || {}).length, 0);
-    if (!work && !comm && !typedN) continue;
     const pay = lbRound2(list.reduce((a, x) => a + x.pay, 0)), checks = [...new Set(list.flatMap(x => x.checks))];
-    if ((work || hols) && !(dayRate > 0)) checks.unshift("No day rate in Pay rates");
+    if (!(dayPay > 0) && !comm && !typedN && !list.some(x => x.work && !x.att)) { idle.push({ name, unit, role, why: "No pay set" }); continue; }   // set him up in Team members › Pay
+    if (!work && !hols && !comm && !typedN && !pay) { idle.push({ name, unit, role, why: "No work days" }); continue; }
+    if ((work || hols) && !(dayPay > 0)) checks.unshift(type === "salary" ? "No salary set" : type === "hour" ? "No hourly rate set" : "No day rate in Pay rates");
     if (comm === 0 && list.some(x => x.lines.length)) checks.push("Sales with no commission %: check Pay rates");
-    out.push({ name, unit: (t && t.unit) || "", role, asst, rates, days: list, work, hols, pay, comm, extra, total: lbRound2(pay + comm + extra), checks, typed: typedN, edit: ed });
+    if (basis === "att" && !attName && stubAttPeople().length) checks.push("Not found in Attendance: every working day counts (set his Attendance name in Team members › Pay)");
+    out.push({ name, unit, role, kind, asst, basis, type, rates, days: list, work, hols, pay, comm, extra, total: lbRound2(pay + comm + extra), checks, typed: typedN, edit: ed });
   }
-  return out.sort((a, b) => (LB_GROUPS.indexOf(a.unit) + 1 || 9) - (LB_GROUPS.indexOf(b.unit) + 1 || 9) || a.name.localeCompare(b.name));
+  const order = [...LB_GROUPS, "Office"], kinds = ["tech", "asst", "office"];
+  const sorted = out.sort((a, b) => (order.indexOf(a.unit) + 1 || 9) - (order.indexOf(b.unit) + 1 || 9) || kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || a.name.localeCompare(b.name));
+  sorted.idle = idle.sort((a, b) => a.name.localeCompare(b.name));
+  return sorted;
 }
 /** A stub as the Google script takes it (cents). */
-const stubForPdf = (st, r) => ({ name: st.name, role: LB_ROLES[st.role] || "", asst: st.asst, from: r.from,
+const stubForPdf = (st, r) => ({ name: st.name, role: LB_ROLES[st.role] || (st.kind === "office" ? "Office" : ""), asst: st.asst, office: st.kind === "office", from: r.from,
   rows: st.days.map(x => ({ off: !x.work && !x.holPaid, hol: x.hol || "", pay: Math.round(x.pay * 100), tech: Math.round(x.tech * 100), wa: Math.round(x.wa * 100), wt: Math.round(x.wt * 100), swt: Math.round(x.swt * 100), ot: Math.round(x.ot * 100), bonus: Math.round(x.bonus * 100) })) });
 /** Production's numbers for every year a period touches (a period across New Year: last year's loaded too). */
 async function stubMonths(r) {
@@ -13486,6 +13553,9 @@ async function openPayStubs() {
     if (e && e.error === "not_allowed") { closeDialog(); toast("Only admins switched on for Payroll see the stubs."); return; }
     body.replaceChildren(h("p", { class: "dlg-err", text: `The pay rates didn't load. ${errText(e, "Nothing")}` })); return;
   }
+  if (isAdmin() || stCan()) await stFetch("users", () => api("users")).catch(() => null);   // the office: everyone who signs in
+  const f = dlg.querySelector(":scope > form.dlg");
+  if (f) f._rebuild = () => { const keep = stubView.from; openPayStubs().then(() => { stubView.from = keep; }); };   // back from someone's pay: worked out again
   stubRender();
 }
 async function stubRender() {
@@ -13494,6 +13564,7 @@ async function stubRender() {
   const r = { from: stubView.from, to: lbAddDays(stubView.from, 13) }, today = lbToday();
   let months;
   try { months = await stubMonths(r); } catch (e) { body.replaceChildren(h("p", { class: "dlg-err", text: `Production's numbers didn't load. ${errText(e, "Nothing")}` })); return; }
+  await stubAttLoad(r);
   if (!$("stubBody")) return;
   const all = stubAll(r, months), st = stubView.who ? all.find(x => x.name === stubView.who) : null;
   const step = n => { stubView.from = lbAddDays(r.from, 14 * n); stubView.who = ""; stubView.edit = false; stubRender(); };
@@ -13509,17 +13580,21 @@ async function stubRender() {
         h("thead", null, h("tr", null, ["Person", "Role", "Work days", "Salary pay", "Commissions", "Total pay", ""].map((t, i) => h("th", { class: (i >= 2 && i <= 5 ? "n" : "") + (i >= 1 && i <= 4 ? " ph-no" : ""), text: t })))),
         h("tbody", null, all.map(x => h("tr", { "data-name": x.name, role: "button", tabindex: "0", onclick: () => { stubView.who = x.name; stubRender(); }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } },
           h("td", null, h("strong", { text: x.name }), x.unit ? h("small", { class: `lb-unit ${x.unit}`, text: ` ${x.unit}` }) : null),
-          h("td", { class: "ph-no", text: LB_ROLES[x.role] || "No role" }), h("td", { class: "n ph-no", text: fmt(x.work) + (x.hols ? ` + ${x.hols} paid` : ""), title: x.hols ? `${x.work} work days and ${x.hols} paid ${x.hols === 1 ? "holiday" : "holidays"}` : "" }), h("td", { class: "n ph-no", text: money(x.pay) }), h("td", { class: "n ph-no", text: money(x.comm) }),
+          h("td", { class: "ph-no", text: (LB_ROLES[x.role] || (x.kind === "office" ? "Office" : "No role")) + (x.type === "salary" ? " · salary" : x.type === "hour" ? " · hourly" : "") }), h("td", { class: "n ph-no", text: fmt(x.work) + (x.hols ? ` + ${x.hols} paid` : ""), title: x.hols ? `${x.work} work days and ${x.hols} paid ${x.hols === 1 ? "holiday" : "holidays"}` : "" }), h("td", { class: "n ph-no", text: money(x.pay) }), h("td", { class: "n ph-no", text: money(x.comm) }),
           h("td", { class: "n" }, h("b", { text: lbCash(x.total) })),
           h("td", null, x.checks.length ? h("span", { class: "stub-flag", title: x.checks.join("\n"), text: `⚑ ${x.checks.length === 1 ? "check" : x.checks.length + " checks"}` }) : null,
             x.typed ? h("span", { class: "stub-typed-flag", title: `${x.typed} ${x.typed === 1 ? "number" : "numbers"} typed by hand${x.edit && x.edit.note ? `: ${x.edit.note}` : ""}`, text: " ✎ changed" }) : null)))),
         h("tfoot", null, h("tr", { class: "tot" }, h("th", { text: `Total · ${all.length} ${all.length === 1 ? "person" : "people"}` }), h("td", { class: "ph-no" }), h("td", { class: "n ph-no", text: fmt(tot.work) }),
           h("td", { class: "n ph-no", text: lbCash(tot.pay) }), h("td", { class: "n ph-no", text: lbCash(tot.comm) }), h("td", { class: "n", text: lbCash(tot.total) }), h("td"))))) : h("p", { class: "meta", id: "stubNone", text: "No work days or sales in Production for this pay period." }),
-      howFold("stubHow", h("p", { class: "hint", text: "From Production and Pay rates. Salary pay: the day rate for each work day (a day he helped on counts), and for a day the company closed when it's set as a Paid day in Office › Attendance (the four holidays are paid unless set Not paid), on his working days; worked on a paid holiday, the day rate twice. Anything off: open his stub, ✎ Change numbers, and type the right amount (it's used in place of the one worked out, on the PDF too). Commissions: a sale he made alone at his own rate (his role's, or his Own rates); a sale on a job someone helped on at the Shared job rate (Up sale 20%, Add-on 20%, Additional 10%), split equally among everyone on it: two people, 10% / 10% / 5% each. On a day typed as totals with a helper, the helper's part of each sale is what's typed on his + Help line, and the tech's part is as much again; anything the tech sold beyond that, he sold alone. Columns: alone → Technician; shared with an assistant → Tech with assistant; with a technician → Tech with technician; an assistant's → Sale with tech. OT pay comes from the timesheets, later. Tap a name for his stub." }), "How it's worked out"),
+      all.idle && all.idle.length ? h("details", { class: "stub-idle", id: "stubIdle", open: all.idle.some(x => x.why === "No pay set") },
+        h("summary", null, `Not on this period's stubs · ${all.idle.length}`, h("small", { text: " (no pay set yet, or no work days)" })),
+        h("ul", null, all.idle.map(x => h("li", { "data-name": x.name }, h("strong", { text: x.name }), h("small", { text: ` ${x.unit}${LB_ROLES[x.role] ? " · " + LB_ROLES[x.role] : ""} · ${x.why}` }),
+          typeof openTeamOne === "function" ? h("button", { class: "btn small ghost", type: "button", onclick: () => openTeamOne(x.name, "$") }, x.why === "No pay set" ? "Set up pay" : "His pay") : null)))) : null,
+      howFold("stubHow", h("p", { class: "hint", text: "Everyone on payroll: the people in Employees and everyone who signs in to the app (Team members), each paid as set on his Pay tab there: a day rate, a salary for the two weeks (spread over his working days), or hourly × his hours a day. Work days: technicians' from Production; everyone else's from Attendance (every working day of his week counts unless Attendance marks him Off, Sick, Vacation, No call / no show or Company closed; days still to come don't count yet); Vacation and Sick paid as set for him. Salary pay: the day rate for each work day (a day he helped on counts), and for a day the company closed when it's set as a Paid day in Office › Attendance (the four holidays are paid unless set Not paid), on his working days; worked on a paid holiday, the day rate twice. Anything off: open his stub, ✎ Change numbers, and type the right amount (it's used in place of the one worked out, on the PDF too). Commissions: a sale he made alone at his own rate (his role's, or his Own rates); a sale on a job someone helped on at the Shared job rate (Up sale 20%, Add-on 20%, Additional 10%), split equally among everyone on it: two people, 10% / 10% / 5% each. On a day typed as totals with a helper, the helper's part of each sale is what's typed on his + Help line, and the tech's part is as much again; anything the tech sold beyond that, he sold alone. Columns: alone → Technician; shared with an assistant → Tech with assistant; with a technician → Tech with technician; an assistant's → Sale with tech. OT pay comes from the timesheets, later. Tap a name for his stub." }), "How it's worked out"),
       h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
     return;
   }
-  const cols = st.asst ? STUB_COLS_ASST : STUB_COLS, val = (x, c) => x[c] || 0, editing = stubView.edit;
+  const cols = st.asst ? STUB_COLS_ASST : st.kind === "office" ? STUB_COLS_OFFICE : STUB_COLS, val = (x, c) => x[c] || 0, editing = stubView.edit;
   const rowTot = x => lbRound2(cols.reduce((a, [c]) => a + val(x, c), 0));
   const sumOf = list => Object.fromEntries(cols.map(([c]) => [c, lbRound2(list.reduce((a, x) => a + val(x, c), 0))]));
   const totRow = (label, o, cls) => h("tr", { class: cls }, h("th", { colspan: "2", text: label }), cols.map(([c]) => h("td", { class: "n", text: lbCash(o[c]) })), h("td", { class: "n", text: lbCash(lbRound2(cols.reduce((a, [c]) => a + o[c], 0))) }));
@@ -13639,7 +13714,7 @@ const teamChips = x => [
 async function teamLoad() {
   const tasks = [];
   if (teamCanPerm()) tasks.push(stFetch("users", () => api("users")).catch(() => null));
-  if (canSeePayroll() && (!apiLevel || apiLevel >= PAY_ROLES_API)) tasks.push(api("payRead").then(o => { lbRates = payDoc(o.rates); }).catch(() => null));
+  if (canSeePayroll() && (!apiLevel || apiLevel >= PAY_ROLES_API)) tasks.push(api("payRead").then(o => { lbRates = payDoc(o.rates); }).catch(() => null), stubAttLoad({ from: lbToday(), to: lbToday() }));
   if (canEditLb() && (!apiLevel || apiLevel >= TEAM_API) && Date.now() - teamHcpAt > 10 * 60 * 1000)
     tasks.push(api("teamHcp").then(o => { teamHcpPeople = Array.isArray(o.people) ? o.people : []; teamHcpAt = Date.now(); }).catch(() => null));
   if (!tasks.length) return;
@@ -13675,6 +13750,70 @@ function teamList() {
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
   dlg.querySelector(":scope > form.dlg")._rebuild = teamList;
   draw();
+}
+/** A person's payroll setup, on his Pay tab (Payroll admins): how he's paid (a day rate, a salary for the two weeks, or
+ *  hourly), his rates when he has no role (the office), where his work days come from (Production or Attendance), his
+ *  week, his name in Attendance, and whether his vacation and sick days are paid; or Not on payroll. Saved with the rates. */
+function teamPaySetup(x, role, tech) {
+  if (apiLevel && apiLevel < STUB_ALL_API) return h("p", { class: "dlg-err", text: "Payroll for everyone needs the newest Google script: paste the latest Code.gs, then Deploy > Manage deployments > New version." });
+  const su = paySetupOf(x.name), mine = Object.entries((lbRates && lbRates.people) || {}).find(([k]) => teamKey(k) === teamKey(x.name)), ownR = (mine && mine[1]) || {};
+  const st = { type: su.type || "day", basis: su.basis || (tech ? "prod" : "att"), wk: su.wk || (x.unit === "Restoration" ? 6 : 5), vac: !!su.vac, sick: !!su.sick, off: !!su.off };
+  const sel = (id, label, opts, v) => h("label", { class: "tm-f" }, h("span", { text: label }), h("select", { id }, opts.map(([k, t]) => h("option", { value: k, text: t, selected: String(k) === String(v) }))));
+  const num = (id, label, v, ph) => h("label", { class: "tm-f" }, h("span", { text: label }), h("input", { id, type: "text", inputmode: "decimal", autocomplete: "off", value: typeof v === "number" ? String(v) : "", placeholder: ph || "" }));
+  const people = stubAttPeople(), guess = stubAttName(x.name, {});
+  const attOpts = [["", guess ? `${guess} (found)` : "Not found"], ...people.filter(p => p !== guess).map(p => [p, p]), ["-", "Not in Attendance"]];
+  const box = h("div", { class: "tm-setup", id: "tmSetup" },
+    h("h4", { text: "Payroll" }),
+    h("label", { class: "tm-cb" }, h("input", { type: "checkbox", id: "tmOff", checked: st.off }), " Not on payroll (no stub)"),
+    h("div", { class: "tm-grid tm-form" },
+      sel("tmType", "Paid by", [["day", "Day rate"], ["salary", "Salary (two weeks)"], ["hour", "Hourly"]], st.type),
+      num("tmSalary", "Salary for two weeks $", su.salary),
+      !role ? num("tmOwnDay", "Day rate $", ownR.day) : null,
+      !role ? num("tmOwnHour", "Hourly rate $", ownR.hour) : null,
+      num("tmHpd", "Hours a day", su.hpd, "8"),
+      sel("tmBasis", "Work days from", [["prod", "Production"], ["att", "Attendance"]], st.basis),
+      sel("tmWk", "His week", [[5, "Mon – Fri"], [6, "Mon – Sat"]], st.wk),
+      sel("tmAtt", "His name in Attendance", attOpts, su.att && su.att !== guess ? su.att : su.att === "-" ? "-" : "")),
+    h("div", { class: "tm-cbs" }, h("label", { class: "tm-cb" }, h("input", { type: "checkbox", id: "tmVac", checked: st.vac }), " Vacation days paid"),
+      h("label", { class: "tm-cb" }, h("input", { type: "checkbox", id: "tmSick", checked: st.sick }), " Sick days paid")),
+    h("p", { class: "dlg-err", id: "tmSetupErr", role: "alert" }),
+    h("button", { class: "btn primary", type: "button", id: "tmSetupSave", onclick: async ev => {
+      const q = id => $(id), errEl = $("tmSetupErr"), n = (id, max) => { const el = q(id); if (!el) return undefined; const v = el.value.replace(/[$,\s]/g, ""); if (v === "") return undefined; const k = Number(v); return Number.isFinite(k) && k >= 0 && k <= max ? k : NaN; };
+      errEl.textContent = "";
+      const nx = { type: q("tmType").value, basis: q("tmBasis").value, wk: Number(q("tmWk").value), vac: q("tmVac").checked, sick: q("tmSick").checked };
+      if (q("tmOff").checked) nx.off = true;
+      const sal = n("tmSalary", 100000), hpd = n("tmHpd", 24), d = n("tmOwnDay", 10000), hr = n("tmOwnHour", 500);
+      if ([sal, hpd, d, hr].some(v => Number.isNaN(v))) { errEl.textContent = "One of the amounts isn't a number (or is too big)."; return; }
+      if (sal !== undefined) nx.salary = sal;
+      if (hpd) nx.hpd = hpd;
+      if (q("tmAtt").value) nx.att = q("tmAtt").value;
+      if (nx.type === "salary" && !(sal > 0) && !nx.off) { errEl.textContent = "Type his salary for the two weeks."; q("tmSalary").focus(); return; }
+      const doc = payDoc(JSON.parse(JSON.stringify(lbRates || {})));
+      for (const k of Object.keys(doc.setup)) if (teamKey(k) === teamKey(x.name)) delete doc.setup[k];
+      doc.setup[x.name] = nx;
+      if (!role) {   // the office: his own day rate and hourly rate
+        for (const k of Object.keys(doc.people)) if (teamKey(k) === teamKey(x.name)) delete doc.people[k];
+        const o = {}; if (d !== undefined) o.day = d; if (hr !== undefined) o.hour = hr;
+        if (Object.keys(o).length) doc.people[x.name] = o;
+        if (nx.type === "day" && !(d > 0) && !nx.off) { errEl.textContent = "Type his day rate (or pick Salary or Hourly)."; q("tmOwnDay").focus(); return; }
+        if (nx.type === "hour" && !(hr > 0) && !nx.off) { errEl.textContent = "Type his hourly rate."; q("tmOwnHour").focus(); return; }
+      }
+      ev.currentTarget.disabled = true;
+      try { const out = await api("payPut", { rates: doc }); lbRates = payDoc(out.rates || doc); dlgDirty = false; toast(`${x.name}: payroll saved`); openTeamOne(x.name, "$"); }
+      catch (e2) { errEl.textContent = errText(e2, "Nothing"); ev.currentTarget.disabled = false; }
+    } }, "Save payroll"));
+  const show = () => {
+    const t = box.querySelector("#tmType").value, off = box.querySelector("#tmOff").checked;
+    box.querySelector("#tmSalary").closest("label").hidden = t !== "salary";
+    box.querySelector("#tmHpd").closest("label").hidden = t !== "hour";
+    const od = box.querySelector("#tmOwnDay"), oh = box.querySelector("#tmOwnHour");
+    if (od) od.closest("label").hidden = t !== "day";
+    if (oh) oh.closest("label").hidden = t !== "hour";
+    box.querySelector(".tm-form").classList.toggle("dim", off); box.querySelector(".tm-cbs").classList.toggle("dim", off);
+  };
+  box.addEventListener("change", show);
+  show();
+  return box;
 }
 /** A person's page: Personal details | Permissions | Pay. */
 function openTeamOne(name, tab) {
@@ -13712,12 +13851,13 @@ function openTeamOne(name, tab) {
     const own = !!(lbRates && Object.keys(lbRates.people || {}).some(k => teamKey(k) === teamKey(x.name)));
     const role = e ? e.role : "", r = lbRates ? payRatesOf(x.name) : null;
     const money = v => (typeof v === "number" ? lbCash(v) : ""), pct = v => (typeof v === "number" ? `${v}%` : "");
+    const tech = /^(clean|rest)[123]$/.test(role);
     body = !lbRates ? [h("p", { class: "meta", text: "Loading the pay rates…" })]
-      : !e ? [h("p", { class: "meta", text: "Not in Employees: no pay rates yet (office pay comes later)." })]
-      : [h("p", { class: "tm-src", id: "tmSrc" }, "Uses ", h("b", { text: own ? "his own rates" : role ? `${LB_ROLES[role]} rates` : "no rates: give him a role in Personal details" })),
-        h("div", { class: "tm-grid" }, kv("Day rate", money(r.day), "tmDay"), kv("Hourly rate (overtime)", money(r.hour)), kv("Up sale", pct(r.up)), kv("Add-on", pct(r.addon)),
-          lbRugsOn(lbToday()) ? kv("Rugs in plant", pct(r.rugs)) : null, kv("Additional", pct(r.extra)), kv("Share of a shared job", pct(r.share))),
-        h("button", { class: "btn", type: "button", id: "tmEditPay", onclick: () => openPayRates({ focus: x.name, back: true }) }, pencilIcon(), h("span", { text: " Edit pay" }))];
+      : [role ? h("p", { class: "tm-src", id: "tmSrc" }, "Uses ", h("b", { text: own ? "his own rates" : `${LB_ROLES[role]} rates` })) : null,
+        role ? h("div", { class: "tm-grid" }, kv("Day rate", money(r.day), "tmDay"), kv("Hourly rate (overtime)", money(r.hour)),
+          tech || role === "assistant" ? [kv("Up sale", pct(r.up)), kv("Add-on", pct(r.addon)), lbRugsOn(lbToday()) ? kv("Rugs in plant", pct(r.rugs)) : null, kv("Additional", pct(r.extra)), kv("Share of a shared job", pct(r.share))] : null) : null,
+        role && e ? h("button", { class: "btn", type: "button", id: "tmEditPay", onclick: () => openPayRates({ focus: x.name, back: true }) }, pencilIcon(), h("span", { text: " Edit rates" })) : null,
+        teamPaySetup(x, role, tech)];
   }
   openDialog(
     h("div", { class: "tm-head" }, h("span", { class: "ul-av tm-av", "aria-hidden": "true", text: teamIni(x.name) }),
@@ -13841,6 +13981,9 @@ async function openPayRates(opts = {}) {
         };
         const shBox = list.querySelector('.pay-shared > .pay-fields');
         if (shBox) { const e = readBox(shBox, "Shared job"); if (!e) return; out.shared = e; }
+        const shown = new Set([...list.querySelectorAll(".pay-person")].map(r => String(r.dataset.name || "").toLowerCase()));
+        for (const [k, v] of Object.entries((lbRates && lbRates.people) || {})) if (!shown.has(k.toLowerCase())) out.people[k] = v;   // the office's own rates
+        out.setup = Object.assign({}, (lbRates && lbRates.setup) || {});
         for (const card of list.querySelectorAll(".pay-role[data-role]:not(.pay-shared)")) {
           const k = card.dataset.role;
           if (k) { const e = readBox(card.querySelector(":scope > .pay-fields"), LB_ROLES[k]); if (!e) return; if (Object.keys(e).length) out.roles[k] = e; }
@@ -27483,7 +27626,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 374;                   // the same number as sw.js's CACHE ("voda-fleet-v374"): both go up with every change
+const APP_BUILD = 375;                   // the same number as sw.js's CACHE ("voda-fleet-v375"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
