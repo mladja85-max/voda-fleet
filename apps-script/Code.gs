@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 193;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 194;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -11932,12 +11932,34 @@ function payRates_(r) {
     if (Object.keys(e).length) out.roles[k] = e;
   });
   const people = r && r.people && typeof r.people === "object" ? r.people : {};
-  Object.keys(people).slice(0, 80).forEach(function (n) {
+  Object.keys(people).slice(0, 120).forEach(function (n) {
     const name = lbTeam_(n), x = people[n];
     if (!name || !x || typeof x !== "object") return;
     const e = clean(x);
     if (Object.keys(e).length) out.people[name] = e;   // his own rates, instead of his role's
   });
+  // each person's payroll setup (everyone on payroll, the office too): how he's paid (a day rate, a salary for the two
+  // weeks, or hourly), where his work days come from (Production, or Attendance), his week (5 or 6 days), his name in
+  // Attendance, and whether his vacation and sick days are paid
+  const setup = r && r.setup && typeof r.setup === "object" ? r.setup : {}, su = {};
+  Object.keys(setup).slice(0, 150).forEach(function (n) {
+    const name = lbTeam_(n), x = setup[n];
+    if (!name || !x || typeof x !== "object") return;
+    const e = {}, num = function (v, max) { return typeof v === "number" && isFinite(v) && v >= 0 && v <= max ? Math.round(v * 100) / 100 : null; };
+    if (["day", "salary", "hour"].indexOf(x.type) !== -1) e.type = x.type;
+    if (num(x.salary, 100000) !== null) e.salary = num(x.salary, 100000);
+    if (num(x.hpd, 24) !== null && x.hpd > 0) e.hpd = num(x.hpd, 24);
+    if (x.basis === "prod" || x.basis === "att") e.basis = x.basis;
+    if (x.wk === 5 || x.wk === 6) e.wk = x.wk;
+    const att = lbTeam_(x.att);
+    if (att) e.att = att;
+    if (x.att === "-") e.att = "-";   // not in Attendance
+    if (typeof x.vac === "boolean") e.vac = x.vac;
+    if (typeof x.sick === "boolean") e.sick = x.sick;
+    if (x.off === true) e.off = true;   // not on payroll
+    if (Object.keys(e).length) su[name] = e;
+  });
+  if (Object.keys(su).length) out.setup = su;
   return out;
 }
 function payRead_() {
@@ -11967,6 +11989,7 @@ function payPut_(req) {
    with, OT pay, bonus, total; each week's total and the two weeks') and makes the PDF. Payroll admins only. */
 const STUB_COLS_TECH = [["pay", "Salary pay"], ["tech", "Technician"], ["wa", "Tech with assistant"], ["wt", "Tech with technician"], ["ot", "OT pay"], ["bonus", "Bonus"]];
 const STUB_COLS_ASST = [["pay", "Salary pay"], ["swt", "Sale with tech"], ["ot", "OT pay"], ["bonus", "Bonus"]];
+const STUB_COLS_OFFICE = [["pay", "Salary pay"], ["ot", "OT pay"], ["bonus", "Bonus"]];   // the office, supervisors: no commissions
 const STUB_WD = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 /** The stub as sent by the app, checked: { name, role, asst, from, to, rows: 14 × { day, off, pay, tech, wa, wt, swt, ot,
  *  bonus } in cents, and hol: a closed day's name, paid or not ("Thanksgiving · paid") }, or null. Totals are added here,
@@ -11986,7 +12009,7 @@ function stubClean_(x) {
     if (hol) o.hol = hol;
     return o;
   });
-  return { name: name, role: supText_(x.role, 40), asst: !!x.asst, from: from, to: days[13], rows: rows };
+  return { name: name, role: supText_(x.role, 40), asst: !!x.asst, office: !x.asst && !!x.office, from: from, to: days[13], rows: rows };
 }
 /* Numbers typed by hand on a stub (Payroll admins): when something is off, an amount for a day and a column (Salary pay,
    a commission column, OT pay, Bonus) in place of the one worked out, with a note why. Kept on the Payroll tab, a row for
@@ -12045,7 +12068,7 @@ function stubSpan_(from, to) {
     : CP_MONTHS[Number(a[2]) - 1] + " " + Number(a[3]) + (a[1] === b[1] ? "" : ", " + a[1]) + " – " + CP_MONTHS[Number(b[2]) - 1] + " " + Number(b[3]) + ", " + b[1];
 }
 function stubHtml_(st) {
-  const cols = st.asst ? STUB_COLS_ASST : STUB_COLS_TECH;
+  const cols = st.asst ? STUB_COLS_ASST : st.office ? STUB_COLS_OFFICE : STUB_COLS_TECH;
   const rowTotal = function (r) { return cols.reduce(function (n, c) { return n + r[c[0]]; }, 0); };
   const th = "font-size:8.5px;letter-spacing:.04em;text-transform:uppercase;color:#5b6474;padding:5px 6px;border-bottom:2px solid #1f4fc7;text-align:right";
   const td = "padding:4px 6px;border-bottom:1px solid #eef0f4;font-size:10.5px;text-align:right;white-space:nowrap";
