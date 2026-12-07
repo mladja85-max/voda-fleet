@@ -9579,8 +9579,10 @@ const TITAN_STATES = ["VA", "MD", "DC"];
 const TITAN_AREAS = { names: "Business units and job types", bu: "Business units", jt: "Job types", jobs: "Jobs", appts: "Appointments", invoices: "Invoices", estimates: "Estimates", timesheets: "Job timesheets", calls: "Calls" };
 const TITAN_STALE = 3 * 60e3;                            // today: read again when what's on screen is older than this
 const titanJobUrl = id => `https://go.servicetitan.com/#/Job/Index/${encodeURIComponent(id)}`;
-const K_TITAN_SUB = "voda.titanSub";
-const titanSt = { day: "", data: {}, busy: "", err: "", sub: ["est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };   // data: what came back, by day; busy: the day being read
+const K_TITAN_SUB = "voda.titanSub", K_TITAN_PER = "voda.titanPer";
+const TITAN_WEEK_API = 195;                              // the Google script version that reads a week (Revenue & jobs › Week)
+// day: the day picked (Week: the week it's in, Sunday to Saturday); data: what came back, by titanRange's key; busy: the key being read
+const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };
 function titanForget() { titanSt.data = {}; titanSt.err = ""; titanE.data = {}; titanE.err = ""; titanT.data = {}; titanT.err = ""; titanC.data = {}; titanC.err = ""; }
 const titanStateOf = bu => { const m = /(?:^|\s)([A-Z]{2})$/.exec(String(bu || "").trim()); return m ? m[1] : ""; };
 function titanDayErr(e) {
@@ -9588,14 +9590,34 @@ function titanDayErr(e) {
   const why = e && (e.status || e.why) ? ` (${[e.status, e.why].filter(Boolean).join(": ")})` : "";
   return area + titanErr(e, "ServiceTitan") + why;
 }
-async function titanLoad(day, fresh) {
-  if (!titanCan() || !apiLevel || titanSt.busy) return;
-  titanSt.busy = day; titanSt.err = "";
+/** What Revenue & jobs shows: the day picked, or the week it's in (Sunday to Saturday; end: up to today). key: where it's kept. */
+function titanRange(today) {
+  const day = titanSt.day || today;
+  if (titanSt.per !== "week") return { per: "day", from: day, to: day, end: day, key: day };
+  const from = lbWeekStart(day), to = lbAddDays(from, 6);
+  return { per: "week", from, to, end: to > today ? today : to, key: `w${from}` };
+}
+async function titanLoad(r, fresh) {
+  if (!titanCan() || !apiLevel || titanSt.busy || (r.per === "week" && apiLevel < TITAN_WEEK_API)) return;
+  titanSt.busy = r.key; titanSt.err = "";
   renderTitan();
-  try { const r = await api("titanDay", { day, fresh: !!fresh }, 150000); titanSt.data[r.day || day] = r; }
-  catch (e) { if (titanSt.day === day) titanSt.err = titanDayErr(e); }
+  try {
+    const q = r.per === "week" ? { day: r.from, to: r.end, fresh: !!fresh } : { day: r.from, fresh: !!fresh };
+    titanSt.data[r.key] = await api("titanDay", q, r.per === "week" ? 240000 : 150000);
+  } catch (e) { if (titanRange(lbToday()).key === r.key) titanSt.err = titanDayErr(e); }
   titanSt.busy = "";
   if (view.tab === "titan") renderTitan();
+}
+/** The week's ‹ › (a week at a time, the same weekday) and a calendar: any day picked shows its week. */
+function titanWeekStep(id, day, today, lo, onpick) {
+  const sun = lbWeekStart(day), now = sun === lbWeekStart(today);
+  const pick = lbDateInput({ id: id + "In", class: "dash-day-in", value: day, min: lo, max: today, "aria-label": "Pick a day in the week", title: "Pick a day in the week",
+    onclick: e => { try { e.currentTarget.showPicker(); } catch (x) { /* the browser's own way */ } } }, v => onpick(v), lo, today);
+  const yr = lbAddDays(sun, 6).slice(0, 4) !== today.slice(0, 4) ? `, ${lbAddDays(sun, 6).slice(0, 4)}` : "";
+  return h("div", { class: "dash-step", id },
+    h("button", { class: "btn small", type: "button", "aria-label": "The week before", disabled: sun <= lo, onclick: () => onpick(lbAddDays(day, -7)) }, "‹"),
+    h("span", { class: "dash-day" }, h("strong", { id: "titanWeek", text: `${now ? "This week" : "Week of"} ${lbWeekText(sun)}${yr}` }), dashCalIc(), pick),
+    h("button", { class: "btn small", type: "button", "aria-label": "The week after", disabled: now, onclick: () => onpick(lbAddDays(day, 7) > today ? today : lbAddDays(day, 7)) }, "›"));
 }
 /** A day's jobs added up: [¢, jobs]. */
 const titanSum = rows => rows.reduce((a, j) => [a[0] + (j[6] || 0), a[1] + 1], [0, 0]);
@@ -9630,19 +9652,24 @@ function renderTitan() {
   if (titanSubOn() === "calls") return renderTitanCalls(box);
   const today = lbToday(), lo = lbAddDays(today, -3660);
   if (!titanSt.day || titanSt.day > today) titanSt.day = today;
-  const day = titanSt.day, d = titanSt.data[day], busy = titanSt.busy === day;
-  if (apiLevel && !busy && !titanSt.busy && !titanSt.err && (!d || (day === today && Date.now() - (Date.parse(d.at) || 0) > TITAN_STALE))) setTimeout(() => titanLoad(day), 0);
+  const r = titanRange(today), wk = r.per === "week", day = r.from, d = titanSt.data[r.key], busy = titanSt.busy === r.key, live = r.end >= today;
+  const old = wk && !!apiLevel && apiLevel < TITAN_WEEK_API, that = wk ? "that week" : "that day";
+  if (apiLevel && !old && !busy && !titanSt.busy && !titanSt.err && (!d || (live && Date.now() - (Date.parse(d.at) || 0) > TITAN_STALE))) setTimeout(() => titanLoad(r), 0);
   const pick = v => { titanSt.day = v; titanSt.err = ""; renderTitan(); };
   const sub = titanSubEl();
   const bar = h("div", { class: "titan-bar" },
     h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Straight from ServiceTitan" }), " · nothing here is mixed with the Housecall Pro numbers on the other tabs · Admins only"),
-    h("div", { class: "titan-when" }, dashDayStep("titanStep", day, today, lo, pick),
+    h("div", { class: "titan-when" },
+      lbSeg([["day", "Day"], ["week", "Week"]], r.per, k => { titanSt.per = k; store.set(K_TITAN_PER, k); titanSt.err = ""; renderTitan(); }, "Period"),
+      wk ? titanWeekStep("titanStep", titanSt.day, today, lo, pick) : dashDayStep("titanStep", day, today, lo, pick),
       h("span", { class: "meta", id: "titanAt", text: busy ? "Reading ServiceTitan…" : d ? `Read ${fmtTime(new Date(d.at))}` : "" }),
-      h("button", { class: "btn small", type: "button", id: "titanAgain", disabled: !!titanSt.busy, onclick: () => titanLoad(day, true) }, "Read again")));
+      h("button", { class: "btn small", type: "button", id: "titanAgain", disabled: !!titanSt.busy || old, onclick: () => titanLoad(r, true) }, "Read again")));
+  if (old) return box.replaceChildren(sub, bar, h("div", { class: "panel titan-wait" },
+    h("p", { class: "dlg-err", id: "titanErr", text: "A week needs the Google script updated first: Deploy › Manage deployments › ✎ › New version › Deploy. Day works now." })));
   if (!d) {
     box.replaceChildren(sub, bar, h("div", { class: "panel titan-wait" }, titanSt.err
-      ? [h("p", { class: "dlg-err", id: "titanErr", text: titanSt.err }), h("button", { class: "btn small", type: "button", onclick: () => { titanSt.err = ""; titanLoad(day, true); } }, "Try again")]
-      : h("p", { class: "loading", text: "Reading ServiceTitan… (a busy day takes up to a minute)" })));
+      ? [h("p", { class: "dlg-err", id: "titanErr", text: titanSt.err }), h("button", { class: "btn small", type: "button", onclick: () => { titanSt.err = ""; titanLoad(r, true); } }, "Try again")]
+      : h("p", { class: "loading", text: wk ? "Reading ServiceTitan… (a busy week takes a minute or two)" : "Reading ServiceTitan… (a busy day takes up to a minute)" })));
     return;
   }
   const jobs = d.jobs || [], open = d.open || [], all = titanSum(jobs), allOpen = titanSum(open);
@@ -9651,7 +9678,7 @@ function renderTitan() {
     const x = titanSum(rows.filter(j => (titanStateOf(j[3]) || "Other") === st));
     return x[1] || TITAN_STATES.includes(st) ? h("div", { class: x[1] ? null : "zero", "data-st": st }, h("small", { text: st }), h("b", { text: lbMoney(x[0] / 100) }), h("span", { text: revJobs(x[1]) })) : null;
   }));
-  const openLine = rows => { const x = titanSum(rows); return h("p", { class: "titan-open" }, day === today ? "Still open today: " : "Visited that day, still open: ", h("b", { text: revJobs(x[1]) }), x[1] ? ` · ${lbMoney(x[0] / 100)} so far` : ""); };
+  const openLine = rows => { const x = titanSum(rows); return h("p", { class: "titan-open" }, wk ? (live ? "Visited this week, still open: " : "Visited that week, still open: ") : day === today ? "Still open today: " : "Visited that day, still open: ", h("b", { text: revJobs(x[1]) }), x[1] ? ` · ${lbMoney(x[0] / 100)} so far` : ""); };
   const tile = (k, name, unit) => {
     const rows = jobs.filter(j => j[2] === k), t = titanSum(rows);
     return h("section", { class: "dash-card titan-tile", "data-dep": k },
@@ -9663,7 +9690,7 @@ function renderTitan() {
   const other = jobs.filter(j => !TITAN_DEPS.some(([k]) => k === j[2]));
   const tiles = h("div", { class: "titan-tiles", id: "titanTiles" },
     h("section", { class: "dash-card titan-tile", "data-dep": "all" },
-      h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "All departments" }), h("small", { class: "meta", text: "jobs finished that day" })),
+      h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "All departments" }), h("small", { class: "meta", text: `jobs finished ${that}` })),
       h("div", { class: "dash-big" }, h("b", { class: "titan-big", id: "titanTotal", text: lbMoney(all[0] / 100) })),
       h("p", { class: "titan-sub-l", id: "titanCount" }, h("b", { text: fmt(all[1]) }), ` job${all[1] === 1 ? "" : "s"} finished · `, h("b", { text: fmt(d.newJobs || 0) }), " new (first visit)"),
       stateGrid(jobs), openLine(open)),
@@ -9686,28 +9713,30 @@ function renderTitan() {
         h("td", { class: "n", text: fmt(t.n) }), h("td", { class: "n" }, h("b", { text: lbMoney(t.c / 100) })), h("td", { class: "n", text: lbMoney(t.c / t.n / 100) })))),
       h("tfoot", null, h("tr", null, h("td", { text: `${fmt(techRows.filter(([n]) => n).length)} technicians` }), h("td", { class: "n", text: fmt(all[1]) }),
         h("td", { class: "n", text: lbMoney(all[0] / 100) }), h("td", { class: "n", text: all[1] ? lbMoney(all[0] / all[1] / 100) : "–" })))))
-      : h("p", { class: "meta", text: "No jobs finished that day." }));
+      : h("p", { class: "meta", text: `No jobs finished ${that}.` }));
   const order = { r: 0, c: 1, p: 2, o: 3 };
-  const jobRow = j => h("tr", { "data-job": j[0], "data-dep": j[2] },
+  const dayCol = wk && jobs.length;   // a week: the day each job was finished
+  const jobRow = (j, fin) => h("tr", { "data-job": j[0], "data-dep": j[2] },
     h("td", null, h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: "_blank", rel: "noopener", title: "Open in ServiceTitan" }, `${j[1]} ↗`),
       j[7] ? null : h("small", { class: "meta", text: " · visit 2+" })),
+    fin && dayCol ? h("td", { class: "titan-done-on", text: j[8] ? lbDayText(j[8]) : "–" }) : null,
     h("td", null, h("span", { class: "titan-bu" + (j[2] === "o" ? " o" : ""), text: j[3] || "No business unit" })),
     h("td", { text: j[4] || "–" }), h("td", { text: (j[5] || []).join(", ") || "–" }), h("td", { class: "n" }, h("b", { text: lbMoney((j[6] || 0) / 100) })));
   const sorted = rows => rows.slice().sort((a, b) => order[a[2]] - order[b[2]] || (b[6] || 0) - (a[6] || 0));
-  const head = h("thead", null, h("tr", null, h("th", { text: "Job #" }), h("th", { text: "Business unit" }), h("th", { text: "Job type" }), h("th", { text: "Technician" }), h("th", { class: "n", text: "Total" })));
+  const headOf = fin => h("thead", null, h("tr", null, h("th", { text: "Job #" }), fin && dayCol ? h("th", { text: "Finished" }) : null, h("th", { text: "Business unit" }), h("th", { text: "Job type" }), h("th", { text: "Technician" }), h("th", { class: "n", text: "Total" })));
   const jobsCard = h("section", { class: "dash-card titan-card" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Jobs finished" }), h("small", { class: "meta", text: "each opens in ServiceTitan" })),
-    jobs.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanJobs" }, head, h("tbody", null, sorted(jobs).map(jobRow)))) : h("p", { class: "meta", id: "titanNone", text: "No jobs finished that day." }),
+    jobs.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanJobs" }, headOf(true), h("tbody", null, sorted(jobs).map(j => jobRow(j, true))))) : h("p", { class: "meta", id: "titanNone", text: `No jobs finished ${that}.` }),
     h("div", { class: "titan-foot" },
       other.length ? h("span", { class: "titan-bad", id: "titanOther", text: `⚠ ${revJobs(other.length)} (${lbMoney(titanSum(other)[0] / 100)}) in a business unit that isn't Restoration, Cleaning or Reconstruction: counted in All departments only` })
         : h("span", { class: "titan-good", id: "titanOther", text: "✓ Every job is in a department's business unit" }),
       h("span", { class: "meta", text: `${revJobs(all[1])} · ${lbMoney(all[0] / 100)}` })),
     open.length ? h("details", { class: "titan-open-list", id: "titanOpenList" }, h("summary", null, `Still open: ${revJobs(open.length)} · ${lbMoney(allOpen[0] / 100)} so far`),
-      h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl" }, head.cloneNode(true), h("tbody", null, sorted(open).map(jobRow))))) : null);
+      h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl" }, headOf(false), h("tbody", null, sorted(open).map(j => jobRow(j, false)))))) : null);
   box.replaceChildren(...[sub, bar,
     titanSt.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanSt.err} Showing what was read ${fmtTime(new Date(d.at))}.` }),
-      h("button", { class: "btn small", type: "button", onclick: () => { titanSt.err = ""; titanLoad(day, true); } }, "Try again")) : null,
-    d.more ? h("p", { class: "dlg-err", id: "titanMore", text: "A very busy day: not every job could be read at once. Tell Claude." }) : null,
+      h("button", { class: "btn small", type: "button", onclick: () => { titanSt.err = ""; titanLoad(r, true); } }, "Try again")) : null,
+    d.more ? h("p", { class: "dlg-err", id: "titanMore", text: `A very busy ${wk ? "week" : "day"}: not every job could be read at once. Tell Claude.` }) : null,
     tiles, h("div", { class: "titan-two" }, techCard, jobsCard)].filter(Boolean));
 }
 /* ---------- ServiceTitan › Estimates (Admins): a period's estimates, straight from ServiceTitan ----------
@@ -16478,9 +16507,13 @@ function dashDepsEl(id, list, onpick) {
 }
 /** ‹ a day ›: from lo to today. */
 /** ‹ the day › (from lo to today); the day itself tapped: a calendar to pick one (the browser's own, over it). */
-function dashDayStep(id, day, today, lo, onpick) {
+function dashCalIc() {
   const cal = h("i", { class: "dash-day-ic", "aria-hidden": "true" });
   cal.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+  return cal;
+}
+function dashDayStep(id, day, today, lo, onpick) {
+  const cal = dashCalIc();
   const pick = lbDateInput({ id: id + "In", class: "dash-day-in", value: day, min: lo, max: today, "aria-label": "Pick a day", title: "Pick a day",
     // a tap anywhere on it: the calendar (where the browser can open it; else its own does)
     onclick: e => { try { e.currentTarget.showPicker(); } catch (x) { /* the browser's own way */ } } }, v => onpick(v), lo, today);
@@ -27626,7 +27659,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 376;                   // the same number as sw.js's CACHE ("voda-fleet-v376"): both go up with every change
+const APP_BUILD = 377;                   // the same number as sw.js's CACHE ("voda-fleet-v377"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
