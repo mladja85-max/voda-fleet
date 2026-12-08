@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 205;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 206;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7219,7 +7219,7 @@ function revBooked_(req) {
 /** Today's revenue / Future revenue from ServiceTitan: its visits today (done, under way or still to come), or from
  *  tomorrow to the last one booked, counted as Operations counts ServiceTitan's days, so the morning's schedule and
  *  what's produced match: a job's money (its invoice) on its last visit (that one canceled: its latest still on), the
- *  job new on its first visit; canceled jobs and visits left out; an estimate visit (its Job type says Estimate) with
+ *  job new on its first visit; canceled jobs and visits, and jobs on hold, left out; an estimate visit (its Job type says Estimate) with
  *  nothing on its invoice left out; an old Housecall Pro job carried on: only what Housecall Pro didn't count; its
  *  department by its business unit. One line a job a day; its id is Operations' ("st-<job>i<invoice>"). The same answer
  *  as Housecall Pro's, src "st". */
@@ -7242,7 +7242,8 @@ function revBookedSt_(future, today, from, k) {
     if (r.error) return fail(r, "jobs");
     r.list.forEach(function (j) { if (j && j.id != null) jobs[String(j.id)] = j; });
   }
-  const live = Object.keys(jobs).map(function (id) { return jobs[id]; }).filter(function (j) { return !off(j); });
+  const held = function (j) { return /hold/i.test(String((j && j.jobStatus) || "")); };   // on hold: not counted
+  const live = Object.keys(jobs).map(function (id) { return jobs[id]; }).filter(function (j) { return !off(j) && !held(j); });
   // the visit each job's money goes on: its last; that one canceled, its latest still on (as Operations)
   const outside = live.map(function (j) { return String(j.lastAppointmentId || ""); }).filter(function (id) { return id && !seenA[id]; });
   if (outside.length) {
@@ -7272,7 +7273,7 @@ function revBookedSt_(future, today, from, k) {
   let last = "";
   visits.sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); }).forEach(function (a) {
     const jid = String(a.jobId), j = jobs[jid];
-    if (!j || off(j)) return;
+    if (!j || off(j) || held(j)) return;
     const num = String(j.jobNumber || j.id), old = hcpOf(num);
     const bu = names.bu[String(j.businessUnitId || "")] || "", jt = names.jt[String(j.jobTypeId || "")] || "";
     const x = invBy[String(j.invoiceId || "")], total = Math.round((Number(x ? x.total : j.total) || 0) * 100);
@@ -7701,7 +7702,9 @@ function revSyncSt_(list, force) {
     if (r.error) return fail(r, "jobs");
     r.list.forEach(function (j) { if (j && j.id != null) jobs[String(j.id)] = j; });
   }
-  const live = Object.keys(jobs).map(function (id) { return jobs[id]; }).filter(function (j) { return !off(j); });
+  // a job on hold in ServiceTitan isn't counted (as a canceled one) until it's taken off hold
+  const held = function (j) { return /hold/i.test(String((j && j.jobStatus) || "")); };
+  const live = Object.keys(jobs).map(function (id) { return jobs[id]; }).filter(function (j) { return !off(j) && !held(j); });
   // the visit each job's money goes on, whatever days are read: its last; that one canceled, its latest still on
   const outside = live.map(function (j) { return String(j.lastAppointmentId || ""); }).filter(function (id) { return id && !seenA[id]; });
   if (outside.length) {
@@ -7739,7 +7742,7 @@ function revSyncSt_(list, force) {
   list.forEach(function (d) { acc[d] = { r: [0, 0], c: [0, 0], p: [0, 0], o: [0, 0], visits: 0, other: {}, src: {}, unpaid: [], jobs: [], cl: {} }; });
   Object.keys(byJob).forEach(function (jid) {
     const j = jobs[jid];
-    if (!j || off(j)) return;
+    if (!j || off(j) || held(j)) return;
     const vs = byJob[jid].sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); });
     const moneyId = moneyOf[jid] || "";
     const num = String(j.jobNumber || j.id), old = hcpOf(num);
