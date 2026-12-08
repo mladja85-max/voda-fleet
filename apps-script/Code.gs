@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 200;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 201;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8584,7 +8584,7 @@ function estSyncHcp_(req, user) {
     return { ok: true, backfill: backfill, next: next, by: by, read: got.length, changed: changed, rechecked: rechecked, readAt: Number(P.getProperty(EST_AT)) || 0, done: P.getProperty(EST_DONE) === "yes" && P.getProperty(EST_SCHEMA) === EST_V };
   });
 }
-/* ---- Estimates from ServiceTitan (the days from the switch, ST_FROM, on; Housecall Pro's every day as before) ----
+/* ---- Estimates from ServiceTitan (the days from the switch, ST_FROM, on; Housecall Pro's the days before it) ----
    One row a job on the "Estimates ST" tab (the Estimates tab's columns), its estimates its options, as Housecall Pro's
    options were: approved when one is Sold (approved $: what was sold; estimate $: its largest still on); Dismissed (or
    deleted) ones aren't counted (canceled); all of them dismissed, or the job canceled: canceled. Its day: the job's
@@ -8597,6 +8597,7 @@ function estSyncHcp_(req, user) {
    counts before its estimate is built: in ServiceTitan booking an estimate makes a job (its Job type says Estimate),
    open at $0 until estimates are built on it; a job whose type is changed away from Estimate, with none built, drops off. */
 const EST_ST_SHEET = "Estimates ST", EST_ST_AT = "EST_ST_AT", EST_ST_EVERY_S = 120;
+const EST_ST_V = "2", EST_ST_VER = "EST_ST_VER";   // a new way of reading: everything read again once (estimate visits came with "2")
 function estStSheet_(create) {
   const ss = SpreadsheetApp.getActive();
   let s = ss.getSheetByName(EST_ST_SHEET);
@@ -8612,9 +8613,11 @@ function estStSheet_(create) {
   }
   return s;
 }
-/** Every estimate as the app counts it: Housecall Pro's (every day), ServiceTitan's from the switch on. */
+/** Every estimate as the app counts it, each day from one place: Housecall Pro's before the switch (ST_FROM),
+ *  ServiceTitan's from it. */
 function estRowsAll_() {
-  const out = Object.assign({}, estRowsKept_()), s = estStSheet_(false), cut = stFrom_();
+  const out = {}, h = estRowsKept_(), s = estStSheet_(false), cut = stFrom_();
+  Object.keys(h).forEach(function (id) { if (String(h[id][2]) < cut) out[id] = h[id]; });
   if (s) { const st = estRows_(s, null); Object.keys(st).forEach(function (id) { if (String(st[id][2]) >= cut) out[id] = st[id]; }); }
   return out;
 }
@@ -8646,7 +8649,8 @@ function estSyncSt_(force) {
     if (!hcpNums) hcpNums = revHcpByInv_(cut);
     return !!hcpNums[num];
   };
-  const last = Number(P.getProperty(EST_ST_AT)) || 0;
+  // only what changed since the last read; everything again (as the first time) on Read all or after a new way of reading
+  const last = force || P.getProperty(EST_ST_VER) !== EST_ST_V ? 0 : Number(P.getProperty(EST_ST_AT)) || 0;
   const q = last ? { modifiedOnOrAfter: new Date(last - 15 * 60e3).toISOString(), pageSize: 200 } : { createdOnOrAfter: titanUtc_(tmAddDays_(cut, -7)), pageSize: 200 };
   const got = titanAll_("/sales/v2/tenant/{tenant}/estimates", q, k, 30);
   if (got.error) return fail(got, "estimates");
@@ -8694,7 +8698,7 @@ function estSyncSt_(force) {
   Object.keys(had).forEach(function (id) { if (String(had[id][9] || "open") === "open" && /^st-\d+$/.test(id)) maybe[id] = true; });
   Object.keys(maybe).forEach(function (rid) { if (!groups[rid]) groups[rid] = { list: [], gone: [], maybe: true }; });
   const rids = Object.keys(groups);
-  if (!rids.length) { P.setProperty(EST_ST_AT, String(now)); if (cache) { try { cache.put("EST_ST_RAN", "1", EST_ST_EVERY_S); } catch (e) { /* every time */ } } return { ok: true, read: got.list.length, changed: 0 }; }
+  if (!rids.length) { P.setProperty(EST_ST_AT, String(now)); P.setProperty(EST_ST_VER, EST_ST_V); if (cache) { try { cache.put("EST_ST_RAN", "1", EST_ST_EVERY_S); } catch (e) { /* every time */ } } return { ok: true, read: got.list.length, changed: 0 }; }
   const names = titanNames_(k, false);
   if (names.error) return fail(names, "names");
   // their jobs, each job's first visit (its day, who was on it), the clients and addresses
@@ -8790,6 +8794,7 @@ function estSyncSt_(force) {
       }
     }
     P.setProperty(EST_ST_AT, String(now));
+    P.setProperty(EST_ST_VER, EST_ST_V);
     if (cache) { try { cache.put("EST_ST_RAN", "1", EST_ST_EVERY_S); } catch (e) { /* every time */ } }
     return { ok: true, read: got.list.length, changed: changed };
   });

@@ -18241,9 +18241,10 @@ function hcpLink(kind, id, text) {
   const st = /^st-(\d{1,15})(?:i(\d{1,15}))?$/.exec(String(id || ""));
   if (st) return h("a", { class: "hcp-link", href: st[2] ? `https://go.servicetitan.com/#/EditInvoice/${st[2]}` : titanJobUrl(st[1]), target: "_blank", rel: "noopener noreferrer",
     title: st[2] ? "Open its invoice in ServiceTitan: the line items" : "Open in ServiceTitan", onclick: ev => ev.stopPropagation() }, text);
-  // a ServiceTitan estimate (Estimates from the switch on): its job, where its estimates are; one made on a location: no link
+  // a ServiceTitan estimate (Estimates from the switch on): the estimate itself, its line items (an estimate visit with
+  // nothing built yet: its job, above)
   const se = /^st-e(\d{1,15})(?:j(\d{1,15}))?$/.exec(String(id || ""));
-  if (se) return se[2] ? h("a", { class: "hcp-link", href: titanJobUrl(se[2]), target: "_blank", rel: "noopener noreferrer", title: "Open its job in ServiceTitan: the estimates are on it", onclick: ev => ev.stopPropagation() }, text) : text;
+  if (se) return h("a", { class: "hcp-link", href: `https://go.servicetitan.com/#/estimate/${se[1]}`, target: "_blank", rel: "noopener noreferrer", title: "Open the estimate in ServiceTitan: its line items", onclick: ev => ev.stopPropagation() }, text);
   if (!id || !/^[A-Za-z0-9_-]{4,80}$/.test(String(id))) return text;
   return h("a", { class: "hcp-link", href: `${HCP_WEB}${kind === "est" ? "estimates" : kind === "cust" ? "customers" : "jobs"}/${encodeURIComponent(id)}`, target: "_blank", rel: "noopener noreferrer",
     title: "Open in Housecall Pro", onclick: ev => ev.stopPropagation() }, text);
@@ -21536,7 +21537,7 @@ function estOwners(e) {
 }
 const estCanSee = () => canSee("estimates") || canSee("estimates-all");
 /** Housecall Pro's page for an estimate is its option's ("est_…"): the approved one, else the first (none read yet: ""). */
-const estOptId = e => { const o = Array.isArray(e.opts) ? e.opts : [], live = o.filter(x => x && !x[6]), a = live.find(x => x[2] === "approved") || live[0] || o[0]; return a && a[4] ? String(a[4]) : ""; };
+const estOptId = e => { const o = Array.isArray(e.opts) ? e.opts : [], live = o.filter(x => x && !x[6]), a = live.find(x => x[2] === "approved") || live[0] || o[0]; return a && a[4] ? String(a[4]) : /^st-\d+$/.test(String(e.id || "")) ? String(e.id) : ""; };   // a ServiceTitan estimate visit with nothing built: its job
 /** Its options still in Housecall Pro (one deleted or canceled there comes too, marked: never counted). */
 const estOptsLive = e => (Array.isArray(e.opts) ? e.opts : []).filter(x => x && !x[6]);
 /** Each option as Housecall Pro sent it (for the amount's tip): name, dollars, approved or declined, its state. */
@@ -21825,7 +21826,7 @@ function renderEstimates() {
       // water damage, mold, the supervisors, then the ones not sorted
       h("div", { class: "est-row2" + (subN > 8 ? " many" : ""), id: "estRestRow", style: `--c:${subN}` }, row2.filter(([k]) => k !== "u").map(kindTile), crew.map(crewTile),
         row2.filter(([k]) => k === "u").map(kindTile))] : null);
-  const how = howFold("estHow", h("p", { class: "lb-sub est-how" }, "Each estimate counts on the day it was scheduled for in Housecall Pro (its visit), or the day it was made if it has no schedule. Approval rate: estimates approved (by the client or the office) out of every estimate in these days, canceled ones left out; open ones count until they're decided. Dollars: what was approved out of what was estimated (an estimate with options counts its largest, or the one approved). Water damage, Mold or Fire/Smoke: the estimate's tag in Housecall Pro (two kinds of tag: not sorted). In charge: of the people assigned to it in Housecall Pro, the highest role in Employees (Supervisor, Estimator, tech 3, 2, 1, Assistant). A department's tile: all of its estimates (Restoration's are water damage, mold and the ones not sorted), with its In charge from Reports. A supervisor's tile: someone under With in Reports, with the estimates they're assigned to in Housecall Pro (the department's In charge has the rest); tap one to see only theirs, then Water damage, Mold or Fire/Smoke for only theirs of that kind (those tiles show their numbers while they're picked). Tap tiles to pick any mix. Freddy's Visits: Job type Freddy Visit (or the tag) in no department: visits, not estimates, so they're counted (done, to come) and left out of every rate and of All estimates.", doc.stFrom ? h("span", { id: "estHowSt", text: ` ServiceTitan (from ${lbDayText(doc.stFrom)}): one estimate a job, its ServiceTitan estimates its options: approved when one is Sold (approved: what was sold; estimated: its largest); a Dismissed one isn't counted, so all of them dismissed, or the job canceled, is canceled. Its day: the job's first visit, else the day it was made. In charge: of the technicians on that visit. Restoration's kind: the job type (water, mold, fire). Every ServiceTitan estimate counts as sent for now. Housecall Pro's estimates stay as they are, on every day.` }) : null), "How it's counted");
+  const how = howFold("estHow", h("p", { class: "lb-sub est-how" }, "Each estimate counts on the day it was scheduled for in Housecall Pro (its visit), or the day it was made if it has no schedule. Approval rate: estimates approved (by the client or the office) out of every estimate in these days, canceled ones left out; open ones count until they're decided. Dollars: what was approved out of what was estimated (an estimate with options counts its largest, or the one approved). Water damage, Mold or Fire/Smoke: the estimate's tag in Housecall Pro (two kinds of tag: not sorted). In charge: of the people assigned to it in Housecall Pro, the highest role in Employees (Supervisor, Estimator, tech 3, 2, 1, Assistant). A department's tile: all of its estimates (Restoration's are water damage, mold and the ones not sorted), with its In charge from Reports. A supervisor's tile: someone under With in Reports, with the estimates they're assigned to in Housecall Pro (the department's In charge has the rest); tap one to see only theirs, then Water damage, Mold or Fire/Smoke for only theirs of that kind (those tiles show their numbers while they're picked). Tap tiles to pick any mix. Freddy's Visits: Job type Freddy Visit (or the tag) in no department: visits, not estimates, so they're counted (done, to come) and left out of every rate and of All estimates.", doc.stFrom ? h("span", { id: "estHowSt", text: ` ServiceTitan (from ${lbDayText(doc.stFrom)}): one estimate a job, its ServiceTitan estimates its options: approved when one is Sold (approved: what was sold; estimated: its largest); a Dismissed one isn't counted, so all of them dismissed, or the job canceled, is canceled. Its day: the job's first visit, else the day it was made. In charge: of the technicians on that visit. Restoration's kind: the job type (water, mold, fire). Every built ServiceTitan estimate counts as sent for now; an estimate visit with nothing built yet isn't sent. Each day comes from one place: Housecall Pro's estimates until ${lbDayText(lbAddDays(doc.stFrom, -1))}, ServiceTitan's from ${lbDayText(doc.stFrom)}. Read all reads every ServiceTitan estimate again.` }) : null), "How it's counted");
   // the people (whoever sees them all): a tile each, under the groups; without names in Reports, a word on where to set them
   const inGrp = allOn ? list : listAll.filter(e => sel.some(k => inKey(grpOf.get(e), k)));
   const onlyVisits = sel.length === 1 && sel[0] === "v";   // Freddy's visits alone: no estimate statuses
@@ -22176,11 +22177,11 @@ function estRowEl(e, today) {
         : h("span", { class: "est-cl" }, h("b", { text: e.client || "No name" }),
         h("small", { text: e.addr })),
       // water or mold: the estimate's tag in Housecall Pro (locked); no tag: says so
-      h("span", { class: "est-grp", title: e.tags ? `Tags in Housecall Pro: ${e.tags}` : estGroup(e) === "u" ? "No Water, Mold or Fire/Smoke tag on this estimate in Housecall Pro (or more than one)" : "" },
+      h("span", { class: "est-grp", title: e.tags ? `Tags in Housecall Pro: ${e.tags}` : estGroup(e) === "u" ? (/^st-/.test(e.id) ? "Its ServiceTitan job type doesn't say Water, Mold or Fire" : "No Water, Mold or Fire/Smoke tag on this estimate in Housecall Pro (or more than one)") : "" },
         h("i", { class: "est-chip " + estGroup(e) }, h("i", { class: "est-dot " + estGroup(e) }), grpName(e)), estGroup(e) === "u" ? h("small", { class: "est-notag", text: "no Water/Mold/Fire tag" }) : null),
       visit ? h("span", { class: "est-amt" }, h("b", { class: "muted", text: "–" })) : h("span", { class: "est-amt", title: (e.opts || []).length > 1 || gone ? estOptsTip(e) : "" }, h("b", { text: lbMoney(estValue(e) / 100) }),
         opts.length > 1 || gone ? h("small", { text: [opts.length > 1 ? `${opts.length} options${e.st === "approved" && e.est !== e.appr ? `, up to ${lbMoney(e.est / 100)}` : ""}` : "",
-          gone ? `${gone} deleted in Housecall Pro` : ""].filter(Boolean).join(" · ") }) : null),
+          gone ? (/^st-/.test(e.id) ? `${gone} dismissed in ServiceTitan` : `${gone} deleted in Housecall Pro`) : ""].filter(Boolean).join(" · ") }) : null),
       stEl(e),
       h("span", { class: "est-in" }, e.inc ? h("b", { text: e.inc }) : h("span", { class: "muted", text: "Nobody assigned" }),
         e.inc && (e.incRole || others.length) ? h("small", { text: [LB_ROLES[e.incRole] || "", others.length ? `with ${others.join(", ")}` : ""].filter(Boolean).join(" · ") }) : null));
@@ -27707,7 +27708,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 381;                   // the same number as sw.js's CACHE ("voda-fleet-v381"): both go up with every change
+const APP_BUILD = 382;                   // the same number as sw.js's CACHE ("voda-fleet-v382"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
