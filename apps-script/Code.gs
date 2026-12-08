@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 204;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 205;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6411,7 +6411,12 @@ function cashToRead_(jobs, have, now, force) {
 }
 /** A turn of reading (about 20 seconds): { ok, read, left, done }. The app asks again until done. */
 function cashSync_(req) {
-  if (!hcpKey_()) return { ok: false, error: "no_key" };
+  // ServiceTitan's payments first (read every few minutes; Read again: now): a failure there doesn't stop Housecall Pro's
+  let st;
+  try { st = cashSyncSt_(!!req.force); } catch (e) { st = { ok: false, error: "st_unreachable", why: String(e && e.message || e).slice(0, 120), area: "payments" }; }
+  const stErr = st && !st.ok && st.error !== "st_no_keys" ? { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "payments" } : null;
+  const withSt = function (r) { if (stErr) r.stErr = stErr; if (st && st.ok) r.stRead = st.read || 0; return r; };
+  if (!hcpKey_()) return st && st.ok ? withSt({ ok: true, read: 0, failed: 0, left: 0, done: true }) : { ok: false, error: "no_key" };
   const tz = Session.getScriptTimeZone(), start = Date.now(), s = cashSheet_(true), have = cashRows_(s), jobs = cashJobs_();
   const todo = cashToRead_(jobs, have, start, !!req.force);
   let read = 0, failed = 0;
@@ -6427,7 +6432,7 @@ function cashSync_(req) {
       lines.push([id, j.day, j.dep, j.inv, j.client, j.c, j.owes, new Date().toISOString(), JSON.stringify(pays)]);
       read++;
     });
-    if (stop) return { ok: false, error: stop };
+    if (stop) return withSt({ ok: false, error: stop });
   }
   if (lines.length) withLock_(function () {   // written by job: its line again, else a new one (read again inside the lock)
     const now = cashRows_(s), adds = [];
@@ -6436,7 +6441,126 @@ function cashSync_(req) {
     cashTouch_();
   });
   const left = Math.max(0, todo.length - read - failed);
-  return { ok: true, read: read, failed: failed, left: left, done: left === 0 };
+  return withSt({ ok: true, read: read, failed: failed, left: left, done: left === 0 });
+}
+/* ---- Money in from ServiceTitan: each payment recorded there (each payment is in one system only, so Housecall Pro's
+   and ServiceTitan's add up), on the day it was paid, from ST_PAY_FROM on (Script property; else the day payments
+   started being recorded in ServiceTitan, Dec 4, or the switch if earlier). Read from ServiceTitan's payments (the
+   first time and after a new way of reading: those made from that day on; then what changed since the last read,
+   every few minutes at most; Read again: now) onto the "Payments ST" tab, one line a payment and invoice it's applied
+   to (what isn't applied to an invoice: a line of its own). A refund: the money out, on its day. A voided or inactive
+   payment, or one paid before ST_PAY_FROM (Housecall Pro's history brought into ServiceTitan), isn't counted. Each line
+   is the job Operations has (its id "st-<job>i<invoice>", its day and department); a job not on Operations' days yet:
+   its invoice's (an old Housecall Pro job carried on: Housecall Pro's department). ---- */
+const CASH_ST_SHEET = "Payments ST", CASH_ST_AT = "CASH_ST_AT", CASH_ST_VER = "CASH_ST_VER", CASH_ST_V = "1", CASH_ST_EVERY_S = 300, CASH_ST_FROM = "2026-12-04";
+const CASH_ST_COLS = ["Payment id", "Paid", "Cents", "Invoice id", "Line id", "Job #", "Department", "Job day", "Client", "Type"];
+function cashStFrom_() {
+  const v = String(PropertiesService.getScriptProperties().getProperty("ST_PAY_FROM") || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : [CASH_ST_FROM, stFrom_()].sort()[0];
+}
+/** The tab's lines: [{ pay, day, cents, inv, id, num, dep, jobDay, client, type }]. */
+function cashStLines_() {
+  const tz = Session.getScriptTimeZone(), d = function (v) { return v instanceof Date ? Utilities.formatDate(v, tz, "yyyy-MM-dd") : String(v || ""); };
+  return pcRows_(CASH_ST_SHEET, CASH_ST_COLS.length).filter(function (r) { return r[0]; }).map(function (r) {
+    return { pay: String(r[0]), day: d(r[1]), cents: Math.round(Number(r[2]) || 0), inv: String(r[3] || ""), id: String(r[4] || ""), num: String(r[5] || ""), dep: String(r[6] || "o"),
+      jobDay: d(r[7]), client: String(r[8] || ""), type: String(r[9] || "") };
+  });
+}
+/** Operations' ServiceTitan jobs by invoice id: { invoiceId: { id ("st-<job>i<invoice>"), day, dep, num, client } }. */
+function cashStJobs_(rows) {
+  const st = rows || revRows_(revStSheet_(false)), out = {};
+  Object.keys(st).sort().forEach(function (d) {
+    let js = null;
+    try { js = JSON.parse(st[d][14] || "null"); } catch (e) { js = null; }
+    if (!Array.isArray(js)) return;
+    js.forEach(function (x) {
+      const m = /^st-\d+i(\d+)$/.exec(String(x[0] || ""));
+      if (m && !out[m[1]]) out[m[1]] = { id: String(x[0]), day: d, dep: "rcp".indexOf(String(x[3] || "")) >= 0 && x[3] ? String(x[3]) : "o", num: String(x[1] || ""), client: String(x[2] || "") };
+    });
+  });
+  return out;
+}
+function cashSyncSt_(force) {
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
+  const P = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), now = Date.now(), from = cashStFrom_();
+  let cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
+  if (!force && cache && cache.get("CASH_ST_RAN")) return { ok: true, read: 0, kept: true };
+  const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const dayOf = function (v) { const t = v ? new Date(v) : null; return t && !isNaN(t) ? Utilities.formatDate(t, tz, "yyyy-MM-dd") : ""; };
+  const ver = P.getProperty(CASH_ST_VER) !== CASH_ST_V, last = ver ? 0 : Number(P.getProperty(CASH_ST_AT)) || 0;
+  const q = last ? { modifiedOnOrAfter: new Date(last - 15 * 60e3).toISOString(), pageSize: 500, active: "Any" } : { createdOnOrAfter: titanUtc_(from), pageSize: 500, active: "Any" };
+  const got = titanAll_("/accounting/v2/tenant/{tenant}/payments", q, k, 40);
+  if (got.error) return fail(got, "payments");
+  // each payment: its lines (one an invoice it's applied to; what's left unapplied: one of its own), or none (voided…)
+  const fresh = {}, invIds = {};
+  got.list.forEach(function (p) {
+    if (!p || p.id == null) return;
+    const id = String(p.id), day = dayOf(p.date || p.paidOn || p.createdOn), type = String(p.type || (p.paymentType && p.paymentType.name) || "").slice(0, 40);
+    fresh[id] = [];
+    if (p.active === false || /void|fail|declin|cancel/i.test(String(p.status || "")) || !day || day < from) return;
+    const sign = /refund/i.test(type) || Number(p.total) < 0 ? -1 : 1, cust = stText_(p.customer && p.customer.name).slice(0, 60);
+    const parts = (Array.isArray(p.splits) ? p.splits.map(function (x) { return [x && x.invoiceId, x && x.amount]; }) : [])
+      .concat(Array.isArray(p.appliedTo) ? p.appliedTo.map(function (x) { return [x && (x.appliedTo || x.invoiceId), x && (x.appliedAmount != null ? x.appliedAmount : x.amount)]; }) : []);
+    let applied = 0;
+    parts.forEach(function (x) {
+      const cents = Math.round(Math.abs(Number(x[1]) || 0) * 100);
+      if (!cents) return;
+      applied += cents;
+      const inv = x[0] != null ? String(x[0]) : "";
+      if (inv) invIds[inv] = true;
+      fresh[id].push({ day: day, cents: sign * cents, inv: inv, client: cust, type: type });
+    });
+    const rest = Math.round(Math.abs(Number(p.total) || 0) * 100) - applied;   // not applied to an invoice (a deposit, a credit)
+    if (rest > 0) fresh[id].push({ day: day, cents: sign * rest, inv: "", client: cust, type: type });
+  });
+  // the jobs they're for: Operations' (its id, day, department); else the invoice's job
+  const jobsOf = cashStJobs_(), need = Object.keys(invIds).filter(function (i) { return !jobsOf[i]; }), invBy = {};
+  if (need.length) {
+    const r = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", need, k);
+    if (r.error) return fail(r, "invoices");
+    r.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  }
+  let hcp = null;
+  const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(stFrom_()); return hcp[num] || null; };
+  const lines = [];
+  Object.keys(fresh).forEach(function (pid) {
+    fresh[pid].forEach(function (l, i) {
+      const j = l.inv ? jobsOf[l.inv] : null, x = l.inv && !j ? invBy[l.inv] : null;
+      let id = "st-p" + pid + (l.inv ? "i" + l.inv : i ? "-" + i : ""), num = "", dep = "o", jobDay = "", client = l.client;
+      if (j) { id = j.id; num = j.num; dep = j.dep; jobDay = j.day; client = j.client || client; }
+      else if (x) {
+        const jnum = String((x.job && x.job.number) || x.jobNumber || ""), jid = String((x.job && x.job.id) || x.jobId || ""), old = hcpOf(jnum);
+        id = jid ? "st-" + jid + "i" + l.inv : "st-p" + pid + "i" + l.inv;
+        num = (jnum || String(x.referenceNumber || "")).slice(0, 30);
+        dep = old ? old.k : titanDept_(String((x.businessUnit && x.businessUnit.name) || ""));
+        jobDay = dayOf(x.invoiceDate) || "";
+        client = (old && old.client) || stText_(x.customer && x.customer.name).slice(0, 60) || client;
+      }
+      lines.push([pid, l.day, String(l.cents), l.inv, id, num, dep, jobDay, client, l.type]);
+    });
+  });
+  return withTabLock_(function () {
+    // the tab: every payment's lines as read now (one read again: its new lines; voided: none), the newest first
+    const W = CASH_ST_COLS.length, s = pcSheet_(CASH_ST_SHEET, CASH_ST_COLS), keep = [];
+    pcRows_(CASH_ST_SHEET, W).forEach(function (r) {
+      const row = r.map(function (v) { return v instanceof Date ? Utilities.formatDate(v, tz, "yyyy-MM-dd") : String(v); });
+      if (row[0] && !fresh[row[0]] && row[1] >= from) keep.push(row);   // (paid before the day payments count from: off)
+    });
+    const all = keep.concat(lines).sort(function (a, b) { return String(a[1]) < String(b[1]) ? 1 : String(a[1]) > String(b[1]) ? -1 : String(a[0]) < String(b[0]) ? 1 : -1; });
+    const n0 = Math.max(0, s.getLastRow() - 1);
+    if (n0) s.getRange(2, 1, n0, W).clearContent();
+    if (all.length) {
+      if (s.getMaxRows() < all.length + 1) s.insertRowsAfter(s.getMaxRows(), all.length + 51 - s.getMaxRows());
+      s.getRange(2, 1, all.length, W).setNumberFormat("@").setValues(all);
+    }
+    P.setProperty(CASH_ST_AT, String(now));
+    P.setProperty(CASH_ST_VER, CASH_ST_V);
+    if (cache) { try { cache.put("CASH_ST_RAN", "1", CASH_ST_EVERY_S); } catch (e) { /* every time */ } }
+    cashTouch_();   // Money in's kept answers: made again (what came in, and when it was read)
+    return { ok: true, read: got.list.length, lines: all.length };
+  });
 }
 /** The payments that came in from..to (up to 2 years): items [day paid, cents, department, job day, invoice #, client,
  *  job id], oldest first; left: jobs still to read; at: when the newest was read. */
@@ -6466,9 +6590,32 @@ function cashReadNow_(req, from, to) {
     if (h.at > at) at = h.at;
     h.pays.forEach(function (p) { if (p[0] >= from && p[0] <= to) items.push([p[0], p[1], j.dep, j.day, h.inv, h.client, id]); });
   });
+  // ServiceTitan's: each line as Operations has its job now (its day, its department), from ST_PAY_FROM on
+  const P = PropertiesService.getScriptProperties(), stAt = Number(P.getProperty(CASH_ST_AT)) || 0, stOn = !!stAt;
+  const cut = stFrom_(), stRows = stOn ? revRows_(revStSheet_(false)) : {}, stJobs = stOn ? cashJobs_(stRows) : {}, lines = stOn ? cashStLines_() : [], stHave = {};
+  const stFromNow = stOn ? cashStFrom_() : "", byInv = stOn ? cashStJobs_(stRows) : {};
+  lines.forEach(function (l) {
+    if (l.day < stFromNow) return;
+    // its job as Operations has it now: by its id, else by its invoice (a job read onto Operations after the payment)
+    const v = !stJobs[l.id] && l.inv && byInv[l.inv] ? byInv[l.inv].id : l.id, j = stJobs[v], dep = j ? j.dep : l.dep, day = j ? j.day : l.jobDay;
+    if (l.day >= from && l.day <= to) items.push([l.day, l.cents, dep, day, j ? j.inv : l.num, (j && j.client) || l.client, v]);
+    (stHave[v] || (stHave[v] = { pays: [] })).pays.push([l.day, l.cents]);
+  });
   items.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : b[1] - a[1]; });
-  const out = { ok: true, items: items, left: cashToRead_(jobs, have, Date.now(), false).length, at: at ? new Date(at).toISOString() : "" };
-  if (cmp) out.cmp = cashCmp_(rows, have, items, from, to, jf, jt);
+  const out = { ok: true, items: items, left: cashToRead_(jobs, have, Date.now(), false).length, at: at ? new Date(at).toISOString() : "",
+    stAt: stAt ? new Date(stAt).toISOString() : "", stFrom: stFromNow,
+    // ServiceTitan's due a read (connected, not read for a few minutes): the app asks for one
+    stDue: !titanKeys_().missing.length && Date.now() - stAt > CASH_ST_EVERY_S * 1000 };
+  if (cmp) {
+    // the jobs Collected counts: Housecall Pro's days before the switch, ServiceTitan's from it (each ServiceTitan job
+    // read: its payments, or none)
+    const all = {}, allHave = {};
+    Object.keys(rows).forEach(function (d) { if (!stOn || d < cut) all[d] = rows[d]; });
+    Object.keys(stRows).forEach(function (d) { if (d >= cut) all[d] = stRows[d]; });
+    Object.keys(have).forEach(function (id) { allHave[id] = have[id]; });
+    if (stOn) Object.keys(stJobs).forEach(function (id) { allHave[id] = { pays: stHave[id] ? stHave[id].pays : [], at: stAt }; });
+    out.cmp = cashCmp_(all, allHave, items, from, to, jf, jt);
+  }
   return out;
 }
 /** Money in next to Collected, for the jobs dated jf..jt (the Revenue tab's days, counted as Collected counts them:

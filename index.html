@@ -9577,7 +9577,7 @@ const TITAN_DAY_API = 177;                               // the Google script ve
 const titanCan = () => !!session && isAdmin() && (!apiLevel || apiLevel >= TITAN_DAY_API);   // (the script's version not known yet: shown, read once it is)
 const TITAN_DEPS = [["r", "Restoration", "Restoration"], ["c", "Cleaning", "Cleaning"], ["p", "Repairs", "Reconstruction"]];
 const TITAN_STATES = ["VA", "MD", "DC"];
-const TITAN_AREAS = { report: "The report \u201cVODA Hub estimates\u201d", names: "Business units and job types", bu: "Business units", jt: "Job types", jobs: "Jobs", appts: "Appointments", invoices: "Invoices", estimates: "Estimates", timesheets: "Job timesheets", calls: "Calls" };
+const TITAN_AREAS = { report: "The report \u201cVODA Hub estimates\u201d", payments: "Payments", names: "Business units and job types", bu: "Business units", jt: "Job types", jobs: "Jobs", appts: "Appointments", invoices: "Invoices", estimates: "Estimates", timesheets: "Job timesheets", calls: "Calls" };
 const TITAN_STALE = 3 * 60e3;                            // today: read again when what's on screen is older than this
 const titanJobUrl = id => `https://go.servicetitan.com/#/Job/Index/${encodeURIComponent(id)}`;
 const K_TITAN_SUB = "voda.titanSub", K_TITAN_PER = "voda.titanPer";
@@ -15210,11 +15210,13 @@ const REV_PER = { day: "Day", week: "Week", month: "Month", year: "Year", dates:
 /* ---- Operations › Money in: every payment on the day it came in, whatever the job's day (a balance from March paid
    on November 21 counts on November 21). Jobs / Money in beside the periods; the same Day, Week, Month, Year and Dates.
    The Google script reads each job's payments from Housecall Pro onto its Payments tab, in turns (the first time:
-   every job, a few minutes); after that only what changed. ---- */
+   every job, a few minutes); after that only what changed. ServiceTitan's payments too (each payment is in one system
+   only, so both add up), from the day payments started there (stFrom), every few minutes onto its Payments ST tab;
+   a ServiceTitan payment's line is its job on Operations (its # opens the invoice in ServiceTitan). ---- */
 const CASH_API = 121;                                    // the Google script version with Money in
 const CASH_CMP_API = 122;                                // ... and with Money in next to Collected
-let cashDoc = null;                                      // { key: "from|to|jt", items: [[day paid, ¢, dep, job day, inv #, client, job id]], cmp, left, at, t }
-const cashSt = { loading: "", syncing: false, err: "", left: 0, force: false };
+let cashDoc = null;                                      // { key: "from|to|jt", items: [[day paid, ¢, dep, job day, inv #, client, job id]], cmp, left, at, stAt, stFrom, t }
+const cashSt = { loading: "", syncing: false, err: "", stErr: "", left: 0, force: false };
 const cashCan = () => canSee("revenue") && (!apiLevel || apiLevel >= CASH_API);
 /** The payments from..to, or null while they load (asked for here; read again after 3 minutes). jt: the last day of the
  *  jobs Collected counts (from..jt), to set Money in next to it; null: none (the period hasn't started for Collected). */
@@ -15229,9 +15231,9 @@ async function cashLoad(from, to, jt) {
   try {
     const out = await api("cashRead", Object.assign({ from, to }, jt ? { jf: from, jt } : {}));
     const cmp = out.cmp && typeof out.cmp === "object" && Array.isArray(out.cmp.diff) ? out.cmp : null;
-    cashDoc = { key, items: Array.isArray(out.items) ? out.items : [], cmp, left: Number(out.left) || 0, at: out.at || "", t: Date.now() };
+    cashDoc = { key, items: Array.isArray(out.items) ? out.items : [], cmp, left: Number(out.left) || 0, at: out.at || "", stAt: out.stAt || "", stFrom: out.stFrom || "", t: Date.now() };
     cashSt.left = cashDoc.left; cashSt.err = ""; retryOk("cash");
-    if (cashDoc.left && !cashSt.syncing) cashSync(false);
+    if ((cashDoc.left || out.stDue) && !cashSt.syncing) cashSync(false);   // Housecall Pro's jobs to read, or ServiceTitan's payments due
   } catch (e) { cashSt.err = retryLater("cash", e, () => { if (view.tab === "revenue") renderRevenue(); else dashRedraw(); }) ? "" : revErrText(e); }
   finally { if (cashSt.loading === key) cashSt.loading = ""; }
   if (view.tab === "revenue") renderRevenue(); else dashRedraw();
@@ -15244,6 +15246,8 @@ async function cashSync(force) {
     for (let n = 0, first = !!force; n < 400; n++, first = false) {
       const out = await api("cashSync", { force: first }, 170000);
       cashSt.left = Number(out.left) || 0; cashPaintStatus();
+      if (first || out.stErr) cashSt.stErr = out.stErr ? titanDayErr(Object.assign({ area: "payments" }, out.stErr)) : "";   // ServiceTitan's payments: why not (Housecall Pro's go on)
+      if (out.stRead && cashDoc) { cashDoc.t = 0; if (view.tab === "revenue") renderRevenue(); }   // ServiceTitan's read: shown now, while Housecall Pro's go on
       if (out.done || (!out.read && !first)) break;
     }
     retryOk("cashSync");
@@ -15252,7 +15256,7 @@ async function cashSync(force) {
   if (cashDoc) cashDoc.t = 0;   // read again with what came in
   if (view.tab === "revenue") renderRevenue();
 }
-const cashStatusText = () => (cashSt.syncing ? `Reading payments from Housecall Pro…${cashSt.left ? ` ${fmt(cashSt.left)} job${cashSt.left === 1 ? "" : "s"} to go` : ""}` : "");
+const cashStatusText = () => (cashSt.syncing ? `Reading payments…${cashSt.left ? ` ${fmt(cashSt.left)} Housecall Pro job${cashSt.left === 1 ? "" : "s"} to go` : ""}` : "");
 function cashPaintStatus() { const el = $("cashSyncing"); if (el) el.textContent = cashStatusText(); }
 /** A day's (or a few days') payments: when, who, the job (its day, invoice, department), how much; the total. */
 function cashDayDlg(items, title) {
@@ -15381,8 +15385,9 @@ function cashEl(per, r, today, jt) {
   const to = r.to > today ? today : r.to, doc = cashFor(r.from, to, jt);
   const status = h("p", { class: "lb-sub rev-status" + (cashSt.syncing ? " busy" : ""), id: "cashStatus", role: "status" },
     h("span", { id: "cashSyncing", text: cashStatusText() }),
-    !cashSt.syncing && doc ? `Payments from Housecall Pro${doc.at ? ` · read ${revReadText(doc.at)}` : ""} · each on the day it came in` : null,
-    cashSt.err ? h("span", { class: "dlg-err", text: ` ${cashSt.err}` }) : null);
+    !cashSt.syncing && doc ? `Payments from Housecall Pro${doc.at ? ` · read ${revReadText(doc.at)}` : ""}${doc.stAt ? ` and ServiceTitan (from ${lbDayText(doc.stFrom)}) · read ${revReadText(doc.stAt)}` : ""} · each on the day it came in` : null,
+    cashSt.err ? h("span", { class: "dlg-err", text: ` ${cashSt.err}` }) : null,
+    cashSt.stErr && isAdmin() ? h("span", { class: "dlg-err", id: "cashStErr", text: ` ServiceTitan's payments couldn't be read (shown as last read): ${cashSt.stErr}` }) : null);
   if (!doc) return [status, h("p", { class: "loading", id: "cashLoading", text: "Loading the payments…" })];
   const sum = (a, b) => { const o = { r: [0, 0], c: [0, 0], p: [0, 0], o: [0, 0], t: [0, 0], old: 0, items: [] };
     for (const x of doc.items) if (x[0] >= a && x[0] <= b) { const k = o[x[2]] && x[2] !== "t" ? x[2] : "o"; o[k][0] += x[1]; o[k][1]++; o.t[0] += x[1]; o.t[1]++; if (x[3] && x[3] < r.from) o.old += x[1]; o.items.push(x); }
@@ -15413,7 +15418,7 @@ function cashEl(per, r, today, jt) {
     x ? h("td", { class: "tot" + (x.t[0] ? "" : " zero") }, revCash(x.t[0]), x.t[1] ? h("small", null, pays(x.t[1]), x.old ? h("span", { class: "cash-oldn", text: ` · ${revShort(x.old)} older jobs` }) : null) : null) : h("td", { class: "tot", text: "–" }));
   const table = h("div", { class: "panel" }, h("div", { class: "lb-scroll" }, h("table", { class: "lb-table cash-table", id: "cashTable" },
     h("thead", null, head), h("tbody", null, lines.map(L => row(L, L.future ? null : sum(L.a, L.b)))), h("tfoot", null, row(null, all, true)))));
-  const how = howFold("cashHow", h("p", { class: "hint", text: `Money in: every payment on the day it came in, whatever the job's day: a balance from March paid on November 21 counts on November 21 (Jobs counts it in March, the job's day). Deposits count on the day they're paid; a failed or voided payment doesn't count. From Housecall Pro: each job's invoices and their payments, for the days read in Jobs (from ${lbDayText(LB_FIRST_DAY)}). A job still owing is read again after 20 hours; Read again reads them now. Tap a line for its payments. The total splits in three: for the jobs dated in the period (the days Collected counts, to yesterday), for older jobs, and for jobs dated after (deposits, today's jobs). Tap the first to see it next to Collected, and the jobs where the two differ.` }), "How it's counted");
+  const how = howFold("cashHow", h("p", { class: "hint", text: `Money in: every payment on the day it came in, whatever the job's day: a balance from March paid on November 21 counts on November 21 (Jobs counts it in March, the job's day). Deposits count on the day they're paid; a failed or voided payment doesn't count. From Housecall Pro: each job's invoices and their payments, for the days read in Jobs (from ${lbDayText(LB_FIRST_DAY)}). A job still owing is read again after 20 hours; Read again reads them now. ${doc.stFrom ? `And ServiceTitan's payments (each payment is in one system only, so the two add up) from ${lbDayText(doc.stFrom)}, the day payments started there, read every few minutes (Read again: now): each on the day it was paid, for the job it's applied to (its day and department as on Operations; a job # opens its invoice in ServiceTitan); a refund takes the money off on its day; a voided payment doesn't count. ` : ""}Tap a line for its payments. The total splits in three: for the jobs dated in the period (the days Collected counts, to yesterday), for older jobs, and for jobs dated after (deposits, today's jobs). Tap the first to see it next to Collected, and the jobs where the two differ.` }), "How it's counted");
   return [status, tiles, table, how];
 }
 /** Money in in three parts (the total tile): for the jobs Collected counts (the period's, to yesterday), opening Money in
@@ -27712,7 +27717,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 386;                   // the same number as sw.js's CACHE ("voda-fleet-v386"): both go up with every change
+const APP_BUILD = 387;                   // the same number as sw.js's CACHE ("voda-fleet-v387"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
