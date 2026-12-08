@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 206;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 207;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7120,11 +7120,62 @@ function pickClear_(req) {
   try { CacheService.getScriptCache().remove(PICK_CACHE + ":n"); } catch (e) { /* read again anyway */ }
   return { ok: true, cleared: Object.keys(pickCleared_(s)) };
 }
+/* ---- Invoices not sent from ServiceTitan: its jobs finished (Completed) from the switch on whose invoice still owes
+   and wasn't sent to the client (the invoice's Sent Status in ServiceTitan: not sent; an invoice sent by text, or a
+   project's summary invoice, may not change it). Each as Housecall Pro's: { id "st-<job>i<invoice>" (the link opens the
+   invoice), inv (the job #), client, dep (its business unit; an old Housecall Pro job: Housecall Pro's department), amt
+   and due ¢ (its total and balance), proj (its Job type), ws (its status), day (finished) }. An invoice whose sent
+   status ServiceTitan doesn't give isn't listed (counted in unknown). ---- */
+const UNSENT_ST_PAGES = 20;
+function unsentSt_(k) {
+  const tz = Session.getScriptTimeZone(), cut = stFrom_();
+  const fail = function (r, area) { return { error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const done = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { completedOnOrAfter: titanUtc_(cut), pageSize: 200 }, k, UNSENT_ST_PAGES);
+  if (done.error) return fail(done, "jobs");
+  const jobs = done.list.filter(function (j) { return j && j.id != null && /complete/i.test(String(j.jobStatus || "")) && j.invoiceId != null; });
+  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", jobs.map(function (j) { return String(j.invoiceId); }), k);
+  if (inv.error) return fail(inv, "invoices");
+  const invBy = {};
+  inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  const open = [];
+  let unknown = 0;
+  jobs.forEach(function (j) {
+    const x = invBy[String(j.invoiceId)], due = Math.round((Number(x && x.balance) || 0) * 100);
+    if (!x || due <= 0) return;
+    const ss = String(x.sentStatus == null ? "" : x.sentStatus).replace(/[\s_-]/g, "").toLowerCase();
+    if (!ss) { unknown++; return; }
+    if (ss === "notsent" || ss === "unsent" || ss === "none") open.push([j, x, due]);
+  });
+  const cuBy = {};
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", open.map(function (o) { return String(o[0].customerId || ""); }), k);
+  if (!cu.error) cu.list.forEach(function (x) { if (x && x.id != null) cuBy[String(x.id)] = x; });
+  let hcp = null;
+  const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(cut); return hcp[num] || null; };
+  const items = open.map(function (o) {
+    const j = o[0], x = o[1], num = String(j.jobNumber || j.id), old = hcpOf(num), t = new Date(j.completedOn || "");
+    const bu = names.bu[String(j.businessUnitId || "")] || "", jt = names.jt[String(j.jobTypeId || "")] || "";
+    return { id: "st-" + j.id + "i" + j.invoiceId, inv: num, client: (old && old.client) || stText_(cuBy[String(j.customerId || "")] && cuBy[String(j.customerId || "")].name).slice(0, 60),
+      dep: old ? old.k : titanDept_(bu), amt: Math.round((Number(x.total) || 0) * 100), due: o[2], proj: (old && old.type) || jt, ws: String(j.jobStatus || "").slice(0, 30),
+      day: isNaN(t.getTime()) ? "" : Utilities.formatDate(t, tz, "yyyy-MM-dd") };
+  });
+  return { items: items, unknown: unknown, more: !!done.more };
+}
 function unsentRead_(req) {
   let cache = null;
   try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
   if (!req.force && cache) { try { const c = cache.get(UNSENT_CACHE); if (c) return Object.assign(JSON.parse(c), { cached: true }); } catch (e) { /* read it again */ } }
-  if (!hcpKey_()) return { ok: false, error: "no_key" };
+  // ServiceTitan's (from the switch on), next to Housecall Pro's; one failing doesn't hide the other
+  const k = titanKeys_();
+  let st = null;
+  if (!k.missing.length) { try { st = unsentSt_(k); } catch (e) { st = { error: "st_unreachable", why: String(e && e.message || e).slice(0, 120), area: "invoices" }; } }
+  if (!hcpKey_()) {
+    if (!st || st.error) return st ? { ok: false, error: st.error, status: st.status || 0, why: st.why || "", area: st.area } : { ok: false, error: "no_key" };
+    const only = { ok: true, at: new Date().toISOString(), src: "st", more: st.more, items: st.items.slice(0, 500), stUnknown: st.unknown };
+    if (cache) { try { cache.put(UNSENT_CACHE, JSON.stringify(only), 21600); } catch (e) { /* read again next time */ } }
+    return only;
+  }
   const tz = Session.getScriptTimeZone(), J = unsentJobs_(), since = (new Date().getFullYear() - 1) + "-01-01";
   let items = [], src = "invoices", more = false;
   // the invoices with something still due, page by page
@@ -7159,8 +7210,17 @@ function unsentRead_(req) {
       unsentList_(r.data).forEach(function (i) { if (unsentOpen_(i)) items.push(unsentItem_(i, list[k])); });
     });
   }
+  if (st && !st.error) {
+    // an old Housecall Pro job finished in ServiceTitan: its ServiceTitan invoice is the one (Housecall Pro's left out)
+    const stNums = {};
+    st.items.forEach(function (x) { stNums[String(x.inv).replace(/-\d+$/, "")] = true; });
+    items = items.filter(function (x) { return !stNums[String(x.inv || "").replace(/-\d+$/, "")]; }).concat(st.items);
+    if (st.more) more = true;
+  }
   items.sort(function (a, b) { return (a.day || "9") < (b.day || "9") ? -1 : (a.day || "9") > (b.day || "9") ? 1 : b.due - a.due; });
   const out = { ok: true, at: new Date().toISOString(), src: src, more: more, items: items.slice(0, 500) };
+  if (st && st.error) out.stErr = { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "invoices" };
+  else if (st) { out.st = true; out.stUnknown = st.unknown; }
   if (cache) { try { cache.put(UNSENT_CACHE, JSON.stringify(out), 21600); } catch (e) { /* too big to keep: read again next time */ } }
   return out;
 }

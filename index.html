@@ -18007,7 +18007,7 @@ function revArCsv(st) {
    Invoices › Unsent), read by the Google script when Operations opens (every 5 minutes at most) and kept on the phone:
    a row under the tiles (Restoration, Cleaning, Repairs: how many and what they're for), each opening the list. */
 const UNSENT_API = 61;
-let unsentDoc = store.get("voda.unsent") || null;          // { items, at, src, more }
+let unsentDoc = store.get("voda.unsent") || null;          // { items, at, src, more, st (ServiceTitan's checked too), stErr, stUnknown }
 const unsentSt = { busy: false, err: "", t: 0 };
 let unsentRedraw = null;                                  // the open list, drawn again when a read comes in
 const unsentOf = k => ((unsentDoc && unsentDoc.items) || []).filter(x => k === "all" || (x.dep || "o") === k);
@@ -18023,7 +18023,8 @@ async function unsentLoad(force) {
   unsentSt.busy = true; unsentSt.err = ""; unsentPaint();
   try {
     const out = await api("unsentRead", { force: !!force }, 170000);
-    unsentDoc = { items: Array.isArray(out.items) ? out.items : [], at: out.at || new Date().toISOString(), src: out.src || "", more: !!out.more };
+    unsentDoc = { items: Array.isArray(out.items) ? out.items : [], at: out.at || new Date().toISOString(), src: out.src || "", more: !!out.more,
+      st: !!out.st || out.src === "st", stErr: out.stErr ? titanDayErr(Object.assign({ area: "invoices" }, out.stErr)) : "", stUnknown: Number(out.stUnknown) || 0 };
     store.set("voda.unsent", unsentDoc); retryOk("unsent");
   } catch (e) { unsentSt.err = retryLater("unsent", e, () => { unsentSt.t = 0; if (view.tab === "revenue") unsentLoad(false); }) ? "" : revErrText(e); }
   finally { unsentSt.busy = false; unsentSt.t = Date.now(); unsentPaint(); }
@@ -18035,7 +18036,7 @@ function unsentEl() {
   const deps = REV_DEPTS.filter(([k]) => k !== "o" || unsentOf("o").length);
   return h("div", { class: "rev-unsent", id: "revUnsent", style: `--ru-n:${deps.length > 3 ? 2 : deps.length}` },   // a phone: one row of 3; 4 (Other too): 2 by 2
     h("span", { class: "ru-h" }, h("small", { text: "Invoices not sent" }),
-      h("em", { class: "ru-at" }, unsentSt.busy ? "Checking Housecall Pro…" : unsentSt.err ? h("span", { class: "ru-err", text: unsentSt.err }) : have ? `Finished jobs · checked ${revReadText(unsentDoc.at)}` : "Finished jobs",
+      h("em", { class: "ru-at" }, unsentSt.busy ? "Checking…" : unsentSt.err ? h("span", { class: "ru-err", text: unsentSt.err }) : have ? `Finished jobs · checked ${revReadText(unsentDoc.at)}` : "Finished jobs",
         !unsentSt.busy ? h("button", { class: "ru-again", type: "button", id: "revUnsentAgain", onclick: () => unsentLoad(true) }, unsentSt.err ? "Try again" : "Check now") : null)),
     deps.map(([k, name, short]) => { const xs = unsentOf(k), due = xs.reduce((n, x) => n + (Number(x.due) || 0), 0);
       return h("button", { class: "ru-d" + (have && !xs.length ? " zero" : ""), type: "button", "data-k": k, "aria-label": `${name}: ${xs.length} invoices not sent`, onclick: () => unsentDlg(k) },
@@ -18056,7 +18057,9 @@ function unsentDlg(dep) {
     const shown = byDep(st.dep);
     const dayText = d => { if (!d) return "–"; const x = lbDate(d), old = d.slice(0, 4) !== today.slice(0, 4);
       return [h("span", { class: "t-long", text: `${MONTHS[x.getMonth()]} ${x.getDate()}${old ? `, ${d.slice(0, 4)}` : ""}` }), h("span", { class: "t-short", text: `${x.getMonth() + 1}/${x.getDate()}${old ? `/${d.slice(2, 4)}` : ""}` })]; };
-    const status = unsentSt.busy ? "Checking Housecall Pro…" : unsentSt.err ? unsentSt.err : unsentDoc ? `Checked ${revReadText(unsentDoc.at)}.` : "Not checked yet.";
+    const status = (unsentSt.busy ? "Checking…" : unsentSt.err ? unsentSt.err : unsentDoc ? `Checked ${revReadText(unsentDoc.at)}.` : "Not checked yet.")
+      + (unsentDoc && unsentDoc.stErr && isAdmin() ? ` ServiceTitan's couldn't be checked (Housecall Pro's are here): ${unsentDoc.stErr}` : "")
+      + (unsentDoc && unsentDoc.stUnknown ? ` ${fmt(unsentDoc.stUnknown)} ServiceTitan invoice${unsentDoc.stUnknown === 1 ? " doesn't" : "s don't"} say whether ${unsentDoc.stUnknown === 1 ? "it was" : "they were"} sent: not listed.` : "");
     box.replaceChildren(...[
       h("div", { class: "ru-top" }, h("p", { class: "meta" + (unsentSt.busy ? " rev-status busy" : ""), id: "rvUnsentStatus", text: status + (unsentDoc && unsentDoc.src === "jobs" ? " (Read job by job: Housecall Pro's invoice list couldn't be read.)" : "") + (unsentDoc && unsentDoc.more ? " Only the first ones are shown." : "") }),
         !unsentSt.busy ? h("button", { class: "btn small", type: "button", id: "rvUnsentAgain", onclick: () => unsentLoad(true) }, "Check again") : null),
@@ -18079,7 +18082,7 @@ function unsentDlg(dep) {
   unsentRedraw = draw;
   openDialog(h("div", { class: "rp-dlg rv-unpaid rv-unsent" },
     h("h3", { id: "dlgTitle", text: "Invoices not sent" }),
-    h("p", { class: "hint", id: "rvUnsentSpan", text: "Finished jobs whose invoice still owes and hasn't been sent to the client (Housecall Pro's Invoices › Unsent), the oldest first. Day: the job's day; Days: since then." }),
+    h("p", { class: "hint", id: "rvUnsentSpan", text: `Finished jobs whose invoice still owes and hasn't been sent to the client (Housecall Pro's Invoices › Unsent${unsentDoc && unsentDoc.st ? `; ServiceTitan's jobs finished from ${lbDayText(revStFrom())} whose invoice's Sent Status is Not sent, a job # opening the invoice in ServiceTitan (an invoice sent by text may still say Not sent)` : ""}), the oldest first. Day: the job's day; Days: since then.` }),
     box,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))));
   draw();
@@ -27717,7 +27720,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 388;                   // the same number as sw.js's CACHE ("voda-fleet-v388"): both go up with every change
+const APP_BUILD = 389;                   // the same number as sw.js's CACHE ("voda-fleet-v389"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
