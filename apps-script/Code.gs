@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 203;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 204;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -476,7 +476,7 @@ function doPost(e) {
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         const out = revBooked_(req);
         // the day's schedule as it started: kept by the 6 AM run, else by the day's first read of Today's revenue
-        if (out.ok && out.when === "today") { out.shot = shotTrigger_(); if (!shotHave_(out.from)) try { withTabLock_(function () { shotKeep_(out); }); } catch (e) { /* kept on the next read */ } }
+        if (out.ok && out.when === "today") { out.shot = shotTrigger_(); if (!shotHave_(out.from, out.src)) try { withTabLock_(function () { shotKeep_(out); }); } catch (e) { /* kept on the next read */ } }
         return json_(out);
       }
       case "revSched":
@@ -7035,6 +7035,9 @@ const REV_BOOKED_MAX = 1500;   // visits listed (the totals count them all)
 function revBooked_(req) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
   const future = req.when === "future", from = future ? tmAddDays_(today, 1) : today;
+  // from the switch on, the schedule is ServiceTitan's (Housecall Pro's old bookings left there aren't counted twice)
+  const k = titanKeys_();
+  if (!k.missing.length && from >= stFrom_()) return revBookedSt_(future, today, from, k);
   let jobs = [], more = false;
   if (!future) {
     const got = hcpJobsIn_(today, today);
@@ -7066,6 +7069,85 @@ function revBooked_(req) {
   list.sort(function (a, b) { return a[5] < b[5] ? -1 : a[5] > b[5] ? 1 : b[4] - a[4]; });
   return { ok: true, when: future ? "future" : "today", from: from, to: future ? last : today, depts: depts, jobs: list.slice(0, REV_BOOKED_MAX), more: more || list.length > REV_BOOKED_MAX, at: new Date().toISOString() };
 }
+/** Today's revenue / Future revenue from ServiceTitan: its visits today (done, under way or still to come), or from
+ *  tomorrow to the last one booked, counted as Operations counts ServiceTitan's days, so the morning's schedule and
+ *  what's produced match: a job's money (its invoice) on its last visit (that one canceled: its latest still on), the
+ *  job new on its first visit; canceled jobs and visits left out; an estimate visit (its Job type says Estimate) with
+ *  nothing on its invoice left out; an old Housecall Pro job carried on: only what Housecall Pro didn't count; its
+ *  department by its business unit. One line a job a day; its id is Operations' ("st-<job>i<invoice>"). The same answer
+ *  as Housecall Pro's, src "st". */
+function revBookedSt_(future, today, from, k) {
+  const tz = Session.getScriptTimeZone();
+  const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const q = { startsOnOrAfter: titanUtc_(from), pageSize: 300 };
+  if (!future) q.startsBefore = titanUtc_(tmAddDays_(today, 1));
+  const appts = titanAll_("/jpm/v2/tenant/{tenant}/appointments", q, k, future ? 12 : 5);
+  if (appts.error) return fail(appts, "appts");
+  const off = function (x) { return /cancel/i.test(String((x && (x.jobStatus || x.status)) || "")); };
+  const dayOf = function (a) { const t = new Date(a && a.start); return isNaN(t) ? "" : Utilities.formatDate(t, tz, "yyyy-MM-dd"); };
+  const visits = appts.list.filter(function (a) { const d = a && dayOf(a); return a && !off(a) && a.jobId != null && d && (future ? d >= from : d === today); });
+  const seenA = {}, jobs = {};
+  appts.list.forEach(function (a) { if (a && a.id != null) seenA[String(a.id)] = a; });
+  if (visits.length) {
+    const r = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", visits.map(function (a) { return String(a.jobId); }), k);
+    if (r.error) return fail(r, "jobs");
+    r.list.forEach(function (j) { if (j && j.id != null) jobs[String(j.id)] = j; });
+  }
+  const live = Object.keys(jobs).map(function (id) { return jobs[id]; }).filter(function (j) { return !off(j); });
+  // the visit each job's money goes on: its last; that one canceled, its latest still on (as Operations)
+  const outside = live.map(function (j) { return String(j.lastAppointmentId || ""); }).filter(function (id) { return id && !seenA[id]; });
+  if (outside.length) {
+    const r = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", outside, k);
+    if (r.error) return fail(r, "appts");
+    r.list.forEach(function (a) { if (a && a.id != null) seenA[String(a.id)] = a; });
+  }
+  const moneyOf = {};
+  for (let i = 0; i < live.length; i++) {
+    const j = live[i], lastA = seenA[String(j.lastAppointmentId || "")];
+    if (!lastA || !off(lastA)) { moneyOf[String(j.id)] = String(j.lastAppointmentId || ""); continue; }
+    const all = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: j.id, pageSize: 100 }, k, 3);
+    if (all.error) return fail(all, "appts");
+    const on = all.list.filter(function (a) { return a && !off(a) && a.start; }).sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); });
+    moneyOf[String(j.id)] = on.length ? String(on[on.length - 1].id) : "";
+  }
+  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", live.map(function (j) { return String(j.invoiceId || ""); }), k);
+  if (inv.error) return fail(inv, "invoices");
+  const invBy = {}, cuBy = {};
+  inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", live.map(function (j) { return String(j.customerId || ""); }), k);
+  if (!cu.error) cu.list.forEach(function (x) { if (x && x.id != null) cuBy[String(x.id)] = x; });
+  let hcp = null;
+  const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(stFrom_()); return hcp[num] || null; };
+  const depts = {}, list = [], seen = {};
+  REV_DEPTS.forEach(function (x) { depts[x] = { cents: 0, jobs: 0, visits: 0 }; });
+  let last = "";
+  visits.sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); }).forEach(function (a) {
+    const jid = String(a.jobId), j = jobs[jid];
+    if (!j || off(j)) return;
+    const num = String(j.jobNumber || j.id), old = hcpOf(num);
+    const bu = names.bu[String(j.businessUnitId || "")] || "", jt = names.jt[String(j.jobTypeId || "")] || "";
+    const x = invBy[String(j.invoiceId || "")], total = Math.round((Number(x ? x.total : j.total) || 0) * 100);
+    if (!old && /estimate/i.test(jt) && total <= 0) return;   // an estimate visit: on Estimates, not here
+    const dk = old ? old.k : titanDept_(bu), cents = old ? Math.max(0, total - old.c) : total, d = dayOf(a), A = depts[dk] || depts.o;
+    const money = String(a.id) === moneyOf[jid] ? cents : 0, first = !old && String(a.id) === String(j.firstAppointmentId || "");
+    A.visits++;
+    if (d > last) last = d;
+    const key = jid + "|" + d;
+    if (seen[key]) { const y = seen[key]; y[4] += money; if (first && !y[7]) { y[7] = 1; A.jobs++; } A.cents += money; return; }   // one line a job a day
+    A.cents += money;
+    if (first) A.jobs++;
+    const sid = "st-" + jid + (/^\d{1,15}$/.test(String(j.invoiceId || "")) ? "i" + j.invoiceId : "");
+    const client = (old && old.client) || stText_(cuBy[String(j.customerId || "")] && cuBy[String(j.customerId || "")].name).slice(0, 60);
+    const row = [sid, num, client, dk, money, d, String(a.status || j.jobStatus || "").slice(0, 40), first ? 1 : 0];
+    seen[key] = row;
+    list.push(row);
+  });
+  list.sort(function (a, b) { return a[5] < b[5] ? -1 : a[5] > b[5] ? 1 : b[4] - a[4]; });
+  return { ok: true, src: "st", when: future ? "future" : "today", from: from, to: future ? last : today, depts: depts, jobs: list.slice(0, REV_BOOKED_MAX),
+    more: !!appts.more || list.length > REV_BOOKED_MAX, at: new Date().toISOString() };
+}
 /* ---- Today's revenue › scheduled vs produced. Every morning at 6 AM (a timed job, set up the first time Today's revenue
    is opened) the script keeps the day's schedule as it started: each visit [job id, invoice #, client, department,
    cents, first visit] on the "Morning schedule" tab, one row a day. A day no 6 AM run kept (it wasn't set up yet, or
@@ -7073,7 +7155,7 @@ function revBooked_(req) {
    compares each day's with what Operations counted for it (produced): what wasn't done, moved, was added, or changed
    price. ---- */
 const SHOT_SHEET = "Morning schedule", SHOT_COLS = ["Day", "Kept at", "Visits", "Jobs", "Cents", "Visits list"];
-const SHOT_HOUR = 6, SHOT_LIST_MAX = 400, SHOT_RANGE_MAX = 430, SHOT_DAY = "SHOT_DAY";
+const SHOT_HOUR = 6, SHOT_LIST_MAX = 400, SHOT_RANGE_MAX = 430, SHOT_DAY = "SHOT_DAY", SHOT_SRC = "SHOT_SRC";
 function shotTrigger_() {
   try {
     if (ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "revMorningShot"; })) return true;
@@ -7093,25 +7175,33 @@ function shotRows_() {
   });
   return out;
 }
-/** Is the day's kept already (a property: no read of the tab each time)? */
-function shotHave_(day) { return PropertiesService.getScriptProperties().getProperty(SHOT_DAY) === day; }
+/** Is the day's kept already (a property: no read of the tab each time)? src "st": kept from ServiceTitan's schedule (one
+ *  kept from Housecall Pro's that day is kept again, once, from ServiceTitan's). */
+function shotHave_(day, src) {
+  const P = PropertiesService.getScriptProperties();
+  return P.getProperty(SHOT_DAY) === day && (src !== "st" || P.getProperty(SHOT_SRC) === "st");
+}
 /** Keeps today's schedule from Today's revenue's answer (revBooked_ "today"), once a day: the first. */
 function shotKeep_(b) {
-  const day = String(b.from || ""), P = PropertiesService.getScriptProperties();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || shotHave_(day)) return false;
-  if (shotRows_()[day]) { P.setProperty(SHOT_DAY, day); return false; }
+  const day = String(b.from || ""), P = PropertiesService.getScriptProperties(), st = b.src === "st";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || shotHave_(day, b.src)) return false;
+  const kept = shotRows_()[day];
+  // kept already: as it is, unless it's Housecall Pro's and ServiceTitan's is here (its ids start "st-")
+  if (kept && (!st || kept.list.some(function (x) { return /^st-/.test(String(x[0])); }))) { P.setProperty(SHOT_DAY, day); P.setProperty(SHOT_SRC, st ? "st" : ""); return false; }
   const all = (b.jobs || []).map(function (j) { return [String(j[0]), String(j[1]), String(j[2]).slice(0, 60), String(j[3]), Math.round(Number(j[4]) || 0), j[7] ? 1 : 0]; });
   let jobs = 0, cents = 0;
   REV_DEPTS.forEach(function (k) { const a = (b.depts || {})[k] || {}; jobs += Number(a.jobs) || 0; cents += Number(a.cents) || 0; });
   const visits = REV_DEPTS.reduce(function (n, k) { return n + (Number(((b.depts || {})[k] || {}).visits) || 0); }, 0);
   pcUpsert_(SHOT_SHEET, SHOT_COLS, [[day, tmNow_().toISOString(), String(visits), String(jobs), String(cents), JSON.stringify(all.slice(0, SHOT_LIST_MAX))]]);
   P.setProperty(SHOT_DAY, day);
+  P.setProperty(SHOT_SRC, st ? "st" : "");
   return true;
 }
 /** The 6 AM run: today's schedule from Housecall Pro, kept (unless it's kept already). */
 function revMorningShot() {
   const today = Utilities.formatDate(tmNow_(), Session.getScriptTimeZone(), "yyyy-MM-dd");
-  if (shotHave_(today) || !hcpKey_()) return { ok: true, kept: false };
+  const st = !titanKeys_().missing.length && today >= stFrom_();
+  if (shotHave_(today, st ? "st" : "") || (!st && !hcpKey_())) return { ok: true, kept: false };
   const b = revBooked_({ when: "today" });
   if (!b.ok) return b;
   return { ok: true, kept: withTabLock_(function () { return shotKeep_(b); }) };
