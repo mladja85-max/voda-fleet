@@ -7001,15 +7001,18 @@ function pickFill_(today, read, deadline) {
   }
   return { left: wins.length - i, error: error };
 }
-/* ---- Equipment to pick up from ServiceTitan: its Restoration jobs (by business unit; an old Housecall Pro job carried
-   on: Housecall Pro's department) with a visit from the switch on (up to PICK_AHEAD days ahead), and whether the job's
-   invoice has a pickup line item (named with "pick up" or "pickup", as Housecall Pro's: "Final Inspection/Equipment
-   Pick Up", "VODA - Drying Equipment Pickup"; ServiceTitan's items are the job's, not a visit's). With one: picked up
-   once the job is Completed; else Pickup scheduled, on its last visit's day (past due once that day went by). None: Not
-   scheduled (unless No pickup needed: the same Pickups cleared tab, by job #). Canceled jobs and visits left out; an
-   estimate visit with nothing on its invoice isn't a job (as on Operations). Each as Housecall Pro's: { job (its #), id
-   "st-<job>" (opens the job), client, proj (its Job type), from, last (its visits' days), ws (its last visit's status),
-   n (visits), addr, st: "none" | "sched", pick }; and the jobs picked up. ---- */
+/* ---- Equipment to pick up from ServiceTitan: a project (its jobs: Housecall Pro's segments) is one entry, as is a job on
+   its own; an old Housecall Pro job carried on: Housecall Pro's job #. Restoration (any of its jobs in a Restoration
+   business unit; an old Housecall Pro job: Housecall Pro's department) with a visit from the switch on (up to PICK_AHEAD
+   days ahead). Its pickup: the job whose invoice has a pickup line item (named with "pick up" or "pickup", as Housecall
+   Pro's: "Final Inspection/Equipment Pick Up", "VODA - Drying Equipment Pickup"); the other jobs finishing says nothing.
+   That job's visit done (its last: Done, or the job Completed): picked up, kept on the Pickups ST tab (an invoice put
+   together later can't bring it back); else Pickup scheduled, on that job's visit day (none yet: Not scheduled). No
+   pickup item: Not scheduled (unless No pickup needed: the Pickups cleared tab, by key). Canceled jobs and visits left
+   out; an estimate visit with nothing on its invoice isn't a job (as on Operations). Each as Housecall Pro's: { job (the
+   key: "p<project id>", or the job #), num (shown: "Project 1501"), id "st-<job>" (its latest job), client, proj (the
+   project's name or the job type), from, last, ws, n (visits), addr, st: "none" | "sched", pick }; and those picked up. ---- */
+const PICK_ST_SHEET = "Pickups ST", PICK_ST_COLS = ["Key", "Pickup job #", "Item", "Picked up"];
 /** A ServiceTitan line item's pickup name: whichever of its names says pick up (its name, its code, its description), "" if none. */
 const pickStName_ = it => (it ? [it.displayName, it.skuName, it.name, it.sku && it.sku.displayName, it.sku && it.sku.name, it.description] : [])
   .map(function (v) { return stText_(v).slice(0, 80); }).filter(pickItem_)[0] || "";
@@ -7019,66 +7022,100 @@ function pickSt_(k, cut, today) {
   const fail = function (r, area) { return { error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
   const off = function (x) { return /cancel/i.test(String((x && (x.jobStatus || x.status)) || "")); };
   const dayOf = function (a) { const t = new Date(a && a.start); return isNaN(t) ? "" : Utilities.formatDate(t, tz, "yyyy-MM-dd"); };
+  const t = function (v) { return String(v || "").replace(/\s+/g, " ").trim(); };
   const names = titanNames_(k, false);
   if (names.error) return fail(names, "names");
   const appts = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(cut), startsBefore: titanUtc_(add(today, PICK_AHEAD + 1)), pageSize: 300 }, k, 40);
   if (appts.error) return fail(appts, "appts");
   const byJob = {};
   appts.list.forEach(function (a) { if (a && a.jobId != null && !off(a) && dayOf(a)) (byJob[String(a.jobId)] = byJob[String(a.jobId)] || []).push(a); });
+  Object.keys(byJob).forEach(function (id) { byJob[id].sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); }); });
   const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", Object.keys(byJob), k);
   if (jr.error) return fail(jr, "jobs");
   let hcp = null;
   const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(cut); return hcp[num] || hcp[num.replace(/-\d+$/, "")] || hcp[num.replace(/-\d+$/, "") + "-1"] || null; };
-  const resto = jr.list.filter(function (j) {
-    if (!j || j.id == null || off(j)) return false;
-    const old = hcpOf(String(j.jobNumber || j.id));
-    return old ? old.k === "r" : titanDept_(names.bu[String(j.businessUnitId || "")] || "") === "r";
+  const numOf = function (j) { return String(j.jobNumber || j.id); };
+  const live = jr.list.filter(function (j) { return j && j.id != null && !off(j); });
+  // the projects: their # and name (not readable: the entries still go by project, shown by their latest job's #)
+  const pid = function (j) { const p = String((j && j.projectId) || ""); return p && p !== "0" ? p : ""; };
+  const prBy = {};
+  const pids = live.map(pid).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+  const pr = pids.length ? titanBatch_("/jpm/v2/tenant/{tenant}/projects", "ids", pids, k) : { list: [] };
+  if (!pr.error) pr.list.forEach(function (p) { if (p && p.id != null) prBy[String(p.id)] = p; });
+  // each job's entry: an old Housecall Pro job (or a project with one): its #; a project: "p<id>"; else the job's #
+  const projOld = {};
+  live.forEach(function (j) { if (pid(j) && hcpOf(numOf(j))) projOld[pid(j)] = numOf(j).replace(/-\d+$/, ""); });
+  const groups = {}, order = [];
+  live.forEach(function (j) {
+    const p = pid(j), n = numOf(j), oldKey = hcpOf(n) ? n.replace(/-\d+$/, "") : p && projOld[p] ? projOld[p] : "";
+    const key = oldKey || (p ? "p" + p : n.replace(/-\d+$/, ""));
+    if (!groups[key]) { groups[key] = { key: key, p: oldKey ? "" : p, old: oldKey ? hcpOf(oldKey) : null, jobs: [] }; order.push(key); }
+    groups[key].jobs.push(j);
   });
-  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", resto.map(function (j) { return String(j.invoiceId || ""); }), k);
+  const isR = function (g, j) { const o = hcpOf(numOf(j)) || (g.old && !pid(j) ? g.old : null); return o ? o.k === "r" : titanDept_(names.bu[String(j.businessUnitId || "")] || "") === "r"; };
+  const resto = order.map(function (key) { return groups[key]; }).filter(function (g) { return g.jobs.some(function (j) { return isR(g, j); }); });
+  const all = [];
+  resto.forEach(function (g) { Array.prototype.push.apply(all, g.jobs); });
+  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", all.map(function (j) { return String(j.invoiceId || ""); }), k);
   if (inv.error) return fail(inv, "invoices");
   const invBy = {}, cuBy = {}, loBy = {};
   inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
-  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", resto.map(function (j) { return String(j.customerId || ""); }), k);
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", all.map(function (j) { return String(j.customerId || ""); }), k);
   if (!cu.error) cu.list.forEach(function (x) { if (x && x.id != null) cuBy[String(x.id)] = x; });
-  const lo = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", resto.map(function (j) { return String(j.locationId || ""); }), k);
+  const lo = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", all.map(function (j) { return String(j.locationId || ""); }), k);
   if (!lo.error) lo.list.forEach(function (x) { if (x && x.id != null) loBy[String(x.id)] = x; });
-  // one job per job # (an old Housecall Pro job's visits carried on as more than one ServiceTitan job: one, as Housecall Pro's)
-  const groups = {}, order = [];
-  resto.forEach(function (j) {
-    const num = String(j.jobNumber || j.id), old = hcpOf(num), jt = names.jt[String(j.jobTypeId || "")] || "";
-    const x = invBy[String(j.invoiceId || "")];
-    if (!old && /estimate/i.test(jt) && !((Number(x && x.total) || 0) > 0)) return;   // an estimate visit: no equipment
-    const key = num.replace(/-\d+$/, "");
-    if (!groups[key]) { groups[key] = { job: key, list: [], old: old, jt: jt }; order.push(key); }
-    groups[key].list.push({ j: j, x: x });
-  });
-  const items = [], picked = [];
-  order.forEach(function (key) {
-    const g = groups[key], t = function (v) { return String(v || "").replace(/\s+/g, " ").trim(); };
+  // picked up before (kept): stays picked up
+  const tab = pickTab_(PICK_ST_SHEET, PICK_ST_COLS, false), kept = {};
+  if (tab && tab.getLastRow() > 1) tab.getRange(2, 1, tab.getLastRow() - 1, 1).getValues().forEach(function (r) { if (r[0]) kept[String(r[0])] = true; });
+  const items = [], picked = [], newly = [];
+  let count = 0;
+  resto.forEach(function (g) {
+    // its jobs: an estimate visit with nothing on its invoice isn't one; a job of another department only if it has the pickup
+    const jobs = g.jobs.map(function (j) {
+      const x = invBy[String(j.invoiceId || "")], jt = names.jt[String(j.jobTypeId || "")] || "";
+      const lines = x && Array.isArray(x.items) ? x.items : [];
+      return { j: j, jt: jt, est: !hcpOf(numOf(j)) && /estimate/i.test(jt) && !((Number(x && x.total) || 0) > 0), r: isR(g, j), item: lines.map(pickStName_).filter(String)[0] || "", vs: byJob[String(j.id)] || [] };
+    }).filter(function (o) { return !o.est && (o.r || o.item); });
+    if (!jobs.length) return;
     let vs = [];
-    g.list.forEach(function (o) { vs = vs.concat(byJob[String(o.j.id)] || []); });
+    jobs.forEach(function (o) { vs = vs.concat(o.vs); });
+    if (!vs.length) return;
     vs.sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); });
-    const first = vs[0], last = vs[vs.length - 1], lj = g.list.filter(function (o) { return String(o.j.id) === String(last.jobId); })[0] || g.list[0];
-    const ad = (loBy[String(lj.j.locationId || "")] || {}).address || {}, cust = cuBy[String(lj.j.customerId || "")];
+    count++;
+    const first = vs[0], last = vs[vs.length - 1];
+    const lj = jobs.filter(function (o) { return String(o.j.id) === String(last.jobId); })[0] || jobs[jobs.length - 1];
+    const P = g.p ? prBy[g.p] : null, ad = (loBy[String(lj.j.locationId || "")] || {}).address || {}, cust = cuBy[String(lj.j.customerId || "")];
     const addr = [t(ad.street), t(ad.city), [t(ad.state), t(ad.zip)].filter(String).join(" ")].filter(String).join(", ").slice(0, 140);
-    const it = { job: key, id: "st-" + lj.j.id, client: (g.old && g.old.client) || stText_(cust && cust.name).slice(0, 60),
-      proj: (g.old && g.old.type) || g.jt, from: dayOf(first), last: dayOf(last), ws: String(last.status || "").slice(0, 30), n: vs.length };
+    const firstJob = jobs.filter(function (o) { return String(o.j.id) === String(first.jobId); })[0] || jobs[0];
+    const it = { job: g.key, id: "st-" + lj.j.id, client: (g.old && g.old.client) || stText_(cust && cust.name).slice(0, 60),
+      proj: stText_(P && P.name).slice(0, 80) || (g.old && g.old.type) || firstJob.jt, from: dayOf(first), last: dayOf(last), ws: String(last.status || "").slice(0, 30), n: vs.length };
+    if (g.p) it.num = P && P.number ? "Project " + stText_(P.number).slice(0, 20) : "#" + numOf(lj.j);
     if (addr) it.addr = addr;
-    // the pickup line item: on a job's invoice (ServiceTitan's items are the job's); picked up once that job is Completed
-    let hit = "", withPick = null;
-    g.list.forEach(function (o) {
-      const lines = o.x && Array.isArray(o.x.items) ? o.x.items : [], name = lines.map(pickStName_).filter(String)[0] || "";
-      if (name && (!withPick || String(o.j.id) === String(lj.j.id))) { hit = name; withPick = o.j; }
-    });
-    if (hit) {
-      if (/^complete/i.test(String(withPick.jobStatus || ""))) { picked.push(key); return; }
-      const pv = vs.filter(function (v) { return String(v.jobId) === String(withPick.id); }), pl = pv[pv.length - 1] || last;
-      it.st = "sched";
-      it.pick = { day: dayOf(pl), id: "st-" + withPick.id, inv: String(withPick.jobNumber || withPick.id), item: hit, ws: String(pl.status || "").slice(0, 30) };
-    } else it.st = "none";
+    if (kept[g.key]) { picked.push(g.key); return; }
+    // the pickup: the job with the pickup item (more than one: the latest); its visit done: picked up
+    const pk = jobs.filter(function (o) { return o.item; }).sort(function (a, b) {
+      const x = a.vs.length ? String(a.vs[a.vs.length - 1].start) : "", y = b.vs.length ? String(b.vs[b.vs.length - 1].start) : "";
+      return x < y ? 1 : x > y ? -1 : 0; })[0];
+    if (pk) {
+      const pl = pk.vs[pk.vs.length - 1];
+      if (/^complete/i.test(String(pk.j.jobStatus || "")) || (pl && /^done/i.test(String(pl.status || "")))) {
+        picked.push(g.key); newly.push([g.key, numOf(pk.j), pk.item, new Date().toISOString()]); return;
+      }
+      if (pl) {
+        it.st = "sched";
+        it.pick = { day: dayOf(pl), id: "st-" + pk.j.id, inv: numOf(pk.j), item: pk.item, ws: String(pl.status || "").slice(0, 30) };
+        items.push(it); return;
+      }
+    }
+    it.st = "none";
     items.push(it);
   });
-  return { items: items, picked: picked, jobs: order.length, more: !!appts.more };
+  if (newly.length) withLock_(function () {
+    const s = pickTab_(PICK_ST_SHEET, PICK_ST_COLS, true), have = {};
+    if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, 1).getValues().forEach(function (r) { have[String(r[0])] = true; });
+    appendRows_(s, PICK_ST_COLS.length, newly.filter(function (r) { return !have[r[0]]; }));
+  });
+  return { items: items, picked: picked, jobs: count, more: !!appts.more };
 }
 /** { force } → { ok, at, done (all read), left: { days, visits }, items: [{ job #, id (its last visit), client, proj, from,
  *  last, ws (last visit's), n (visits), st: "none" | "sched", pick: { day, id, inv, item, ws } }], cleared: [...] (as
