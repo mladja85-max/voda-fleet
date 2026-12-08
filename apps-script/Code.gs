@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 208;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 209;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6918,7 +6918,8 @@ function pickCachePut_(C, out) {
     C.put(PICK_CACHE + ":n", String(parts), 300);   // last: the parts are all there before it says how many
   } catch (e) { /* not kept: read again next time */ }
 }
-const pickItem_ = name => /pick\s*-?\s*up/i.test(String(name || ""));
+// "pick up" / "pickup", not a pickup truck ("Haul debris - per pickup truck load": not an equipment pickup)
+const pickItem_ = name => /pick\s*-?\s*up(?!\s*-?\s*trucks?\b)/i.test(String(name || ""));
 /** A visit's line items' names, every one ($0 ones too: a pickup is usually $0). */
 function pickNames_(d) {
   d = d || {};
@@ -6942,7 +6943,10 @@ function pickRows_(s) {
   if (!s || s.getLastRow() < 2) return out;
   s.getRange(2, 1, s.getLastRow() - 1, PICK_COLS.length).getValues().forEach(function (r, i) {
     const id = String(r[0] || "");
-    if (id) out[id] = { row: i + 2, p: String(r[2]) === "Yes", item: String(r[3] || ""), at: Date.parse(r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "")) || 0, ws: String(r[5] || ""), addr: String(r[6] || "") };
+    if (!id) return;
+    out[id] = { row: i + 2, p: String(r[2]) === "Yes", item: String(r[3] || ""), at: Date.parse(r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "")) || 0, ws: String(r[5] || ""), addr: String(r[6] || "") };
+    // kept as a pickup by a name that isn't one (a pickup truck): read that visit again (another item may be its pickup)
+    if (out[id].p && !pickItem_(out[id].item)) Object.assign(out[id], { p: false, at: 0, ws: "" });
   });
   return out;
 }
@@ -7066,7 +7070,7 @@ function pickSt_(k, cut, today) {
   if (!lo.error) lo.list.forEach(function (x) { if (x && x.id != null) loBy[String(x.id)] = x; });
   // picked up before (kept): stays picked up
   const tab = pickTab_(PICK_ST_SHEET, PICK_ST_COLS, false), kept = {};
-  if (tab && tab.getLastRow() > 1) tab.getRange(2, 1, tab.getLastRow() - 1, 1).getValues().forEach(function (r) { if (r[0]) kept[String(r[0])] = true; });
+  if (tab && tab.getLastRow() > 1) tab.getRange(2, 1, tab.getLastRow() - 1, 3).getValues().forEach(function (r) { if (r[0] && pickItem_(r[2])) kept[String(r[0])] = true; });   // (a pickup truck kept before: not one)
   const items = [], picked = [], newly = [];
   let count = 0;
   resto.forEach(function (g) {
@@ -7112,7 +7116,7 @@ function pickSt_(k, cut, today) {
   });
   if (newly.length) withLock_(function () {
     const s = pickTab_(PICK_ST_SHEET, PICK_ST_COLS, true), have = {};
-    if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, 1).getValues().forEach(function (r) { have[String(r[0])] = true; });
+    if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, 3).getValues().forEach(function (r) { if (pickItem_(r[2])) have[String(r[0])] = true; });
     appendRows_(s, PICK_ST_COLS.length, newly.filter(function (r) { return !have[r[0]]; }));
   });
   return { items: items, picked: picked, jobs: count, more: !!appts.more };
