@@ -16426,7 +16426,7 @@ function revArEls(ar, s, from, to, pre) {
     h("div", { class: "rev-ar-col", id: pre + "Col", title: colOk ? "Paid for this period's jobs" : "Update the Google script to see what's been collected" },
       h("small", { text: "Collected" }), h("b", { text: colText("t") }),
       h("span", { class: "rev-ar-pct", id: pre + "ColPct", title: `Paid, ${ofCharged}` }, colPct ? `${colPct} of charged` : "")),
-    h("span", { class: "rev-ar-n", text: busy ? `Reading Housecall Pro… (${ar.t[1]} jobs so far)` : ar.t[1] ? `${revJobs(ar.t[1])} still owed · ${arSpan}` : `Nobody owes · ${arSpan}` }),
+    h("span", { class: "rev-ar-n", text: busy ? `Reading… (${ar.t[1]} jobs so far)` : ar.t[1] ? `${revJobs(ar.t[1])} still owed · ${arSpan}` : `Nobody owes · ${arSpan}` }),
     ar.t[1] ? ageBar : null,
     ar.t[1] ? h("div", { class: "rev-ar-ages" }, REV_AGES.slice(1).map(([k, name]) => h("span", { "data-age": k }, h("i", { class: "a" + k }), `${name.replace(" days", "").replace("Up to ", "0–")} `, h("b", { text: revShort(ar.age[k][0]) })))) : null,
     h("div", { class: "rev-ar-deps" }, h("div", { class: "rev-ar-dhead", "aria-hidden": "true" }, h("span"), h("span", { class: "ar", text: "AR" }), h("span", { class: "col", text: "Collected" })),
@@ -16589,7 +16589,7 @@ function dashFutEl() {
     dateBox("dashFutTo", to, "To", v => pick(v < from ? v : from, v)),
     h("button", { class: "btn small", type: "button", id: "dashFutNext", "aria-label": "Later", disabled: to >= far, onclick: () => step(1) }, "›"));
   const name = [h("span", { class: "dash-k-l", text: "Future revenue · on the schedule" }), h("span", { class: "dash-k-s", text: "Future revenue" })];   // a smaller screen: the short name
-  if (!x) return dashCard("dashFut", name, ctrl, "…", revBk.err.future ? "" : "Reading Housecall Pro…", dashErr(revBk.err.future));
+  if (!x) return dashCard("dashFut", name, ctrl, "…", revBk.err.future ? "" : "Reading the schedule…", dashErr(revBk.err.future));
   const vis = Array.isArray(x.jobs) ? x.jobs.filter(j => j[5] >= from && j[5] <= to).map(dashVisit) : [];
   const dep = {}, byDay = {};
   REV_DEPTS_ALL.forEach(k => { dep[k] = [0, 0]; });
@@ -16769,7 +16769,7 @@ function dashRevEl() {
   const v = of(day), g = goalOf(day);
   if (!v) {
     const e = day === today ? revBk.err.today : revErr || revSync.err;
-    return dashCard("dashRev", name, ctrl, "…", e ? "" : day === today ? "Reading Housecall Pro…" : `Reading the day from ${revSrcName(day, day)}…`, dashErr(e), dashChart(rows, { id: "dashRevChart", label: "Revenue by day" }));
+    return dashCard("dashRev", name, ctrl, "…", e ? "" : day === today ? "Reading the schedule…" : `Reading the day from ${revSrcName(day, day)}…`, dashErr(e), dashChart(rows, { id: "dashRevChart", label: "Revenue by day" }));
   }
   const pct = g ? ` · ${Math.round(v.cents / g * 100)}% of the daily goal` : "";
   const sub = day === today ? `scheduled today · ${revJobs(v.jobs)}${v.visits != null ? ` · ${fmt(v.visits)} visit${v.visits === 1 ? "" : "s"}` : ""}${pct}`
@@ -17112,8 +17112,10 @@ function revPriceEl() {
     priceOpen && n > 3 ? h("button", { class: "btn small ghost price-more", type: "button", id: "priceMore", onclick: () => { priceMore = !priceMore; renderRevenue(); } }, priceMore ? "Show fewer" : `Show all ${n}`) : null);
 }
 
-/* ---- Today's revenue and Future revenue (Operations, on top of the company goal): what's on the books in Housecall Pro
-   now, by department. Daily: every visit scheduled today; Future: from tomorrow to the last one booked. ---- */
+/* ---- Today's revenue and Future revenue (Operations, on top of the company goal): what's on the books now, by
+   department: Housecall Pro's, or from the switch on ServiceTitan's (src "st": counted as Operations counts its days, a
+   job's # opening it in ServiceTitan). Daily: every visit scheduled today; Future: from tomorrow to the last one
+   booked. ---- */
 const REV_BOOKED_API = 94;
 const REV_BK_DEPTS = [["r", "Restoration"], ["c", "Cleaning"], ["p", "Repairs"], ["o", "Other"]];
 const revBk = { today: null, future: null, busy: {}, err: {}, open: { today: "", future: "" } };   // open: the department listed ("t": all)
@@ -17192,7 +17194,7 @@ function revBkDraw(when) {
   const sch = when === "today" && revSchOk() ? revSchRange() : null;
   if (sch && !sch.isToday) { box.dataset.sch = "past"; box.replaceChildren(revSchBar(sch), ...revSchPastEl(sch)); return; }
   if (sch) box.dataset.sch = "today"; else delete box.dataset.sch;
-  if (!x) { box.replaceChildren(...[sch ? revSchBar(sch) : null, revBk.err[when] ? h("p", { class: "dlg-err", text: revBk.err[when] }) : h("p", { class: "loading", text: "Reading Housecall Pro…" })].filter(Boolean)); return; }
+  if (!x) { box.replaceChildren(...[sch ? revSchBar(sch) : null, revBk.err[when] ? h("p", { class: "dlg-err", text: revBk.err[when] }) : h("p", { class: "loading", text: "Reading the schedule…" })].filter(Boolean)); return; }
   // Future revenue: the period picked (Week, Month, All or Dates), worked out from the visits read (no new read)
   const per = when === "future" && Array.isArray(x.jobs) ? revBkRange(x) : null;
   const jobsIn = per ? x.jobs.filter(j => j[5] >= per.from && j[5] <= per.to) : x.jobs;
@@ -17209,6 +17211,8 @@ function revBkDraw(when) {
     : !per || per.per === "all" ? `Every visit booked from tomorrow, ${lbDayText(x.from)}, to the last one, ${lbDayText(x.to)}${yr(x.from, x.to)}.`
     : per.from === per.to ? `Every visit booked for ${per.from === x.from ? "tomorrow, " : ""}${lbDayText(per.from)}${yr(x.from, per.from)}.`
     : `Every visit booked from ${lbDayText(per.from)} to ${lbDayText(per.to)}${yr(per.from, per.to)}${per.to > x.to ? ` (the last one booked: ${lbDayText(x.to)}${yr(x.from, x.to)})` : ""}.`;
+  // where it's from: ServiceTitan's schedule (counted as Operations counts its days)
+  const srcText = x.src === "st" ? " From ServiceTitan: a job's money (its invoice) on its last visit, new on its first; estimate visits with nothing on the invoice are on Estimates." : " From Housecall Pro.";
   let bar = null;
   if (per) {
     const redraw = () => { store.set("voda.revBkPer", revBkView); revBk.open.future = ""; revBkDraw(when); };
@@ -17257,7 +17261,7 @@ function revBkDraw(when) {
   const tsch = sch ? revSchTodayEl(x) : null;
   box.replaceChildren(...[
     sch ? revSchBar(sch) : bar,
-    h("p", { class: "meta", id: "revBkSpan", text: span }),
+    h("p", { class: "meta", id: "revBkSpan", text: span + srcText }),
     per && per.per !== "all" && x.more ? h("p", { class: "dlg-err", text: "Over 1,500 visits are booked: this period counts only the ones listed (All counts every one)." }) : null,
     tsch ? tsch.top : h("div", { class: "rev-bk-total" }, h("small", { text: when === "today" ? "Scheduled today" : per && per.per !== "all" ? "Booked in these days" : "On the books" }), h("b", { id: "revBkTotal", text: lbMoney(t.cents / 100) }), h("span", { text: `${revJobs(t.jobs)} · ${fmt(t.visits)} visit${t.visits === 1 ? "" : "s"}` })),
     h("table", { class: "rev-bk-t", id: "revBkTable" },
@@ -17266,10 +17270,12 @@ function revBkDraw(when) {
       h("tfoot", null, h("tr", rowAttrs("t", "every department"), h("th", { scope: "row" }, "Total", canList && t.visits ? h("span", { class: "rev-bk-chev", text: open === "t" ? " ▾" : " ▸" }) : null),
         h("td", { text: fmt(t.jobs) }), h("td", { class: "rev-bk-v", text: fmt(t.visits) }), h("td", { class: "rev-bk-m", text: lbMoney(t.cents / 100) })))),
     jobsEl,
-    canList && !open && t.visits ? h("p", { class: "meta rev-bk-tap", text: "Tap a department (or Total) to see its jobs; each job # opens in Housecall Pro." }) : null,
+    canList && !open && t.visits ? h("p", { class: "meta rev-bk-tap", text: `Tap a department (or Total) to see its jobs; each job # opens in ${x.src === "st" ? "ServiceTitan" : "Housecall Pro"}.` }) : null,
     tsch && tsch.chg ? tsch.chg : null,
-    h("p", { class: "hint", text: `From Housecall Pro, read ${fmtTime(new Date(x.got))}${busy ? " (reading again…)" : ""}.${x.more ? " Over 3,000 visits: the rest weren't read." : ""}` }),
-    howFold("revBkHow", h("p", { class: "hint", text: "As on Operations: money on each visit; a job counts once, on its first visit (later visits, -2 and on, add money, not jobs); canceled ones left out. A job not scheduled yet has no day, so it isn't here." })),
+    h("p", { class: "hint", text: `From ${x.src === "st" ? "ServiceTitan" : "Housecall Pro"}, read ${fmtTime(new Date(x.got))}${busy ? " (reading again…)" : ""}.${x.more ? " Over 3,000 visits: the rest weren't read." : ""}` }),
+    howFold("revBkHow", h("p", { class: "hint", text: x.src === "st"
+      ? "As on Operations (ServiceTitan's days): a job's money (its invoice now) counts on its last visit (that one canceled: its latest still on), and the job counts once, on its first visit, so a job of several days shows its money on its last day; canceled jobs and visits left out; an estimate visit (Job type Estimate) with nothing on its invoice is on Estimates, not here; an old Housecall Pro job carried into ServiceTitan: only what Housecall Pro didn't count, and it isn't new again. A job's department: its business unit. A job not scheduled yet has no day, so it isn't here. Housecall Pro's old bookings from the switch on aren't counted."
+      : "As on Operations: money on each visit; a job counts once, on its first visit (later visits, -2 and on, add money, not jobs); canceled ones left out. A job not scheduled yet has no day, so it isn't here." })),
     revBk.err[when] ? h("p", { class: "dlg-err", text: revBk.err[when] }) : null].filter(Boolean));
 }
 
@@ -17481,7 +17487,7 @@ function revSchTodayEl(x) {
   revShLoad(lbAddDays(r.today, -31), r.today);
   const total = () => { const t = revBkSum(x.depts || {}); return h("div", { class: "rev-bk-total" }, h("small", { text: "Scheduled today" }), h("b", { id: "revBkTotal", text: lbMoney(t.cents / 100) }), h("span", { text: `${revJobs(t.jobs)} · ${fmt(t.visits)} visit${t.visits === 1 ? "" : "s"}` })); };
   if (!revSh.seen[r.today]) return { top: h("div", { class: "rev-sch", id: "revSchToday" }, total(), h("p", { class: revSh.err ? "dlg-err" : "loading", text: revSh.err || "Reading this morning's schedule…" })) };
-  const now = revSchSum(revNowItems(x.jobs)), doneJobs = (x.jobs || []).filter(j => /^complete/i.test(String(j[6] || ""))), done = doneJobs.reduce((n, j) => n + (Number(j[4]) || 0), 0);
+  const now = revSchSum(revNowItems(x.jobs)), doneJobs = (x.jobs || []).filter(j => /^(complete|done)/i.test(String(j[6] || ""))), done = doneJobs.reduce((n, j) => n + (Number(j[4]) || 0), 0);
   if (!sh) return { top: h("div", { class: "rev-sch", id: "revSchToday" }, total(),
     h("p", { class: "meta", text: revSh.on === false ? "This morning's schedule wasn't kept, and the 6 AM run couldn't be set up: try Read again later." : "This morning's schedule is kept the first time Today's revenue is read each day: Read again." })) };
   const { prodElse, shotElse } = revSchElse(new Set([r.today]), revDaysFor(lbAddDays(r.today, -31), lbAddDays(r.today, -1)));
@@ -27706,7 +27712,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 385;                   // the same number as sw.js's CACHE ("voda-fleet-v385"): both go up with every change
+const APP_BUILD = 386;                   // the same number as sw.js's CACHE ("voda-fleet-v386"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
