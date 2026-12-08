@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 196;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 197;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7365,7 +7365,8 @@ function revWrite_(sheetOf, list, fresh, pick) {
    for all its visits: its total goes on the day of its last visit; the job is new on the day of its first. An old
    Housecall Pro job carried on in ServiceTitan (its job # is the Housecall Pro one, found on the Revenue tab) keeps its
    department, client and address from there, isn't new, and only what its invoice comes to beyond what Housecall Pro
-   counted adds money. Still owed: the invoice's balance (an old job's: none here; its payments are Housecall Pro's).
+   counted adds money. A job whose Job type says Estimate, with nothing charged, isn't a job (an estimate visit; Housecall
+   Pro's estimates weren't jobs either). Still owed: the invoice's balance (an old job's: none here; its payments are Housecall Pro's).
    Payments (Money in), Marketing's sources and Clients Per Month's stay Housecall Pro's for now. */
 const ST_FROM_DEFAULT = "2026-12-07";   // the first day in ServiceTitan (Script property ST_FROM changes it)
 const REV_ST_SHEET = "Revenue ST";
@@ -7484,6 +7485,9 @@ function revSyncSt_(list, force) {
     const bu = names.bu[String(j.businessUnitId || "")] || "", jt = names.jt[String(j.jobTypeId || "")] || "";
     const k2 = old ? old.k : titanDept_(bu), type = old ? old.type || jt : jt;
     const x = invBy[String(j.invoiceId || "")], total = Math.round((Number(x ? x.total : j.total) || 0) * 100);
+    // an estimate visit (its Job type says Estimate) with nothing charged isn't a job (Housecall Pro's estimates weren't
+    // jobs either): no line, no visit, not new. Something charged on it (the work sold and done there): a job as any.
+    if (!old && /estimate/i.test(jt) && total <= 0) return;
     const cents = old ? Math.max(0, total - old.c) : total;
     const owesAll = old ? 0 : Math.max(0, Math.round((Number(x && x.balance) || 0) * 100));
     const cust = cuBy[String(j.customerId || "")], loc = loBy[String(j.locationId || "")], ad = (loc && loc.address) || {};
