@@ -6694,7 +6694,8 @@ addEventListener("blur", () => { pressedAt = 0; });
    the Google script to update, not allowed, Housecall Pro not connected. Each failure is still on Settings › Speed. ---- */
 const RETRY_MS = [30e3, 60e3, 120e3, 300e3];
 let apiOkAt = 0;                                         // the last answer from the Google script (any screen): "Updated"
-const RETRY_NO = ["signed_out", "bad_code", "not_allowed", "moved", "not_set_up", "bad_request", "no_key", "hcp_key", "hcp_forbidden", "needs_permission", "not_found", "too_long", "too_big"];
+const RETRY_NO = ["signed_out", "bad_code", "not_allowed", "moved", "not_set_up", "bad_request", "no_key", "hcp_key", "hcp_forbidden", "needs_permission", "not_found", "too_long", "too_big",
+  "st_no_keys", "st_login", "st_forbidden", "st_not_found", "st_bad_request"];   // ServiceTitan's that won't fix themselves
 const autoWait = {};                                    // key → { n (failures in a row), at (next try), t (its timer) }
 /** A passing failure (tried again by itself), not one someone has to act on. */
 const retryable = e => !(e && RETRY_NO.includes(e.error));
@@ -15685,7 +15686,7 @@ function srvEl(per, r, today) {
   const nRead = have ? Object.keys(have).filter(d => d >= r.from && d <= to && Array.isArray(have[d][13])).length : 0;
   const doc = have ? srvFor(r.from, to, nRead) : null;
   const status = h("p", { class: "lb-sub rev-status" + (srvSt.syncing || revSync.busy ? " busy" : ""), id: "srvStatus", role: "status" },
-    h("span", { id: "srvSyncing", text: srvStatusText() || (revSync.busy ? `Reading the days from Housecall Pro… ${revSync.what || ""}` : "") }),
+    h("span", { id: "srvSyncing", text: srvStatusText() || (revSync.busy ? `Reading the days from ${revSync.src || "Housecall Pro"}… ${revSync.what || ""}` : "") }),
     !srvSt.syncing && !revSync.busy && doc ? `Service lines from Housecall Pro${doc.at ? ` · read ${revReadText(doc.at)}` : ""} · each job's on its day` : null,
     srvSt.err ? h("span", { class: "dlg-err", text: ` ${srvSt.err}` }) : null);
   if (!doc) return [status, h("p", { class: "loading", id: "srvLoading", text: "Loading the service lines…" })];
@@ -15932,10 +15933,13 @@ async function revLoad(y) {
   revLoading[y] = true;
   try {
     const out = await api("revenue", { year: y });
-    const doc = { year: y, days: out.days || {}, years: out.years || [], connected: out.connected !== false };
-    // a day this window read from Housecall Pro after the sheet was loaded stays
+    const doc = { year: y, days: out.days || {}, years: out.years || [], connected: out.connected !== false, stFrom: out.stFrom || "" };
+    // a day this window read after the sheet was loaded stays (not a Housecall Pro day from after the switch to ServiceTitan)
     const had = revDoc(y);
-    if (had && had.year === y) for (const [d, v] of Object.entries(had.days || {})) if (!doc.days[d] || (Number(v[9]) || 0) > (Number(doc.days[d][9]) || 0)) doc.days[d] = v;
+    if (had && had.year === y) for (const [d, v] of Object.entries(had.days || {})) {
+      if (doc.stFrom && d >= doc.stFrom && had.stFrom !== doc.stFrom) continue;
+      if (!doc.days[d] || (Number(v[9]) || 0) > (Number(doc.days[d][9]) || 0)) doc.days[d] = v;
+    }
     if (y === revThisYear()) { revData = doc; store.set(K_REV, revData); } else revOther[y] = doc;
     revErr = ""; revOld = false; retryOk(`rev:${y}`);
   } catch (e) {
@@ -15946,6 +15950,18 @@ async function revLoad(y) {
     revLoading[y] = false;
     revRedraw();
   }
+}
+/** The first day Operations reads from ServiceTitan (Housecall Pro before it); "" with a script from before. */
+const revStFrom = () => (revData && revData.stFrom) || "";
+/** Who the days from..to come from: "Housecall Pro", "ServiceTitan" or both. */
+function revSrcName(from, to) {
+  const c = revStFrom();
+  return !c || to < c ? "Housecall Pro" : from >= c ? "ServiceTitan" : "Housecall Pro and ServiceTitan";
+}
+/** "From Housecall Pro", "From ServiceTitan", or "Housecall Pro until Dec 6 · ServiceTitan from Dec 7". */
+function revSrcText(from, to) {
+  const c = revStFrom(), n = revSrcName(from, to);
+  return n.includes(" and ") ? `Housecall Pro until ${lbDayText(lbAddDays(c, -1))} · ServiceTitan from ${lbDayText(c)}` : `From ${n}`;
 }
 /** Whichever screen shows Housecall Pro's days. */
 /* A column beside the page (Operations' goal, receivable and average job; Estimates' Today's calls; Trucks' Needs
@@ -16007,6 +16023,7 @@ function revStale(day, v, now, today) {
 }
 function revErrText(e) {
   const code = e && e.error;
+  if (code && /^st_/.test(code)) return !isAdmin() && ["st_no_keys", "st_login", "st_forbidden"].includes(code) ? "ServiceTitan isn't connected right now. An admin can check it in Settings › ServiceTitan." : titanDayErr(e);
   if (!isAdmin() && ["no_key", "needs_permission", "hcp_key", "hcp_forbidden"].includes(code)) return "Housecall Pro isn't connected right now. An admin can check it in Settings › Housecall Pro.";
   if (code === "too_many") return "Housecall Pro has more jobs in that month than the app can read at once.";
   if (code === "hcp_http") return `Housecall Pro answered with an error (${e.status}). Try again in a minute.`;
@@ -16044,7 +16061,7 @@ async function revEnsure(ranges, force, src) {
   const one = async () => {
     while (next < chunks.length && !revSync.err && !out401 && !paused) {
       const c = chunks[next++];
-      revSync.what = revMonthText(c.from);
+      revSync.what = revMonthText(c.from); revSync.src = revSrcName(c.from, c.to);
       for (let d = c.from; d <= c.to; d = lbAddDays(d, 1)) revAsked[d] = performance.now();
       revRedraw();
       try {
@@ -16239,8 +16256,8 @@ function renderRevenue() {
   const S = focus ? jkSum(days, r.from, to) : s, C = focus && cmp ? jkSum(old, cf, ct) : c;
   const cmpName = cmp ? (cf.slice(0, 4) === ct.slice(0, 4) ? cf.slice(0, 4) : `${cf.slice(0, 4)}–${ct.slice(0, 4)}`) : "";
   const status = h("p", { class: "lb-sub rev-status" + (revSync.busy ? " busy" : ""), id: "revStatus", role: "status" },
-    revSync.busy ? `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…`
-      : s.read ? `From Housecall Pro · read ${revReadText(s.at)}` : r.from > last ? "" : "Not read from Housecall Pro yet.",
+    revSync.busy ? `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…`
+      : s.read ? `${revSrcText(r.from, to)} · read ${revReadText(s.at)}` : r.from > last ? "" : `Not read from ${revSrcName(r.from, to)} yet.`,
     per !== "dates" && per !== "day" && r.to >= today && r.from <= today ? h("span", { class: "rev-upto", id: "revUpto", text: ` · counted up to yesterday (${revSpanText(lbAddDays(today, -1), lbAddDays(today, -1))}); for today, pick Dates` }) : null,
     cmp && !revSync.busy ? h("span", { class: "rev-vs", id: "revVs", text: ` · compared with ${revSpanText(cf, ct)}${per === "week" ? " (the same weekdays)" : ""}` }) : null);
   const err = revSync.err ? h("p", { class: "dlg-err", id: "revErr" }, revSync.err, " ",
@@ -16348,8 +16365,11 @@ function renderRevenue() {
     h("div", { class: "lb-scroll" }, h("table", { class: "lb-table" + (focus ? " jk-table" : ""), id: "revTable" },
       h("thead", null, head), h("tbody", null, rows), h("tfoot", null, row(null, S.read ? S : null, C, true)))));
   const notes = focus ? jkNotes(S, r.from, to) : [];
-  if (!focus && (s.o[0] || s.o[1])) notes.push(h("p", { class: "hint", id: "revOther", text: `Other: ${lbMoney(s.o[0] / 100)}, ${revJobs(s.o[1])} with a Job type that doesn't start with Restoration, Cleaning or Repair${s.other.size ? `: ${[...s.other].join(", ")}` : ""}. It's in the total.${isAdmin() ? " Fix the Job type in Housecall Pro to put it in a department." : ""}` }));
-  if (!focus) notes.push(howFold("revHow", h("p", { class: "hint", text: "From Housecall Pro: each visit's money counts on its scheduled day; a job counts once, on its first visit; canceled jobs are left out. A job's department is the first word of its Job type." + (cmp ? " Compared with the same days before (a week: the same weekdays, 52 weeks before)." : "") }), "How it's counted"));
+  const srcN = revSrcName(r.from, to), stIn = srcN !== "Housecall Pro", hcIn = srcN !== "ServiceTitan";
+  if (!focus && (s.o[0] || s.o[1])) notes.push(h("p", { class: "hint", id: "revOther", text: `Other: ${lbMoney(s.o[0] / 100)}, ${revJobs(s.o[1])} with ${hcIn && stIn ? "a Job type (Housecall Pro) or business unit (ServiceTitan)" : stIn ? "a business unit" : "a Job type"} that isn't Restoration, Cleaning or ${stIn ? "Reconstruction" : "Repair"}${s.other.size ? `: ${[...s.other].join(", ")}` : ""}. It's in the total.${isAdmin() ? ` Fix the ${hcIn && stIn ? "Job type in Housecall Pro or the business unit in ServiceTitan" : stIn ? "business unit in ServiceTitan" : "Job type in Housecall Pro"} to put it in a department.` : ""}` }));
+  if (!focus) notes.push(howFold("revHow", h("p", { class: "hint", id: "revHowText", text: (hcIn ? `${stIn ? `Housecall Pro (until ${lbDayText(lbAddDays(revStFrom(), -1))})` : "From Housecall Pro"}: each visit's money counts on its scheduled day; a job counts once, on its first visit; canceled jobs are left out. A job's department is the first word of its Job type.` : "")
+    + (stIn ? `${hcIn ? " " : ""}ServiceTitan (from ${lbDayText(revStFrom())}): the same way, by each visit's day, done or still to come; canceled visits are left out. A job's invoice covers all its visits, so its total counts on the day of its last visit; a job counts once, on its first visit. Its department is its business unit (Reconstruction is Repairs). An old Housecall Pro job carried on in ServiceTitan keeps its Housecall Pro department and isn't new again; only what its invoice grew by since Housecall Pro is added. Money in, Marketing and Clients Per Month are still Housecall Pro's only.` : "")
+    + (cmp ? " Compared with the same days before (a week: the same weekdays, 52 weeks before)." : "") }), "How it's counted"));
   // Accounts receivable: what's still owed for the jobs of the period on screen (Week, Month, Year or the dates picked)
   const ar = (apiLevel && apiLevel < UNPAID_API) || r.from > last ? null : revArSum(days, r.from, to);
   const arEls = ar ? revArEls(ar, s, r.from, to, "rev") : null;
@@ -16747,7 +16767,7 @@ function dashRevEl() {
   const v = of(day), g = goalOf(day);
   if (!v) {
     const e = day === today ? revBk.err.today : revErr || revSync.err;
-    return dashCard("dashRev", name, ctrl, "…", e ? "" : day === today ? "Reading Housecall Pro…" : "Reading the day from Housecall Pro…", dashErr(e), dashChart(rows, { id: "dashRevChart", label: "Revenue by day" }));
+    return dashCard("dashRev", name, ctrl, "…", e ? "" : day === today ? "Reading Housecall Pro…" : `Reading the day from ${revSrcName(day, day)}…`, dashErr(e), dashChart(rows, { id: "dashRevChart", label: "Revenue by day" }));
   }
   const pct = g ? ` · ${Math.round(v.cents / g * 100)}% of the daily goal` : "";
   const sub = day === today ? `scheduled today · ${revJobs(v.jobs)}${v.visits != null ? ` · ${fmt(v.visits)} visit${v.visits === 1 ? "" : "s"}` : ""}${pct}`
@@ -17909,7 +17929,7 @@ function revArDlg(dep, from0, to0) {
           title: "Every job Housecall Pro has, from its first one to today", onclick: () => revArAll(st, draw) }, st.finding ? "Finding the first job…" : "All history") : null,
         from !== (from0 || lbAddDays(today, -364)) || end !== (to0 && to0 < today ? to0 : today)
           ? h("button", { class: "btn small ghost", type: "button", id: "rvArBack", onclick: () => { st.from = from0 || lbAddDays(today, -364); st.to = to0 && to0 < today ? to0 : today; draw(); } }, "Back to the period") : null),
-      reading ? h("p", { class: "meta rev-status busy", id: "rvUnpaidReading", text: (revSync.busy ? `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` : !days ? "Loading…" : `${missing} day${missing === 1 ? "" : "s"} not read from Housecall Pro yet.`)
+      reading ? h("p", { class: "meta rev-status busy", id: "rvUnpaidReading", text: (revSync.busy ? `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` : !days ? "Loading…" : `${missing} day${missing === 1 ? "" : "s"} not read from Housecall Pro yet.`)
         + (revLen(from, end) > 400 ? " Years of jobs take a few minutes the first time; after that they're kept." : "") }) : null,
       seg(deps, st.dep, k => { st.dep = k; }, "Department", k => sum(byDep(all, k))),
       seg(REV_AGES, st.age, k => { st.age = k; }, "How long it's been owed", k => sum(byAge(byDep(all, st.dep), k))),
@@ -18198,6 +18218,8 @@ function pickDlg(which) {
 /** A link that opens an estimate, a job (its invoice) or a customer in Housecall Pro, in a new tab; just the text without its id. */
 const HCP_WEB = "https://pro.housecallpro.com/app/";
 function hcpLink(kind, id, text) {
+  const st = /^st-(\d{1,15})$/.exec(String(id || ""));   // a ServiceTitan job (Operations' days from the switch on)
+  if (st) return h("a", { class: "hcp-link", href: titanJobUrl(st[1]), target: "_blank", rel: "noopener noreferrer", title: "Open in ServiceTitan", onclick: ev => ev.stopPropagation() }, text);
   if (!id || !/^[A-Za-z0-9_-]{4,80}$/.test(String(id))) return text;
   return h("a", { class: "hcp-link", href: `${HCP_WEB}${kind === "est" ? "estimates" : kind === "cust" ? "customers" : "jobs"}/${encodeURIComponent(id)}`, target: "_blank", rel: "noopener noreferrer",
     title: "Open in Housecall Pro", onclick: ev => ev.stopPropagation() }, text);
@@ -18236,7 +18258,7 @@ function revJobsDlg(dep, from, to0, kind) {
     const old = apiLevel && apiLevel < JOBS_API, reading = !old && (!days || missing > 0);
     box.replaceChildren(...[
       old ? h("p", { class: "dlg-err", id: "rvJobsOld", text: "Update the Google script first (paste the new Code.gs and deploy a new version), then the jobs show here." }) : null,
-      reading ? h("p", { class: "meta rev-status busy", id: "rvJobsReading", text: revSync.busy ? `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` : !days ? "Loading…" : `${missing} day${missing === 1 ? "" : "s"} not read from Housecall Pro yet.` }) : null,
+      reading ? h("p", { class: "meta rev-status busy", id: "rvJobsReading", text: revSync.busy ? `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` : !days ? "Loading…" : `${missing} day${missing === 1 ? "" : "s"} not read from Housecall Pro yet.` }) : null,
       h("div", { class: "seg rv-seg", role: "tablist", "aria-label": "Department" }, deps.map(([k, name]) =>
         h("button", { class: "seg-btn", type: "button", "data-k": k, "aria-pressed": String(k === st.dep), onclick: () => { st.dep = k; draw(); } },
           k !== "all" ? h("i", { class: "rev-dot " + k }) : null, name, h("em", { text: ` ${lbMoney(sum(byDep(k), x => x.c) / 100)}` })))),
@@ -21003,7 +21025,7 @@ function renderMarketing() {
   const chg = (a, b) => { const ch = revChange(a, b); return h("em", { class: "rev-ch " + ch.cls, text: ch.text }); };
   const fromText = x => (x.from.has("hcp") && x.from.has("hist") ? "Housecall Pro and your spreadsheets" : x.from.has("hist") ? "your spreadsheets" : "Housecall Pro");
   const status = h("p", { class: "mkt-status rev-status" + (revSync.busy ? " busy" : ""), id: "mktStatus", role: "status" },
-    revSync.busy ? `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…`
+    revSync.busy ? `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…`
       : !s.from.size ? (s.missing ? "Not read from Housecall Pro yet." : "Nothing in this period.")
         : `From ${fromText(s)}${s.from.has("hcp") && s.at ? ` · read ${revReadText(s.at)}` : ""}${s.missing && s.from.has("hcp") ? " · some days not read yet" : ""}`,
     c && !revSync.busy ? h("span", { class: "rev-vs", text: ` · vs ${per === "month" ? `${lbMonthLong(Number(months[0].slice(5)))} ${y - cmp}` : y - cmp}${soFar ? " (same days)" : ""}` }) : null);
@@ -22849,7 +22871,7 @@ function rpsEl() {
   const missing = cur.missing + old.missing;
   if (missing && !revSync.busy && !revSync.err) setTimeout(() => revEnsure([[r.from, end, true]].concat(C ? [[C.from, C.to, true]] : []), false, "rps"), 0);
   if (jkOn() && !jk.busy && Date.now() - jk.tried > JK_EVERY) setTimeout(jkLoad, 0);   // Remediation's jobs sorted into Water, Mold, Fire
-  const status = revSync.busy ? h("p", { class: "meta rev-status busy", id: "rpsReading", text: `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}… ${missing > 60 ? "The first time, many days take a few minutes; after that they're kept." : ""}` })
+  const status = revSync.busy ? h("p", { class: "meta rev-status busy", id: "rpsReading", text: `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}… ${missing > 60 ? "The first time, many days take a few minutes; after that they're kept." : ""}` })
     : revSync.err ? h("p", { class: "dlg-err", id: "rpsErr" }, revSync.err, " ", h("button", { class: "btn small", type: "button", onclick: () => { revSync.err = ""; renderOffice(); } }, "Try again"))
     : missing ? h("p", { class: "meta rev-status", id: "rpsReading", text: `${fmt(missing)} day${missing === 1 ? "" : "s"} still to read from Housecall Pro.` }) : null;
   // the states across: Virginia, Maryland, DC, any other state on an address, then none
@@ -23128,7 +23150,7 @@ function cpmEl() {
   const cur = cpmPeriod(r.from, to), prev = cpmPeriod(lf, lt);
   if (!cur || !prev) { out.push(h("p", { class: "loading", text: "Loading…" })); return out; }
   if (cur.missing || prev.missing) setTimeout(() => revEnsure([[r.from, to], [lf, lt]], false, "cpm"), 0);
-  if (revSync.busy) out.push(h("p", { class: "meta rev-status busy", id: "cpmReading", text: `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` }));
+  if (revSync.busy) out.push(h("p", { class: "meta rev-status busy", id: "cpmReading", text: `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` }));
   else if (revSync.err && (cur.missing || prev.missing)) out.push(h("p", { class: "dlg-err", id: "cpmErr" }, revSync.err, " ",
     h("button", { class: "btn small", type: "button", onclick: () => { revSync.err = ""; revEnsure([[r.from, to], [lf, lt]], false, "cpm"); } }, "Try again")));
   // the columns: today's always, any other with money or clients either year; each group's in the Excel's order
@@ -23456,7 +23478,7 @@ function rpEl() {
   if (!cur || !ytd) { out.push(h("p", { class: "loading", text: "Loading…" })); return out; }
   const range = [`${months[0]}-01`, to];
   if (cur.missing || ytd.missing) setTimeout(() => revEnsure([[`${ytdMonths[0] < months[0] ? ytdMonths[0] : months[0]}-01`, to]], false, "rp"), 0);   // days read before they kept their jobs too
-  if (revSync.busy) out.push(h("p", { class: "meta rev-status busy", id: "rpReading", text: `Reading Housecall Pro: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` }));
+  if (revSync.busy) out.push(h("p", { class: "meta rev-status busy", id: "rpReading", text: `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` }));
   else if (revSync.err && cur.missing) out.push(h("p", { class: "dlg-err" }, revSync.err, " ", h("button", { class: "btn small", type: "button", onclick: () => { revSync.err = ""; revEnsure([range], false, "rp"); } }, "Try again")));
   const names = rpNames(), admin = isAdmin();
   const keys = Object.keys(cur.by).filter(k => { const t = cur.by[k]; return t.jobs || t.cents || t.owed || t.sent; }).sort((a, b) => cur.by[b].cents - cur.by[a].cents || cur.by[b].jobs - cur.by[a].jobs);
@@ -27659,7 +27681,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 377;                   // the same number as sw.js's CACHE ("voda-fleet-v377"): both go up with every change
+const APP_BUILD = 378;                   // the same number as sw.js's CACHE ("voda-fleet-v378"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
