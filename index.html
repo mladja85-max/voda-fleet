@@ -18249,7 +18249,7 @@ function revJobsDlg(dep, from, to0, kind) {
     if (days) for (let d = from; d <= end; d = lbAddDays(d, 1)) {
       const v = days[d];
       if (!v || !Array.isArray(v[13])) { missing++; continue; }
-      for (const x of v[13]) all.push({ id: x[0], inv: x[1], client: x[2] || "", dep: "rcp".includes(x[3]) ? x[3] : "o", c: Number(x[4]) || 0, owes: Math.max(0, Number(x[5]) || 0), proj: x[6] || "", ws: x[7] || "", first: !!x[8], day: d });
+      for (const x of v[13]) all.push({ id: x[0], inv: x[1], client: x[2] || "", dep: "rcp".includes(x[3]) ? x[3] : "o", c: Number(x[4]) || 0, owes: Math.max(0, Number(x[5]) || 0), proj: x[6] || "", ws: x[7] || "", first: !!x[8], day: d, type: x[10] || "" });
     }
     all.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : b.c - a.c));
     const paid = x => Math.max(0, Math.min(x.c, x.c - x.owes));
@@ -18319,8 +18319,14 @@ const jkFlag = x => { const row = jk.kinds[jkBase(x)]; return row && row[4] && r
 const JK_CHECK = ["b", "To check", "To check"];
 /** A kind's filter in the jobs window ("b": to check). */
 const jkMatch = (x, k) => !k || (k === "b" ? !!jkFlag(x) : jkKindOf(x) === k);
-/** A job's kind ("w", "m", "f"; "u": not sorted). x: { id, inv }. */
-const jkKindOf = x => { const k = (jk.kinds[jkBase(x)] || [])[0]; return k === "w" || k === "m" || k === "f" ? k : "u"; };
+/** A ServiceTitan job's kind by its Job type ("Water Damage", "Water Damage Estimate" → "w"; "Mold Remediation" → "m";
+ *  fire, smoke or soot → "f"), else "". */
+const jkTypeKind = t => { const s = String(t || ""); return /mold|mould/i.test(s) ? "m" : /fire|smoke|soot/i.test(s) ? "f" : /water|flood/i.test(s) ? "w" : ""; };
+/** Is it a ServiceTitan job (its line's id "st-…")? */
+const jkSt = x => /^st-/.test(String((x && x.id) || ""));
+/** A job's kind ("w", "m", "f"; "u": not sorted). x: { id, inv, type }. An admin's pick (or Housecall Pro's sorting)
+ *  first; a ServiceTitan job: its Job type. */
+const jkKindOf = x => { const k = (jk.kinds[jkBase(x)] || [])[0]; return k === "w" || k === "m" || k === "f" ? k : (jkSt(x) && jkTypeKind(x.type)) || "u"; };
 /** The kinds from the Google script, which sorts the next few each call, until none are left (or it can't). */
 async function jkLoad() {
   if (!jkOn() || jk.busy) return;
@@ -18357,11 +18363,11 @@ function jkSum(days, from, to) {
     let c = 0, j = 0;
     if (Array.isArray(v[13])) v[13].forEach(x => {
       if (!Array.isArray(x) || x[3] !== "r") return;
-      const k = jkKindOf({ id: x[0], inv: x[1] });
-      if (k === "u") { if (x[8] && !jk.kinds[jkBase({ id: x[0], inv: x[1] })]) s.unk++; return; }
+      const k = jkKindOf({ id: x[0], inv: x[1], type: x[10] });
+      if (k === "u") { if (x[8] && !jkSt({ id: x[0] }) && !jk.kinds[jkBase({ id: x[0], inv: x[1] })]) s.unk++; return; }   // (ServiceTitan's aren't sorted by the script: their Job type does it)
       const xc = Math.round(Number(x[4]) || 0), xj = x[8] ? 1 : 0;
       s[k][0] += xc; s[k][1] += xj; c += xc; j += xj;
-      if (xj && jkFlag({ id: x[0], inv: x[1] })) s.both++;
+      if (xj && jkFlag({ id: x[0], inv: x[1], type: x[10] })) s.both++;
     });
     // the rest of the day's Restoration (a few cents of rounding aren't a job)
     const uc = rc - c, uj = Math.max(0, rj - j);
@@ -18383,13 +18389,13 @@ function jkNotes(S, from, to) {
   if (jk.err && !busy) out.push(h("p", { class: "dlg-err", id: "jkErr" }, jk.err === "no_key" ? "Housecall Pro isn't connected, so jobs can't be sorted. Settings › Housecall Pro." : "Housecall Pro didn't answer, so some jobs aren't sorted yet. ",
     jk.err === "no_key" ? null : h("button", { class: "btn small", type: "button", onclick: () => { jk.err = ""; jk.tried = 0; jkLoad(); } }, "Try again")));
   if (S.u[0] || S.u[1]) out.push(h("p", { class: "hint", id: "jkUnsorted", text: `Not sorted: ${lbMoney(S.u[0] / 100)}, ${revJobs(S.u[1])}. ${busy ? "Being sorted now." : "Nothing in Housecall Pro said which yet"}${isAdmin() ? ": tap a tile, then pick on the job." : "."}` }));
-  out.push(howFold("jkHow", h("p", { class: "hint", text: "Each Restoration job is sorted once: its Job type or a tag that says Water, Mold or Fire (smoke, soot); else its invoice lines (a job that's both counts where the most money is: extraction, drying and wet materials are water; mold; fire, smoke and soot); else its description. A job of more than one kind (its type or tags name two, or another kind has a tenth or more of its lines' money) is flagged ⚑ to check its invoice, until an admin taps Checked or picks its kind. An admin can change any job: tap a tile, then pick on the job (the app never changes it after). Money counts on each visit's day and a job counts once, as everywhere on Operations." }), "How jobs are sorted"));
+  out.push(howFold("jkHow", h("p", { class: "hint", text: "Each Restoration job is sorted once: its Job type or a tag that says Water, Mold or Fire (smoke, soot); else its invoice lines (a job that's both counts where the most money is: extraction, drying and wet materials are water; mold; fire, smoke and soot); else its description. A job of more than one kind (its type or tags name two, or another kind has a tenth or more of its lines' money) is flagged ⚑ to check its invoice, until an admin taps Checked or picks its kind. An admin can change any job: tap a tile, then pick on the job (the app never changes it after). ServiceTitan's jobs (from the switch): by their Job type (Water Damage or Water Damage Estimate: Water; Mold Remediation: Mold; fire, smoke or soot: Fire), unless an admin picked; a Job type that says none of them: Not sorted. Money counts on each visit's day and a job counts once, as everywhere on Operations." }), "How jobs are sorted"));
   return out;
 }
 /** A job's kind in its jobs window: an admin picks (Water, Mold, Fire; back to the app's own pick); others see it. */
 function jkJobTag(x) {
   const base = jkBase(x), row = jk.kinds[base] || [], k = jkKindOf(x), name = k === "u" ? "Not sorted" : JK_KINDS.find(z => z[0] === k)[2];
-  const title = row[1] === "admin" ? `Set by ${row[3] || "an admin"}` : row[1] === "lines" ? `Its invoice lines: ${row[2]}` : row[1] === "type" ? `Its Job type: ${row[2]}`
+  const title = row[1] === "admin" ? `Set by ${row[3] || "an admin"}` : !row[0] && jkSt(x) && jkTypeKind(x.type) ? `Its Job type in ServiceTitan: ${x.type}` : row[1] === "lines" ? `Its invoice lines: ${row[2]}` : row[1] === "type" ? `Its Job type: ${row[2]}`
     : row[1] === "tag" ? `Its tag: ${row[2]}` : row[1] === "notes" ? `Its description: ${row[2]}` : row[1] === "none" ? "Nothing in Housecall Pro said which" : "Not sorted yet";
   const also = jkFlag(x), NAMES = { w: "Water", m: "Mold", f: "Fire" };
   const flag = also && also.length ? h("span", { class: "jk-check", "data-check": base, title: `Its invoice has more than one kind: ${title}`, text: `⚑ Check: also ${also.map(a => NAMES[a]).join(", ")}` }) : null;
@@ -22815,7 +22821,7 @@ const rpsStateName = k => k === "" ? "No state" : (RPS_STATES.find(([x]) => x ==
 const rpsSvName = k => k === "" || k === "all" ? "All services" : k === "r" ? "Remediation" : (RPS_SV.concat(RPS_DEPS).find(([x]) => x === k) || [, k])[1];
 const rpsColor = k => ({ rw: "#1f4fbf", rm: "#5b7fd6", rf: "#9fb4ec", ru: "#b9c3d1", r: "var(--dep-r, #1f4fbf)" })[k] || null;
 /** A job line's service: Remediation's kind ("rw", "rm", "rf", "ru"), else its department ("p", "c", "o"). */
-const rpsSvOf = x => x[3] === "r" ? "r" + jkKindOf({ id: x[0], inv: x[1] }) : x[3] === "p" || x[3] === "c" ? x[3] : "o";
+const rpsSvOf = x => x[3] === "r" ? "r" + jkKindOf({ id: x[0], inv: x[1], type: x[10] }) : x[3] === "p" || x[3] === "c" ? x[3] : "o";
 /** Does a line's service fall under k ("" all, "r" Remediation, or one service)? */
 const rpsSvIn = (sv, k) => !k || k === sv || (k === "r" && sv[0] === "r");
 /** The days from..to, every visit: { lines: [{ day, id, inv, client, sv, st, city, c, first }], missing (days not read, or read before the state was kept) }. */
@@ -27700,7 +27706,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 384;                   // the same number as sw.js's CACHE ("voda-fleet-v384"): both go up with every change
+const APP_BUILD = 385;                   // the same number as sw.js's CACHE ("voda-fleet-v385"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
