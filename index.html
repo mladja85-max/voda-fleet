@@ -3174,9 +3174,6 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 @media (max-width: 640px) { .rps-chips.sub { padding-left: 0; } .rps-lab { min-width: 0; width: 100%; } .rps-inv { font-size: .84rem; } }
 /* ServiceTitan's test: each area, ✓ with how many (the departments' and job types' names) or ✗ with why */
 .titan-list { list-style: none; margin: 0; padding: 0; display: grid; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.titan-histbox { margin-top: 14px; }
-.titan-histbox summary { cursor: pointer; font-weight: 600; }
-.titan-hist { white-space: pre-wrap; word-break: break-word; font-size: 11.5px; max-height: 320px; overflow: auto; background: var(--bg, #f6f7f9); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; }
 .titan-list li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 8px; align-items: start; padding: 8px 12px; border-top: 1px solid var(--line); }
 .titan-list li:first-child { border-top: 0; }
 .titan-ic { font-weight: 800; color: var(--ok); } .titan-list li.bad .titan-ic { color: var(--due); }
@@ -9580,7 +9577,7 @@ const TITAN_DAY_API = 177;                               // the Google script ve
 const titanCan = () => !!session && isAdmin() && (!apiLevel || apiLevel >= TITAN_DAY_API);   // (the script's version not known yet: shown, read once it is)
 const TITAN_DEPS = [["r", "Restoration", "Restoration"], ["c", "Cleaning", "Cleaning"], ["p", "Repairs", "Reconstruction"]];
 const TITAN_STATES = ["VA", "MD", "DC"];
-const TITAN_AREAS = { names: "Business units and job types", bu: "Business units", jt: "Job types", jobs: "Jobs", appts: "Appointments", invoices: "Invoices", estimates: "Estimates", timesheets: "Job timesheets", calls: "Calls" };
+const TITAN_AREAS = { report: "The report \u201cVODA Hub estimates\u201d", names: "Business units and job types", bu: "Business units", jt: "Job types", jobs: "Jobs", appts: "Appointments", invoices: "Invoices", estimates: "Estimates", timesheets: "Job timesheets", calls: "Calls" };
 const TITAN_STALE = 3 * 60e3;                            // today: read again when what's on screen is older than this
 const titanJobUrl = id => `https://go.servicetitan.com/#/Job/Index/${encodeURIComponent(id)}`;
 const K_TITAN_SUB = "voda.titanSub", K_TITAN_PER = "voda.titanPer";
@@ -10213,8 +10210,10 @@ const TITAN_ERRORS = {
   st_busy: "ServiceTitan is busy right now. Try again in a minute.",
   st_unreachable: "The script couldn't reach ServiceTitan. Try again in a minute.",
   st_bad_answer: "ServiceTitan sent something unexpected. Try again in a minute.",
+  st_no_report: "No report named \u201cVODA Hub estimates\u201d in ServiceTitan. In ServiceTitan, Reports \u203a Create Report \u203a Estimates, then save it with that name (category Integrations).",
   needs_permission: "Google hasn't let the script reach other websites yet. In Apps Script, pick connectHousecallPro in the function list, click Run and allow it. Then test again." };
 const titanErr = (e, fallback) => (e && e.error === "st_no_keys" ? `Not saved in the Google script yet: ${(e.missing || []).join(", ") || "the keys"}. Save them in Script Properties, then test again.`
+  : e && e.error === "st_report_columns" ? `The ServiceTitan report \u201cVODA Hub estimates\u201d is missing ${(e.missing || []).join(", ") || "columns"}. In ServiceTitan open it, Edit Report, tick them, Apply, then Save Changes.`
   : (e && TITAN_ERRORS[e.error]) || errText(e, fallback || "Nothing"));
 let titanLast = null;   // the last test (what came back, when), kept while the app is open
 function openTitanTest() {
@@ -10258,22 +10257,6 @@ function openTitanTest() {
     out);
   if (titanLast) show(titanLast.r, titanLast.at);
   else out.replaceChildren(h("p", { class: "meta", id: "titanIdle", text: "Tap Test connection to sign in and read a little of each area (it takes up to a minute)." }));
-  // a job's history as ServiceTitan's API gives it: does it say when an estimate was emailed? (what it shows is the job's own)
-  const hOut = h("div", { id: "titanHistOut", class: "hcp-out", "aria-live": "polite" }), hJob = h("input", { id: "titanHistJob", class: "lb-input", type: "text", inputmode: "numeric", placeholder: "Job #", "aria-label": "Job #" });
-  const hGo = async () => {
-    const job = hJob.value.trim();
-    if (!job) return hJob.focus();
-    hOut.replaceChildren(h("p", { class: "meta", text: "Reading its history…" }));
-    try {
-      const r = await api("titanHistory", { job }, 60000);
-      const text = [`Job #${r.job} (id ${r.id}): ${fmt(r.n)} history entries${r.keys && r.keys.length ? ` · ${r.keys.join(", ")}` : ""}`].concat(r.events || []).join("\n");
-      hOut.replaceChildren(h("p", { class: "meta", id: "titanHistN", text: `${fmt(r.n)} entries in job #${r.job}'s history.` }), h("pre", { class: "titan-hist", id: "titanHistList", text: (r.events || []).join("\n") || "(none)" }),
-        h("button", { class: "btn small", type: "button", id: "titanHistCopy", onclick: async () => { try { await navigator.clipboard.writeText(text); toast("Copied: paste it to Claude"); } catch (e) { toast("Couldn't copy. Take a screenshot instead"); } } }, "Copy for Claude"));
-    } catch (e) { hOut.replaceChildren(h("p", { class: "dlg-err", id: "titanHistErr", text: e && e.error === "not_found" ? "No job with that number in ServiceTitan." : titanErr(e) })); }
-  };
-  out.after(h("details", { class: "titan-histbox", id: "titanHist" }, h("summary", { text: "A job's history (does it show estimates emailed?)" }),
-    h("p", { class: "hint", text: "Reads one job's history as ServiceTitan's API gives it, to see whether an estimate emailed to the client is in it. Try a job where you emailed an estimate. It shows what's on that job (names, emails): only you see it." }),
-    h("div", { class: "hcp-days" }, hJob, h("button", { class: "btn small", type: "button", id: "titanHistGo", onclick: hGo }, "Read its history")), hOut));
 }
 /** Settings' windows open at once: what they read is asked for as soon as Settings opens (in the background) and kept
  *  while the app is open. A window draws what's kept right away and brings it up to date behind the scenes. */
@@ -21497,12 +21480,20 @@ const EST_ST = { all: "All", open: "Open", notsent: "Not sent", approved: "Appro
 /** Housecall Pro's status for an estimate's options ("Sent, Completed"), one at a time, as words ("in_progress" → "in progress"). */
 const estStList = st => String(st || "").split(/\s*,\s*/).map(x => x.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
 /** Before it's sent, in Housecall Pro's own stages: Unscheduled, Scheduled, In progress (On my way), Completed (finished). */
-const EST_PRESEND = /^(unscheduled|needs scheduling|scheduled|in progress|on my way|completed?|complete (un)?rated|finished)$/i;
+const EST_PRESEND = /^(unscheduled|needs scheduling|scheduled|in progress|on my way|completed?|complete (un)?rated|finished|not emailed)$/i;   // (not emailed: a ServiceTitan estimate its report says wasn't)
 /** Sent to the client: Housecall Pro says Sent (a failed email too: the office sends from its own email), or the
  *  estimate is in a stage of your own in the Pipeline (Rebuild estimates, On hold…), which it moves to once it's sent. */
 const estSentSt = st => estStList(st).some(x => /sen[dt]|submit|fail/i.test(x) || !EST_PRESEND.test(x));
 /** A stage of your own in the Pipeline ("Rebuild estimates"), or "". */
 const estStage = e => { const x = estStList(e.hcpSt).find(v => !/sen[dt]|submit|fail/i.test(v) && !EST_PRESEND.test(v)); return x ? x.charAt(0).toUpperCase() + x.slice(1).toLowerCase() : ""; };
+/** What the last read said of ServiceTitan's report (who made each estimate, emailed), for Admins: "" when it was read
+ *  (or kept from a few minutes ago) with every column; else why not (who made each stays as last read). */
+function estWhoText(w) {
+  if (!w) return "";
+  if (w.error) return `Who made each ServiceTitan estimate couldn't be read (shown as last read): ${titanDayErr(Object.assign({ area: "report" }, w))}`;
+  const miss = (w.missing || []).filter(x => x === "Email Sent");   // (without it every one counts as sent)
+  return miss.length ? `The ServiceTitan report \u201cVODA Hub estimates\u201d is missing ${miss.join(", ")}: every estimate counts as sent until it's added (Edit Report, tick it, Apply, Save Changes).` : "";
+}
 /** Open and not sent to the client yet (an older Google script: its own word). */
 const estNotSent = e => e.st === "open" && !e.sentBy && (typeof e.hcpSt === "string" ? !estSentSt(e.hcpSt) : e.sent === false);
 let estData = store.get(K_EST);                         // this year's: { year, estimates, years, all, readAt, done, connected }
@@ -21597,7 +21588,7 @@ async function estRun(full) {
       const out = await api("estSync", Object.assign({ page }, sort ? { sort } : {}, from.full ? { full: true } : {}), 170000);
       estSync.n += Number(out.read) || 0;
       estSync.err = "";
-      if (!out.next) { estSync.at = null; estSync.stErr = out.stErr ? titanDayErr(out.stErr) : ""; break; }
+      if (!out.next) { estSync.at = null; estSync.stErr = out.stErr ? titanDayErr(out.stErr) : ""; estSync.stWho = estWhoText(out.stWho); break; }
       page = out.next; sort = out.by || "";
       estSync.at = { page, sort, full: from.full };
       if (view.tab === "estimates") renderEstimates();
@@ -21743,7 +21734,8 @@ function renderEstimates() {
   const err = estSync.err ? h("p", { class: "dlg-err", id: "estErr" }, estSync.err, " ",
     h("button", { class: "btn small", type: "button", onclick: () => { estRun(); } }, "Try again now")) : null;
   const stErr = estSync.stErr && admin ? h("p", { class: "dlg-err", id: "estStErr", text: `ServiceTitan's estimates couldn't be read: ${estSync.stErr}` }) : null;   // Housecall Pro's were
-  const head = [title ? h("div", { class: "lb-top" }, title) : null, bar, status, oldScript, err, stErr].filter(Boolean);
+  const stWho = !estSync.stErr && estSync.stWho && admin ? h("p", { class: "dlg-err", id: "estStWho", text: estSync.stWho }) : null;
+  const head = [title ? h("div", { class: "lb-top" }, title) : null, bar, status, oldScript, err, stErr, stWho].filter(Boolean);
   const listAll = r.from > today ? [] : estFor(r.from, to);
   if (!listAll) { box.replaceChildren(...head, h("p", { class: "loading", text: `Loading ${r.from.slice(0, 4)}…` })); return; }
   // Freddy's visits are visits, not estimates: their own tile (how many, done, to come), never in the approval rates
@@ -21826,7 +21818,7 @@ function renderEstimates() {
       // water damage, mold, the supervisors, then the ones not sorted
       h("div", { class: "est-row2" + (subN > 8 ? " many" : ""), id: "estRestRow", style: `--c:${subN}` }, row2.filter(([k]) => k !== "u").map(kindTile), crew.map(crewTile),
         row2.filter(([k]) => k === "u").map(kindTile))] : null);
-  const how = howFold("estHow", h("p", { class: "lb-sub est-how" }, "Each estimate counts on the day it was scheduled for in Housecall Pro (its visit), or the day it was made if it has no schedule. Approval rate: estimates approved (by the client or the office) out of every estimate in these days, canceled ones left out; open ones count until they're decided. Dollars: what was approved out of what was estimated (an estimate with options counts its largest, or the one approved). Water damage, Mold or Fire/Smoke: the estimate's tag in Housecall Pro (two kinds of tag: not sorted). In charge: of the people assigned to it in Housecall Pro, the highest role in Employees (Supervisor, Estimator, tech 3, 2, 1, Assistant). A department's tile: all of its estimates (Restoration's are water damage, mold and the ones not sorted), with its In charge from Reports. A supervisor's tile: someone under With in Reports, with the estimates they're assigned to in Housecall Pro (the department's In charge has the rest); tap one to see only theirs, then Water damage, Mold or Fire/Smoke for only theirs of that kind (those tiles show their numbers while they're picked). Tap tiles to pick any mix. Freddy's Visits: Job type Freddy Visit (or the tag) in no department: visits, not estimates, so they're counted (done, to come) and left out of every rate and of All estimates.", doc.stFrom ? h("span", { id: "estHowSt", text: ` ServiceTitan (from ${lbDayText(doc.stFrom)}): one estimate a job, its ServiceTitan estimates its options: approved when one is Sold (approved: what was sold; estimated: its largest); a Dismissed one isn't counted, so all of them dismissed, or the job canceled, is canceled. Its day: the job's first visit, else the day it was made. In charge: of the technicians on that visit. Restoration's kind: the job type (water, mold, fire). Every built ServiceTitan estimate counts as sent for now; an estimate visit with nothing built yet isn't sent. Each day comes from one place: Housecall Pro's estimates until ${lbDayText(lbAddDays(doc.stFrom, -1))}, ServiceTitan's from ${lbDayText(doc.stFrom)}. Read all reads every ServiceTitan estimate again.` }) : null), "How it's counted");
+  const how = howFold("estHow", h("p", { class: "lb-sub est-how" }, "Each estimate counts on the day it was scheduled for in Housecall Pro (its visit), or the day it was made if it has no schedule. Approval rate: estimates approved (by the client or the office) out of every estimate in these days, canceled ones left out; open ones count until they're decided. Dollars: what was approved out of what was estimated (an estimate with options counts its largest, or the one approved). Water damage, Mold or Fire/Smoke: the estimate's tag in Housecall Pro (two kinds of tag: not sorted). In charge: of the people assigned to it in Housecall Pro, the highest role in Employees (Supervisor, Estimator, tech 3, 2, 1, Assistant). A department's tile: all of its estimates (Restoration's are water damage, mold and the ones not sorted), with its In charge from Reports. A supervisor's tile: someone under With in Reports, with the estimates they're assigned to in Housecall Pro (the department's In charge has the rest); tap one to see only theirs, then Water damage, Mold or Fire/Smoke for only theirs of that kind (those tiles show their numbers while they're picked). Tap tiles to pick any mix. Freddy's Visits: Job type Freddy Visit (or the tag) in no department: visits, not estimates, so they're counted (done, to come) and left out of every rate and of All estimates.", doc.stFrom ? h("span", { id: "estHowSt", text: ` ServiceTitan (from ${lbDayText(doc.stFrom)}): one estimate a job, its ServiceTitan estimates its options: approved when one is Sold (approved: what was sold; estimated: its largest); a Dismissed one isn't counted, so all of them dismissed, or the job canceled, is canceled. Its day: the job's first visit, else the day it was made. In charge: who made it (Estimate Created By in ServiceTitan's report \u201cVODA Hub estimates\u201d, read every few minutes; with one sold, whoever made that one), else (nothing built yet) the technicians on its visit. Restoration's kind: the job type (water, mold, fire). Sent: ServiceTitan emailed it or the client viewed it online (the same report), or it's decided; an estimate visit with nothing built yet isn't sent. Each day comes from one place: Housecall Pro's estimates until ${lbDayText(lbAddDays(doc.stFrom, -1))}, ServiceTitan's from ${lbDayText(doc.stFrom)}. Read all reads every ServiceTitan estimate again.` }) : null), "How it's counted");
   // the people (whoever sees them all): a tile each, under the groups; without names in Reports, a word on where to set them
   const inGrp = allOn ? list : listAll.filter(e => sel.some(k => inKey(grpOf.get(e), k)));
   const onlyVisits = sel.length === 1 && sel[0] === "v";   // Freddy's visits alone: no estimate statuses
@@ -27708,7 +27700,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 382;                   // the same number as sw.js's CACHE ("voda-fleet-v382"): both go up with every change
+const APP_BUILD = 383;                   // the same number as sw.js's CACHE ("voda-fleet-v383"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
