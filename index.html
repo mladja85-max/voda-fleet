@@ -18094,9 +18094,11 @@ function unsentDlg(dep) {
    up" or "pickup"), read by the Google script (the first time is a lot: it reads a few minutes at a time, and the app asks
    again until it's all read). A row under the tiles: how many have no pickup at all (Not scheduled) and how many have
    one on the calendar (Pickup scheduled); each opens the list, every job # a link to it in Housecall Pro. A job that
-   never had equipment (or was picked up without the pickup service): No pickup needed (kept, with who; undo any time). */
+   never had equipment (or was picked up without the pickup service): No pickup needed (kept, with who; undo any time).
+   ServiceTitan's Restoration jobs from the switch on too (a pickup line item on the job's invoice; its # opens the job
+   in ServiceTitan); an old Housecall Pro job carried on is one job. */
 const PICK_API = 191;
-let pickDoc = store.get("voda.pick") || null;              // { items, cleared, at, done, left, jobs, picked }
+let pickDoc = store.get("voda.pick") || null;              // { items, cleared, at, done, left, jobs, picked, st, stErr }
 const pickSt = { busy: false, err: "", t: 0, rounds: 0 };
 let pickRedraw = null;
 const pickOf = st => ((pickDoc && pickDoc.items) || []).filter(x => x.st === st);
@@ -18117,7 +18119,8 @@ async function pickLoad(force) {
       const out = await api("pickRead", { force: again }, 175000);
       pickSt.rounds++;
       pickDoc = { items: Array.isArray(out.items) ? out.items : [], cleared: Array.isArray(out.cleared) ? out.cleared : [], at: out.at || new Date().toISOString(),
-        done: !!out.done, left: out.left || {}, jobs: Number(out.jobs) || 0, picked: Number(out.picked) || 0 };
+        done: !!out.done, left: out.left || {}, jobs: Number(out.jobs) || 0, picked: Number(out.picked) || 0,
+        st: !!out.st, stErr: out.stErr ? titanDayErr(Object.assign({ area: "jobs" }, out.stErr)) : "" };
       store.set("voda.pick", pickDoc);
       pickPaint();
       if (out.done || pickSt.rounds >= 12 || !(view.tab === "revenue" || (pickRedraw && dlg.open))) break;
@@ -18133,7 +18136,7 @@ const pickLeftText = () => { const l = (pickDoc && pickDoc.left) || {}, parts = 
 function pickEl() {
   if (apiLevel && apiLevel < PICK_API) return isAdmin() ? h("p", { class: "rev-unsent-old meta", id: "revPick", text: "Equipment to pick up: update the Google script (paste the latest Code.gs, then Deploy › Manage deployments › New version)." }) : h("span", { id: "revPick", hidden: true });
   const have = !!pickDoc, none = pickOf("none"), sched = pickOf("sched"), late = sched.filter(pickLate).length;
-  const at = pickSt.busy ? (have && !pickDoc.done ? `Reading Housecall Pro… ${pickLeftText().replace(/^still reading Housecall Pro: /, "")}` : "Checking Housecall Pro…")
+  const at = pickSt.busy ? (have && !pickDoc.done ? `Reading Housecall Pro… ${pickLeftText().replace(/^still reading Housecall Pro: /, "")}` : "Checking…")
     : pickSt.err ? h("span", { class: "ru-err", text: pickSt.err }) : have ? `Restoration · checked ${revReadText(pickDoc.at)}${pickDoc.done ? "" : " · not all read yet"}` : "Restoration jobs";
   return h("div", { class: "rev-unsent rev-pick", id: "revPick", style: "--ru-n:2" },
     h("span", { class: "ru-h" }, h("small", { text: "Equipment to pick up" }),
@@ -18157,7 +18160,7 @@ function pickDlg(which) {
     const dayText = d => { if (!d) return "–"; const x = lbDate(d), old = d.slice(0, 4) !== today.slice(0, 4);
       return [h("span", { class: "t-long", text: `${MONTHS[x.getMonth()]} ${x.getDate()}${old ? `, ${d.slice(0, 4)}` : ""}` }), h("span", { class: "t-short", text: `${x.getMonth() + 1}/${x.getDate()}${old ? `/${d.slice(2, 4)}` : ""}` })]; };
     const status = pickSt.busy ? `Reading Housecall Pro… ${pickLeftText().replace(/^still reading Housecall Pro: /, "")}` : pickSt.err ? pickSt.err
-      : pickDoc ? `Checked ${revReadText(pickDoc.at)}: ${fmt(pickDoc.jobs)} Restoration jobs, ${fmt(pickDoc.picked)} picked up.${pickDoc.done ? "" : ` Not all read yet (${pickLeftText()}).`}` : "Not checked yet.";
+      : pickDoc ? `Checked ${revReadText(pickDoc.at)}: ${fmt(pickDoc.jobs)} Restoration jobs, ${fmt(pickDoc.picked)} picked up.${pickDoc.done ? "" : ` Not all read yet (${pickLeftText()}).`}${pickDoc.stErr && isAdmin() ? ` ServiceTitan's couldn't be checked (Housecall Pro's are here): ${pickDoc.stErr}` : ""}` : "Not checked yet.";
     const setClear = async (jobs, on, note) => {
       if (!jobs.length) return;
       try {
@@ -18225,7 +18228,7 @@ function pickDlg(which) {
   pickRedraw = draw;
   openDialog(h("div", { class: "rp-dlg rv-unpaid rv-pick" },
     h("h3", { id: "dlgTitle", text: "Equipment to pick up" }),
-    howFold("pkHow", h("p", { class: "hint", text: "Restoration jobs in Housecall Pro, and whether any visit has a pickup service (Final Inspection/Equipment Pick Up, VODA - Drying Equipment Pickup: a service named with \"pick up\"). Not scheduled: no pickup visit at all, so the equipment may still be out. Pickup scheduled: on the calendar (past due: its day went by and it isn't marked done). A job # opens it in Housecall Pro; an address opens it in Maps. The latest jobs first." }), "How it works"),
+    howFold("pkHow", h("p", { class: "hint", text: "Restoration jobs in Housecall Pro, and whether any visit has a pickup service (Final Inspection/Equipment Pick Up, VODA - Drying Equipment Pickup: a service named with \"pick up\"). Not scheduled: no pickup visit at all, so the equipment may still be out. Pickup scheduled: on the calendar (past due: its day went by and it isn't marked done). A job # opens it in Housecall Pro or ServiceTitan; an address opens it in Maps. The latest jobs first. ServiceTitan (from the switch on): its Restoration jobs (by business unit) with a visit since, and whether the job's invoice has a pickup line item (named the same way; in ServiceTitan the items are the job's, not a visit's). With one: picked up once the job is Completed; until then Pickup scheduled, on its last visit's day (past due once that day went by). Without one: Not scheduled. An old Housecall Pro job carried into ServiceTitan is one job: picked up in either counts." }), "How it works"),
     box,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))));
   draw();
@@ -27720,7 +27723,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 389;                   // the same number as sw.js's CACHE ("voda-fleet-v389"): both go up with every change
+const APP_BUILD = 390;                   // the same number as sw.js's CACHE ("voda-fleet-v390"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

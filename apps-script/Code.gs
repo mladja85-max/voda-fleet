@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 207;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 208;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6985,7 +6985,9 @@ function pickVisits_() {
  *  read them), 31 days at a time, until the deadline. → { left: windows still to read, error } */
 function pickFill_(today, read, deadline) {
   const add = function (d, n) { return new Date(new Date(d + "T12:00:00Z").getTime() + n * 864e5).toISOString().slice(0, 10); };
-  const first = hcpFirstDay_(), start = first.ok && first.day ? first.day : today, end = add(today, -1), wins = [];
+  // Housecall Pro's days end at the switch (ServiceTitan's from then on: read by pickSt_, not into the Revenue tab)
+  const first = hcpFirstDay_(), start = first.ok && first.day ? first.day : today, cut = stFrom_(), wins = [];
+  const end = cut && add(cut, -1) < add(today, -1) ? add(cut, -1) : add(today, -1);
   let w = null;
   for (let d = start; d <= end; d = add(d, 1)) {
     const need = !read[d];
@@ -6999,6 +7001,85 @@ function pickFill_(today, read, deadline) {
   }
   return { left: wins.length - i, error: error };
 }
+/* ---- Equipment to pick up from ServiceTitan: its Restoration jobs (by business unit; an old Housecall Pro job carried
+   on: Housecall Pro's department) with a visit from the switch on (up to PICK_AHEAD days ahead), and whether the job's
+   invoice has a pickup line item (named with "pick up" or "pickup", as Housecall Pro's: "Final Inspection/Equipment
+   Pick Up", "VODA - Drying Equipment Pickup"; ServiceTitan's items are the job's, not a visit's). With one: picked up
+   once the job is Completed; else Pickup scheduled, on its last visit's day (past due once that day went by). None: Not
+   scheduled (unless No pickup needed: the same Pickups cleared tab, by job #). Canceled jobs and visits left out; an
+   estimate visit with nothing on its invoice isn't a job (as on Operations). Each as Housecall Pro's: { job (its #), id
+   "st-<job>" (opens the job), client, proj (its Job type), from, last (its visits' days), ws (its last visit's status),
+   n (visits), addr, st: "none" | "sched", pick }; and the jobs picked up. ---- */
+/** A ServiceTitan line item's pickup name: whichever of its names says pick up (its name, its code, its description), "" if none. */
+const pickStName_ = it => (it ? [it.displayName, it.skuName, it.name, it.sku && it.sku.displayName, it.sku && it.sku.name, it.description] : [])
+  .map(function (v) { return stText_(v).slice(0, 80); }).filter(pickItem_)[0] || "";
+function pickSt_(k, cut, today) {
+  const tz = Session.getScriptTimeZone();
+  const add = function (d, n) { return new Date(new Date(d + "T12:00:00Z").getTime() + n * 864e5).toISOString().slice(0, 10); };
+  const fail = function (r, area) { return { error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const off = function (x) { return /cancel/i.test(String((x && (x.jobStatus || x.status)) || "")); };
+  const dayOf = function (a) { const t = new Date(a && a.start); return isNaN(t) ? "" : Utilities.formatDate(t, tz, "yyyy-MM-dd"); };
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const appts = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(cut), startsBefore: titanUtc_(add(today, PICK_AHEAD + 1)), pageSize: 300 }, k, 40);
+  if (appts.error) return fail(appts, "appts");
+  const byJob = {};
+  appts.list.forEach(function (a) { if (a && a.jobId != null && !off(a) && dayOf(a)) (byJob[String(a.jobId)] = byJob[String(a.jobId)] || []).push(a); });
+  const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", Object.keys(byJob), k);
+  if (jr.error) return fail(jr, "jobs");
+  let hcp = null;
+  const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(cut); return hcp[num] || hcp[num.replace(/-\d+$/, "")] || hcp[num.replace(/-\d+$/, "") + "-1"] || null; };
+  const resto = jr.list.filter(function (j) {
+    if (!j || j.id == null || off(j)) return false;
+    const old = hcpOf(String(j.jobNumber || j.id));
+    return old ? old.k === "r" : titanDept_(names.bu[String(j.businessUnitId || "")] || "") === "r";
+  });
+  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", resto.map(function (j) { return String(j.invoiceId || ""); }), k);
+  if (inv.error) return fail(inv, "invoices");
+  const invBy = {}, cuBy = {}, loBy = {};
+  inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", resto.map(function (j) { return String(j.customerId || ""); }), k);
+  if (!cu.error) cu.list.forEach(function (x) { if (x && x.id != null) cuBy[String(x.id)] = x; });
+  const lo = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", resto.map(function (j) { return String(j.locationId || ""); }), k);
+  if (!lo.error) lo.list.forEach(function (x) { if (x && x.id != null) loBy[String(x.id)] = x; });
+  // one job per job # (an old Housecall Pro job's visits carried on as more than one ServiceTitan job: one, as Housecall Pro's)
+  const groups = {}, order = [];
+  resto.forEach(function (j) {
+    const num = String(j.jobNumber || j.id), old = hcpOf(num), jt = names.jt[String(j.jobTypeId || "")] || "";
+    const x = invBy[String(j.invoiceId || "")];
+    if (!old && /estimate/i.test(jt) && !((Number(x && x.total) || 0) > 0)) return;   // an estimate visit: no equipment
+    const key = num.replace(/-\d+$/, "");
+    if (!groups[key]) { groups[key] = { job: key, list: [], old: old, jt: jt }; order.push(key); }
+    groups[key].list.push({ j: j, x: x });
+  });
+  const items = [], picked = [];
+  order.forEach(function (key) {
+    const g = groups[key], t = function (v) { return String(v || "").replace(/\s+/g, " ").trim(); };
+    let vs = [];
+    g.list.forEach(function (o) { vs = vs.concat(byJob[String(o.j.id)] || []); });
+    vs.sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); });
+    const first = vs[0], last = vs[vs.length - 1], lj = g.list.filter(function (o) { return String(o.j.id) === String(last.jobId); })[0] || g.list[0];
+    const ad = (loBy[String(lj.j.locationId || "")] || {}).address || {}, cust = cuBy[String(lj.j.customerId || "")];
+    const addr = [t(ad.street), t(ad.city), [t(ad.state), t(ad.zip)].filter(String).join(" ")].filter(String).join(", ").slice(0, 140);
+    const it = { job: key, id: "st-" + lj.j.id, client: (g.old && g.old.client) || stText_(cust && cust.name).slice(0, 60),
+      proj: (g.old && g.old.type) || g.jt, from: dayOf(first), last: dayOf(last), ws: String(last.status || "").slice(0, 30), n: vs.length };
+    if (addr) it.addr = addr;
+    // the pickup line item: on a job's invoice (ServiceTitan's items are the job's); picked up once that job is Completed
+    let hit = "", withPick = null;
+    g.list.forEach(function (o) {
+      const lines = o.x && Array.isArray(o.x.items) ? o.x.items : [], name = lines.map(pickStName_).filter(String)[0] || "";
+      if (name && (!withPick || String(o.j.id) === String(lj.j.id))) { hit = name; withPick = o.j; }
+    });
+    if (hit) {
+      if (/^complete/i.test(String(withPick.jobStatus || ""))) { picked.push(key); return; }
+      const pv = vs.filter(function (v) { return String(v.jobId) === String(withPick.id); }), pl = pv[pv.length - 1] || last;
+      it.st = "sched";
+      it.pick = { day: dayOf(pl), id: "st-" + withPick.id, inv: String(withPick.jobNumber || withPick.id), item: hit, ws: String(pl.status || "").slice(0, 30) };
+    } else it.st = "none";
+    items.push(it);
+  });
+  return { items: items, picked: picked, jobs: order.length, more: !!appts.more };
+}
 /** { force } → { ok, at, done (all read), left: { days, visits }, items: [{ job #, id (its last visit), client, proj, from,
  *  last, ws (last visit's), n (visits), st: "none" | "sched", pick: { day, id, inv, item, ws } }], cleared: [...] (as
  *  items, with by, when, note), jobs (Restoration jobs), picked (picked up) }. */
@@ -7006,8 +7087,20 @@ function pickRead_(req) {
   let cache = null;
   try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
   if (!req.force && cache) { const c = pickCacheGet_(cache); if (c) return Object.assign(c, { cached: true }); }
-  if (!hcpKey_()) return { ok: false, error: "no_key" };
   const deadline = Date.now() + PICK_BUDGET_MS, tz = Session.getScriptTimeZone(), today = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
+  // ServiceTitan's (from the switch on), merged with Housecall Pro's below; without Housecall Pro: ServiceTitan's alone
+  const sk = titanKeys_();
+  let st = null;
+  if (!sk.missing.length) { try { st = pickSt_(sk, stFrom_(), today); } catch (e) { st = { error: "st_unreachable", why: String(e && e.message || e).slice(0, 120), area: "jobs" }; } }
+  if (!hcpKey_()) {
+    if (!st || st.error) return st ? { ok: false, error: st.error, status: st.status || 0, why: st.why || "", area: st.area } : { ok: false, error: "no_key" };
+    const cl0 = pickCleared_(pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, false)), it0 = [], cd0 = [];
+    st.items.forEach(function (it) { if (it.st === "none" && cl0[it.job]) cd0.push(Object.assign(it, { st: "clear", by: cl0[it.job].by, when: cl0[it.job].at, note: cl0[it.job].note })); else it0.push(it); });
+    it0.sort(function (a, b) { return a.last < b.last ? 1 : a.last > b.last ? -1 : 0; });
+    const only = { ok: true, at: new Date().toISOString(), done: true, left: { days: 0, jobs: 0, visits: 0 }, items: it0, cleared: cd0, jobs: st.jobs, picked: st.picked.length, st: true };
+    if (cache) pickCachePut_(cache, only);
+    return only;
+  }
   let V = pickVisits_();
   const fill = pickFill_(today, V.read, deadline - 60000);
   if (fill.error && fill.error !== "too_many" && !Object.keys(V.visits).length) return { ok: false, error: fill.error };
@@ -7068,9 +7161,10 @@ function pickRead_(req) {
   });
   if (failed && !put.length && want.length && !jobs.some(function (g) { return g.visits.every(function (v) { return rows[v.id]; }); })) return { ok: false, error: hcpErr };
   // each job: picked up, its pickup scheduled, or none (unless cleared); a job not all read yet waits
-  const cl = pickCleared_(pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, false)), items = [], cleared = [];
+  const cl = pickCleared_(pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, false)), items = [], cleared = [], hcpPicked = {}, hcpAll = {};
   let picked = 0, waiting = 0, leftVisits = 0;
   jobs.forEach(function (g) {
+    hcpAll[g.job] = true;
     const first = g.visits[0], last = g.visits[g.visits.length - 1];
     const it = { job: g.job, id: last.id, client: last.client || first.client, proj: first.proj, from: first.day, last: last.day, ws: last.ws, n: g.visits.length };
     const kept = g.visits.filter(function (v) { return rows[v.id]; });
@@ -7078,7 +7172,7 @@ function pickRead_(req) {
     const pv = g.visits.filter(function (v) { return rows[v.id] && rows[v.id].p; });
     if (pv.length) {
       const pk = pv[pv.length - 1];
-      if (unsentDone_(pk.ws)) { picked++; return; }
+      if (unsentDone_(pk.ws)) { picked++; hcpPicked[g.job] = true; return; }
       it.st = "sched"; it.pick = { day: pk.day, id: pk.id, inv: pk.inv, item: rows[pk.id].item, ws: pk.ws };
       items.push(it); return;
     }
@@ -7087,6 +7181,29 @@ function pickRead_(req) {
     if (cl[g.job]) { cleared.push(Object.assign(it, { st: "clear", by: cl[g.job].by, when: cl[g.job].at, note: cl[g.job].note })); return; }
     it.st = "none"; items.push(it);
   });
+  // ServiceTitan's: an old Housecall Pro job carried on is one job (by its #): picked up in either, it's picked up;
+  // a pickup scheduled in either, scheduled (ServiceTitan's first); else ServiceTitan's line (the latest)
+  let jobsN = jobs.length;
+  if (st && !st.error) {
+    const hcpAt = {};
+    items.forEach(function (it, i) { hcpAt[it.job] = { list: items, i: i }; });
+    cleared.forEach(function (it, i) { hcpAt[it.job] = { list: cleared, i: i }; });
+    const drop = function (num) { const h = hcpAt[num]; if (h) { h.list[h.i] = null; delete hcpAt[num]; } };
+    st.picked.forEach(function (num) { if (hcpAll[num]) { drop(num); jobsN--; if (!hcpPicked[num]) picked++; } else picked++; });
+    st.items.forEach(function (it) {
+      const h = hcpAt[it.job];
+      if (hcpAll[it.job]) jobsN--;
+      if (hcpPicked[it.job]) return;   // picked up in Housecall Pro
+      if (h && it.st === "none" && h.list[h.i].st === "sched") return;   // Housecall Pro's pickup on the calendar
+      if (h) { it.from = h.list[h.i].from < it.from ? h.list[h.i].from : it.from; it.n += h.list[h.i].n; drop(it.job); }
+      if (it.st === "none" && cl[it.job]) cleared.push(Object.assign(it, { st: "clear", by: cl[it.job].by, when: cl[it.job].at, note: cl[it.job].note }));
+      else items.push(it);
+    });
+    for (let i = items.length - 1; i >= 0; i--) if (!items[i]) items.splice(i, 1);
+    for (let i = cleared.length - 1; i >= 0; i--) if (!cleared[i]) cleared.splice(i, 1);
+    items.sort(function (a, b) { return a.last < b.last ? 1 : a.last > b.last ? -1 : 0; });
+    jobsN += st.jobs;
+  }
   // the listed jobs' addresses (their last visit's): read once, kept on the Pickups tab ("–": none in Housecall Pro)
   const noAddr = items.concat(cleared).filter(function (it) { return rows[it.aid] && rows[it.aid].row && !rows[it.aid].addr; }).slice(0, PICK_ADDR_MAX), got = [];
   for (let k = 0; k < noAddr.length && Date.now() < deadline + 20000; k += HCP_PAR * 6) {
@@ -7105,8 +7222,10 @@ function pickRead_(req) {
   });
   items.concat(cleared).forEach(function (it) { const a = rows[it.aid] && rows[it.aid].addr; if (a && a !== "–") it.addr = a; });
   const out = { ok: true, at: new Date().toISOString(), done: !fill.left && !waiting, left: { days: fill.left, jobs: waiting, visits: leftVisits },
-    items: items, cleared: cleared, jobs: jobs.length, picked: picked };
+    items: items, cleared: cleared, jobs: jobsN, picked: picked };
   if (fill.error) out.fillError = fill.error;
+  if (st && st.error) out.stErr = { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "jobs" };
+  else if (st) out.st = true;
   if (out.done && cache) pickCachePut_(cache, out);
   return out;
 }
