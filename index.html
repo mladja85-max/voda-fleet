@@ -18218,8 +18218,10 @@ function pickDlg(which) {
 /** A link that opens an estimate, a job (its invoice) or a customer in Housecall Pro, in a new tab; just the text without its id. */
 const HCP_WEB = "https://pro.housecallpro.com/app/";
 function hcpLink(kind, id, text) {
-  const st = /^st-(\d{1,15})$/.exec(String(id || ""));   // a ServiceTitan job (Operations' days from the switch on)
-  if (st) return h("a", { class: "hcp-link", href: titanJobUrl(st[1]), target: "_blank", rel: "noopener noreferrer", title: "Open in ServiceTitan", onclick: ev => ev.stopPropagation() }, text);
+  // a ServiceTitan job (Operations' days from the switch on): its invoice (the line items; it links to its job), or the job
+  const st = /^st-(\d{1,15})(?:i(\d{1,15}))?$/.exec(String(id || ""));
+  if (st) return h("a", { class: "hcp-link", href: st[2] ? `https://go.servicetitan.com/#/EditInvoice/${st[2]}` : titanJobUrl(st[1]), target: "_blank", rel: "noopener noreferrer",
+    title: st[2] ? "Open its invoice in ServiceTitan: the line items" : "Open in ServiceTitan", onclick: ev => ev.stopPropagation() }, text);
   if (!id || !/^[A-Za-z0-9_-]{4,80}$/.test(String(id))) return text;
   return h("a", { class: "hcp-link", href: `${HCP_WEB}${kind === "est" ? "estimates" : kind === "cust" ? "customers" : "jobs"}/${encodeURIComponent(id)}`, target: "_blank", rel: "noopener noreferrer",
     title: "Open in Housecall Pro", onclick: ev => ev.stopPropagation() }, text);
@@ -27681,7 +27683,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 379;                   // the same number as sw.js's CACHE ("voda-fleet-v379"): both go up with every change
+const APP_BUILD = 380;                   // the same number as sw.js's CACHE ("voda-fleet-v380"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
