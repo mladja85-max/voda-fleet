@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 199;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 200;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8593,7 +8593,9 @@ function estSyncHcp_(req, user) {
    estimate was emailed, as far as the app can read for now). An estimate with no job (made on a location): a row of its
    own. Old Housecall Pro jobs carried on in ServiceTitan (their job # is Housecall Pro's) are left out: Housecall Pro's
    own rows have them. Read: the estimates changed since the last read (the first time: made from 7 days before the
-   switch), and the open ones again (a job canceled, an estimate deleted, the technicians changed). */
+   switch), and the open ones again (a job canceled, an estimate deleted, the technicians changed). An estimate visit
+   counts before its estimate is built: in ServiceTitan booking an estimate makes a job (its Job type says Estimate),
+   open at $0 until estimates are built on it; a job whose type is changed away from Estimate, with none built, drops off. */
 const EST_ST_SHEET = "Estimates ST", EST_ST_AT = "EST_ST_AT", EST_ST_EVERY_S = 120;
 function estStSheet_(create) {
   const ss = SpreadsheetApp.getActive();
@@ -8677,17 +8679,37 @@ function estSyncSt_(force) {
     const rid = e.jobId ? "st-" + e.jobId : "st-e" + e.id;
     (groups[rid] = groups[rid] || { list: [], gone: [] }).list.push(e);
   });
+  // estimate visits: in ServiceTitan booking an estimate makes a job (its Job type says Estimate), the estimate only once
+  // it's built; each such job is an estimate from its visit on. The visits changed since the last read (the first time:
+  // every visit from the switch on); the open rows' jobs read again (canceled, moved, someone else on it)
+  const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", last ? { modifiedOnOrAfter: new Date(last - 15 * 60e3).toISOString(), pageSize: 300 } : { startsOnOrAfter: titanUtc_(cut), pageSize: 300 }, k, 10);
+  if (ap.error) return fail(ap, "appts");
+  const maybe = {};
+  ap.list.forEach(function (a) { if (a && a.jobId != null) maybe["st-" + a.jobId] = true; });
+  if (last) {   // and the jobs changed since (one made an Estimate job after it was booked)
+    const jm = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { modifiedOnOrAfter: new Date(last - 15 * 60e3).toISOString(), pageSize: 200 }, k, 10);
+    if (jm.error) return fail(jm, "jobs");
+    jm.list.forEach(function (j) { if (j && j.id != null) maybe["st-" + j.id] = true; });
+  }
+  Object.keys(had).forEach(function (id) { if (String(had[id][9] || "open") === "open" && /^st-\d+$/.test(id)) maybe[id] = true; });
+  Object.keys(maybe).forEach(function (rid) { if (!groups[rid]) groups[rid] = { list: [], gone: [], maybe: true }; });
   const rids = Object.keys(groups);
   if (!rids.length) { P.setProperty(EST_ST_AT, String(now)); if (cache) { try { cache.put("EST_ST_RAN", "1", EST_ST_EVERY_S); } catch (e) { /* every time */ } } return { ok: true, read: got.list.length, changed: 0 }; }
   const names = titanNames_(k, false);
   if (names.error) return fail(names, "names");
   // their jobs, each job's first visit (its day, who was on it), the clients and addresses
   const jobIds = rids.map(function (rid) { const m = /^st-(\d+)$/.exec(rid); return m ? m[1] : ""; }).filter(Boolean);
-  const jobs = {}, visit = {}, techs = {}, cust = {}, loc = {};
+  const jobs = {}, visit = {}, techs = {}, cust = {}, loc = {}, drop = {};
   if (jobIds.length) {
     const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", jobIds, k);
     if (jr.error) return fail(jr, "jobs");
     jr.list.forEach(function (j) { if (j && j.id != null) jobs[String(j.id)] = j; });
+    const estJob = function (j) { return !!j && /estimate/i.test(String(names.jt[String(j.jobTypeId || "")] || "")) && !old({ businessUnitId: j.businessUnitId, jobNumber: j.jobNumber }); };
+    Object.keys(groups).forEach(function (rid) {
+      const g = groups[rid], m = /^st-(\d+)$/.exec(rid), j = m ? jobs[m[1]] : null, kept = had[rid] && optsOf(had[rid]).length;
+      if (!g.list.length && !g.gone.length && !kept && !estJob(j)) { delete groups[rid]; if (had[rid]) drop[rid] = true; }   // not an estimate (or no longer one)
+    });
+    Object.keys(jobs).forEach(function (id) { if (!groups["st-" + id]) delete jobs[id]; });
     const firsts = Object.keys(jobs).map(function (id) { return String(jobs[id].firstAppointmentId || ""); }).filter(Boolean);
     if (firsts.length) {
       const ar = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", firsts, k);
@@ -8702,14 +8724,15 @@ function estSyncSt_(force) {
       });
     }
   }
-  const pick = function (f) { return rids.map(function (rid) { const g = groups[rid], e = g.list[0] || {}, j = jobs[(/^st-(\d+)$/.exec(rid) || [])[1]] || {}; return String(f(e, j) || ""); }).filter(Boolean); };
+  const left = Object.keys(groups);
+  const pick = function (f) { return left.map(function (rid) { const g = groups[rid], e = g.list[0] || {}, j = jobs[(/^st-(\d+)$/.exec(rid) || [])[1]] || {}; return String(f(e, j) || ""); }).filter(Boolean); };
   const cr = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", pick(function (e, j) { return e.customerId || j.customerId; }), k);
   if (!cr.error) cr.list.forEach(function (c) { if (c && c.id != null) cust[String(c.id)] = c; });
   const lr = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", pick(function (e, j) { return e.locationId || j.locationId; }), k);
   if (!lr.error) lr.list.forEach(function (x) { if (x && x.id != null) loc[String(x.id)] = x; });
   // the rows
   const at = new Date(now).toISOString(), rows = {};
-  rids.forEach(function (rid) {
+  left.forEach(function (rid) {
     const g = groups[rid], was = had[rid], jm = /^st-(\d+)$/.exec(rid), j = jm ? jobs[jm[1]] || {} : {};
     // its options: the ones kept, each read now as it is now, a deleted one left off
     const opts = {};
@@ -8717,13 +8740,14 @@ function estSyncSt_(force) {
     g.gone.forEach(function (id) { delete opts["st-e" + id]; });
     g.list.forEach(function (e) { opts["st-e" + e.id] = estStOpt_(e); });
     const list = Object.keys(opts).map(function (x) { return opts[x]; });
-    if (!list.length && !was) return;
+    if (!list.length && !jm) return;
     const live = list.filter(function (o) { return !o[6]; }), sold = live.filter(function (o) { return o[2] === "approved"; });
     const canceled = /cancel/i.test(String(j.jobStatus || ""));
-    const status = sold.length ? "approved" : canceled || !live.length ? "canceled" : "open";
+    // no estimate built yet on an estimate visit: open, $0
+    const status = sold.length ? "approved" : canceled || (list.length && !live.length) ? "canceled" : "open";
     const cents = function (o) { return Math.round(Number(o[1]) || 0); };
     const total = (live.length ? live : list).reduce(function (m, o) { return Math.max(m, cents(o)); }, 0), approved = sold.reduce(function (n, o) { return n + cents(o); }, 0);
-    const made = list.map(function (o) { return String(o[7] || ""); }).filter(Boolean).sort()[0] || (was ? String(was[3] || "") : "");
+    const made = list.map(function (o) { return String(o[7] || ""); }).filter(Boolean).sort()[0] || (was ? String(was[3] || "") : "") || String(j.createdOn || "");
     const decided = status === "approved" ? sold.map(function (o) { return String(o[8] || ""); }).filter(Boolean).sort().pop() || ""
       : status === "canceled" ? list.map(function (o) { return String(o[9] || ""); }).filter(Boolean).sort().pop() || at : "";
     const e0 = g.list[0] || {}, va = visit[String(j.firstAppointmentId || "")], sched = va && va.start ? String(va.start) : "";
@@ -8740,23 +8764,30 @@ function estSyncSt_(force) {
     rows[rid] = [rid, String(j.jobNumber || (was ? was[1] : "") || (e0.id || "")), day, made, client, (l ? [street, a.city].filter(Boolean).join(", ") : was ? String(was[5] || "") : "").slice(0, 120),
       dept, dept === "r" ? (kk === "w" ? "water" : kk === "m" ? "mold" : kk === "f" ? "fire" : "") : "", jt, status, status === "approved" ? "client" : "", decided, total / 100, approved / 100,
       JSON.stringify(list), String(j.jobStatus || (was ? was[15] : "") || "").slice(0, 30), emps, "", list.map(function (o) { return String(o[9] || ""); }).sort().pop() || "", at,
-      "", "", "", "", "", text, "", list.map(function (o) { return o[3]; }).join(", "), sched,
+      // its estimates' statuses (Open, Sold: sent, as every built one counts); none built yet: not sent (scheduled, done)
+      "", "", "", "", "", text, "", list.length ? list.map(function (o) { return o[3]; }).join(", ") : /complete/i.test(String(j.jobStatus || "")) ? "completed" : "scheduled", sched,
       l ? [street, a.city, [a.state, a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") : was ? String(was[29] || "") : "", l ? String(a.state || "").trim().slice(0, 20) : was ? String(was[30] || "") : "", ""];
   });
   return withLock_(function () {
-    const s = estStSheet_(true), rowAt = {}, now2 = estRows_(s, rowAt), W = EST_COLS.length, adds = [];
+    const s = estStSheet_(true), now2 = estRows_(s, null), W = EST_COLS.length;
     let changed = 0;
     Object.keys(rows).forEach(function (id) {
       const row = rows[id], w = now2[id];
       if (w && [2, 4, 6, 9, 11, 12, 13, 14, 15, 16, 27, 28].every(function (i) { return String(row[i]) === String(w[i] == null ? "" : w[i]); })) return;
       changed++;
-      if (rowAt[id]) s.getRange(rowAt[id], 1, 1, W).setValues([row]); else adds.push(row);
+      now2[id] = row;
     });
-    if (adds.length) {
-      const first = Math.max(2, s.getLastRow() + 1);
-      if (s.getMaxRows() < first + adds.length - 1) s.insertRowsAfter(s.getMaxRows(), first + adds.length + 50 - s.getMaxRows());
-      s.getRange(first, 1, adds.length, 3).setNumberFormat("@");
-      s.getRange(first, 1, adds.length, W).setValues(adds);
+    Object.keys(drop).forEach(function (id) { if (now2[id] && !rows[id]) { delete now2[id]; changed++; } });
+    if (changed) {
+      const all = Object.keys(now2).map(function (id) { const r = now2[id].slice(0, W); while (r.length < W) r.push(""); return r; })
+        .sort(function (a, b) { return String(a[2]) < String(b[2]) ? 1 : String(a[2]) > String(b[2]) ? -1 : String(a[0]) < String(b[0]) ? 1 : -1; });
+      const n0 = Math.max(0, s.getLastRow() - 1);
+      if (n0) s.getRange(2, 1, n0, W).clearContent();
+      if (all.length) {
+        if (s.getMaxRows() < all.length + 1) s.insertRowsAfter(s.getMaxRows(), all.length + 51 - s.getMaxRows());
+        s.getRange(2, 1, all.length, 3).setNumberFormat("@");
+        s.getRange(2, 1, all.length, W).setValues(all);
+      }
     }
     P.setProperty(EST_ST_AT, String(now));
     if (cache) { try { cache.put("EST_ST_RAN", "1", EST_ST_EVERY_S); } catch (e) { /* every time */ } }
