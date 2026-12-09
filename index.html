@@ -7863,7 +7863,8 @@ const STOPS_API = 127;
 const stopsCache = {};                                   // "truck|from|to" -> { p, data, error }
 const stopsView = Object.assign({ day: "", week: false, only: false }, (() => { const v = store.get("voda.stops"); return v && typeof v === "object" ? { week: !!v.week, only: !!v.only } : {}; })());
 const stopsKeep = () => store.set("voda.stops", { week: stopsView.week, only: stopsView.only });
-const stopsTabOn = t => isAdmin() && gpsOn() && !!(t && t.gps);
+const STOPS_ACC_API = 225;                               // the Google script version that lets someone besides admins see Stops
+const stopsTabOn = t => (isAdmin() || (apiLevel >= STOPS_ACC_API && canSee("truck-stops"))) && gpsOn() && !!(t && t.gps);
 const stopsAdd = (iso, n) => { const [y, m, d] = iso.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
 const stopsDow = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).getDay(); };
 const stopsDayText = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); };
@@ -11785,7 +11786,7 @@ function openChecklistEditor(listId) {
  *  lb (Leaderboard), wh (Warehouse: Trucks and each checklist), more. */
 function accessItems() {
   const lists = (supplies && supplies.lists) || [];
-  return [["trucks", "Trucks", "wh"]].concat(lists.map(l => [l.id, l.name, "wh"]),
+  return [["trucks", "Trucks", "wh"]].concat(apiLevel >= STOPS_ACC_API ? [["truck-stops", "Truck stops (vs the schedule)", "wh"]] : [], lists.map(l => [l.id, l.name, "wh"]),
     apiLevel >= LB_API ? [["leaderboard", "Leaderboard", "lb"], ["leaderboard-import", "Leaderboard numbers", "lb"]] : [],
     apiLevel >= LB_RVONLY_API ? [["leaderboard-reviews", "Leaderboard reviews", "lb"]] : [],
     apiLevel >= OF_API ? [["office", "Office", "of"]] : [],
@@ -27870,7 +27871,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 410;                   // the same number as sw.js's CACHE ("voda-fleet-v410"): both go up with every change
+const APP_BUILD = 411;                   // the same number as sw.js's CACHE ("voda-fleet-v411"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

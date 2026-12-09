@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 224;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 225;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -344,11 +344,11 @@ function doPost(e) {
         return json_(rcptFile_(req));
       case "setShop":
         return json_(setShop_(req));
-      case "gpsStops":
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+      case "gpsStops":     // a truck's stops vs the schedule: admins, and whoever has Truck stops
+        if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
         return json_(gpsStops_(req));
       case "gpsStopsSet":
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return gpsStopsSet_(req); }));
       case "supplies":
         return json_({ ok: true, supplies: suppliesForApp_(false, user) });
@@ -822,7 +822,7 @@ function appendRows_(sheet, width, rows) {
 const USER_CACHE_SEC = 300;
 const USER_COLS = ["id", "username", "name", "role", "status", "salt", "hash", "ver", "inviteHash", "inviteUntil", "created", "lastLogin", "access"];
 const ROLES = ["admin", "tech", "csr"];   // csr: a Non-admin in the office (sees what's ticked, like a Non-admin)
-const ADMIN_ACTIONS = ["hcpTest", "estProbe", "deleteTruck", "saveService", "deleteService", "users", "invite", "saveUser", "resetUser", "setPayroll", "setPriceCheck", "setShop", "gpsStops", "gpsStopsSet",
+const ADMIN_ACTIONS = ["hcpTest", "estProbe", "deleteTruck", "saveService", "deleteService", "users", "invite", "saveUser", "resetUser", "setPayroll", "setPriceCheck", "setShop",
   "supplyStatus", "saveChecklist", "deleteChecklist", "mergeChecklist", "backupInfo", "backupSet", "speedRead"];
 const TRUCK_ACTIONS = ["saveTruck", "tmSkip", "history", "services"];   // technicians need Trucks ticked for these
 const SESSION_DAYS = 90;     // stays signed in on a phone this long
@@ -4923,6 +4923,7 @@ function supplyEmailTest() {
 // Empty means Trucks only (how every technician worked before checklists). "-" means nothing yet. Admins see everything.
 
 const ACCESS_DEFAULT = ["trucks"];
+const TRUCK_STOPS = "truck-stops";   // a truck's Stops tab (its stops vs the schedule, whose schedule, places never flagged): admins and whoever has it
 const PRICE_CHECK = "pricecheck";   // an admin who marks Housecall Pro price changes checked (switched per admin, like Payroll)
 const PRICE_BULK = "pricebulk";     // ... who has Check now and Mark all checked (only the owner of Settings switches it, himself too)
 const PAYROLL = "payroll";   // an admin who sees Leaderboard > Payroll (switched per admin, see setPayroll_)
@@ -4969,7 +4970,7 @@ function canSee_(user, section) { return !!user && (user.role === "admin" || par
 function cleanAccess_(raw) {
   if (!Array.isArray(raw)) return null;
   const lists = supLists_(supSheets_().l).map(function (l) { return l.id; });
-  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
+  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
 }
 
 /* ---------------- leaderboard ---------------- */
