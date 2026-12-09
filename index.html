@@ -23482,6 +23482,13 @@ function rpHist() {
   rpHistCache = { of: rpData, by };
   return by;
 }
+/** A partner by a ServiceTitan job's Campaign: the partner whose name it is (as Referral Partners matches names), else "". */
+function rpByCampaign(camp) {
+  const k = camp ? rpKey(camp) : "";
+  if (!k || !rpData) return "";
+  const names = Object.keys(rpData.partners || {}).concat((rpData.rules || []).map(r => r.partner));
+  return names.find(n => rpKey(n) === k) || "";
+}
 /** A month (up to upTo) by partner: Housecall Pro once every day of it is read with its jobs and it has jobs; else the
  *  Excel's; else whatever Housecall Pro has (missing: days still to read). null while its year loads. */
 function rpMonth(m, upTo) {
@@ -23499,8 +23506,10 @@ function rpMonth(m, upTo) {
       if (!Array.isArray(j)) continue;
       has++;
       const cid = rpData.jobs[j[0]] || rpData.jobs[String(j[0]).replace(/^(st-\d+)i\d+$/, "$1")];   // a ServiceTitan job's line: "st-<job>i<invoice>"; its client: by "st-<job>"
-      if (!cid || !rpData.cust[cid]) continue;
-      const k = rpKey(rpData.cust[cid]), x = out.by[k] || (out.by[k] = { jobs: 0, cents: 0, list: [] });
+      // who referred the client; a ServiceTitan job whose client has none: its Campaign when that's a partner's name
+      const by = (cid && rpData.cust[cid]) || (/^st-/.test(String(j[0])) ? rpByCampaign(String(j[9] || "").split("|").slice(2).join("|")) : "");
+      if (!by) continue;
+      const k = rpKey(by), x = out.by[k] || (out.by[k] = { jobs: 0, cents: 0, list: [] });
       x.cents += Number(j[4]) || 0;
       if (j[8]) x.jobs++;
       x.list.push({ d, id: j[0], inv: j[1], client: j[2], cents: Number(j[4]) || 0, first: !!j[8], type: String(j[10] || j[6] || "") });
@@ -27809,7 +27818,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 408;                   // the same number as sw.js's CACHE ("voda-fleet-v408"): both go up with every change
+const APP_BUILD = 409;                   // the same number as sw.js's CACHE ("voda-fleet-v409"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
