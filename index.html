@@ -2351,6 +2351,17 @@ dialog#dlg[open] .rv-pick .rv-unpaid-body > .lb-scroll { flex: none; overflow-y:
 #rvArClients tr.rv-cl-job th { padding-left: 1.8em; font-weight: 500; }
 #rvArClients tr.rv-cl-job td, #rvArClients tr.rv-cl-job th { background: color-mix(in srgb, var(--accent) 3%, transparent); }
 #rvArClients .rv-sys { font-size: .78rem; color: var(--muted); }
+.pm-box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: color-mix(in srgb, var(--accent) 3%, transparent); }
+.pm-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; } .pm-grid .field { margin-bottom: 6px; }
+@media (max-width: 760px) { .pm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pm-act { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pm-res h4 { margin: 12px 0 6px; font-size: .9rem; }
+.pm-hits { display: grid; gap: 6px; } .pm-hit { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--card, #fff); }
+.pm-hit.top { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.pm-who { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; } .pm-why { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pm-why em { font-style: normal; font-size: .78rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.pm-jobs, .pm-list { margin: 4px 0 0; padding-left: 1.1em; } .pm-jobs li, .pm-list li { margin: 2px 0; overflow-wrap: anywhere; }
+.pm-sys { color: var(--muted); } .pm-list q mark { background: color-mix(in srgb, var(--soon) 30%, transparent); padding: 0 1px; }
 #rvUnsentTable td.rv-owes { font-weight: 700; color: color-mix(in srgb, var(--soon) 72%, var(--ink)); }
 .rev-open { cursor: pointer; transition: border-color .15s, box-shadow .15s; }
 .rev-open:hover, .rev-open:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
@@ -18080,7 +18091,7 @@ function revArDlg(dep, from0, to0) {
   const today0 = lbToday();
   // the dates: the period it was opened from, changed here with From and To (any days up to today)
   const st = { age: "all", dep: dep || "all", from: from0 || lbAddDays(today0, -364), to: to0 && to0 < today0 ? to0 : today0, shown: [], ready: false,
-    group: store.get(K_AR_GROUP) === true, open: new Set() };
+    group: store.get(K_AR_GROUP) === true, open: new Set(), pm: null };
   const box = h("div", { class: "rv-unpaid-body" });
   const draw = () => {
     const today = lbToday(), from = st.from, end = st.to < today ? st.to : today;
@@ -18106,7 +18117,7 @@ function revArDlg(dep, from0, to0) {
     const dayText = d => { const x = lbDate(d), old = d.slice(0, 4) !== today.slice(0, 4);
       return [h("span", { class: "t-long", text: `${MONTHS[x.getMonth()]} ${x.getDate()}${old ? `, ${d.slice(0, 4)}` : ""}` }), h("span", { class: "t-short", text: `${x.getMonth() + 1}/${x.getDate()}${old ? `/${d.slice(2, 4)}` : ""}` })]; };
     const reading = !days || missing > 0;
-    st.shown = shown; st.ready = !reading; st.end = end;
+    st.shown = shown; st.ready = !reading; st.end = end; st.all = all;
     const dl = $("rvArCsv");
     if (dl) { dl.disabled = reading; dl.textContent = reading ? "Download (reading…)" : "Download spreadsheet"; }
     const pick = (k, v) => { st[k] = v; if (st.to < st.from) [st.from, st.to] = [st.to, st.from]; draw(); };
@@ -18118,10 +18129,13 @@ function revArDlg(dep, from0, to0) {
           title: "Every job Housecall Pro has, from its first one to today", onclick: () => revArAll(st, draw) }, st.finding ? "Finding the first job…" : "All history") : null,
         h("button", { class: "btn small" + (st.group ? " primary" : ""), type: "button", id: "rvArGroup", "aria-pressed": String(st.group),
           title: "What each client owes in all; tap a client for their invoices", onclick: () => { st.group = !st.group; store.set(K_AR_GROUP, st.group); draw(); } }, "Grouped by client"),
+        h("button", { class: "btn small" + (st.pm ? " primary" : ""), type: "button", id: "rvArMatch", "aria-pressed": String(!!st.pm),
+          title: "A payment with no job to go with it (Zelle, a check): who it could be from", onclick: () => { st.pm = st.pm ? null : pmPanel(st); draw(); if (st.pm) $("pmAmt").focus(); } }, "Match a payment"),
         from !== (from0 || lbAddDays(today, -364)) || end !== (to0 && to0 < today ? to0 : today)
           ? h("button", { class: "btn small ghost", type: "button", id: "rvArBack", onclick: () => { st.from = from0 || lbAddDays(today, -364); st.to = to0 && to0 < today ? to0 : today; draw(); } }, "Back to the period") : null),
       reading ? h("p", { class: "meta rev-status busy", id: "rvUnpaidReading", text: (revSync.busy ? `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` : !days ? "Loading…" : `${missing} day${missing === 1 ? "" : "s"} not read from Housecall Pro yet.`)
         + (revLen(from, end) > 400 ? " Years of jobs take a few minutes the first time; after that they're kept." : "") }) : null,
+      st.pm || null,
       seg(deps, st.dep, k => { st.dep = k; }, "Department", k => sum(byDep(all, k))),
       seg(REV_AGES, st.age, k => { st.age = k; }, "How long it's been owed", k => sum(byAge(byDep(all, st.dep), k))),
       shown.length && st.group ? revArByClient(shown, st, draw, dayText) :
@@ -18191,6 +18205,137 @@ function revArByClient(shown, st, draw, dayText) {
     h("tfoot", null, h("tr", null, h("th", { text: `${groups.length} client${groups.length === 1 ? "" : "s"} · ${shown.length} job${shown.length === 1 ? "" : "s"}` }),
       h("td", { class: "rv-proj" }), h("td", { class: "rv-inv" }), h("td", { class: "rv-day" }), h("td", { class: "rv-dep" }),
       h("td", { class: "rv-ch", text: cash(tot[0]) }), h("td", { class: "rv-pd", text: cash(Math.max(0, tot[0] - tot[1])) }), h("td", { class: "rv-owes", text: cash(tot[1]) }), h("td")))));
+}
+/* ---- Accounts receivable › Match a payment: a payment with no job to go with it (Zelle, a check). The app matches its
+   amount to what's owed here (one job, a client's jobs together, less a card fee, half, close) and the name on it to the
+   clients; the Google script looks for the same amount already recorded, customers with that name in either system and,
+   when asked, the name or memo in the owed jobs' notes. Nothing is changed: it only shows where to look. ---- */
+const PM_API = 228, PM_NOTES = 30, PM_MAX = 15;
+const PM_SKIP = ["zelle", "venmo", "payment", "invoice", "the", "and", "for", "from", "inc", "llc", "corp", "company", "mr", "mrs", "ms"];
+const pmWordsOf = t => String(t || "").toLowerCase().split(/[^a-z0-9']+/).filter(w => w.length >= 3 && !/^\d+$/.test(w) && !PM_SKIP.includes(w));
+/** How a client's name fits the payment's: 2 its last word (the surname) is in it, 1 another word (4 letters or more), 0 none. */
+function pmNameFit(client, words) {
+  const c = pmWordsOf(client);
+  if (!words.length || !c.length) return 0;
+  if (c.includes(words[words.length - 1])) return 2;
+  return words.some(w => w.length >= 4 && c.includes(w)) ? 1 : 0;
+}
+/** What's owed that the amount could be for: [{ jobs, why: [reasons], score }], the likeliest first. all: the owed jobs
+ *  ({ id, inv, client, c, owes, day, … }); cents: the payment; words: its name's. */
+function pmFind(all, cents, words) {
+  const out = [], same = (a, b) => Math.abs(a - b) <= 1, fee = (owed, paid) => owed > paid && owed / paid >= 1.02 && owed / paid <= 1.04;
+  const pct = (owed, paid) => `${Math.round((owed / paid - 1) * 1000) / 10}%`;
+  for (const x of all) {
+    if (!(x.owes > 0)) continue;
+    if (same(x.owes, cents)) out.push({ jobs: [x], why: ["Exact: what's owed"], score: 100 });
+    else if (fee(x.owes, cents)) out.push({ jobs: [x], why: [`What's owed less a ${pct(x.owes, cents)} card fee`], score: 85 });
+    else if (Math.abs(x.owes - 2 * cents) <= 2) out.push({ jobs: [x], why: ["Half of what's owed"], score: 70 });
+    else if (same(x.c, cents) && x.c !== x.owes) out.push({ jobs: [x], why: ["The job's full charge"], score: 60 });
+    else if (Math.abs(x.owes - cents) <= Math.max(500, x.owes * 0.01)) out.push({ jobs: [x], why: [`Close: ${lbCash(Math.abs(x.owes - cents) / 100)} ${x.owes > cents ? "short" : "over"}`], score: 45 });
+  }
+  // a client's jobs together (the 14 owing most): everything they owe, or some of them; exact or less a card fee
+  const by = new Map();
+  for (const x of all) if (x.owes > 0) { const k = revArClientKey(x.client); if (!by.has(k)) by.set(k, []); by.get(k).push(x); }
+  const bits = m => { let n = 0; for (; m; m &= m - 1) n++; return n; };
+  for (const js of by.values()) {
+    if (js.length < 2) continue;
+    const list = js.slice().sort((a, b) => b.owes - a.owes).slice(0, 14), n = list.length, everyone = (1 << n) - 1;
+    let hit = 0, near = 0;
+    for (let m = 3; m <= everyone; m++) {
+      if (!(m & (m - 1))) continue;   // one job: above
+      let t = 0;
+      for (let i = 0; i < n; i++) if (m & (1 << i)) t += list[i].owes;
+      if (same(t, cents)) { if (!hit || m === everyone || bits(m) < bits(hit)) hit = m; }
+      else if (!near && fee(t, cents)) near = m;
+    }
+    const pick = m => list.filter((_, i) => m & (1 << i)), all2 = hit === everyone && list.length === js.length;
+    if (hit) out.push({ jobs: pick(hit), why: [all2 ? `Everything they owe (${n} jobs)` : `${bits(hit)} jobs together`], score: all2 ? 95 : 90 });
+    else if (near) { const p = pick(near), t = p.reduce((a, x) => a + x.owes, 0); out.push({ jobs: p, why: [`${p.length} jobs together less a ${pct(t, cents)} card fee`], score: 78 }); }
+  }
+  // the name: a client whose name fits counts more; one that fits with no amount found is listed too
+  const had = new Set();
+  for (const o of out) {
+    const f = pmNameFit(o.jobs[0].client, words);
+    if (f) { o.score += f === 2 ? 30 : 12; o.why.push("Name fits"); }
+    had.add(revArClientKey(o.jobs[0].client));
+  }
+  for (const [k, js] of by) {
+    if (had.has(k) || pmNameFit(js[0].client, words) !== 2) continue;
+    const t = js.reduce((a, x) => a + x.owes, 0);
+    out.push({ jobs: js.slice().sort((a, b) => b.owes - a.owes), why: [`Name fits: owes ${lbCash(t / 100)}`], score: 40 });
+  }
+  return out.sort((a, b) => b.score - a.score || Math.abs(a.jobs.reduce((n, x) => n + x.owes, 0) - cents) - Math.abs(b.jobs.reduce((n, x) => n + x.owes, 0) - cents)).slice(0, PM_MAX);
+}
+/** The panel (made once while it's open, so what's typed stays as the list is drawn again). */
+function pmPanel(st) {
+  const res = h("div", { class: "pm-res", id: "pmRes" });
+  const inp = (id, label, attrs) => h("div", { class: "field" }, h("label", { for: id, text: label }), h("input", Object.assign({ id, type: "text", autocomplete: "off" }, attrs)));
+  const notes = h("input", { type: "checkbox", id: "pmNotes" });
+  const find = async ev => {
+    if (ev) ev.preventDefault();
+    const amt = lbMoneyIn($("pmAmt").value), cents = Number.isFinite(amt) && amt > 0 ? Math.round(amt * 100) : 0;
+    if (!cents) { res.replaceChildren(h("p", { class: "dlg-err", role: "alert", text: "Type the amount, like 1250 or 1,250.00." })); $("pmAmt").focus(); return; }
+    const name = $("pmName").value.trim(), memo = $("pmMemo").value.trim(), day = lbIsDay($("pmDay").value) ? $("pmDay").value : lbToday();
+    const all = st.all || [], hits = pmFind(all, cents, pmWordsOf(name)), srv = { busy: apiLevel >= PM_API };
+    const draw = () => res.replaceChildren(...pmResults(hits, srv, all, cents, name));
+    draw();
+    if (!srv.busy) return;
+    // the notes to read: the jobs found first, then the newest owed
+    const ids = notes.checked && (name || memo) ? [...new Set(hits.flatMap(o => o.jobs.map(x => String(x.id))).concat(all.slice().sort((a, b) => (a.day < b.day ? 1 : -1)).map(x => String(x.id))))].slice(0, PM_NOTES) : [];
+    try { Object.assign(srv, await api("payMatch", { cents, day, name, memo, notes: ids }, 120000)); }
+    catch (e) { srv.err = errText(e, "The search"); }
+    srv.busy = false; srv.notesAsked = ids.length > 0;
+    if (res.isConnected) draw();
+  };
+  // (inside the window's own form: a box, Enter or Find searches; what's typed here isn't something to save)
+  return h("div", { class: "pm-box", id: "pmBox", "data-nodirty": "", role: "search", onkeydown: e => { if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") find(e); } },
+    h("div", { class: "pm-grid" },
+      inp("pmAmt", "Amount $", { inputmode: "decimal", placeholder: "1,250.00" }),
+      inp("pmName", "Name on it", { placeholder: "Who sent it" }),
+      h("div", { class: "field" }, h("label", { for: "pmDay", text: "Day it came in" }), h("input", { id: "pmDay", type: "date", value: lbToday(), max: lbToday() })),
+      inp("pmMemo", "Memo (optional)", { placeholder: "What it says" })),
+    h("div", { class: "pm-act" },
+      h("label", { class: "check" }, notes, h("span", { text: "Also read job notes (slower)" })),
+      h("button", { class: "btn primary small", type: "button", id: "pmFind", text: "Find", onclick: find })),
+    res);
+}
+/** What was found: the matches, the same amount already recorded, customers with that name, the notes. */
+function pmResults(hits, srv, all, cents, name) {
+  const out = [], money = c => lbCash(c / 100), sys = id => (/^st-/.test(String(id)) ? "ServiceTitan" : "Housecall Pro");
+  const dayT = d => { const x = lbDate(d); return `${MONTHS[x.getMonth()].slice(0, 3)} ${x.getDate()}${d.slice(0, 4) !== lbToday().slice(0, 4) ? `, ${d.slice(0, 4)}` : ""}`; };
+  const jobLine = x => h("li", { "data-job": x.id }, hcpLink("job", x.id, `#${x.inv || "–"}`), ` · ${dayT(x.day)} · owes `, h("b", { text: money(x.owes) }), h("small", { class: "pm-sys", text: ` · ${sys(x.id)}` }));
+  out.push(h("h4", { text: `What's owed that fits ${money(cents)}` }));
+  out.push(hits.length ? h("div", { class: "pm-hits", id: "pmHits" }, hits.map(o => h("div", { class: "pm-hit" + (o.score >= 90 ? " top" : ""), "data-client": revArClientKey(o.jobs[0].client) },
+    h("div", { class: "pm-who" }, h("b", { text: o.jobs[0].client || "–" }), h("span", { class: "pm-why" }, o.why.map(w => h("em", { text: w })))),
+    h("ul", { class: "pm-jobs" }, o.jobs.map(jobLine)))))
+    : h("p", { class: "meta", id: "pmNone", text: all.length ? "Nothing owed here fits. Try All history, or check the name below." : "Nothing owed in these dates." }));
+  if (srv.busy) out.push(h("p", { class: "meta rev-status busy", id: "pmBusy", text: "Looking in Housecall Pro and ServiceTitan…" }));
+  if (srv.err) out.push(h("p", { class: "dlg-err", text: srv.err }));
+  if (!srv.ok) return out;
+  if (srv.paid && srv.paid.length) out.push(h("h4", { text: "Already recorded: the same amount" }), h("ul", { class: "pm-list", id: "pmPaid" }, srv.paid.map(p =>
+    h("li", { "data-job": p[6] }, `${dayT(p[0])} · ${money(p[1])} · ${p[5] || "–"} · `, hcpLink("job", p[6], `#${p[4] || "–"}`), h("small", { class: "pm-sys", text: ` · ${sys(p[6])}` })))));
+  if (name) {
+    const owedBy = new Map(), nk = n => revArClientKey(n).split(" ").sort().join(" ");   // ("Brookfield, Pat" is Pat Brookfield)
+    for (const x of all) { const k = nk(x.client); owedBy.set(k, (owedBy.get(k) || 0) + x.owes); }
+    const link = c => h("a", { class: "hcp-link", href: c.sys === "st" ? titanHref(`Customer/${encodeURIComponent(c.id)}`) : `${HCP_WEB}customers/${encodeURIComponent(c.id)}`,
+      target: c.sys === "st" ? titanTarget() : "_blank", rel: "noopener noreferrer" }, c.name || c.company || "–");
+    out.push(h("h4", { text: "Customers with that name" }), srv.cust && srv.cust.length ? h("ul", { class: "pm-list", id: "pmCust" }, srv.cust.map(c => {
+      const owes = owedBy.get(nk(c.company || c.name)) || owedBy.get(nk(c.name)) || 0;
+      return h("li", { "data-sys": c.sys }, link(c), c.company && c.name ? ` (${c.company})` : "", c.city ? ` · ${c.city}` : "",
+        owes ? h("b", { text: ` · owes ${money(owes)} here` }) : "", c.balance > 0 ? ` · balance ${money(c.balance)}` : "",
+        h("small", { class: "pm-sys", text: ` · ${c.sys === "st" ? "ServiceTitan" : "Housecall Pro"}` }));
+    })) : h("p", { class: "meta", id: "pmCustNone", text: "None found." }));
+  }
+  if (srv.notesAsked) {
+    const byId = new Map(all.map(x => [String(x.id), x]));
+    out.push(h("h4", { text: "In job notes" }), srv.notes && srv.notes.length ? h("ul", { class: "pm-list", id: "pmNoteHits" }, srv.notes.map(n => {
+      const x = byId.get(n.id) || {}, i = n.text.toLowerCase().indexOf(n.word);
+      return h("li", { "data-job": n.id }, hcpLink("job", n.id, `#${x.inv || "–"}`), ` · ${x.client || "–"} · `,
+        h("q", null, i < 0 ? n.text : [n.text.slice(0, i), h("mark", { text: n.text.slice(i, i + n.word.length) }), n.text.slice(i + n.word.length)]));
+    })) : h("p", { class: "meta", id: "pmNotesNone", text: "Not in the notes read." }));
+  }
+  if (srv.errs && srv.errs.length) out.push(h("p", { class: "meta", text: `Couldn't read ${srv.errs.map(x => (x === "st" ? "ServiceTitan" : "Housecall Pro")).join(" or ")} just now.` }));
+  return out;
 }
 /** All history: from the first year Housecall Pro has jobs (asked once, kept on this device) to today. */
 const AR_ALL_API = 178, K_HCP_FIRST = "voda.hcpFirst";
@@ -27989,7 +28134,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 414;                   // the same number as sw.js's CACHE ("voda-fleet-v414"): both go up with every change
+const APP_BUILD = 415;                   // the same number as sw.js's CACHE ("voda-fleet-v415"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
