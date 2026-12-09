@@ -16456,7 +16456,7 @@ function revArEls(ar, s, from, to, pre) {
    (two a row on a PC). Daily revenue: today's schedule and the working days before it (what they produced), against
    the daily goal (the month's Minimum over its working days). Future revenue: every visit on the schedule from
    tomorrow on, From – To (30 days at first), by day and by department. Scheduled today: the jobs put on the schedule on
-   a day (today first), from the Bookings the hourly check of Housecall Pro keeps, by the day they're for, against a
+   a day (today first), from the Bookings the hourly check keeps (Housecall Pro's, and ServiceTitan's from the switch on), by the day they're for, against a
    usual day. Accounts receivable: this year's, as on Operations (Year), with Money in (opening Operations › Money in).
    A bar, a department or a job opens its jobs; a job # opens in Housecall Pro. ---- */
 const DASH_API = 174;                     // the Google script version with Scheduled today
@@ -16707,7 +16707,7 @@ function dashBkEl() {
   const x = dashSt.bk[day], busy = !!dashSt.bkBusy[day], err = dashSt.bkErr[day];
   if ((!x || Date.now() - x.got > (day === today ? 5 : 60) * 60e3) && !busy && !err) setTimeout(() => dashBkLoad(day, false), 0);
   const ctrl = dashDayStep("dashBkDay", day, today, lo, d => { dashSt.bkDay = d === today ? "" : d; dashRedraw(); });
-  if (!x) return dashCard("dashBk", name, ctrl, "…", err ? "" : "Reading Housecall Pro…", dashErr(err));
+  if (!x) return dashCard("dashBk", name, ctrl, "…", err ? "" : "Reading…", dashErr(err));
   const all = (x.jobs || []).map(j => ({ day: j.day, id: j.jid, inv: j.inv, client: j.client, dep: dashDep(j.dep), cents: Number(j.bc) || 0, unk: j.bc == null, by: j.by || j.name || "", x: j.st === "x" }));
   all.sort((a, b) => (!!a.x !== !!b.x ? (a.x ? 1 : -1) : (parseInt(b.inv, 10) || 0) - (parseInt(a.inv, 10) || 0)));
   const live = all.filter(j => !j.x), cents = live.reduce((n, j) => n + j.cents, 0);
@@ -16743,7 +16743,8 @@ function dashBkEl() {
   return dashCard("dashBk", name, ctrl, lbMoney(cents / 100), sub,
     rows.length ? [dashChart(rows, { id: "dashBkChart", line: true, label: "Booked by the day it's for" }), dashLegend([["rev", "Booked $ by the day it's for"], ["jobs", "Jobs"]])] : null,
     listEl,
-    dashErr(err || (x.err ? revErrText({ error: x.err }) : "")));
+    dashErr(err || (x.err ? revErrText({ error: x.err }) : "")),
+    x.bkStErr && isAdmin() && day === today ? h("p", { class: "dlg-err", id: "dashBkStErr", text: `ServiceTitan's bookings couldn't be read just now: ${titanDayErr(Object.assign({ area: "jobs" }, x.bkStErr))}` }) : null);
 }
 
 /* -- 4: Daily revenue -- */
@@ -27762,7 +27763,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 401;                   // the same number as sw.js's CACHE ("voda-fleet-v401"): both go up with every change
+const APP_BUILD = 402;                   // the same number as sw.js's CACHE ("voda-fleet-v402"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
