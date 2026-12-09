@@ -2354,6 +2354,8 @@ dialog#dlg[open] .rv-pick .rv-unpaid-body > .lb-scroll { flex: none; overflow-y:
 .pm-box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: color-mix(in srgb, var(--accent) 3%, transparent); }
 .pm-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px; } .pm-grid .field { margin-bottom: 6px; }
 @media (max-width: 760px) { .pm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pm-box.over { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pm-read { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 8px; } .pm-got { flex-basis: 100%; margin: 0; } .pm-got:empty { display: none; }
 .pm-act { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .pm-res h4 { margin: 12px 0 6px; font-size: .9rem; }
 .pm-hits { display: grid; gap: 6px; } .pm-hit { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--card, #fff); }
@@ -18121,7 +18123,7 @@ function revArDlg(dep, from0, to0) {
     const dl = $("rvArCsv");
     if (dl) { dl.disabled = reading; dl.textContent = reading ? "Download (reading…)" : "Download spreadsheet"; }
     const pick = (k, v) => { st[k] = v; if (st.to < st.from) [st.from, st.to] = [st.to, st.from]; draw(); };
-    box.replaceChildren(...[
+    const parts = [
       h("div", { class: "rv-range", id: "rvArRange" },
         h("label", { for: "rvArFrom", text: "From" }), lbDateInput({ id: "rvArFrom", value: from, max: today, "aria-label": "From" }, v => pick("from", v), LB_FIRST_DAY, today),
         h("label", { for: "rvArTo", text: "To" }), lbDateInput({ id: "rvArTo", value: end, max: today, "aria-label": "To" }, v => pick("to", v), LB_FIRST_DAY, today),
@@ -18130,12 +18132,15 @@ function revArDlg(dep, from0, to0) {
         h("button", { class: "btn small" + (st.group ? " primary" : ""), type: "button", id: "rvArGroup", "aria-pressed": String(st.group),
           title: "What each client owes in all; tap a client for their invoices", onclick: () => { st.group = !st.group; store.set(K_AR_GROUP, st.group); draw(); } }, "Grouped by client"),
         h("button", { class: "btn small" + (st.pm ? " primary" : ""), type: "button", id: "rvArMatch", "aria-pressed": String(!!st.pm),
-          title: "A payment with no job to go with it (Zelle, a check): who it could be from", onclick: () => { st.pm = st.pm ? null : pmPanel(st); draw(); if (st.pm) $("pmAmt").focus(); } }, "Match a payment"),
+          title: "A payment with no job to go with it (Zelle, a check): who it could be from", onclick: () => {
+            st.pm = st.pm ? null : pmPanel(st);
+            if (st.pm && revLen(st.from, st.to) < 365) { st.to = lbToday(); st.from = lbAddDays(st.to, -364); }   // a payment can be for a job months back
+            draw(); if (st.pm) $("pmAmt").focus(); } }, "Match a payment"),
         from !== (from0 || lbAddDays(today, -364)) || end !== (to0 && to0 < today ? to0 : today)
           ? h("button", { class: "btn small ghost", type: "button", id: "rvArBack", onclick: () => { st.from = from0 || lbAddDays(today, -364); st.to = to0 && to0 < today ? to0 : today; draw(); } }, "Back to the period") : null),
       reading ? h("p", { class: "meta rev-status busy", id: "rvUnpaidReading", text: (revSync.busy ? `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…` : !days ? "Loading…" : `${missing} day${missing === 1 ? "" : "s"} not read from Housecall Pro yet.`)
         + (revLen(from, end) > 400 ? " Years of jobs take a few minutes the first time; after that they're kept." : "") }) : null,
-      st.pm || null,
+      "pm",
       seg(deps, st.dep, k => { st.dep = k; }, "Department", k => sum(byDep(all, k))),
       seg(REV_AGES, st.age, k => { st.age = k; }, "How long it's been owed", k => sum(byAge(byDep(all, st.dep), k))),
       shown.length && st.group ? revArByClient(shown, st, draw, dayText) :
@@ -18151,7 +18156,12 @@ function revArDlg(dep, from0, to0) {
         h("tfoot", null, h("tr", null, h("th", { text: `${shown.length} job${shown.length === 1 ? "" : "s"}` }), h("td", { class: "rv-proj" }), h("td", { class: "rv-inv" }), h("td", { class: "rv-day" }), h("td", { class: "rv-dep" }),
           h("td", { class: "rv-ch", text: lbCash(shown.reduce((n, x) => n + x.c, 0) / 100) }), h("td", { class: "rv-pd", text: lbCash(shown.reduce((n, x) => n + Math.max(0, x.c - x.owes), 0) / 100) }),
           h("td", { class: "rv-owes", text: lbCash(sum(shown) / 100) }), h("td")))))
-        : h("p", { class: "meta", id: "rvUnpaidNone", text: !days ? "" : "Nobody owes here." })].filter(Boolean));
+        : h("p", { class: "meta", id: "rvUnpaidNone", text: !days ? "" : "Nobody owes here." })].filter(Boolean);
+    // Match a payment's panel stays put while the rest is drawn again (days coming in), so typing there isn't interrupted
+    const at = parts.indexOf("pm");
+    for (const c of [...box.children]) if (c !== st.pm) c.remove();
+    if (st.pm) { if (st.pm.parentNode !== box) box.append(st.pm); st.pm.before(...parts.slice(0, at)); st.pm.after(...parts.slice(at + 1)); }
+    else box.append(...parts.slice(0, at), ...parts.slice(at + 1));
   };
   revUnpaidRedraw = draw;
   openDialog(h("div", { class: "rp-dlg rv-unpaid" },
@@ -18210,7 +18220,7 @@ function revArByClient(shown, st, draw, dayText) {
    amount to what's owed here (one job, a client's jobs together, less a card fee, half, close) and the name on it to the
    clients; the Google script looks for the same amount already recorded, customers with that name in either system and,
    when asked, the name or memo in the owed jobs' notes. Nothing is changed: it only shows where to look. ---- */
-const PM_API = 228, PM_NOTES = 30, PM_MAX = 15;
+const PM_API = 228, PM_READ_API = 229, PM_NOTES = 30, PM_MAX = 15;
 const PM_SKIP = ["zelle", "venmo", "payment", "invoice", "the", "and", "for", "from", "inc", "llc", "corp", "company", "mr", "mrs", "ms"];
 const pmWordsOf = t => String(t || "").toLowerCase().split(/[^a-z0-9']+/).filter(w => w.length >= 3 && !/^\d+$/.test(w) && !PM_SKIP.includes(w));
 /** How a client's name fits the payment's: 2 its last word (the surname) is in it, 1 another word (4 letters or more), 0 none. */
@@ -18222,11 +18232,15 @@ function pmNameFit(client, words) {
 }
 /** What's owed that the amount could be for: [{ jobs, why: [reasons], score }], the likeliest first. all: the owed jobs
  *  ({ id, inv, client, c, owes, day, … }); cents: the payment; words: its name's. */
-function pmFind(all, cents, words) {
+function pmFind(all, cents, words, nums) {
   const out = [], same = (a, b) => Math.abs(a - b) <= 1, fee = (owed, paid) => owed > paid && owed / paid >= 1.02 && owed / paid <= 1.04;
   const pct = (owed, paid) => `${Math.round((owed / paid - 1) * 1000) / 10}%`;
   for (const x of all) {
     if (!(x.owes > 0)) continue;
+    // its invoice # in the memo ("inv 26375")
+    if ((nums || []).some(n => n === String(x.inv) || n === String(x.inv).replace(/-\d+$/, ""))) {
+      out.push({ jobs: [x], why: ["Invoice # in the memo"].concat(same(x.owes, cents) ? ["Exact: what's owed"] : []), score: same(x.owes, cents) ? 120 : 98 }); continue;
+    }
     if (same(x.owes, cents)) out.push({ jobs: [x], why: ["Exact: what's owed"], score: 100 });
     else if (fee(x.owes, cents)) out.push({ jobs: [x], why: [`What's owed less a ${pct(x.owes, cents)} card fee`], score: 85 });
     else if (Math.abs(x.owes - 2 * cents) <= 2) out.push({ jobs: [x], why: ["Half of what's owed"], score: 70 });
@@ -18266,18 +18280,71 @@ function pmFind(all, cents, words) {
   }
   return out.sort((a, b) => b.score - a.score || Math.abs(a.jobs.reduce((n, x) => n + x.owes, 0) - cents) - Math.abs(b.jobs.reduce((n, x) => n + x.owes, 0) - cents)).slice(0, PM_MAX);
 }
+/** What a payment's screenshot or PDF says: { cents, name, day, memo } (what it found; "" / 0 for the rest). Zelle,
+ *  Venmo or Cash App ("Pat Smith sent you $1,250.00"), a bank's ("You received $1,250.00 from Pat Smith"), a payment's
+ *  page (Sender: Pat Smith · Amount: $1,250.00 · Memo: inv 26375). */
+const PM_NOT_NAME = /^(subject|from|fw|fwd|re|zelle|venmo|payment|you|your|bank|of|america|chase|wells|fargo|capital|one|new|alert|notification|congrats|congratulations)$/i;
+function pmParse(text, today) {
+  const raw = String(text || "").replace(/\r/g, "").replace(/[\u00A0\u2009\u202F]/g, " ").replace(/[’]/g, "'");
+  const lines = raw.split("\n").map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const NAME = "([A-Z][A-Za-z.'-]*(?: [A-Z][A-Za-z.'&-]*){0,4})", MONEY = "\\$ ?(\\d{1,3}(?:,\\d{3})*(?:\\.\\d{2})?|\\d+(?:\\.\\d{2})?)\\b";
+  const cents = m => Math.round(Number(String(m).replace(/,/g, "")) * 100) || 0;
+  const clean = n => { const w = String(n || "").split(" ").filter(Boolean); while (w.length && PM_NOT_NAME.test(w[0])) w.shift(); while (w.length && PM_NOT_NAME.test(w[w.length - 1])) w.pop(); return w.join(" ").slice(0, 60); };
+  const out = { cents: 0, name: "", day: "", memo: "" };
+  // the name and the amount together, as the payment's own sentence says them
+  const pats = [[new RegExp(NAME + " (?:has )?(?:sent|paid) (?:you )?" + MONEY), 1, 2],
+    [new RegExp("(?:[Rr]eceived|[Dd]eposited|[Gg]ot) " + MONEY + " (?:from|by) " + NAME), 2, 1],
+    [new RegExp("(?:[Pp]ayment|[Tt]ransfer|[Mm]oney|[Dd]eposit) (?:of " + MONEY + " )?from " + NAME), 2, 1]];
+  for (const [re, ni, mi] of pats) for (const l of lines) {
+    const m = re.exec(l);
+    if (!m || out.name) continue;
+    const n = clean(m[ni]);
+    if (n.length >= 3) { out.name = n; if (m[mi]) out.cents = cents(m[mi]); }
+  }
+  if (!out.name) for (const l of lines) {
+    const m = new RegExp("^(?:[Ss]ender|[Ss]ent by|[Pp]ayer|[Rr]emitter|[Pp]aid by|[Ff]rom)(?: name)? ?[:\\-] ?" + NAME + "$").exec(l);
+    if (m && clean(m[1]).length >= 3 && !/@/.test(l)) { out.name = clean(m[1]); break; }
+  }
+  if (!out.cents) {
+    const m = new RegExp("(?:[Aa]mount|[Tt]otal|[Pp]aid|[Rr]eceived)[^$\\n]{0,20}" + MONEY).exec(raw);
+    const all = (raw.match(new RegExp(MONEY, "g")) || []).map(x => cents(x.replace(/[^\d.,]/g, "")));
+    out.cents = m ? cents(m[1]) : all.length ? Math.max(...all) : 0;
+  }
+  // the day: the first one on it, not after today, within 13 months
+  const ok = d => lbIsDay(d) && d <= today && d >= lbAddDays(today, -400) ? d : "";
+  const ymd = (y, m, d) => { y = Number(y); if (y < 100) y += 2000; return ok(`${y}-${String(Number(m)).padStart(2, "0")}-${String(Number(d)).padStart(2, "0")}`); };
+  for (const l of lines) {
+    let m = /\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/.exec(l), d = m ? ymd(m[3], m[1], m[2]) : "";
+    if (!d && (m = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(l))) d = ymd(m[1], m[2], m[3]);
+    if (!d && (m = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2}),? (\d{4})\b/i.exec(l))) d = ymd(m[3], RCPT_MON.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, m[2]);
+    if (d) { out.day = d; break; }
+  }
+  // the memo
+  for (const l of lines) {
+    const m = /^(?:[Mm]emo|[Mm]essage|[Nn]ote|[Dd]escription|[Ff]or|[Rr]eference)\s*[:\-]\s*["“]?(.{2,120}?)["”]?$/.exec(l);
+    if (m) { out.memo = m[1].trim(); break; }
+  }
+  return out;
+}
 /** The panel (made once while it's open, so what's typed stays as the list is drawn again). */
 function pmPanel(st) {
   const res = h("div", { class: "pm-res", id: "pmRes" });
+  let seq = 0;
   const inp = (id, label, attrs) => h("div", { class: "field" }, h("label", { for: id, text: label }), h("input", Object.assign({ id, type: "text", autocomplete: "off" }, attrs)));
   const notes = h("input", { type: "checkbox", id: "pmNotes" });
   const find = async ev => {
     if (ev) ev.preventDefault();
     const amt = lbMoneyIn($("pmAmt").value), cents = Number.isFinite(amt) && amt > 0 ? Math.round(amt * 100) : 0;
     if (!cents) { res.replaceChildren(h("p", { class: "dlg-err", role: "alert", text: "Type the amount, like 1250 or 1,250.00." })); $("pmAmt").focus(); return; }
-    const name = $("pmName").value.trim(), memo = $("pmMemo").value.trim(), day = lbIsDay($("pmDay").value) ? $("pmDay").value : lbToday();
-    const all = st.all || [], hits = pmFind(all, cents, pmWordsOf(name)), srv = { busy: apiLevel >= PM_API };
-    const draw = () => res.replaceChildren(...pmResults(hits, srv, all, cents, name));
+    const name = $("pmName").value.trim(), memo = $("pmMemo").value.trim(), day = lbIsDay($("pmDay").value) ? $("pmDay").value : lbToday(), my = ++seq;
+    // what's owed in the dates: read first (the list fills in as the days come)
+    if (!st.ready) {
+      res.replaceChildren(h("p", { class: "meta rev-status busy", id: "pmWait", text: "Reading what's owed in these dates…" }));
+      for (const t0 = Date.now(); !st.ready && Date.now() - t0 < 600000 && res.isConnected && my === seq;) await new Promise(r => setTimeout(r, 700));
+      if (!res.isConnected || my !== seq) return;
+    }
+    const all = st.all || [], hits = pmFind(all, cents, pmWordsOf(name), memo.match(/\b\d{4,9}\b/g) || []), srv = { busy: apiLevel >= PM_API };
+    const draw = () => { if (my === seq) res.replaceChildren(...pmResults(hits, srv, all, cents, name)); };
     draw();
     if (!srv.busy) return;
     // the notes to read: the jobs found first, then the newest owed
@@ -18287,8 +18354,39 @@ function pmPanel(st) {
     srv.busy = false; srv.notesAsked = ids.length > 0;
     if (res.isConnected) draw();
   };
+  // a screenshot or PDF of the payment (the Zelle email, the bank's page): Google reads it, the boxes fill, it searches
+  const got = h("p", { class: "meta pm-got", id: "pmGot" });
+  const read = async file => {
+    if (!file) return;
+    if (apiLevel < PM_READ_API) { got.textContent = "Reading a screenshot needs the newest Google script (Deploy › New version)."; return; }
+    btn.disabled = true; btn.textContent = "Reading it…"; got.textContent = "";
+    try {
+      const out = await api("payMatchRead", await rcptPrep(file), 120000);
+      const p = pmParse(out.text, lbToday());
+      if (p.cents) $("pmAmt").value = (p.cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (p.name) $("pmName").value = p.name;
+      if (p.day) $("pmDay").value = p.day;
+      if (p.memo) $("pmMemo").value = p.memo;
+      const said = [p.cents ? lbCash(p.cents / 100) : "", p.name, p.day ? lbDayText(p.day) : "", p.memo ? `“${p.memo}”` : ""].filter(Boolean);
+      got.textContent = !out.read ? "Google couldn't read it: type what it says." : said.length ? `From it: ${said.join(" · ")}. Check it.` : "Nothing on it looked like an amount or a name: type them.";
+      if (p.cents) find();
+    } catch (e) { got.textContent = rcptErrText(e); }
+    finally { btn.disabled = false; btn.textContent = "Read a screenshot or PDF"; }
+  };
+  const fileIn = h("input", { type: "file", class: "drop-in", id: "pmFile", accept: "application/pdf,.pdf,image/*", hidden: true, onchange: e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; read(f); } });
+  const btn = h("button", { class: "btn small", type: "button", id: "pmRead", title: "The Zelle email, the bank's page, a check: the app fills in what it says", onclick: () => fileIn.click() }, "Read a screenshot or PDF");
+  // a screenshot pasted (Ctrl+V) while the panel is open
+  const onPaste = e => {
+    if (!box.isConnected) { document.removeEventListener("paste", onPaste); return; }
+    const f = [...((e.clipboardData && e.clipboardData.items) || [])].filter(i => i.kind === "file" && /^image\/|pdf/i.test(i.type)).map(i => i.getAsFile())[0];
+    if (f) { e.preventDefault(); read(f); }
+  };
+  document.addEventListener("paste", onPaste);
   // (inside the window's own form: a box, Enter or Find searches; what's typed here isn't something to save)
-  return h("div", { class: "pm-box", id: "pmBox", "data-nodirty": "", role: "search", onkeydown: e => { if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") find(e); } },
+  const box = h("div", { class: "pm-box", id: "pmBox", "data-nodirty": "", role: "search", onkeydown: e => { if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") find(e); },
+    ondragover: e => { e.preventDefault(); box.classList.add("over"); }, ondragleave: () => box.classList.remove("over"),
+    ondrop: e => { e.preventDefault(); box.classList.remove("over"); read(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]); } },
+    h("div", { class: "pm-read" }, btn, fileIn, isTouch() ? null : h("span", { class: "meta", text: "or paste one (Ctrl+V)" }), got),
     h("div", { class: "pm-grid" },
       inp("pmAmt", "Amount $", { inputmode: "decimal", placeholder: "1,250.00" }),
       inp("pmName", "Name on it", { placeholder: "Who sent it" }),
@@ -18298,6 +18396,7 @@ function pmPanel(st) {
       h("label", { class: "check" }, notes, h("span", { text: "Also read job notes (slower)" })),
       h("button", { class: "btn primary small", type: "button", id: "pmFind", text: "Find", onclick: find })),
     res);
+  return box;
 }
 /** What was found: the matches, the same amount already recorded, customers with that name, the notes. */
 function pmResults(hits, srv, all, cents, name) {
@@ -28134,7 +28233,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 415;                   // the same number as sw.js's CACHE ("voda-fleet-v415"): both go up with every change
+const APP_BUILD = 416;                   // the same number as sw.js's CACHE ("voda-fleet-v416"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
