@@ -565,6 +565,7 @@ dialog.drawer::backdrop { background: rgba(8, 12, 18, .45); }
 .stp-none { padding-left: 2px; }
 .stp-missed { padding: 8px 12px; border-radius: 10px; background: var(--surface-2); font-size: .88rem; }
 .stp-missed ul { margin: 4px 0 0; padding-left: 18px; }
+.stp-later { background: transparent; border: 1px dashed var(--line); color: var(--muted); } .stp-later strong { color: var(--ink); font-weight: 600; }
 .stp-shape pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .78rem; }
 .stp-places { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .stp-places li { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; }
@@ -7897,6 +7898,14 @@ const stopsAdd = (iso, n) => { const [y, m, d] = iso.split("-").map(Number); ret
 const stopsDow = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).getDay(); };
 const stopsDayText = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }); };
 const stopsDur = min => min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`;
+/** A day's visits with no stop found: today's still to come (their time later than now: not missed yet) apart.
+ *  now: "HH:mm" (else this device's time, when its day is the script's today). */
+function stopsLater(x, today, now) {
+  const t = new Date(), mine = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+  const hm = now || (mine === today ? `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` : "");
+  const later = x.day === today && hm ? x.missed.filter(m => /^\d\d:\d\d$/.test(m.time || "") && m.time > hm) : [];
+  return { missed: x.missed.filter(m => !later.includes(m)), later };
+}
 const stopsHm = hm => { const m = /^(\d\d):(\d\d)$/.exec(String(hm || "")); if (!m) return ""; const hh = Number(m[1]); return `${hh % 12 || 12}:${m[2]} ${hh < 12 ? "AM" : "PM"}`; };
 /** The days shown: the day picked, or its week (Sunday to Saturday, the pay week). */
 function stopsRange() {
@@ -8068,9 +8077,10 @@ function stopsDraw(id) {
     if (!x.stops.length) sec.push(h("p", { class: "meta stp-none", text: x.day === d.today ? "No stops yet today." : "No stops." }));
     else if (!list.length) sec.push(h("p", { class: "meta stp-none", text: "Nothing flagged." }));
     else sec.push(h("ol", { class: "stp-list" }, items));
-    if (x.missed.length) sec.push(h("div", { class: "stp-missed" },
-      h("strong", { text: `On ${who ? stopsFirst(who) + "'s" : "their"} schedule, no stop found` }),
-      h("ul", null, x.missed.map(m => h("li", { text: [`${m.kind === "est" ? "Estimate" : "Job"} #${m.n}`, m.client, stopsHm(m.time), m.addr].filter(Boolean).join(" · ") })))));
+    const ms = stopsLater(x, d.today), whose = who ? stopsFirst(who) + "'s" : "their";
+    const visit = m => h("li", { text: [`${m.kind === "est" ? "Estimate" : "Job"} #${m.n}`, m.client, stopsHm(m.time), m.addr].filter(Boolean).join(" · ") });
+    if (ms.missed.length) sec.push(h("div", { class: "stp-missed" }, h("strong", { text: `On ${whose} schedule, no stop found` }), h("ul", null, ms.missed.map(visit))));
+    if (ms.later.length) sec.push(h("div", { class: "stp-missed stp-later" }, h("strong", { text: `Later today on ${whose} schedule` }), h("ul", null, ms.later.map(visit))));
     out.push(h("div", { class: "stp-dayblock", "data-day": x.day }, ...sec));
   }
   if (!all.length && d.shape) out.push(h("details", { class: "stp-shape" }, h("summary", { text: "What One Step GPS sent (for Claude)" }),
@@ -28253,7 +28263,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 418;                   // the same number as sw.js's CACHE ("voda-fleet-v418"): both go up with every change
+const APP_BUILD = 419;                   // the same number as sw.js's CACHE ("voda-fleet-v419"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
