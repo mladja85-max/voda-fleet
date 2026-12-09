@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 219;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 220;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -10429,7 +10429,8 @@ function pcMarks_(req) {
   return { ok: true, marks: out.slice(-500), now: tmNow_().getTime() };
 }
 
-/* ---- Office › Tech Report Cards: the CSRs call the client of each cleaning and restoration job (yesterday's, to
+/* ---- Office › Tech Report Cards: the CSRs call the client of each cleaning and restoration job (Housecall Pro's; from
+   the switch on, ServiceTitan's: its visits that day, estimate visits left out) (yesterday's, to
    start) and mark what the tech did, as the client tells it: on the way, called the client, brochure / business card,
    other services, fiber protector benefits, offered an estimate, asked for a review, photos, invoice complete; or
    Voicemail (couldn't reach the client). Each tech's report card adds them up (a week, month or year): of his jobs
@@ -10466,15 +10467,99 @@ function trcMarkOf_(r, tz) {
 }
 /** A day's cleaning and restoration jobs (Housecall Pro: not canceled, on that day), each with its techs, client and
  *  phone, and its mark; jobs marked that day but not on it any more (moved) too. */
+/** A day's cleaning and restoration jobs in ServiceTitan (from the switch on), as Housecall Pro's: each job with a
+ *  visit that day (not canceled; its earliest visit's time), its techs on those visits, its client, phone and address.
+ *  Estimate visits (Job type "Estimate") left out, as Housecall Pro's estimates were. The phone: Past clients' (the
+ *  client matched to Housecall Pro's, or kept as ServiceTitan's), else its contacts (kept 6 hours). { jobs } | { error } */
+function trcDaySt_(day, tz, marks, seen) {
+  const k = titanKeys_();
+  if (k.missing.length) return { error: "st_no_keys", missing: k.missing };
+  const fail = function (r, area) { return { error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const next = new Date(Date.parse(day + "T12:00:00Z") + 864e5).toISOString().slice(0, 10);
+  const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(day), startsBefore: titanUtc_(next), pageSize: 300 }, k, 10);
+  if (ap.error) return fail(ap, "appts");
+  const off = function (x) { return /cancel/i.test(String((x && (x.jobStatus || x.status)) || "")); };
+  const visits = ap.list.filter(function (a) { return a && a.jobId != null && !off(a) && !isNaN(Date.parse(a.start)); });
+  if (!visits.length) return { jobs: [] };
+  const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", visits.map(function (a) { return String(a.jobId); }), k);
+  if (jr.error) return fail(jr, "jobs");
+  const jobBy = {};
+  jr.list.forEach(function (j) {
+    if (!j || j.id == null || off(j)) return;
+    const bu = names.bu[String(j.businessUnitId || "")] || "", jt = names.jt[String(j.jobTypeId || "")] || "", dept = titanDept_(bu);
+    if ((dept === "c" || dept === "r") && !/\bestimates?\b/i.test(jt)) jobBy[String(j.id)] = { j: j, bu: bu, jt: jt, dept: dept, at: Infinity, appts: [] };
+  });
+  visits.forEach(function (a) { const x = jobBy[String(a.jobId)]; if (x) { x.at = Math.min(x.at, Date.parse(a.start)); x.appts.push(String(a.id)); } });
+  const list = Object.keys(jobBy).map(function (id) { return jobBy[id]; });
+  if (!list.length) return { jobs: [] };
+  // the techs on its visits that day
+  const techs = {}, apJob = {};
+  list.forEach(function (x) { x.appts.forEach(function (a) { apJob[a] = String(x.j.id); }); });
+  const asg = titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", Object.keys(apJob), k);
+  if (asg.error) return fail(asg, "techs");
+  asg.list.forEach(function (a) {
+    const id = apJob[String((a && a.appointmentId) || "")], n = stText_(a && a.technicianName).slice(0, 60);
+    if (!id || !n || (a && a.active === false)) return;
+    const t = techs[id] || (techs[id] = []);
+    if (t.indexOf(n) < 0) t.push(n);
+  });
+  // the client, the address (either missing: the job's still listed)
+  const ids = function (f) { return list.map(function (x) { return String(f(x.j) || ""); }).filter(function (v, i, a) { return v && a.indexOf(v) === i; }); };
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", ids(function (j) { return j.customerId; }), k), cuBy = {};
+  if (!cu.error) cu.list.forEach(function (c) { if (c && c.id != null) cuBy[String(c.id)] = c; });
+  const lo = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", ids(function (j) { return j.locationId; }), k), loBy = {};
+  if (!lo.error) lo.list.forEach(function (x) { if (x && x.id != null) loBy[String(x.id)] = x; });
+  // phones: Past clients' first, else ServiceTitan's contacts
+  const client = {}, phoneOf = {};
+  pcRows_(PC_ST_SHEET, PC_ST_COLS.length).forEach(function (r) { if (r[0] && r[1]) client[String(r[0])] = String(r[1]); });
+  pcRows_(PC_CUST, PC_CUST_COLS.length).forEach(function (r) { const p = pcPhone_(r[2]) || pcPhone_(r[3]); if (r[0] && p) phoneOf[String(r[0])] = p; });
+  const cache = CacheService.getScriptCache(), phone = {}, ask = [];
+  ids(function (j) { return j.customerId; }).forEach(function (cid) {
+    const p = phoneOf[client[cid] || ""] || phoneOf["st-" + cid];
+    if (p) phone[cid] = p; else ask.push(cid);
+  });
+  const kept = ask.length ? cache.getAll(ask.map(function (cid) { return "st_ph_" + k.tenant + "_" + cid; })) : {}, put = {};
+  ask.forEach(function (cid, n) {
+    const ck = "st_ph_" + k.tenant + "_" + cid;
+    if (kept[ck] !== undefined) { phone[cid] = kept[ck]; return; }
+    if (n >= TRC_ST_CONTACTS) return;
+    const r = titanAll_("/crm/v2/tenant/{tenant}/customers/" + encodeURIComponent(cid) + "/contacts", { pageSize: 50 }, k, 1);
+    if (r.error) return;
+    const ps = r.list.filter(function (x) { return x && /phone/i.test(String(x.type || "")) && x.value; })
+      .sort(function (a, b) { return (/mobile/i.test(String(b.type)) ? 1 : 0) - (/mobile/i.test(String(a.type)) ? 1 : 0); }).map(function (x) { return pcPhone_(x.value); }).filter(Boolean);
+    phone[cid] = ps[0] || "";
+    put[ck] = phone[cid];
+  });
+  if (Object.keys(put).length) { try { cache.putAll(put, 6 * 3600); } catch (e) { /* read again next time */ } }
+  const jobs = [];
+  list.forEach(function (x) {
+    const j = x.j, id = "st-" + j.id, c = cuBy[String(j.customerId || "")] || {}, a = (loBy[String(j.locationId || "")] || {}).address || c.address || {};
+    seen[id] = true;
+    jobs.push({ id: id, inv: String(j.jobNumber || j.id).slice(0, 20), client: stText_(c.name).slice(0, 80), phone: phone[String(j.customerId || "")] || "",
+      addr: [stText_(a.street), stText_(a.city)].filter(Boolean).join(", ").slice(0, 80), type: (x.jt || x.bu).slice(0, 60), dept: x.dept, techs: (techs[String(j.id)] || []).slice(0, 6),
+      time: trcTime_(new Date(x.at), tz), st: String(j.jobStatus || "").slice(0, 30), m: marks[id] ? trcMarkOf_(marks[id], tz) : null });
+  });
+  return { jobs: jobs };
+}
+const TRC_ST_CONTACTS = 40;
+/** "9:05 AM" */
+function trcTime_(d, tz) { const t = Utilities.formatDate(d, tz, "HH:mm"), hh = Number(t.slice(0, 2)); return (hh % 12 || 12) + ":" + t.slice(3) + (hh < 12 ? " AM" : " PM"); }   // a day's clients whose phones are read from ServiceTitan at most (the rest: next time)
 function trcDay_(req) {
   const tz = Session.getScriptTimeZone(), day = String(req.day || "");
   if (!TRC_DAY.test(day)) return { ok: false, error: "bad_request" };
+  const marks = {};
+  trcRows_().forEach(function (r) { if (String(r[0])) marks[String(r[0])] = r; });
+  const jobs = [], seen = {}, st = day >= stFrom_();
+  if (st) {
+    const got = trcDaySt_(day, tz, marks, seen);
+    if (got.error) return { ok: false, error: got.error, status: got.status || 0, missing: got.missing, area: got.area, why: got.why };
+    got.jobs.forEach(function (j) { jobs.push(j); });
+  } else {
   if (!hcpKey_()) return { ok: false, error: "no_key" };
   const got = hcpJobsIn_(day, day);
   if (got.error) return { ok: false, error: got.error, status: got.status || 0 };
-  const marks = {};
-  trcRows_().forEach(function (r) { if (String(r[0])) marks[String(r[0])] = r; });
-  const jobs = [], seen = {};
   got.jobs.forEach(function (j) {
     if (!j || /cancel/i.test(String(j.work_status || ""))) return;
     const start = new Date((j.schedule && j.schedule.scheduled_start) || "");
@@ -10489,8 +10574,9 @@ function trcDay_(req) {
     const a = j.address || {};
     jobs.push({ id: id, inv: String(j.invoice_number || ""), client: hcpClient_(j), phone: pcPhone_(cu.mobile_number || cu.home_number || cu.work_number || ""),
       addr: [a.street, a.city].filter(Boolean).join(", ").slice(0, 80), type: type.slice(0, 60), dept: dept, techs: techs,
-      time: (function (t) { const hh = Number(t.slice(0, 2)); return (hh % 12 || 12) + ":" + t.slice(3) + (hh < 12 ? " AM" : " PM"); })(Utilities.formatDate(start, tz, "HH:mm")), st: String(j.work_status || "").slice(0, 30), m: marks[id] ? trcMarkOf_(marks[id], tz) : null });
+      time: trcTime_(start, tz), st: String(j.work_status || "").slice(0, 30), m: marks[id] ? trcMarkOf_(marks[id], tz) : null });
   });
+  }
   Object.keys(marks).forEach(function (id) {
     const r = marks[id];
     if (seen[id] || pcDay_(r[1], tz) !== day) return;
@@ -10500,7 +10586,7 @@ function trcDay_(req) {
   jobs.forEach(function (j) { const t = /^(\d+):(\d\d) (AM|PM)$/.exec(j.time); j.ts = t ? (Number(t[1]) % 12 + (t[3] === "PM" ? 12 : 0)) * 60 + Number(t[2]) : 9999; });
   jobs.sort(function (x, y) { return (x.techs[0] || "~") < (y.techs[0] || "~") ? -1 : (x.techs[0] || "~") > (y.techs[0] || "~") ? 1 : x.ts - y.ts; });
   jobs.forEach(function (j) { delete j.ts; });
-  return { ok: true, day: day, jobs: jobs, today: Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd") };
+  return { ok: true, day: day, jobs: jobs, src: st ? "st" : "hcp", today: Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd") };
 }
 /** A CSR's mark on a job ({ id, day, inv, client, techs, dept, vm, items } or { id, clear: true }): reached (the items
  *  the client said yes to, maybe none) or Voicemail. Changed only the day it was made, except by an admin. */
