@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 217;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 218;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -5874,6 +5874,19 @@ function titanNames_(k, fresh) {
   try { cache.put(ck, JSON.stringify(out), TITAN_NAMES_S); } catch (e) { /* too big to keep: read each time */ }
   return out;
 }
+/** Marketing's names from ServiceTitan: its campaigns (a job's lead source) and its tags ("Repeat Client", a referral),
+ *  by id, kept as the names are; one that can't be read: none (its jobs then have no lead source or kind). */
+function titanMktNames_(k, fresh) {
+  const cache = CacheService.getScriptCache(), ck = "st_mkt_" + k.tenant;
+  if (!fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const out = { camp: {}, tag: {} };
+  const cp = titanAll_("/marketing/v2/tenant/{tenant}/campaigns", { pageSize: 200 }, k, 5);
+  if (!cp.error) cp.list.forEach(function (x) { if (x && x.id != null && x.name) out.camp[String(x.id)] = stText_(x.name).slice(0, 60); });
+  const tg = titanAll_("/settings/v2/tenant/{tenant}/tag-types", { pageSize: 200, active: "Any" }, k, 5);
+  if (!tg.error) tg.list.forEach(function (x) { if (x && x.id != null && x.name) out.tag[String(x.id)] = stText_(x.name).slice(0, 60); });
+  if (!cp.error && !tg.error) { try { cache.put(ck, JSON.stringify(out), TITAN_NAMES_S); } catch (e) { /* read each time */ } }
+  return out;
+}
 /** { ok, day, to, at, jobs: finished [[id, job #, dept, business unit, job type, [technicians], ¢, 1 if its first visit
  *  was in those days, the day it was finished]], open: the same for jobs still open with a visit in those days, newJobs,
  *  visits, warn: { techs: error } when the technicians couldn't be read, more: true when there were too many to read
@@ -7835,12 +7848,24 @@ function hcpZip_(job) {
   const a = (job && job.address) || {}, m = /^\s*(\d{5})/.exec(String(a.zip || a.postal_code || ""));
   return m ? m[1] : "";
 }
+/** When ServiceTitan's days started having their Sources and Clients (Marketing, Clients Per Month): its days read
+ *  before then have none, so the app is told they lack them and reads them again (once each). */
+const REV_ST_SRC = "REV_ST_SRC", REV_ST_SRC_V = "1";
+function revStSrcAt_() {
+  const P = PropertiesService.getScriptProperties(), v = String(P.getProperty(REV_ST_SRC) || "").split("|");
+  if (v[0] === REV_ST_SRC_V && Number(v[1])) return Number(v[1]);
+  const now = Date.now();
+  P.setProperty(REV_ST_SRC, REV_ST_SRC_V + "|" + now);
+  return now;
+}
 function revRead_(year) {
   const y = /^\d{4}$/.test(String(year || "")) ? String(year) : String(new Date().getFullYear());
-  const rows = revRowsAll_(), days = {}, years = {};
+  const rows = revRowsAll_(), days = {}, years = {}, cut = stFrom_(), srcAt = revStSrcAt_();
   Object.keys(rows).forEach(function (d) {
     years[d.slice(0, 4)] = true;
-    if (d.indexOf(y + "-") === 0) days[d] = revOut_(rows[d]);
+    if (d.indexOf(y + "-") !== 0) return;
+    days[d] = revOut_(rows[d]);
+    if (d >= cut && (Date.parse(rows[d][10]) || 0) < srcAt) { days[d][11] = null; days[d][14] = null; }   // (read before: again)
   });
   return { ok: true, year: Number(y), days: days, years: Object.keys(years).map(Number).sort(), connected: !!hcpKey_(), stFrom: stFrom_() };
 }
@@ -7948,7 +7973,8 @@ function revWrite_(sheetOf, list, fresh, pick) {
    department, client and address from there, isn't new, and only what its invoice comes to beyond what Housecall Pro
    counted adds money. A job whose Job type says Estimate, with nothing charged, isn't a job (an estimate visit; Housecall
    Pro's estimates weren't jobs either). Still owed: the invoice's balance (an old job's: none here; its payments are Housecall Pro's).
-   Payments (Money in), Marketing's sources and Clients Per Month's stay Housecall Pro's for now. */
+   Marketing's sources and Clients Per Month's clients: from the job's campaign (lead source), tags (Repeat / Referral)
+   and client (Residential or Commercial), on the day of its money and the day it's new. */
 const ST_FROM_DEFAULT = "2026-12-07";   // the first day in ServiceTitan (Script property ST_FROM changes it)
 const REV_ST_SHEET = "Revenue ST";
 function stFrom_() {
@@ -8006,6 +8032,7 @@ function revSyncSt_(list, force) {
   const next = new Date(Date.parse(last + "T12:00:00Z") + 864e5).toISOString().slice(0, 10);
   const names = titanNames_(k, false);
   if (names.error) return fail(names, "names");
+  const mk = titanMktNames_(k, false);
   // the visits in these days, and their jobs
   const appts = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(list[0]), startsBefore: titanUtc_(next), pageSize: 300 }, k, 10);
   if (appts.error) return fail(appts, "appts");
@@ -8081,6 +8108,14 @@ function revSyncSt_(list, force) {
     const status = String(j.jobStatus || "").slice(0, 30), desc = (stText_(j.summary) || type).slice(0, 80);
     // the line's id: the job, and its invoice (the app's link opens the invoice, where its line items are): "st-123i456"
     const sid = "st-" + jid + (/^\d{1,15}$/.test(String(j.invoiceId || "")) ? "i" + j.invoiceId : "");
+    // Marketing and Clients Per Month, as Housecall Pro's: its lead source (the job's campaign), Repeat / Referral (its
+    // tags, job type or campaign), Residential or Commercial (the client's type); an old job: Housecall Pro's
+    const camp = mk.camp[String(j.campaignId || "")] || "", tagN = (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return mk.tag[String(t)] || ""; }).filter(String);
+    const oldCk = old && old.ck ? String(old.ck).split("|") : null;
+    const kind = oldCk ? oldCk[0] : mktKind_([type, tagN.join(" "), camp].join(" "));
+    const lead = camp || (oldCk ? oldCk.slice(2).join("|") : "");
+    const com = oldCk && /^(com|res)$/.test(oldCk[1]) ? oldCk[1] : /commercial/i.test(String((cust && cust.type) || "")) || (old && /commercial/i.test(String(old.type || ""))) ? "com" : "res";
+    const key = kind + "|" + lead, ck = kind + "|" + com + "|" + lead, di = REV_DEPTS.indexOf(k2) * 2;
     const seenDay = {};
     vs.forEach(function (a) {
       const d = dayOf(a), A = acc[d];
@@ -8094,7 +8129,12 @@ function revSyncSt_(list, force) {
       const owes = money ? Math.min(owesAll, money) : 0;
       A[k2][0] += money;
       if (first) A[k2][1]++;
-      A.jobs.push([sid, num, client, k2, money, owes, desc, status, first, "", type.slice(0, 80), state, city, zip]);   // no Clients key: Clients Per Month stays Housecall Pro's for now
+      if (money || first) {
+        const v = A.src[key] || (A.src[key] = [0, 0, 0, 0, 0, 0, 0, 0]), cv = A.cl[ck] || (A.cl[ck] = [0, 0, 0, 0, 0, 0, 0, 0]);
+        v[di] += money; cv[di] += money;
+        if (first) { v[di + 1]++; cv[di + 1]++; }
+      }
+      A.jobs.push([sid, num, client, k2, money, owes, desc, status, first, ck, type.slice(0, 80), state, city, zip]);
       if (owes > 0 && !/^scheduled$/i.test(status)) A.unpaid.push([sid, num, client, k2, money, owes, desc]);
       if (k2 === "o") A.other[old ? type || "(no job type)" : bu || "(no business unit)"] = true;
     });
