@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 230;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 231;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -533,6 +533,9 @@ function doPost(e) {
       case "cashRead":
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(cashRead_(req));
+      case "invSentMark":   // Invoices not sent: one sent another way marked sent (or undone)
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(invSentMark_(req, user));
       case "payMatch":    // Accounts receivable › Match a payment: who a payment could be from
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(payMatch_(req));
@@ -6569,11 +6572,12 @@ function cashSync_(req) {
   const tz = Session.getScriptTimeZone(), start = Date.now(), s = cashSheet_(true), have = cashRows_(s), jobs = cashJobs_();
   const todo = cashToRead_(jobs, have, start, !!req.force);
   let read = 0, failed = 0;
-  const lines = [];
+  const lines = [], sentSeen = [];
   for (let i = 0; i < todo.length && Date.now() - start < CASH_BUDGET; i += CASH_BATCH) {
     const part = todo.slice(i, i + CASH_BATCH);
     const res = hcpGetAll_(part.map(function (id) { return { path: "/jobs/" + encodeURIComponent(id) + "/invoices" }; }));
     let stop = false;
+    part.forEach(function (id, k) { if (res[k] && !res[k].error) unsentList_(res[k].data).forEach(function (i) { if (i && i.sent_at) sentSeen.push([invSentHc_(i), "hc", String(i.invoice_number || ""), id, "seen", ""]); }); });
     part.forEach(function (id, k) {
       const pays = cashPaysOf_(res[k], tz);
       if (!pays) { failed++; if (res[k] && (res[k].error === "hcp_key" || res[k].error === "hcp_forbidden")) stop = res[k].error; return; }
@@ -6589,6 +6593,7 @@ function cashSync_(req) {
     if (adds.length) appendRows_(s, CASH_COLS.length, adds);
     cashTouch_();
   });
+  invSentPut_(sentSeen);
   const left = Math.max(0, todo.length - read - failed);
   return withSt({ ok: true, read: read, failed: failed, left: left, done: left === 0 });
 }
@@ -7107,6 +7112,54 @@ function srvMapPut_(req) {
   return { ok: true, map: m };
 }
 
+/* ---- Invoices sent once stay sent: an invoice seen sent (Housecall Pro: its sent_at; ServiceTitan: its Sent Status) is
+   kept on the "Invoices sent" tab, so changing it later (which can clear that) doesn't put it back on Invoices not sent.
+   Seen wherever the script reads invoices: Invoices not sent, Operations' ServiceTitan days, Money in. One sent another
+   way (by text) can be marked sent from the list (Admins; undone the same way). ---- */
+const INV_SENT_SHEET = "Invoices sent", INV_SENT_COLS = ["Key", "System", "Invoice #", "Job id", "Sent seen", "How", "By"];
+/** Housecall Pro's invoice: its # (an invoice changed keeps it), else its id; ServiceTitan's: its id. */
+const invSentHc_ = i => (i && i.invoice_number ? "hc:" + String(i.invoice_number) : i && i.id ? "hc:id:" + String(i.id) : "");
+const invSentSt_ = id => (id != null && String(id) !== "" ? "st:" + String(id) : "");
+const invSentStOk_ = x => { const ss = String(x && x.sentStatus != null ? x.sentStatus : "").replace(/[\s_-]/g, "").toLowerCase(); return !!ss && ss !== "notsent" && ss !== "unsent" && ss !== "none"; };
+/** The keys kept: { key: "seen" | "marked" }. */
+function invSentKept_() {
+  const s = SpreadsheetApp.getActive().getSheetByName(INV_SENT_SHEET), out = {};
+  if (!s || s.getLastRow() < 2) return out;
+  s.getRange(2, 1, s.getLastRow() - 1, 6).getValues().forEach(function (r) { if (r[0]) out[String(r[0])] = String(r[5] || "seen"); });
+  return out;
+}
+/** Keeps the ones not kept yet: [[key, system, invoice #, job id, how ("seen" | "marked"), by]]; how many were new. */
+function invSentPut_(rows) {
+  rows = (rows || []).filter(function (r) { return r && r[0]; });
+  if (!rows.length) return 0;
+  try {
+    return withTabLock_(function () {
+      const had = invSentKept_(), now = new Date().toISOString(), add = [];
+      rows.forEach(function (r) { if (!had[r[0]]) { had[r[0]] = r[4]; add.push([String(r[0]), String(r[1] || ""), String(r[2] || ""), String(r[3] || ""), now, String(r[4] || "seen"), String(r[5] || "")]); } });
+      if (add.length) {
+        const s = pcSheet_(INV_SENT_SHEET, INV_SENT_COLS), at = Math.max(s.getLastRow(), 1) + 1;
+        appendRows_(s, INV_SENT_COLS.length, add);
+        s.getRange(at, 1, add.length, 4).setNumberFormat("@").setValues(add.map(function (r) { return r.slice(0, 4); }));   // (invoice #s stay text)
+      }
+      return add.length;
+    });
+  } catch (e) { return 0; }   // kept next time
+}
+/** Admins: an invoice sent another way (by text, in person) marked sent, or (undo) that taken back: { key, inv, job, undo }.
+ *  Only a mark is taken back, never one seen sent. */
+function invSentMark_(req, user) {
+  const key = String(req.key || "");
+  if (!/^(hc|st):[A-Za-z0-9:_-]{1,80}$/.test(key)) return { ok: false, error: "bad_request" };
+  try { CacheService.getScriptCache().remove(UNSENT_CACHE); } catch (e) { /* read again anyway */ }
+  if (!req.undo) { invSentPut_([[key, key.slice(0, 2), String(req.inv || "").slice(0, 30), String(req.job || "").slice(0, 80), "marked", user.name]]); return { ok: true, key: key }; }
+  return withTabLock_(function () {
+    const s = SpreadsheetApp.getActive().getSheetByName(INV_SENT_SHEET);
+    if (!s || s.getLastRow() < 2) return { ok: true, key: key, undone: false };
+    const rows = s.getRange(2, 1, s.getLastRow() - 1, 6).getValues();
+    for (let i = rows.length - 1; i >= 0; i--) if (String(rows[i][0]) === key && String(rows[i][5]) === "marked") { s.deleteRow(i + 2); return { ok: true, key: key, undone: true }; }
+    return { ok: true, key: key, undone: false };
+  });
+}
 const UNSENT_CACHE = "unsent_v1", UNSENT_PAGES = 20, UNSENT_JOBS = 80, UNSENT_ALT = 300;
 /** The Revenue tab's jobs (every day read), by job id and by job #: the latest visit of each. */
 function unsentJobs_() {
@@ -7139,7 +7192,7 @@ function unsentJobFrom_(job, tz) {
 }
 /** One line of the list: { id (job), inv (invoice #), client, dep, amt ¢, due ¢, proj, ws, day }. */
 function unsentItem_(i, j) {
-  return { id: j ? j.id : String(i.job_id || ""), inv: String(i.invoice_number || (j && j.inv) || ""), client: (j && j.client) || "", dep: j ? j.dep : "o",
+  return { key: invSentHc_(i), id: j ? j.id : String(i.job_id || ""), inv: String(i.invoice_number || (j && j.inv) || ""), client: (j && j.client) || "", dep: j ? j.dep : "o",
     amt: Math.round(Number(i.amount) || 0), due: Math.round(Number(i.due_amount) || 0), proj: j ? j.proj : "", ws: j ? j.ws : "", day: (j && j.day) || "" };
 }
 /* ---- Team members (Settings): Housecall Pro's team, read only — each person's name, email and mobile phone, so the app
@@ -7613,15 +7666,17 @@ function unsentSt_(k) {
   if (inv.error) return fail(inv, "invoices");
   const invBy = {};
   inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
-  const open = [];
+  const open = [], seen = [], kept = invSentKept_();
   let unknown = 0;
   jobs.forEach(function (j) {
     const x = invBy[String(j.invoiceId)], due = Math.round((Number(x && x.balance) || 0) * 100);
+    if (x && invSentStOk_(x)) seen.push([invSentSt_(x.id), "st", String(j.jobNumber || ""), "st-" + j.id + "i" + x.id, "seen", ""]);
     if (!x || due <= 0) return;
     const ss = String(x.sentStatus == null ? "" : x.sentStatus).replace(/[\s_-]/g, "").toLowerCase();
-    if (!ss) { unknown++; return; }
-    if (ss === "notsent" || ss === "unsent" || ss === "none") open.push([j, x, due]);
+    if (!ss) { if (!kept[invSentSt_(x.id)]) unknown++; return; }
+    if ((ss === "notsent" || ss === "unsent" || ss === "none") && !kept[invSentSt_(x.id)]) open.push([j, x, due]);   // sent once (then changed): still sent
   });
+  invSentPut_(seen);
   const cuBy = {};
   const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", open.map(function (o) { return String(o[0].customerId || ""); }), k);
   if (!cu.error) cu.list.forEach(function (x) { if (x && x.id != null) cuBy[String(x.id)] = x; });
@@ -7630,7 +7685,7 @@ function unsentSt_(k) {
   const items = open.map(function (o) {
     const j = o[0], x = o[1], num = String(j.jobNumber || j.id), old = hcpOf(num), t = new Date(j.completedOn || "");
     const bu = names.bu[String(j.businessUnitId || "")] || "", jt = names.jt[String(j.jobTypeId || "")] || "";
-    return { id: "st-" + j.id + "i" + j.invoiceId, inv: num, client: (old && old.client) || stText_(cuBy[String(j.customerId || "")] && cuBy[String(j.customerId || "")].name).slice(0, 60),
+    return { key: invSentSt_(j.invoiceId), id: "st-" + j.id + "i" + j.invoiceId, inv: num, client: (old && old.client) || stText_(cuBy[String(j.customerId || "")] && cuBy[String(j.customerId || "")].name).slice(0, 60),
       dep: old ? old.k : titanDept_(bu), amt: Math.round((Number(x.total) || 0) * 100), due: o[2], proj: (old && old.type) || jt, ws: String(j.jobStatus || "").slice(0, 30),
       day: isNaN(t.getTime()) ? "" : Utilities.formatDate(t, tz, "yyyy-MM-dd") };
   });
@@ -7639,7 +7694,12 @@ function unsentSt_(k) {
 function unsentRead_(req) {
   let cache = null;
   try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
-  if (!req.force && cache) { try { const c = cache.get(UNSENT_CACHE); if (c) return Object.assign(JSON.parse(c), { cached: true }); } catch (e) { /* read it again */ } }
+  if (!req.force && cache) {
+    try {
+      const c = cache.get(UNSENT_CACHE);
+      if (c) { const o = JSON.parse(c), kept = invSentKept_(); o.items = o.items.filter(function (x) { return !x.key || !kept[x.key]; }); return Object.assign(o, { cached: true }); }
+    } catch (e) { /* read it again */ }
+  }
   // ServiceTitan's (from the switch on), next to Housecall Pro's; one failing doesn't hide the other
   const k = titanKeys_();
   let st = null;
@@ -7657,7 +7717,15 @@ function unsentRead_(req) {
   let failed = null;
   const inv = hcpPages_("/invoices", { amount_due_min: 1, created_at_min: hcpDayStart_(since), page_size: 100 }, unsentList_, UNSENT_PAGES);
   if (inv.error) failed = inv;
-  else { inv.items.forEach(function (i) { if (unsentOpen_(i)) open.push(i); }); more = inv.more; }
+  else {
+    const kept = invSentKept_(), seen = [];
+    inv.items.forEach(function (i) {
+      if (i && i.sent_at) seen.push([invSentHc_(i), "hc", String(i.invoice_number || ""), String(i.job_id || ""), "seen", ""]);
+      else if (unsentOpen_(i) && !kept[invSentHc_(i)]) open.push(i);   // sent once (then changed): still sent
+    });
+    invSentPut_(seen);
+    more = inv.more;
+  }
   if (failed && failed.error !== "hcp_http") return { ok: false, error: failed.error, status: failed.status || 0 };
   if (!failed) {
     // each one's job: from the Revenue tab, else read from Housecall Pro (up to UNSENT_JOBS)
@@ -7679,10 +7747,15 @@ function unsentRead_(req) {
       .sort(function (a, b) { return a.day < b.day ? 1 : -1; });
     if (cand.length > UNSENT_ALT) more = true;
     const list = cand.slice(0, UNSENT_ALT);
+    const kept = invSentKept_(), seen = [];
     hcpGetAll_(list.map(function (j) { return { path: "/jobs/" + encodeURIComponent(j.id) + "/invoices" }; })).forEach(function (r, k) {
       if (!r || r.error) return;
-      unsentList_(r.data).forEach(function (i) { if (unsentOpen_(i)) items.push(unsentItem_(i, list[k])); });
+      unsentList_(r.data).forEach(function (i) {
+        if (i && i.sent_at) seen.push([invSentHc_(i), "hc", String(i.invoice_number || ""), list[k].id, "seen", ""]);
+        else if (unsentOpen_(i) && !kept[invSentHc_(i)]) items.push(unsentItem_(i, list[k]));
+      });
     });
+    invSentPut_(seen);
   }
   if (st && !st.error) {
     // an old Housecall Pro job finished in ServiceTitan: its ServiceTitan invoice is the one (Housecall Pro's left out)
@@ -8340,6 +8413,8 @@ function revSyncSt_(list, force) {
   if (inv.error) return fail(inv, "invoices");
   const invBy = {};
   inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  invSentPut_(live.filter(function (j) { return invSentStOk_(invBy[String(j.invoiceId || "")]); })   // sent: kept as sent (Invoices not sent)
+    .map(function (j) { return [invSentSt_(j.invoiceId), "st", String(j.jobNumber || ""), "st-" + j.id + "i" + j.invoiceId, "seen", ""]; }));
   // the client and the address (not read: left blank, the numbers still count)
   const cuBy = {}, loBy = {};
   const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", live.map(function (j) { return String(j.customerId || ""); }), k);

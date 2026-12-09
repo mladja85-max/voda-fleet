@@ -2364,6 +2364,7 @@ dialog#dlg[open] .rv-pick .rv-unpaid-body > .lb-scroll { flex: none; overflow-y:
 .pm-why em { font-style: normal; font-size: .78rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
 .pm-jobs, .pm-list { margin: 4px 0 0; padding-left: 1.1em; } .pm-jobs li, .pm-list li { margin: 2px 0; overflow-wrap: anywhere; }
 .pm-sys { color: var(--muted); } .pm-list q mark { background: color-mix(in srgb, var(--soon) 30%, transparent); padding: 0 1px; }
+#rvUnsentTable .rv-mark { text-align: right; white-space: nowrap; } .ru-undo { margin: 0; font-size: .88rem; }
 #rvUnsentTable td.rv-owes { font-weight: 700; color: color-mix(in srgb, var(--soon) 72%, var(--ink)); }
 .rev-open { cursor: pointer; transition: border-color .15s, box-shadow .15s; }
 .rev-open:hover, .rev-open:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
@@ -18512,8 +18513,21 @@ function unsentEl() {
 }
 /** The list: every invoice not sent (a department, or all of them), the oldest first: client, project, invoice, the
  *  job's day, days since, department, the invoice and what's still due. */
+/** Admins: an invoice sent another way (by text, in person) marked sent; or that taken back (undo). */
+async function unsentMark(st, x, undo) {
+  if (!x.key) return;
+  try {
+    await api("invSentMark", { key: x.key, inv: x.inv || "", job: x.id || "", undo: !!undo });
+    if (!unsentDoc) return;
+    if (undo) unsentDoc.items = unsentDoc.items.concat([x]).sort((a, b) => ((a.day || "9") < (b.day || "9") ? -1 : (a.day || "9") > (b.day || "9") ? 1 : (b.due || 0) - (a.due || 0)));
+    else unsentDoc.items = unsentDoc.items.filter(y => y.key !== x.key);
+    st.undo = undo ? null : x;
+    store.set("voda.unsent", unsentDoc); unsentPaint();
+  } catch (e) { toast(errText(e, "Marking it sent")); }
+}
+const UNSENT_MARK_API = 231;
 function unsentDlg(dep) {
-  const st = { dep: dep || "all" };
+  const st = { dep: dep || "all", undo: null };
   const box = h("div", { class: "rv-unpaid-body" });
   const draw = () => {
     const today = lbToday();
@@ -18526,7 +18540,10 @@ function unsentDlg(dep) {
     const status = (unsentSt.busy ? "Checking…" : unsentSt.err ? unsentSt.err : unsentDoc ? `Checked ${revReadText(unsentDoc.at)}.` : "Not checked yet.")
       + (unsentDoc && unsentDoc.stErr && isAdmin() ? ` ServiceTitan's couldn't be checked (Housecall Pro's are here): ${unsentDoc.stErr}` : "")
       + (unsentDoc && unsentDoc.stUnknown ? ` ${fmt(unsentDoc.stUnknown)} ServiceTitan invoice${unsentDoc.stUnknown === 1 ? " doesn't" : "s don't"} say whether ${unsentDoc.stUnknown === 1 ? "it was" : "they were"} sent: not listed.` : "");
+    const canMark = isAdmin() && apiLevel >= UNSENT_MARK_API;
     box.replaceChildren(...[
+      st.undo ? h("p", { class: "ru-undo", id: "rvUnsentUndo" }, `Marked #${st.undo.inv || "–"} sent. `,
+        h("button", { class: "link", type: "button", id: "rvUnsentUndoBtn", text: "Undo", onclick: () => unsentMark(st, st.undo, true) })) : null,
       h("div", { class: "ru-top" }, h("p", { class: "meta" + (unsentSt.busy ? " rev-status busy" : ""), id: "rvUnsentStatus", text: status + (unsentDoc && unsentDoc.src === "jobs" ? " (Read job by job: Housecall Pro's invoice list couldn't be read.)" : "") + (unsentDoc && unsentDoc.more ? " Only the first ones are shown." : "") }),
         !unsentSt.busy ? h("button", { class: "btn small", type: "button", id: "rvUnsentAgain", onclick: () => unsentLoad(true) }, "Check again") : null),
       h("div", { class: "seg rv-seg", role: "tablist", "aria-label": "Department" }, deps.map(([k, name]) =>
@@ -18534,21 +18551,23 @@ function unsentDlg(dep) {
           k !== "all" ? h("i", { class: "rev-dot " + k }) : null, name, h("em", { text: ` ${fmt(byDep(k).length)}` })))),
       shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table", id: "rvUnsentTable" },
         h("thead", null, h("tr", null, h("th", { text: "Client" }), h("th", { class: "rv-proj", text: "Project" }), h("th", { class: "rv-inv", text: "Invoice" }), h("th", { text: "Day" }), h("th", { text: "Days" }),
-          h("th", { class: "rv-dep", text: "Department" }), h("th", { class: "rv-ch", text: "Invoice $" }), h("th", { text: "Due" }))),
+          h("th", { class: "rv-dep", text: "Department" }), h("th", { class: "rv-ch", text: "Invoice $" }), h("th", { text: "Due" }), canMark ? h("th", { class: "rv-mark" }) : null)),
         h("tbody", null, shown.map(x => h("tr", { "data-job": x.id || "", "data-inv": x.inv || "", "data-dep": x.dep },
           h("th", null, x.client || "–", h("small", { class: "rv-sm" }, rvSmall(x.id, x.inv, [x.proj, x.inv && "#"]))),
           h("td", { class: "rv-proj", text: x.proj || (x.id ? "–" : "Job not found in Housecall Pro") }), h("td", { class: "rv-inv" }, x.inv ? hcpLink("job", x.id, `#${x.inv}`) : "–"), h("td", { class: "rv-day" }, dayText(x.day)),
           h("td", { class: "rv-age " + (x.age > 30 ? "old" : x.age > 7 ? "mid" : ""), text: x.age === null ? "–" : String(x.age) }),
           h("td", { class: "rv-dep" }, h("i", { class: "rev-dot " + x.dep }), (REV_DEPTS.find(([k]) => k === x.dep) || [, "Other"])[1]),
-          h("td", { class: "rv-ch", text: lbCash((Number(x.amt) || 0) / 100) }), h("td", { class: "rv-owes", text: lbCash((Number(x.due) || 0) / 100) })))),
+          h("td", { class: "rv-ch", text: lbCash((Number(x.amt) || 0) / 100) }), h("td", { class: "rv-owes", text: lbCash((Number(x.due) || 0) / 100) }),
+          canMark ? h("td", { class: "rv-mark" }, x.key ? h("button", { class: "btn small ghost", type: "button", title: "Sent another way (by text, in person): it stays off this list",
+            text: "Mark sent", onclick: ev => { ev.currentTarget.disabled = true; unsentMark(st, x, false); } }) : null) : null))),
         h("tfoot", null, h("tr", null, h("th", { text: `${shown.length} invoice${shown.length === 1 ? "" : "s"}` }), h("td", { class: "rv-proj" }), h("td", { class: "rv-inv" }), h("td", { class: "rv-day" }), h("td"), h("td", { class: "rv-dep" }),
-          h("td", { class: "rv-ch", text: lbCash(shown.reduce((n, x) => n + (Number(x.amt) || 0), 0) / 100) }), h("td", { class: "rv-owes", text: lbCash(sum(shown) / 100) })))))
+          h("td", { class: "rv-ch", text: lbCash(shown.reduce((n, x) => n + (Number(x.amt) || 0), 0) / 100) }), h("td", { class: "rv-owes", text: lbCash(sum(shown) / 100) }), canMark ? h("td", { class: "rv-mark" }) : null))))
         : h("p", { class: "meta", id: "rvUnsentNone", text: unsentDoc ? "✓ Every finished job's invoice has been sent." : "" })].filter(Boolean));
   };
   unsentRedraw = draw;
   openDialog(h("div", { class: "rp-dlg rv-unpaid rv-unsent" },
     h("h3", { id: "dlgTitle", text: "Invoices not sent" }),
-    h("p", { class: "hint", id: "rvUnsentSpan", text: `Finished jobs whose invoice still owes and hasn't been sent to the client (Housecall Pro's Invoices › Unsent${unsentDoc && unsentDoc.st ? `; ServiceTitan's jobs finished from ${lbDayText(revStFrom())} whose invoice's Sent Status is Not sent, a job # opening the invoice in ServiceTitan (an invoice sent by text may still say Not sent)` : ""}), the oldest first. Day: the job's day; Days: since then.` }),
+    h("p", { class: "hint", id: "rvUnsentSpan", text: `Finished jobs whose invoice still owes and hasn't been sent to the client (Housecall Pro's Invoices › Unsent${unsentDoc && unsentDoc.st ? `; ServiceTitan's jobs finished from ${lbDayText(revStFrom())} whose invoice's Sent Status is Not sent, a job # opening the invoice in ServiceTitan (an invoice sent by text may still say Not sent)` : ""}), the oldest first. Day: the job's day; Days: since then. An invoice seen sent once stays sent, even if it's changed afterwards${isAdmin() ? "; one sent another way (by text, in person): Mark sent" : ""}.` }),
     box,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))));
   draw();
@@ -28234,7 +28253,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 417;                   // the same number as sw.js's CACHE ("voda-fleet-v417"): both go up with every change
+const APP_BUILD = 418;                   // the same number as sw.js's CACHE ("voda-fleet-v418"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
