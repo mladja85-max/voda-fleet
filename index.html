@@ -18104,6 +18104,7 @@ let pickRedraw = null;
 const pickOf = st => ((pickDoc && pickDoc.items) || []).filter(x => x.st === st);
 const pickLate = x => x.st === "sched" && x.pick && x.pick.day < lbToday();   // its pickup day went by, not marked done
 const pickNum = x => x.num || `#${x.job}`;   // a ServiceTitan project: "Project 1501"; else the job #
+const pickProj = x => [x.proj, x.was ? `was ${x.was} in Housecall Pro` : ""].filter(Boolean).join(" · ");   // a job moved to ServiceTitan
 function pickPaint() {
   const el = $("revPick");
   if (el) el.replaceWith(pickEl());
@@ -18186,7 +18187,7 @@ function pickDlg(which) {
       return h("li", { class: "pk-card" + (pickLate(x) ? " late" : ""), "data-job": x.job },
         h("div", { class: "pk-c-top" }, hcpLink("job", x.id, pickNum(x)), h("strong", { class: "pk-client", text: x.client || "–" })),
         x.addr ? h("div", { class: "pk-addr" }, mapLink(x.addr)) : null,
-        x.proj ? h("div", { class: "pk-proj", text: x.proj }) : null,
+        pickProj(x) ? h("div", { class: "pk-proj", text: pickProj(x) }) : null,
         st.k === "sched" && x.pick ? h("div", { class: "pk-c-pick" }, "Pickup ", hcpLink("job", x.pick.id, dayText(x.pick.day)), x.pick.item ? ` · ${x.pick.item}` : "", pickLate(x) ? h("b", { class: "pk-late", text: " · past due" }) : null)
           : h("div", { class: "pk-c-last" }, `Last visit ${lbDayText(x.last).replace(/^\w+, /, "")}${x.last.slice(0, 4) !== today.slice(0, 4) ? `, ${x.last.slice(0, 4)}` : ""} · ${revStatus(x.ws)}`,
             a !== null ? h("b", { class: "rv-age " + (a > 30 ? "old" : a > 7 ? "mid" : ""), text: a < 0 ? " · still going" : a === 0 ? " · today" : ` · ${a} ${a === 1 ? "day" : "days"} ago` }) : null),
@@ -18194,7 +18195,7 @@ function pickDlg(which) {
           st.k === "clear" ? h("small", { class: "pk-c-by", text: `${x.by || ""}${x.when ? `, ${lbDayText(String(x.when).slice(0, 10))}` : ""}${x.note ? `: ${x.note}` : ""}` }) : null, actBtn(x))); };
     const phone = window.innerWidth <= 640;
     const row = x => h("tr", { "data-job": x.job, class: pickLate(x) ? "late" : "" },
-      h("th", null, hcpLink("job", x.id, pickNum(x)), h("small", { class: "rv-sm", text: x.proj || "" })),
+      h("th", null, hcpLink("job", x.id, pickNum(x)), h("small", { class: "rv-sm", text: pickProj(x) })),
       h("td", { class: "pk-cl" }, h("strong", { text: x.client || "–" }), x.addr ? h("small", { class: "rv-sm" }, mapLink(x.addr)) : null),
       h("td", { class: "pk-visits", text: `${x.n} · ${x.from === x.last ? "" : `${lbDayText(x.from).replace(/^\w+, /, "")} – `}${lbDayText(x.last).replace(/^\w+, /, "")}` }),
       st.k === "sched" ? [h("td", { class: "pk-day" }, x.pick ? hcpLink("job", x.pick.id, dayText(x.pick.day)) : "–", pickLate(x) ? h("small", { class: "pk-late", text: " past due" }) : null),
@@ -18229,7 +18230,7 @@ function pickDlg(which) {
   pickRedraw = draw;
   openDialog(h("div", { class: "rp-dlg rv-unpaid rv-pick" },
     h("h3", { id: "dlgTitle", text: "Equipment to pick up" }),
-    howFold("pkHow", h("p", { class: "hint", text: "Restoration jobs in Housecall Pro, and whether any visit has a pickup service (Final Inspection/Equipment Pick Up, VODA - Drying Equipment Pickup: a service named with \"pick up\"; a pickup truck, as in \"Haul debris - per pickup truck load\", isn't one). Not scheduled: no pickup visit at all, so the equipment may still be out. Pickup scheduled: on the calendar (past due: its day went by and it isn't marked done). A job # opens it in Housecall Pro or ServiceTitan; an address opens it in Maps. The latest jobs first. ServiceTitan (from the switch on): a project is one entry (its jobs are like Housecall Pro's segments), as is a job on its own; Restoration: any of its jobs in a Restoration business unit, with a visit since. The pickup is the job whose invoice has a pickup line item (named the same way): once that job's visit is done, picked up (other jobs finishing don't count); until then Pickup scheduled, on that job's day (past due once it went by). No pickup line item: Not scheduled. A project shows its number and opens its latest job. An old Housecall Pro job carried into ServiceTitan is one job: picked up in either counts." }), "How it works"),
+    howFold("pkHow", h("p", { class: "hint", text: "Restoration jobs in Housecall Pro, and whether any visit has a pickup service (Final Inspection/Equipment Pick Up, VODA - Drying Equipment Pickup: a service named with \"pick up\"; a pickup truck, as in \"Haul debris - per pickup truck load\", isn't one). Not scheduled: no pickup visit at all, so the equipment may still be out. Pickup scheduled: on the calendar (past due: its day went by and it isn't marked done). A job # opens it in Housecall Pro or ServiceTitan; an address opens it in Maps. The latest jobs first. ServiceTitan (from the switch on): a project is one entry (its jobs are like Housecall Pro's segments), as is a job on its own; Restoration: any of its jobs in a Restoration business unit, with a visit since. The pickup is the job whose invoice has a pickup line item (named the same way): once that job's visit is done, picked up (other jobs finishing don't count); until then Pickup scheduled, on that job's day (past due once it went by). No pickup line item: Not scheduled. A project shows its number and opens its latest job. A Housecall Pro job carried into ServiceTitan is one job: kept with its # there, or moved with a new # (its last Housecall Pro visit up to 30 days before the switch, at the same zip code with the same house number or the same client); picked up in either counts, and the line says which Housecall Pro job it was." }), "How it works"),
     box,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))));
   draw();
@@ -27724,7 +27725,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 391;                   // the same number as sw.js's CACHE ("voda-fleet-v391"): both go up with every change
+const APP_BUILD = 392;                   // the same number as sw.js's CACHE ("voda-fleet-v392"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

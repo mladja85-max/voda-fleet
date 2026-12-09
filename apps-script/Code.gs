@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 209;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 210;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6894,6 +6894,12 @@ function pickAddr_(job) {
 }
 const PICK_CLR_SHEET = "Pickups cleared", PICK_CLR_COLS = ["Job #", "Cleared by", "When", "Note"];
 const PICK_BUDGET_MS = 150000, PICK_AHEAD = 120, PICK_OPEN_MS = 6 * 3600 * 1000;
+// a Housecall Pro job moved to ServiceTitan with a new #: its last visit up to this many days before the switch
+const PICK_MOVED_DAYS = 30;
+/** Matching a moved job: the zip (5 digits), the house number (the street's), the client's name (letters and digits). */
+const pickZip_ = v => (/\b(\d{5})(?:-\d{4})?\b/.exec(String(v || "")) || [])[1] || "";
+const pickHouse_ = v => (/^\s*(\d+)/.exec(String(v || "")) || [])[1] || "";
+const pickName_ = v => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const PICK_CACHE = "pick_out_v1", PICK_CACHE_PART = 90000, PICK_CACHE_MAX = 20;
 /** The last full answer, kept 5 minutes (zipped, in parts: the whole list can be over the cache's 100 KB a key). */
 function pickCacheGet_(C) {
@@ -6980,7 +6986,7 @@ function pickVisits_() {
       const m = /^(.*?)-(\d+)$/.exec(inv);
       when[id] = t;
       visits[id] = { id: id, inv: inv, job: m ? m[1] : inv || id, n: m ? Number(m[2]) : 1, client: String(x[2] || ""), dep: String(x[3] || ""), ws: String(x[7] || ""), day: d,
-        proj: String(x[6] || "") };
+        proj: String(x[6] || ""), zip: pickZip_(x[13]) };
     });
   });
   return { visits: visits, read: read };
@@ -7071,7 +7077,7 @@ function pickSt_(k, cut, today) {
   // picked up before (kept): stays picked up
   const tab = pickTab_(PICK_ST_SHEET, PICK_ST_COLS, false), kept = {};
   if (tab && tab.getLastRow() > 1) tab.getRange(2, 1, tab.getLastRow() - 1, 3).getValues().forEach(function (r) { if (r[0] && pickItem_(r[2])) kept[String(r[0])] = true; });   // (a pickup truck kept before: not one)
-  const items = [], picked = [], newly = [];
+  const items = [], picked = [], newly = [], info = {};
   let count = 0;
   resto.forEach(function (g) {
     // its jobs: an estimate visit with nothing on its invoice isn't one; a job of another department only if it has the pickup
@@ -7095,6 +7101,7 @@ function pickSt_(k, cut, today) {
       proj: stText_(P && P.name).slice(0, 80) || (g.old && g.old.type) || firstJob.jt, from: dayOf(first), last: dayOf(last), ws: String(last.status || "").slice(0, 30), n: vs.length };
     if (g.p) it.num = P && P.number ? "Project " + stText_(P.number).slice(0, 20) : "#" + numOf(lj.j);
     if (addr) it.addr = addr;
+    info[g.key] = { zip: pickZip_(ad.zip), house: pickHouse_(ad.street), name: pickName_(it.client), from: it.from };   // (a moved job's match)
     if (kept[g.key]) { picked.push(g.key); return; }
     // the pickup: the job with the pickup item (more than one: the latest); its visit done: picked up
     const pk = jobs.filter(function (o) { return o.item; }).sort(function (a, b) {
@@ -7119,7 +7126,7 @@ function pickSt_(k, cut, today) {
     if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, 3).getValues().forEach(function (r) { if (pickItem_(r[2])) have[String(r[0])] = true; });
     appendRows_(s, PICK_ST_COLS.length, newly.filter(function (r) { return !have[r[0]]; }));
   });
-  return { items: items, picked: picked, jobs: count, more: !!appts.more };
+  return { items: items, picked: picked, jobs: count, info: info, more: !!appts.more };
 }
 /** { force } → { ok, at, done (all read), left: { days, visits }, items: [{ job #, id (its last visit), client, proj, from,
  *  last, ws (last visit's), n (visits), st: "none" | "sched", pick: { day, id, inv, item, ws } }], cleared: [...] (as
@@ -7157,7 +7164,8 @@ function pickRead_(req) {
       if (isNaN(start.getTime())) return;
       const inv = String(job.invoice_number || ""), m = /^(.*?)-(\d+)$/.exec(inv), type = hcpJobType_(job);
       V.visits[String(job.id)] = { id: String(job.id), inv: inv, job: m ? m[1] : inv || String(job.id), n: m ? Number(m[2]) : 1, client: hcpClient_(job), dep: revDept_(type),
-        ws: String(job.work_status || "").slice(0, 30), day: Utilities.formatDate(start, tz, "yyyy-MM-dd"), proj: String(job.description || type || "").replace(/\s+/g, " ").trim().slice(0, 80) };
+        ws: String(job.work_status || "").slice(0, 30), day: Utilities.formatDate(start, tz, "yyyy-MM-dd"), proj: String(job.description || type || "").replace(/\s+/g, " ").trim().slice(0, 80),
+        zip: pickZip_(job.address && job.address.zip) };
     });
   }
   // the Restoration jobs: their visits, first to last
@@ -7205,7 +7213,7 @@ function pickRead_(req) {
   const cl = pickCleared_(pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, false)), items = [], cleared = [], hcpPicked = {}, hcpAll = {};
   let picked = 0, waiting = 0, leftVisits = 0;
   jobs.forEach(function (g) {
-    hcpAll[g.job] = true;
+    hcpAll[g.job] = g;
     const first = g.visits[0], last = g.visits[g.visits.length - 1];
     const it = { job: g.job, id: last.id, client: last.client || first.client, proj: first.proj, from: first.day, last: last.day, ws: last.ws, n: g.visits.length };
     const kept = g.visits.filter(function (v) { return rows[v.id]; });
@@ -7222,21 +7230,37 @@ function pickRead_(req) {
     if (cl[g.job]) { cleared.push(Object.assign(it, { st: "clear", by: cl[g.job].by, when: cl[g.job].at, note: cl[g.job].note })); return; }
     it.st = "none"; items.push(it);
   });
-  // ServiceTitan's: an old Housecall Pro job carried on is one job (by its #): picked up in either, it's picked up;
-  // a pickup scheduled in either, scheduled (ServiceTitan's first); else ServiceTitan's line (the latest)
+  // ServiceTitan's: an old Housecall Pro job carried on is one job: by its # (kept in ServiceTitan), or moved with a new
+  // # (its last visit up to PICK_MOVED_DAYS before the switch: the same zip, and the same house number or client).
+  // Picked up in either: picked up; a pickup scheduled in either: scheduled (ServiceTitan's first); else ServiceTitan's
+  // line (the latest), with both systems' visits
   let jobsN = jobs.length;
   if (st && !st.error) {
-    const hcpAt = {};
+    const hcpAt = {}, link = {}, taken = {}, info = st.info || {};
     items.forEach(function (it, i) { hcpAt[it.job] = { list: items, i: i }; });
     cleared.forEach(function (it, i) { hcpAt[it.job] = { list: cleared, i: i }; });
     const drop = function (num) { const h = hcpAt[num]; if (h) { h.list[h.i] = null; delete hcpAt[num]; } };
-    st.picked.forEach(function (num) { if (hcpAll[num]) { drop(num); jobsN--; if (!hcpPicked[num]) picked++; } else picked++; });
+    const stKeys = st.picked.concat(st.items.map(function (it) { return it.job; }));
+    stKeys.forEach(function (k) { if (hcpAll[k]) { link[k] = k; taken[k] = true; } });
+    const since = (function (d) { return new Date(new Date(d + "T12:00:00Z").getTime() - PICK_MOVED_DAYS * 864e5).toISOString().slice(0, 10); })(stFrom_());
+    jobs.filter(function (g) { return !taken[g.job] && g.last >= since; }).forEach(function (g) {
+      const zips = g.visits.map(function (v) { return v.zip; }).filter(String), zip = zips[zips.length - 1] || "";
+      if (!zip) return;
+      const kv = g.visits.filter(function (v) { return rows[v.id] && rows[v.id].addr; }), house = kv.length ? pickHouse_(rows[kv[kv.length - 1].id].addr) : "";
+      const name = pickName_(g.visits[g.visits.length - 1].client || g.visits[0].client);
+      const hit = stKeys.filter(function (k) {
+        const o = info[k];
+        return !link[k] && o && o.zip === zip && ((house && o.house === house) || (name && o.name === name));
+      }).sort(function (a, b) { return String(info[a].from).localeCompare(String(info[b].from)); })[0];
+      if (hit) { link[hit] = g.job; taken[g.job] = true; }
+    });
+    st.picked.forEach(function (k) { const num = link[k]; if (num) { drop(num); jobsN--; if (!hcpPicked[num]) picked++; } else picked++; });
     st.items.forEach(function (it) {
-      const h = hcpAt[it.job];
-      if (hcpAll[it.job]) jobsN--;
-      if (hcpPicked[it.job]) return;   // picked up in Housecall Pro
+      const num = link[it.job], h = num ? hcpAt[num] : null;
+      if (num) jobsN--;
+      if (num && hcpPicked[num]) return;   // picked up in Housecall Pro
       if (h && it.st === "none" && h.list[h.i].st === "sched") return;   // Housecall Pro's pickup on the calendar
-      if (h) { it.from = h.list[h.i].from < it.from ? h.list[h.i].from : it.from; it.n += h.list[h.i].n; drop(it.job); }
+      if (h) { it.from = h.list[h.i].from < it.from ? h.list[h.i].from : it.from; it.n += h.list[h.i].n; if (num !== it.job) it.was = "#" + num; drop(num); }
       if (it.st === "none" && cl[it.job]) cleared.push(Object.assign(it, { st: "clear", by: cl[it.job].by, when: cl[it.job].at, note: cl[it.job].note }));
       else items.push(it);
     });
