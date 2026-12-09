@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 212;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 213;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -11008,7 +11008,7 @@ function rebuildCalendarSetup() {
    Activity feed isn't in the API). ---- */
 const PRICE_SHEET = "Price changes", WATCH_SHEET = "Price watch";
 const PRICE_COLS = ["ID", "Noticed", "Last noticed", "Changes", "Job id", "Job #", "Client", "Visit day", "Department", "Job type", "Was $", "Now $",
-  "Change $", "Was seen", "Private notes", "New note", "Status", "Checked by", "Checked at", "Check note", "Monumental", "Job status", "Show from"];
+  "Change $", "Was seen", "Private notes", "New note", "Status", "Checked by", "Checked at", "Check note", "Monumental", "Job status", "Show from", "Link"];
 const WATCH_COLS = ["Job id", "Job #", "Amount $", "Notes", "Seen"];
 const PRICE_PAGES = 10, PRICE_AT = "PRICE_SCAN_AT", PRICE_ERR = "PRICE_SCAN_ERR";
 // A job's amount settles at the end of the job's day (its start, end or when it was finished, whichever is latest): a
@@ -11073,8 +11073,14 @@ const priceNotes_ = job => (Array.isArray(job && job.notes) ? job.notes : []).ma
 /** The hourly check (a time trigger; Check now in the app). Reads the jobs changed since the last check (the first time:
  *  the last day), newest first, up to PRICE_PAGES pages of 100. */
 function priceScan(e) {
-  const out = priceScan_();
-  PropertiesService.getScriptProperties().setProperty(PRICE_ERR, out.ok ? "" : String(out.error || "error"));
+  const P = PropertiesService.getScriptProperties();
+  const out = hcpKey_() ? priceScan_() : { ok: true, skipped: "no_key" };
+  P.setProperty(PRICE_ERR, out.ok ? "" : String(out.error || "error"));
+  // ServiceTitan's (from the switch on): its own errors kept apart (one system failing doesn't stop the other)
+  let st = null;
+  try { st = priceScanSt_(Date.now()); } catch (err) { st = { ok: false, error: "st_unreachable", why: String((err && err.message) || err).slice(0, 120), area: "invoices" }; }
+  P.setProperty(PRICE_ST_ERR, st.ok ? "" : JSON.stringify({ error: st.error || "error", status: st.status || 0, why: st.why || "", area: st.area || "invoices" }));
+  out.st = st;
   // the hourly run (a trigger: e is its event): Operations' invoices not sent read again too, so the app finds them ready
   if (e && e.triggerUid) { try { unsentRead_({ force: true }); } catch (err) { /* the app reads them itself then */ } }
   return out;
@@ -11171,7 +11177,7 @@ function priceCompare_(jobs, now, paid) {
         const due = priceDueMs_(job), wait = !!due && now < due;
         const row = [Utilities.getUuid(), at, at, 1, id, String(job.invoice_number || ""), hcpClient_(job), day, revDept_(type), type, was / 100, cents / 100,
           (cents - was) / 100, wasAt, shown, fresh ? (fresh.length ? "yes" : "no") : "", wait ? "wait" : "open", "", "", "", tags.some(function (t) { return REP_MON_TAG.test(t); }) ? "yes" : "", String(job.work_status || ""),
-          due ? new Date(due).toISOString() : ""];
+          due ? new Date(due).toISOString() : "", ""];
         openOf[id] = prows.length; prows.push(row);
         if (!wait) added.push(row);
       }
@@ -11204,6 +11210,210 @@ function priceCompare_(jobs, now, paid) {
   P.setProperty(PRICE_AT, String(now));
   return { ok: true, read: jobs.length, found: found, added: added.length + shownNow, waiting: waiting };
 }
+/* ---- Price changes from ServiceTitan (from the switch on), as Housecall Pro's: with the hourly check, the invoices
+   changed since the last one; each one's job and its project. The amount is the project's (a job in no project: the
+   job's): what its jobs' invoices come to, as Operations counts them (each job's invoice total), so items moved between
+   a project's invoices (one invoice for the client) aren't a change. Compared with the last amount seen (the Price
+   watch tab, by "st-p<project>" or "st-j<job>"), else with what Operations counted (the Revenue ST tab: every one of its
+   jobs there, none an old Housecall Pro job). Changed on or before its last visit's day (a project's: its jobs' latest,
+   ahead too), and not after it was all finished (the app saw it finished): the amount it is now (the sale on the day,
+   the estimate before), no warning; else a warning on the Price changes tab as Housecall Pro's, shown 48 hours after
+   that last visit (later: at once), with its jobs' notes (new: written after the old amount was seen). ---- */
+const PRICE_ST_AT = "PRICE_ST_AT", PRICE_ST_ERR = "PRICE_ST_ERR", PRICE_ST_PAGES = 20, PRICE_ST_NOTES = 40;
+function priceScanSt_(now) {
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: true, skipped: "no_keys" };
+  const P = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), last = Number(P.getProperty(PRICE_ST_AT)) || 0;
+  const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const off = function (x) { return /cancel/i.test(String((x && (x.jobStatus || x.status)) || "")); };
+  const since = last ? new Date(last - 15 * 60e3).toISOString() : titanUtc_(stFrom_());   // a quarter hour's overlap; the first time: from the switch
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const ch = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { modifiedOnOrAfter: since, pageSize: 200 }, k, PRICE_ST_PAGES);
+  if (ch.error) return fail(ch, "invoices");
+  const changedAt = {};   // job id → when its invoice last changed
+  ch.list.forEach(function (x) {
+    const id = String((x && x.job && x.job.id) || "");
+    if (!id || id === "0") return;
+    const t = Date.parse((x && x.modifiedOn) || "") || now;
+    if (!changedAt[id] || t > changedAt[id]) changedAt[id] = t;
+  });
+  const ids = Object.keys(changedAt);
+  if (!ids.length) { P.setProperty(PRICE_ST_AT, String(now)); return { ok: true, read: 0, found: 0 }; }
+  const known = {};
+  const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", ids, k);
+  if (jr.error) return fail(jr, "jobs");
+  jr.list.forEach(function (j) { if (j && j.id != null) known[String(j.id)] = j; });
+  // their projects: every job of each (a project that can't be read: its jobs each on their own)
+  const pids = ids.map(function (id) { return titanPid_(known[id]); }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+  const projOf = {}, jobsOf = {};
+  if (pids.length) {
+    const pr = titanBatch_("/jpm/v2/tenant/{tenant}/projects", "ids", pids, k);
+    if (!pr.error) pr.list.forEach(function (p) {
+      if (!p || p.id == null) return;
+      projOf[String(p.id)] = p;
+      if (Array.isArray(p.jobIds)) { jobsOf[String(p.id)] = p.jobIds.map(String); return; }
+      const r = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { projectId: p.id, pageSize: 200 }, k, 2);
+      if (!r.error) jobsOf[String(p.id)] = r.list.filter(function (j) { return j && j.id != null; }).map(function (j) { known[String(j.id)] = j; return String(j.id); });
+    });
+    const miss = [];
+    Object.keys(jobsOf).forEach(function (p) { jobsOf[p].forEach(function (id) { if (!known[id] && miss.indexOf(id) < 0) miss.push(id); }); });
+    if (miss.length) {
+      const r = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", miss, k);
+      if (r.error) return fail(r, "jobs");
+      r.list.forEach(function (j) { if (j && j.id != null) known[String(j.id)] = j; });
+    }
+  }
+  // each changed job's entry: its project (read), else itself
+  const units = {}, order = [];
+  ids.forEach(function (id) {
+    const j = known[id];
+    if (!j) return;
+    const p = titanPid_(j), proj = p && jobsOf[p] ? p : "";
+    const key = proj ? "st-p" + proj : "st-j" + id;
+    if (!units[key]) { units[key] = { key: key, p: proj, jobs: (proj ? jobsOf[proj] : [id]).map(function (x) { return known[x]; }).filter(Boolean), changed: 0 }; order.push(key); }
+    units[key].changed = Math.max(units[key].changed, changedAt[id]);
+  });
+  const all = [];
+  order.forEach(function (key) { units[key].jobs.forEach(function (j) { if (all.indexOf(j) < 0) all.push(j); }); });
+  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", all.map(function (j) { return String(j.invoiceId || ""); }), k);
+  if (inv.error) return fail(inv, "invoices");
+  const invBy = {};
+  inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  const ap = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", all.map(function (j) { return String(j.lastAppointmentId || ""); }), k);
+  if (ap.error) return fail(ap, "appts");
+  const apBy = {};
+  ap.list.forEach(function (a) { if (a && a.id != null) apBy[String(a.id)] = a; });
+  let hcp = null;
+  const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(stFrom_()); return hcp[num] || null; };
+  const dayOf = function (ms) { return ms ? Utilities.formatDate(new Date(ms), tz, "yyyy-MM-dd") : ""; };
+  const list = [];
+  order.forEach(function (key) {
+    const u = units[key], live = u.jobs.filter(function (j) { return !off(j); });
+    if (!live.length) return;
+    let cents = 0, lastMs = 0, doneMs = 0, allDone = true, latest = live[0];
+    live.forEach(function (j) {
+      const x = invBy[String(j.invoiceId || "")];
+      cents += Math.round((Number(x ? x.total : j.total) || 0) * 100);
+      const a = apBy[String(j.lastAppointmentId || "")] || {};
+      const t = Math.max(Date.parse(a.start || "") || 0, Date.parse(a.end || "") || 0, Date.parse(j.completedOn || "") || 0);
+      if (t > lastMs) { lastMs = t; latest = j; }
+      if (/^completed$/i.test(String(j.jobStatus || ""))) doneMs = Math.max(doneMs, Date.parse(j.completedOn || "") || 0); else allDone = false;
+    });
+    const first = live[0], bu = names.bu[String(first.businessUnitId || "")] || "", old = hcpOf(String(first.jobNumber || first.id)), P0 = u.p ? projOf[u.p] : null;
+    list.push({ key: key, cents: cents, lastMs: lastMs, lastDay: dayOf(lastMs), doneMs: allDone ? doneMs : 0, changedMs: u.changed, jobs: live,
+      num: P0 ? (P0.number ? "Project " + stText_(P0.number).slice(0, 20) : "Project") : String(first.jobNumber || first.id), link: "st-" + latest.id,
+      dept: old ? old.k : titanDept_(bu), type: (P0 && stText_(P0.name).slice(0, 80)) || (old && old.type) || names.jt[String(first.jobTypeId || "")] || "",
+      ws: String(latest.jobStatus || "").slice(0, 30), old: live.some(function (j) { return !!hcpOf(String(j.jobNumber || j.id)); }), customerId: String(first.customerId || "") });
+  });
+  const out = withLock_(function () { return priceCompareSt_(list, now, k); });
+  P.setProperty(PRICE_ST_AT, String(now));
+  return Object.assign({ read: ch.list.length }, out);
+}
+/** Each entry: its amount against the last one seen (else what Operations counted); a difference is a warning as
+ *  Housecall Pro's (one open a job: a later change updates it). Then what was seen is kept; the days of a changed entry's
+ *  jobs are read again on Operations. */
+function priceCompareSt_(list, now, k) {
+  const tz = Session.getScriptTimeZone(), at = new Date(now).toISOString();
+  const ws = priceSheet_(WATCH_SHEET, WATCH_COLS), wrows = ws.getLastRow() > 1 ? ws.getRange(2, 1, ws.getLastRow() - 1, WATCH_COLS.length).getValues() : [];
+  const watch = {};
+  wrows.forEach(function (r, i) { if (r[0]) watch[String(r[0])] = { i: i, c: Math.round((Number(r[2]) || 0) * 100), at: r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "") }; });
+  let rev = null;   // what Operations counted: job id → [cents, its last day read at]
+  const revOf = function (u) {
+    if (u.old) return null;
+    if (!rev) {
+      rev = {};
+      const rows = revRows_(revStSheet_(false));
+      Object.keys(rows).forEach(function (d) { priceJson_(rows[d][14]).forEach(function (v) {
+        const m = /^st-(\d+)/.exec(String((v && v[0]) || ""));
+        if (!m) return;
+        const x = rev[m[1]] || (rev[m[1]] = [0, ""]);
+        x[0] += Math.round(Number(v[4]) || 0);
+        if (Number(v[4])) x[1] = rows[d][10];
+      }); });
+    }
+    let c = 0, seenAt = "";
+    for (let i = 0; i < u.jobs.length; i++) { const x = rev[String(u.jobs[i].id)]; if (!x) return null; c += x[0]; if (x[1] > seenAt) seenAt = x[1]; }
+    return [c, seenAt];
+  };
+  const ps = priceSheet_(PRICE_SHEET, PRICE_COLS), prows = ps.getLastRow() > 1 ? ps.getRange(2, 1, ps.getLastRow() - 1, PRICE_COLS.length).getValues() : [];
+  const openOf = {};
+  prows.forEach(function (r, i) { if (r[0] && (String(r[16]) === "open" || String(r[16]) === "wait")) openOf[String(r[4])] = i; });
+  const stale = {}, added = [];
+  let found = 0, notesRead = 0;
+  const cust = {}, custOf = function (id) {
+    if (!id) return "";
+    if (cust[id] === undefined) { const r = titanGet_("/crm/v2/tenant/{tenant}/customers/" + encodeURIComponent(id), {}, k); cust[id] = r.error ? "" : stText_(r.data && r.data.name).slice(0, 60); }
+    return cust[id];
+  };
+  // its jobs' notes: [[id, text, written ms]] (not read: none)
+  const notesOf = function (u) {
+    const out = [];
+    u.jobs.forEach(function (j) {
+      if (notesRead >= PRICE_ST_NOTES) return;
+      notesRead++;
+      const r = titanAll_("/jpm/v2/tenant/{tenant}/jobs/" + encodeURIComponent(j.id) + "/notes", { pageSize: 50 }, k, 1);
+      if (r.error) return;
+      r.list.forEach(function (n) {
+        const c = stText_(n && n.text).slice(0, 600), t = Date.parse((n && n.createdOn) || "") || 0;
+        if (c) out.push([String(j.id) + ":" + t, c, t]);
+      });
+    });
+    return out.sort(function (a, b) { return a[2] - b[2]; });
+  };
+  list.forEach(function (u) {
+    const w = watch[u.key];
+    let was = null, wasAt = "";
+    if (w) { was = w.c; wasAt = w.at; } else { const v = revOf(u); if (v) { was = v[0]; wasAt = v[1]; } }
+    const changedDay = Utilities.formatDate(new Date(u.changedMs || now), tz, "yyyy-MM-dd");
+    const afterDone = !!u.doneMs && !!w && (Date.parse(w.at) || 0) > u.doneMs;
+    if (was !== null && was !== u.cents && u.lastDay && changedDay <= u.lastDay && openOf[u.key] === undefined && !afterDone) {
+      if (u.lastDay) stale[u.lastDay] = true;
+    } else if (was !== null && was !== u.cents) {
+      const notes = notesOf(u), wasMs = Date.parse(wasAt) || 0;
+      const fresh = wasMs ? notes.filter(function (n) { return n[2] > wasMs; }).map(function (n) { return n[0]; }) : null;
+      const shown = JSON.stringify(notes.map(function (n) { return { c: n[1], n: fresh && fresh.indexOf(n[0]) !== -1 ? 1 : 0 }; }));
+      const i = openOf[u.key];
+      if (i !== undefined) {
+        const r = prows[i];
+        r[2] = at; r[3] = (Number(r[3]) || 1) + 1; r[11] = u.cents / 100; r[12] = Math.round(u.cents - Math.round((Number(r[10]) || 0) * 100)) / 100;
+        r[14] = shown; const n0 = String(r[15] || "");
+        r[15] = n0 === "yes" || (fresh && fresh.length) ? "yes" : n0;
+        r[21] = u.ws; r[23] = u.link;
+        if (String(r[16]) === "wait") r[22] = u.lastMs ? new Date(u.lastMs + PRICE_WAIT_MS).toISOString() : "";
+      } else {
+        const due = u.lastMs ? u.lastMs + PRICE_WAIT_MS : 0, wait = !!due && now < due;
+        const row = [Utilities.getUuid(), at, at, 1, u.key, u.num, custOf(u.customerId), u.lastDay, u.dept, u.type, was / 100, u.cents / 100,
+          (u.cents - was) / 100, wasAt, shown, fresh ? (fresh.length ? "yes" : "no") : "", wait ? "wait" : "open", "", "", "", "", u.ws, due ? new Date(due).toISOString() : "", u.link];
+        openOf[u.key] = prows.length; prows.push(row);
+        if (!wait) added.push(row);
+      }
+      found++;
+      if (u.lastDay) stale[u.lastDay] = true;
+    }
+    const keep = [u.key, u.num, u.cents / 100, "[]", at];
+    if (w) wrows[w.i] = keep; else { watch[u.key] = { i: wrows.length }; wrows.push(keep); }
+  });
+  // the changes waiting whose 48 hours are up: shown (back where it was: dropped), as Housecall Pro's
+  prows.forEach(function (r) {
+    if (String(r[16]) !== "wait") return;
+    const due = r[22] instanceof Date ? r[22].getTime() : Date.parse(String(r[22] || "")) || 0;
+    if (due > now) return;
+    if (Math.round((Number(r[12]) || 0) * 100) === 0) { r[16] = "same"; return; }
+    r[16] = "open"; r[2] = at;
+  });
+  if (wrows.length) { ws.getRange(2, 1, wrows.length, WATCH_COLS.length).setValues(wrows); ws.getRange(2, 1, wrows.length, 1).setNumberFormat("@"); }
+  if (prows.length) { ps.getRange(2, 1, prows.length, PRICE_COLS.length).setValues(prows); ps.getRange(2, 1, prows.length, 1).setNumberFormat("@"); }
+  // the days of changed entries: read again on Operations (ServiceTitan's days)
+  const days = Object.keys(stale);
+  if (days.length) {
+    const rs = revStSheet_(false);
+    if (rs && rs.getLastRow() > 1) rs.getRange(2, 1, rs.getLastRow() - 1, 1).getValues().forEach(function (r, i) {
+      if (stale[revDayKey_(r[0])]) rs.getRange(i + 2, 11).setValues([[""]]);
+    });
+  }
+  return { ok: true, found: found, added: added.length };
+}
 function priceJson_(v) { try { const x = JSON.parse(String(v || "[]")); return Array.isArray(x) ? x : []; } catch (e) { return []; } }
 /** The warning as the app gets it. */
 function priceOut_(r) {
@@ -11211,7 +11421,8 @@ function priceOut_(r) {
     changes: Number(r[3]) || 1, job: String(r[4]), inv: String(r[5]), client: String(r[6]), day: r[7] instanceof Date ? Utilities.formatDate(r[7], Session.getScriptTimeZone(), "yyyy-MM-dd") : String(r[7] || ""),
     dept: String(r[8] || "o"), type: String(r[9] || ""), was: Math.round((Number(r[10]) || 0) * 100), now: Math.round((Number(r[11]) || 0) * 100),
     wasAt: r[13] instanceof Date ? r[13].toISOString() : String(r[13] || ""), notes: priceJson_(r[14]), newNote: String(r[15] || ""), status: String(r[16]),
-    by: String(r[17] || ""), at: r[18] instanceof Date ? r[18].toISOString() : String(r[18] || ""), note: String(r[19] || ""), mon: String(r[20]) === "yes", ws: String(r[21] || "") };
+    by: String(r[17] || ""), at: r[18] instanceof Date ? r[18].toISOString() : String(r[18] || ""), note: String(r[19] || ""), mon: String(r[20]) === "yes", ws: String(r[21] || ""),
+    link: String(r[23] || ""), src: /^st-/.test(String(r[4])) ? "st" : "hcp" };
 }
 /** An admin: the open warnings and the last 50 checked, when the last check ran and whether it runs by itself. Check now
  *  (scan), or no check for 2 hours: one now. The hourly check is set up the first time. */
@@ -11227,12 +11438,16 @@ function priceList_(user, scan) {
   const P = PropertiesService.getScriptProperties();
   const trigger = priceTrigger_();
   let err = String(P.getProperty(PRICE_ERR) || "");
-  if (hcpKey_() && (scan || Date.now() - (Number(P.getProperty(PRICE_AT)) || 0) > 2 * 3600e3)) { const out = priceScan(); err = out.ok ? "" : String(out.error || "error"); }
+  const stOn = !titanKeys_().missing.length, lastAt = Math.max(hcpKey_() ? Number(P.getProperty(PRICE_AT)) || 0 : 0, stOn ? Number(P.getProperty(PRICE_ST_AT)) || 0 : 0);
+  if ((hcpKey_() || stOn) && (scan || Date.now() - lastAt > 2 * 3600e3)) { const out = priceScan(); err = out.ok ? "" : String(out.error || "error"); }
+  let stErr = null;
+  try { stErr = JSON.parse(String(P.getProperty(PRICE_ST_ERR) || "null")); } catch (e) { stErr = null; }
   const s = SpreadsheetApp.getActive().getSheetByName(PRICE_SHEET), rows = s && s.getLastRow() > 1 ? s.getRange(2, 1, s.getLastRow() - 1, PRICE_COLS.length).getValues().filter(function (r) { return r[0]; }) : [];
   const all = rows.map(priceOut_);
   const open = all.filter(function (x) { return x.status === "open"; }).sort(function (a, b) { return a.last < b.last ? 1 : -1; });
   const checked = all.filter(function (x) { return x.status === "checked"; }).sort(function (a, b) { return a.at < b.at ? 1 : -1; }).slice(0, 50);
-  return { ok: true, open: open, checked: checked, scanAt: Number(P.getProperty(PRICE_AT)) || 0, err: err, trigger: trigger, connected: !!hcpKey_(), mayCheck: canPriceCheck_(user), mayBulk: canPriceBulk_(user) };
+  return { ok: true, open: open, checked: checked, scanAt: Number(P.getProperty(PRICE_AT)) || 0, err: err, trigger: trigger, connected: !!hcpKey_() || stOn, mayCheck: canPriceCheck_(user), mayBulk: canPriceBulk_(user),
+    hcp: !!hcpKey_(), st: stOn, stAt: Number(P.getProperty(PRICE_ST_AT)) || 0, stErr: stOn && stErr && stErr.error ? stErr : null };
 }
 /** History by dates ({ from, to }: yyyy-MM-dd, a year at most): every price change made in those days (the day it was
  *  noticed in Housecall Pro), checked or still to check, newest first; and the money: removed (cuts), added (raises),
