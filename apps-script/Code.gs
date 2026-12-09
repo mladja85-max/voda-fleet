@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 231;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 232;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -11374,6 +11374,62 @@ function rbEstimate_(eid) {
 }
 /** "$1,605.84" */
 function rbMoney_(dollars) { const c = Math.round((Number(dollars) || 0) * 100); return "$" + String(Math.floor(c / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + String(c % 100).padStart(2, "0"); }
+/* ServiceTitan's (from the switch on): a Repairs estimate sold there (by the client or the office) goes on the calendar
+   the same way, from the "Estimates ST" tab (read every 15 minutes with the rest). ServiceTitan's API doesn't hand out
+   an estimate's PDF, so the event says what it would: the job #, the job's and the estimates' summaries and the sold
+   estimates' line items (each: how many, what, its description, its total), with the client's phone (ServiceTitan's
+   contacts). Only estimates sold on or after REBUILD_ST_FROM (yyyy-MM-dd; the day this first ran, unless set earlier). */
+const RB_ST_ITEMS = 60, RB_DESC_MAX = 7500;
+function rbStRows_() {
+  const s = estStSheet_(false), out = {};
+  if (!s) return out;
+  const all = estRows_(s, null);
+  Object.keys(all).forEach(function (id) { if (/^st-/.test(id)) out[id] = all[id]; });
+  return out;
+}
+/** A sold ServiceTitan estimate's details: { phone, html } (what can't be read is left out). */
+function rbStInfo_(r) {
+  const k = titanKeys_(), out = { phone: "", html: "" };
+  if (k.missing.length) return out;
+  let opts = [];
+  try { opts = JSON.parse(String(r[14] || "[]")); } catch (e) { opts = []; }
+  const ids = (Array.isArray(opts) ? opts : []).filter(function (o) { return o && o[2] === "approved" && !o[6]; })
+    .map(function (o) { return (/^st-e(\d+)/.exec(String(o[4] || "")) || [])[1]; }).filter(Boolean);
+  const parts = [], esc = function (t) { return rbNoteHtml_(String(t || "").trim()); };
+  if (r[1]) parts.push("<b>ServiceTitan job #" + esc(r[1]) + "</b>");
+  let cid = "";
+  const jm = /^st-(\d+)$/.exec(String(r[0] || ""));
+  if (jm) {
+    const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", [jm[1]], k);
+    const j = !jr.error && jr.list[0] ? jr.list[0] : null;
+    if (j) { cid = String(j.customerId || ""); const sm = stText_(j.summary); if (sm) parts.push(esc(sm)); }
+  }
+  if (ids.length) {
+    const er = titanBatch_("/sales/v2/tenant/{tenant}/estimates", "ids", ids, k, { active: "Any" });
+    if (!er.error) er.list.forEach(function (e) {
+      if (!e) return;
+      cid = cid || String(e.customerId || "");
+      const head = [stText_(e.name), stText_(e.summary)].filter(Boolean).filter(function (t, i, a) { return a.indexOf(t) === i; });
+      const items = (Array.isArray(e.items) ? e.items : []).slice(0, RB_ST_ITEMS).map(function (it) {
+        const name = stText_((it && it.sku && (it.sku.displayName || it.sku.name)) || (it && (it.skuName || it.displayName)) || ""), d = stText_(it && it.description);
+        const q = Number(it && it.qty) || 0, t = Number(it && it.total != null ? it.total : (Number(it && it.price) || 0) * (q || 1)) || 0;
+        return "• " + (q && q !== 1 ? q + " × " : "") + esc(name || d || "Item") + (d && name && d !== name ? " — " + esc(d) : "") + (t ? " — " + rbMoney_(t) : "");
+      });
+      parts.push(head.map(esc).join("<br>") + (items.length ? (head.length ? "<br>" : "") + items.join("<br>") : ""));
+    });
+  }
+  // the client's phone (a mobile first)
+  if (cid) {
+    const cr = titanAll_("/crm/v2/tenant/{tenant}/customers/" + encodeURIComponent(cid) + "/contacts", { pageSize: 50 }, k, 1);
+    if (!cr.error) {
+      const ps = cr.list.filter(function (x) { return x && /phone/i.test(String(x.type || "")) && x.value; })
+        .sort(function (a, b) { return (/mobile/i.test(String(b.type)) ? 1 : 0) - (/mobile/i.test(String(a.type)) ? 1 : 0); }).map(function (x) { return pcPhone_(x.value); }).filter(Boolean);
+      out.phone = ps[0] || "";
+    }
+  }
+  out.html = parts.filter(Boolean).join("<br><br>");
+  return out;
+}
 /** Puts what's newly approved on the calendar, and marks what's no longer approved. */
 function rebuildBook_() {
   const P = PropertiesService.getScriptProperties(), id = String(P.getProperty("REBUILD_CALENDAR_ID") || "").trim();
@@ -11385,13 +11441,19 @@ function rebuildBook_() {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) { from = today; P.setProperty("REBUILD_CALENDAR_FROM", from); }
   const rows = estRowsKept_(), s = rbSheet_(), have = rbRead_(s), now = new Date().toISOString();
   const out = { ok: true, booked: 0, canceled: 0, back: 0, from: from };
+  // ServiceTitan's too (its estimate rows are "st-…"), sold from REBUILD_ST_FROM on
+  let stFrom = String(P.getProperty("REBUILD_ST_FROM") || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(stFrom)) { stFrom = today; P.setProperty("REBUILD_ST_FROM", stFrom); }
+  const stRows = rbStRows_();
+  Object.keys(stRows).forEach(function (id) { if (!rows[id]) rows[id] = stRows[id]; });
   Object.keys(rows).forEach(function (eid) {
-    const r = rows[eid], x = have[eid], approved = String(r[9]) === "approved";
+    const r = rows[eid], x = have[eid], approved = String(r[9]) === "approved", isSt = /^st-/.test(eid);
     if (String(r[6]) !== "p") return;   // Repairs only
     if (!x) {
       if (!approved) return;
       const day = r[11] && !isNaN(Date.parse(r[11])) ? Utilities.formatDate(new Date(r[11]), tz, "yyyy-MM-dd") : today;
-      if (day < from) return;
+      if (day < from || (isSt && day < stFrom)) return;
+      if (isSt) { rbBookSt_(eid, r, day, cal, s, out, now, P); return; }
       // the estimate from Housecall Pro now: its Private notes, and the whole address, state and phone when the tab has
       // none (an estimate read before they were kept there)
       const e = rbEstimate_(eid), notes = e ? rbNotes_(e) : [];
@@ -11419,10 +11481,27 @@ function rebuildBook_() {
     } else if (x.rec.status === "canceled" && approved) {
       if (ev && ev.getTitle().indexOf(RB_CANCEL) === 0) ev.setTitle(ev.getTitle().slice(RB_CANCEL.length));
       s.getRange(x.row, 7).setValues([["booked"]]); out.back++;
-    } else if (x.rec.status === "booked" && approved) rbNotesLater_(x, r, eid, ev, s, out, today, id);
+    } else if (x.rec.status === "booked" && approved && !isSt) rbNotesLater_(x, r, eid, ev, s, out, today, id);
     rbPdfExpire_(x, s, out, today, id);
   });
   return out;
+}
+/** A ServiceTitan estimate on the calendar: as Housecall Pro's (title, day, 6 to 7 AM, red, the address, the amounts in
+ *  bold), its details (rbStInfo_) in place of the Private notes and the PDF. */
+function rbBookSt_(eid, r, day, cal, s, out, now, P) {
+  const tz = Session.getScriptTimeZone(), info = rbStInfo_(r), addr = String(r[29] || "") || String(r[5] || "");
+  const title = (RB_TITLE + rbPlace_(r, String(r[30] || "")) + " - " + String(r[4] || "No name")).slice(0, 250);
+  const amt = Number(r[13]) || Number(r[12]) || 0, vendor = String(P.getProperty("REBUILD_VENDOR") || "").trim() || "Monumental";
+  const share = Number(P.getProperty("REBUILD_SHARE")) > 0 && Number(P.getProperty("REBUILD_SHARE")) <= 100 ? Number(P.getProperty("REBUILD_SHARE")) : 70;
+  const tail = "<b>Approved is " + rbMoney_(amt) + "</b><br><b>" + vendor + " " + share + "% is " + rbMoney_(amt * share / 100) + "</b>";
+  let mid = info.html ? info.html + "<br><br>" : "";
+  if (mid.length > RB_DESC_MAX) mid = mid.slice(0, RB_DESC_MAX).replace(/<[^>]*$/, "") + "…<br><br>";   // (a very long estimate: the start of it)
+  const desc = (info.phone ? info.phone + "<br><br>" : "") + mid + tail;
+  const start = Utilities.parseDate(day + " " + String(RB_HOUR).padStart(2, "0") + ":00", tz, "yyyy-MM-dd HH:mm");
+  const ev = cal.createEvent(title, start, new Date(start.getTime() + 3600e3), { location: addr, description: desc });
+  try { ev.setColor(CalendarApp.EventColor.RED); } catch (e) { /* the color is a nicety */ }
+  appendRows_(s, RB_COLS.length, [[eid, String(r[1]), String(r[4] || ""), day, ev.getId(), now, "booked", title, "[]", now, "ServiceTitan: no PDF (its details written in)", "[]", ""]]);
+  out.booked++;
 }
 /** Private notes written after it went on the calendar (and, for one booked before the phone and the whole address were
  *  kept, those too): once an hour for a month after it was approved, Housecall Pro is asked for the estimate; each new
@@ -11611,13 +11690,14 @@ function rbPdf_(eid, amt, evId, read, out, calId) {
   out.pdfs = (out.pdfs || 0) + 1;
   return { status: RB_PDF_ON + best.name, read: read, file: file.getId() };
 }
-/** Every 15 minutes (rebuildCalendarSetup turns it on): what changed in Housecall Pro, then the calendar. */
+/** Every 15 minutes (rebuildCalendarSetup turns it on): what changed in Housecall Pro and ServiceTitan, then the calendar. */
 function rebuildCalendarTick() {
   try {
     const t0 = Date.now();
     let page = 1;
     for (let i = 0; i < 30 && Date.now() - t0 < 240e3; i++) { const r = estSync_({ page: page }, null); if (!r || !r.ok || !r.next) break; page = r.next; }
   } catch (e) { /* Housecall Pro not answering: book from what's on the tab */ }
+  if (!titanKeys_().missing.length) { try { estSyncSt_(false); } catch (e) { /* ServiceTitan not answering: book from what's on its tab */ } }
   return withLock_(rebuildBook_);
 }
 /** Run once from the script editor (Run > rebuildCalendarSetup) after adding REBUILD_CALENDAR_ID in Project Settings >
