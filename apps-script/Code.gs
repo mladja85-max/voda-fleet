@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 227;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 228;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -533,6 +533,9 @@ function doPost(e) {
       case "cashRead":
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(cashRead_(req));
+      case "payMatch":    // Accounts receivable › Match a payment: who a payment could be from
+        if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
+        return json_(payMatch_(req));
       case "unsentRead":
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(unsentRead_(req));
@@ -6678,6 +6681,87 @@ function cashReadNow_(req, from, to) {
     Object.keys(have).forEach(function (id) { allHave[id] = have[id]; });
     if (stOn) Object.keys(stJobs).forEach(function (id) { allHave[id] = { pays: stHave[id] ? stHave[id].pays : [], at: stAt }; });
     out.cmp = cashCmp_(all, allHave, items, from, to, jf, jt);
+  }
+  return out;
+}
+/* ---- Accounts receivable › Match a payment: a payment that came in (Zelle, a check) with no job to go with it. The app
+   matches its amount to what's owed (it has that); this reads what only the script can: the same amount already recorded
+   in either system around its day, customers with that name in either system (the sender can be a spouse or a company),
+   and the notes of the jobs still owed (the name or the memo written there). ---- */
+const PM_DAYS = 21, PM_NOTES = 30, PM_ST_NOTES = 15;
+const PM_STOP = ["zelle", "venmo", "payment", "payments", "paid", "invoice", "invoices", "thank", "thanks", "from", "with", "your", "this", "that", "for", "the", "and",
+  "voda", "cleaning", "restoration", "repair", "repairs", "service", "services", "balance", "deposit", "check", "transfer", "sent", "money", "inc", "llc", "corp", "company"];
+/** Words to look for: a name's (3 letters or more) and a memo's (4 or more), lowercase, no common ones. */
+function pmWords_(name, memo) {
+  const w = function (t, n) { return String(t || "").toLowerCase().split(/[^a-z0-9']+/).filter(function (x) { return x.length >= n && !/^\d+$/.test(x) && PM_STOP.indexOf(x) === -1; }); };
+  return w(name, 3).concat(w(memo, 4)).filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, 8);
+}
+/** { cents, day, name, memo, notes: [job ids still owed] } → { paid: the same amount recorded within PM_DAYS of the day
+ *  [day, cents, department, job day, invoice #, client, job id], cust: [{ sys, id, name, company, city, balance }],
+ *  notes: [{ id, word, text }], errs: [the system that couldn't be read] }. */
+function payMatch_(req) {
+  const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
+  const cents = Math.round(Number(req.cents));
+  if (!(cents > 0) || cents > 1e10) return { ok: false, error: "bad_request" };
+  const tz = Session.getScriptTimeZone(), day = ok(req.day) ? String(req.day) : Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
+  const name = String(req.name || "").replace(/[^A-Za-z0-9 '&.,-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  const out = { ok: true, paid: [], cust: [], notes: [], errs: [] }, err = function (x) { if (out.errs.indexOf(x) === -1) out.errs.push(x); };
+  // 1. the same amount already recorded (a cent either way), the nearest day first
+  const got = cashRead_({ from: tmAddDays_(day, -PM_DAYS), to: tmAddDays_(day, PM_DAYS) });
+  if (got.ok) out.paid = got.items.filter(function (x) { return Math.abs(Number(x[1]) - cents) <= 1; }).sort(function (a, b) {
+    return Math.abs(Date.parse(a[0]) - Date.parse(day)) - Math.abs(Date.parse(b[0]) - Date.parse(day)); }).slice(0, 10);
+  // 2. customers with that name: the whole name, then its last word (a surname: "J Smith" finds "Jane Smith")
+  const words = name.split(" ").filter(function (x) { return /[A-Za-z]{3}/.test(x); });
+  const terms = (words.length ? [name, words[words.length - 1]] : []).filter(function (x, i, a) { return x.length >= 3 && a.indexOf(x) === i; });
+  const seen = {}, add = function (c) { const k = c.sys + c.id; if (!seen[k] && out.cust.length < 20) { seen[k] = true; out.cust.push(c); } };
+  if (terms.length && hcpKey_()) terms.forEach(function (q) {
+    const r = hcpGet_("/customers", { q: q, page_size: 10 });
+    if (r.error) { err("hcp"); return; }
+    ((r.data && r.data.customers) || []).forEach(function (c) {
+      if (!c || !c.id) return;
+      const a = (Array.isArray(c.addresses) ? c.addresses : [])[0] || {};
+      add({ sys: "hc", id: String(c.id), name: [c.first_name, c.last_name].filter(Boolean).join(" ").replace(/\s+/g, " ").trim().slice(0, 80), company: String(c.company || "").slice(0, 80),
+        city: String(a.city || "").slice(0, 40), balance: null });
+    });
+  });
+  const k = titanKeys_(), stOn = !k.missing.length;
+  if (terms.length && stOn) terms.forEach(function (q) {
+    const r = titanGet_("/crm/v2/tenant/{tenant}/customers", { name: q, pageSize: 10, active: "Any" }, k);
+    if (r.error) { err("st"); return; }
+    ((r.data && r.data.data) || []).forEach(function (c) {
+      if (!c || c.id == null) return;
+      const bal = Number(c.balance);
+      add({ sys: "st", id: String(c.id), name: stText_(c.name).slice(0, 80), company: "", city: String((c.address && c.address.city) || "").slice(0, 40), balance: isFinite(bal) && c.balance != null ? Math.round(bal * 100) : null });
+    });
+  });
+  // 3. the notes of the jobs still owed: the name's or the memo's words written there
+  const look = pmWords_(name, req.memo), ids = (Array.isArray(req.notes) ? req.notes : []).map(String).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, PM_NOTES);
+  if (!look.length || !ids.length) return out;
+  const re = new RegExp("\\b(" + look.map(function (x) { return x.replace(/[^a-z0-9']/g, ""); }).join("|") + ")", "i");
+  const hit = function (id, text) {
+    const t = String(text || "").replace(/\s+/g, " ").trim(), m = re.exec(t);
+    if (!m || out.notes.some(function (n) { return n.id === id; })) return;
+    const at = Math.max(0, m.index - 60);
+    out.notes.push({ id: id, word: m[1].toLowerCase(), text: (at ? "…" : "") + t.slice(at, m.index + 100).trim() + (m.index + 100 < t.length ? "…" : "") });
+  };
+  const hc = ids.filter(function (id) { return !/^st-/.test(id) && /^[A-Za-z0-9_-]{4,80}$/.test(id); });
+  if (hc.length && hcpKey_()) hcpGetAll_(hc.map(function (id) { return { path: "/jobs/" + encodeURIComponent(id), query: {} }; })).forEach(function (r, i) {
+    if (r.error) { err("hcp"); return; }
+    const j = r.data || {};
+    hit(hc[i], [j.description].concat(priceNotes_(j).map(function (n) { return n[1]; })).join(" · "));
+  });
+  const st = ids.map(function (id) { const m = /^st-(\d{1,15})(?:i\d{1,15})?$/.exec(id); return m ? [id, m[1]] : null; }).filter(Boolean);
+  if (st.length && stOn) {
+    const jobs = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", st.map(function (x) { return x[1]; }), k), sum = {};
+    if (jobs.error) err("st"); else jobs.list.forEach(function (j) { if (j && j.id != null) sum[String(j.id)] = stText_(j.summary); });
+    st.forEach(function (x, i) {
+      let text = sum[x[1]] || "";
+      if (i < PM_ST_NOTES) {
+        const r = titanAll_("/jpm/v2/tenant/{tenant}/jobs/" + encodeURIComponent(x[1]) + "/notes", { pageSize: 50 }, k, 1);
+        if (r.error) err("st"); else text += " · " + r.list.map(function (n) { return stText_(n && n.text); }).join(" · ");
+      }
+      hit(x[0], text);
+    });
   }
   return out;
 }
