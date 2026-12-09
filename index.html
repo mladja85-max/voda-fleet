@@ -15965,6 +15965,8 @@ async function revLoad(y) {
 }
 /** The first day Operations reads from ServiceTitan (Housecall Pro before it); "" with a script from before. */
 const revStFrom = () => (revData && revData.stFrom) || "";
+/** Where a period's days came from: "Housecall Pro", "ServiceTitan" or both (hc / st: some of its days from each). */
+const revSysName = (hc, st) => (hc && st ? "Housecall Pro and ServiceTitan" : st ? "ServiceTitan" : "Housecall Pro");
 /** Who the days from..to come from: "Housecall Pro", "ServiceTitan" or both. */
 function revSrcName(from, to) {
   const c = revStFrom();
@@ -20966,6 +20968,7 @@ function mktMonth(m, upTo) {
   for (let d = `${m}-01`; d <= end; d = lbAddDays(d, 1)) {
     const v = doc.days[d];
     if (!v || !v[11] || typeof v[11] !== "object") { out.missing++; continue; }
+    if (revStFrom() && d >= revStFrom()) out.st = true; else out.hc = true;
     out.at = Math.max(out.at, Number(v[9]) || 0);
     for (const [key, a] of Object.entries(v[11])) {
       const name = mktRowOf(key, mktData && mktData.map);
@@ -20988,6 +20991,7 @@ function mktPeriod(months, upTo) {
     if (!x) return null;
     s.months.push([m, x]);
     if (x.from) s.from.add(x.from);
+    if (x.from === "hcp") { s.hc = s.hc || !!x.hc; s.st = s.st || !!x.st; }
     s.missing += x.missing; s.at = Math.max(s.at, x.at); s.cut = s.cut || x.cut;
     for (const [name, r] of Object.entries(x.rows)) { const t = s.rows[name] || (s.rows[name] = mktZero()); for (const k of Object.keys(t)) { t[k][0] += r[k][0]; t[k][1] += r[k][1]; } }
     for (const [name, v] of Object.entries((mktData && mktData.spend && mktData.spend[m]) || {})) s.spend[name] = (s.spend[name] || 0) + Math.round(Number(v) * 100);
@@ -21066,7 +21070,7 @@ function renderMarketing() {
   const cmpName = cmp ? String(y - cmp) : "", cmpShort = cmp ? `’${String(y - cmp).slice(2)}` : "";
   const withSpend = dep === "all";
   const chg = (a, b) => { const ch = revChange(a, b); return h("em", { class: "rev-ch " + ch.cls, text: ch.text }); };
-  const fromText = x => (x.from.has("hcp") && x.from.has("hist") ? "Housecall Pro and your spreadsheets" : x.from.has("hist") ? "your spreadsheets" : "Housecall Pro");
+  const fromText = x => (x.from.has("hcp") && x.from.has("hist") ? `${revSysName(x.hc, x.st)} and your spreadsheets` : x.from.has("hist") ? "your spreadsheets" : revSysName(x.hc, x.st));
   const status = h("p", { class: "mkt-status rev-status" + (revSync.busy ? " busy" : ""), id: "mktStatus", role: "status" },
     revSync.busy ? `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}…`
       : !s.from.size ? (s.missing ? "Not read from Housecall Pro yet." : "Nothing in this period.")
@@ -21166,7 +21170,7 @@ function renderMarketing() {
     canSpend ? h("button", { class: "btn small primary", type: "button", id: "mktSpendBtn", onclick: () => mktSpendDlg(months[0]) }, `Ad spend · ${MONTHS[Number(months[0].slice(5)) - 1]}`) : null);
   const own = newRows.filter(n => !MKT_ROWS.includes(n) && line(s, n).jobs && !Object.values(mktData.map || {}).includes(n) && s.from.has("hcp"));
   const banners = [];
-  if (own.length) banners.push(h("p", { class: "mkt-banner", id: "mktOwn" }, `From Housecall Pro, not matched yet: ${own.join(", ")}. `,
+  if (own.length) banners.push(h("p", { class: "mkt-banner", id: "mktOwn" }, `Lead sources not matched yet: ${own.join(", ")}. `,
     h("button", { class: "btn small", type: "button", onclick: () => mktLeadsDlg() }, "Match")));
   if (!withSpend) banners.push(h("p", { class: "mkt-banner", text: "Ad spend isn't split by department: Spent and Return show under All." }));
   if (dep !== "all" && (s.from.has("hist") || (c && c.from.has("hist")))) banners.push(h("p", { class: "mkt-banner", text: "Months from your spreadsheets split only Repeat, Referral and Repairs by department." }));
@@ -23137,6 +23141,7 @@ function cpmMonth(m, from, to) {
   for (let d = from; d <= to; d = lbAddDays(d, 1)) {
     const v = doc.days[d];
     if (!v || !v[14] || typeof v[14] !== "object") { out.missing++; continue; }
+    if (revStFrom() && d >= revStFrom()) out.st = true; else out.hc = true;
     for (const [key, a] of Object.entries(v[14])) ["r", "c", "p", "o"].forEach((k, i) => {
       const c = Number(a[i * 2]) || 0, j = Number(a[i * 2 + 1]) || 0;
       if (c || j) { add(d, cpmColOf(key, k, map), c, j); has += Math.abs(c) + j; }
@@ -23162,6 +23167,7 @@ function cpmPeriod(from, to) {
     const x = cpmMonth(m, a, b);
     if (!x) return null;
     if (x.from) s.from.add(x.from);
+    if (x.from === "hcp") { s.hc = s.hc || !!x.hc; s.st = s.st || !!x.st; }
     s.src[m] = x.from;
     s.missing += x.missing;
     for (const [d, cols] of Object.entries(x.days)) {
@@ -23235,7 +23241,8 @@ function cpmEl() {
       h("span", { class: "cpm-vs" + (cmp && d > 0 ? " up" : cmp && d < 0 ? " down" : ""), role: "cell" }, h("b", { text: cmp ? cpmMoneyDiff(d) : "–" }),
         h("small", { text: cmp ? `${dn > 0 ? "+" : dn < 0 ? "−" : ""}${fmt(Math.abs(dn))} client${Math.abs(dn) === 1 ? "" : "s"}` : "" })));
   };
-  const from = cur.from.has("xl") && cur.from.has("hcp") ? "From Housecall Pro, and the Excel for months before it" : cur.from.has("xl") ? "From the Excel (Clients Per Month): before Housecall Pro" : "From Housecall Pro";
+  const sys = revSysName(cur.hc, cur.st);
+  const from = cur.from.has("xl") && cur.from.has("hcp") ? `From ${sys}, and the Excel for months before it` : cur.from.has("xl") ? "From the Excel (Clients Per Month): before Housecall Pro" : `From ${sys}`;
   out.push(h("div", { class: "cpm-tots" },
     h("div", { class: "of-tot" }, h("small", { text: "Revenue" }), h("b", { id: "cpmTotMoney", text: lbMoney(tot[0] / 100) })),
     h("div", { class: "of-tot" }, h("small", { text: "Clients" }), h("b", { id: "cpmTotN", text: fmt(tot[1]) })),
@@ -27763,7 +27770,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 402;                   // the same number as sw.js's CACHE ("voda-fleet-v402"): both go up with every change
+const APP_BUILD = 403;                   // the same number as sw.js's CACHE ("voda-fleet-v403"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
