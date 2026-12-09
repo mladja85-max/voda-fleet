@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 221;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 222;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -456,6 +456,9 @@ function doPost(e) {
       case "titanTest":   // Settings › ServiceTitan (Admins)
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanTest_());
+      case "titanDepts":  // Settings › ServiceTitan › Business units (Admins): each one's department; { map }: saved
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(titanDepts_(req));
       case "titanEst":    // the ServiceTitan tab › Estimates (Admins): a period's estimates
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanEst_(req));
@@ -5828,9 +5831,43 @@ function titanReportTest_(k) {
    that day that aren't finished. "New": jobs whose first visit is that day. Read only; kept a few minutes. */
 const TITAN_TODAY_S = 3 * 60, TITAN_PAST_S = 30 * 60, TITAN_NAMES_S = 6 * 3600;
 /** "Restoration VA" → "r"; "Cleaning…" → "c"; "Reconstruction…" (or "Repair…") → "p"; anything else → "o". */
-function titanDept_(bu) {
+/** A business unit's department: the one an admin set (Settings › ServiceTitan › Business units), else a guess by its
+ *  words: Reconstruction / Repair / Rebuild → Repairs; Restoration / Water / Mitigation / Mold / Fire → Restoration;
+ *  Cleaning / Carpet / Upholstery / Duct / Rug → Cleaning; anything else Other. */
+const TITAN_DEPTS = "TITAN_DEPTS";   // Script Property: { "business unit, lower case": "r" | "c" | "p" | "o" }
+let titanDeptSet_ = null;
+function titanDeptGuess_(bu) {
   const t = String(bu || "").trim();
-  return /^restor/i.test(t) ? "r" : /^clean/i.test(t) ? "c" : /^(reconstr|repair)/i.test(t) ? "p" : "o";
+  return /reconstr|repair|rebuild|remodel/i.test(t) ? "p" : /restor|water|mitigat|mold|fire|remediat/i.test(t) ? "r" : /clean|carpet|upholst|duct|\brugs?\b|tile|maid/i.test(t) ? "c" : "o";
+}
+function titanDept_(bu) {
+  if (!titanDeptSet_) { try { titanDeptSet_ = JSON.parse(PropertiesService.getScriptProperties().getProperty(TITAN_DEPTS) || "{}") || {}; } catch (e) { titanDeptSet_ = {}; } }
+  const v = titanDeptSet_[String(bu || "").trim().toLowerCase()];
+  return /^[rcpo]$/.test(v || "") ? v : titanDeptGuess_(bu);
+}
+/** Admin: every business unit with its department (set: an admin chose it; else the guess). { map } saves (a unit set
+ *  back to its guess: dropped). */
+function titanDepts_(req) {
+  const P = PropertiesService.getScriptProperties(), k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
+  if (req && req.map && typeof req.map === "object") {
+    const keep = {};
+    Object.keys(req.map).slice(0, 300).forEach(function (n) {
+      const name = String(n || "").trim().slice(0, 80), v = String(req.map[n] || "");
+      if (name && /^[rcpo]$/.test(v) && v !== titanDeptGuess_(name)) keep[name.toLowerCase()] = v;
+    });
+    P.setProperty(TITAN_DEPTS, JSON.stringify(keep));
+    titanDeptSet_ = null;
+  }
+  const names = titanNames_(k, !!(req && req.fresh));
+  if (names.error) return { ok: false, error: names.error, status: names.status || 0, area: names.area || "bu" };
+  titanDeptSet_ = null;
+  let set = {};
+  try { set = JSON.parse(P.getProperty(TITAN_DEPTS) || "{}") || {}; } catch (e) { set = {}; }
+  const units = Object.keys(names.bu).map(function (id) { return names.bu[id]; }).filter(function (n, i, a) { return n && a.indexOf(n) === i; })
+    .sort(function (a, b) { return a.localeCompare(b); })
+    .map(function (n) { return { name: n, k: titanDept_(n), guess: titanDeptGuess_(n), set: !!set[n.trim().toLowerCase()] }; });
+  return { ok: true, units: units };
 }
 /** "Cleaning VA" → "VA" (a business unit's last word when it's two capitals), else "". */
 function titanState_(bu) { const m = /(?:^|\s)([A-Z]{2})$/.exec(String(bu || "").trim()); return m ? m[1] : ""; }
