@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 223;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 224;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8896,7 +8896,8 @@ function estOut_(r, lead) {
     sent: String(r[9]) !== "open" || estSentSt_(r[27]) || !!sb, sentBy: sb };
 }
 
-/* ---- Estimates: once sent, always sent. Housecall Pro's API gives an estimate's options one status, the last thing
+/* ---- Estimates: once sent, always sent (both systems: a ServiceTitan one read as emailed or viewed stays sent, as
+   Housecall Pro's). Housecall Pro's API gives an estimate's options one status, the last thing
    that happened to them: "sent" when it's sent, but "complete rated" once the client rates the visit afterwards, so a
    sent estimate went back to Not sent. The first time the app reads one as sent (still open), it's written on the
    "Estimate sent" tab, and it stays sent whatever Housecall Pro says later. One sent before this (and since rated):
@@ -8946,7 +8947,9 @@ function estSentKeep_(rows, at) {
   const M = estSentMap_(), add = [];
   Object.keys(rows).forEach(function (id) {
     const r = rows[id];
-    if (!M[id] && String(r[9] || "open") === "open" && estSentSt_(r[27])) add.push([at, id, String(r[1] || ""), String(r[27] || "").slice(0, 80), ""]);
+    // a ServiceTitan one: only when its report says emailed or viewed online (its own word, "Open", doesn't say)
+    const sent = /^st-/.test(id) ? /(^|,)\s*(emailed|viewed online)\s*(,|$)/i.test(String(r[27] || "")) : estSentSt_(r[27]);
+    if (!M[id] && String(r[9] || "open") === "open" && sent) add.push([at, id, String(r[1] || ""), String(r[27] || "").slice(0, 80), ""]);
   });
   if (!add.length) return 0;
   const s = pcSheet_(EST_SENT_TAB, EST_SENT_COLS), first = Math.max(2, s.getLastRow() + 1);
@@ -9664,6 +9667,7 @@ function estSyncSt_(force) {
         s.getRange(2, 1, all.length, W).setValues(all);
       }
     }
+    estSentKeep_(now2, new Date(now).toISOString());   // once read as sent (emailed, viewed), it stays sent: changed afterwards too
     P.setProperty(EST_ST_AT, String(now));
     P.setProperty(EST_ST_VER, EST_ST_V);
     if (cache) { try { cache.put("EST_ST_RAN", "1", EST_ST_EVERY_S); } catch (e) { /* every time */ } }
