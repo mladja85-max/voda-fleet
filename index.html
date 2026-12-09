@@ -9977,9 +9977,9 @@ function renderTitanEst(box) {
     tiles, kinds, h("div", { class: "titan-two" }, techCard, listCard), how].filter(Boolean));
 }
 /* ---------- ServiceTitan › Timesheets (Admins): who worked when, from the technicians' ServiceTitan app ----------
-   Each visit's Dispatch, Arrive and Done (or Canceled), and non-job time (a meeting, the shop). A person's day, as
-   ServiceTitan counts it: from the first dispatch (or clock-in) to the last job done (or clock-out); split into on jobs
-   (Arrive to Done), driving (Dispatch to Arrive), non-job time and idle (the rest). Read only. */
+   Clock in and out, each visit's Dispatch, Arrive and Done (or Canceled), and non-job time (a meal, a meeting, the
+   shop). A person's day: clock-in to clock-out, less meal (a day worked: one clocked in); split into on jobs (Arrive to
+   Done), driving (Dispatch to Arrive), non-job time and idle (the rest). Read only. */
 const TITAN_TIME_API = 182;                               // the Google script version that reads timesheets
 const K_TITAN_TIME = "voda.titanTime";
 const TITAN_T_PER = { day: "Day", week: "Week", two: "2 weeks", month: "Month", year: "Year", dates: "Dates" };
@@ -10016,15 +10016,18 @@ async function titanTimeLoad(from, to, fresh) {
   titanT.busy = "";
   if (view.tab === "titan") renderTitan();
 }
-/** Each person's days: { who, day, start, arrive, end, span, job, drive, nj, idle, visits, jobs: [[id, #, dept]], open,
- *  live (still on a job today), dept: { dept: visits }, njl: the non-job time }. */
-function titanTDays(d, today) {
+/** Each person's days: { who, day, start (clock-in), arrive, end (clock-out), span (hours worked: clock-in to clock-out,
+ *  less meal), worked (clocked in that day), job, drive, nj, meal, idle, visits, jobs: [[id, #, dept]], open, live (still
+ *  on a job today), clocked (still clocked in today), noOut (an earlier day never clocked out), dept: { dept: visits },
+ *  njl: the non-job time (not the clock itself) }. A day with visits and no clock-in: shown, not worked (no hours). */
+const TITAN_CLOCK = /clock/i, TITAN_MEAL = /meal|lunch/i;
+function titanTDays(d, today, nowMin) {
   const m = new Map(), lo = (a, b) => (a == null ? b : b == null ? a : Math.min(a, b)), hi = (a, b) => (a == null ? b : b == null ? a : Math.max(a, b));
-  const get = (who, day) => { const k = `${who}|${day}`; if (!m.has(k)) m.set(k, { who, day, start: null, arrive: null, end: null, job: 0, drive: 0, nj: 0, visits: 0, jobs: [], open: 0, dept: {}, njl: [] }); return m.get(k); };
+  const get = (who, day) => { const k = `${who}|${day}`; if (!m.has(k)) m.set(k, { who, day, start: null, arrive: null, end: null, aStart: null, aEnd: null, job: 0, drive: 0, nj: 0, meal: 0, visits: 0, jobs: [], open: 0, dept: {}, njl: [], clk: [] }); return m.get(k); };
   for (const [who, day, id, num, , dept, dis, arr, done, can] of d.ts || []) {
     const o = get(who, day), at = [dis, arr, done, can].filter(v => v != null);
     if (!at.length) continue;
-    o.start = lo(o.start, Math.min(...at)); o.end = hi(o.end, Math.max(...at));
+    o.aStart = lo(o.aStart, Math.min(...at)); o.aEnd = hi(o.aEnd, Math.max(...at));
     if (arr != null) o.arrive = lo(o.arrive, arr);
     if (dis != null && arr != null && arr >= dis) o.drive += arr - dis;
     else if (dis != null && arr == null && can != null && can >= dis) o.drive += can - dis;
@@ -10035,17 +10038,33 @@ function titanTDays(d, today) {
     if (dept) o.dept[dept] = (o.dept[dept] || 0) + 1;
   }
   for (const n of d.nj || []) {
-    const [who, day, , a, b] = n, o = get(who, day);
-    o.start = lo(o.start, a); o.end = hi(o.end, b == null ? a : b);
-    if (b != null && b >= a) o.nj += b - a;
+    const [who, day, name, a, b] = n, o = get(who, day);
+    if (TITAN_CLOCK.test(name)) { o.clk.push([a, b]); continue; }   // the clock itself: the day's start and end
+    o.aStart = lo(o.aStart, a); o.aEnd = hi(o.aEnd, b == null ? a : b);
+    if (b != null && b >= a) { if (TITAN_MEAL.test(name)) o.meal += b - a; else o.nj += b - a; }
     o.njl.push(n);
   }
-  const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
+  if (nowMin == null) { const now = new Date(); nowMin = now.getHours() * 60 + now.getMinutes(); }
   for (const o of m.values()) {
     o.live = o.day === today && o.open > 0;
-    if (o.live) o.end = hi(o.end, nowMin);
-    o.span = o.start != null && o.end != null ? o.end - o.start : 0;
-    o.idle = Math.max(0, o.span - o.job - o.drive - o.nj);
+    o.worked = o.clk.length > 0;
+    if (o.worked) {
+      // each clock-in to its clock-out (still in today: to now; an earlier day never clocked out: to the last thing done)
+      const iv = o.clk.map(([a, b]) => {
+        if (b != null) return [a, Math.max(a, b)];
+        if (o.day === today) { o.clocked = true; return [a, Math.max(a, nowMin)]; }
+        o.noOut = true; return [a, Math.max(a, o.aEnd == null ? a : o.aEnd)];
+      }).sort((x, y) => x[0] - y[0]);
+      let total = 0, cur = null;
+      for (const [a, b] of iv) { if (!cur || a > cur[1]) { if (cur) total += cur[1] - cur[0]; cur = [a, b]; } else cur[1] = Math.max(cur[1], b); }
+      if (cur) total += cur[1] - cur[0];
+      o.start = iv[0][0]; o.end = Math.max(...iv.map(x => x[1]));
+      o.span = Math.max(0, total - o.meal);
+      o.idle = Math.max(0, o.span - o.job - o.drive - o.nj);
+    } else {
+      o.start = o.aStart; o.end = o.live ? hi(o.aEnd, nowMin) : o.aEnd;
+      o.span = 0; o.idle = 0;
+    }
   }
   return [...m.values()];
 }
@@ -10053,9 +10072,10 @@ const titanMainDept = c => Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0]
 function titanTCsv(days, r) {
   const hrs = m => (Math.round(m || 0) / 60).toFixed(2), clock = m => (m == null ? "" : titanClock(m));
   const dn = { r: "Restoration", c: "Cleaning", p: "Repairs", o: "Other" };
-  const rows = [["Day", "Technician", "Department", "Start", "First arrival", "End", "Hours worked", "On jobs", "Driving", "Non-job", "Idle", "Visits", "Jobs", "Not closed"]]
-    .concat(days.slice().sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.who.localeCompare(b.who))).map(o => [o.day, o.who, dn[titanMainDept(o.dept)] || "", clock(o.start), clock(o.arrive), clock(o.end),
-      hrs(o.span), hrs(o.job), hrs(o.drive), hrs(o.nj), hrs(o.idle), o.visits, o.jobs.map(j => j[1]).join(" "), o.open ? o.open : ""]));
+  const rows = [["Day", "Technician", "Department", "Clock in", "First arrival", "Clock out", "Meal", "Hours worked", "On jobs", "Driving", "Non-job", "Idle", "Visits", "Jobs", "Not closed", "Note"]]
+    .concat(days.slice().sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.who.localeCompare(b.who))).map(o => [o.day, o.who, dn[titanMainDept(o.dept)] || "", o.worked ? clock(o.start) : "", clock(o.arrive),
+      o.worked && !o.clocked ? clock(o.end) : "", hrs(o.meal), hrs(o.span), hrs(o.job), hrs(o.drive), hrs(o.nj), hrs(o.idle), o.visits, o.jobs.map(j => j[1]).join(" "), o.open ? o.open : "",
+      !o.worked ? "No clock-in" : o.clocked ? "Clocked in" : o.noOut ? "No clock-out" : ""]));
   downloadFile(`servicetitan-timesheets-${r.from}-to-${r.end}.csv`, "﻿" + rows.map(x => x.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
 }
 function renderTitanTime(box) {
@@ -10093,8 +10113,11 @@ function renderTitanTime(box) {
   const people = [...byWho.entries()].map(([who, l]) => {
     const dept = {}; l.forEach(o => Object.entries(o.dept).forEach(([k, n]) => { dept[k] = (dept[k] || 0) + n; }));
     const sum = k => l.reduce((n, o) => n + (o[k] || 0), 0), avg = k => { const v = l.map(o => o[k]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
-    return { who, l, days: l.length, span: sum("span"), job: sum("job"), drive: sum("drive"), nj: sum("nj"), idle: sum("idle"), visits: sum("visits"), open: l.filter(o => o.open && !o.live).length,
-      start: avg("start"), end: avg("end"), dept: titanMainDept(dept) };
+    const w = l.filter(o => o.worked), avgOf = (list, k) => { const v = list.map(o => o[k]).filter(x => x != null); return v.length ? v.reduce((a2, b2) => a2 + b2, 0) / v.length : null; };
+    const wsum = k => w.reduce((n, o) => n + (o[k] || 0), 0);   // the days worked (a day with no clock-in: its visits only)
+    return { who, l, days: w.length, span: wsum("span"), job: wsum("job"), drive: wsum("drive"), nj: wsum("nj"), idle: wsum("idle"), visits: sum("visits"), open: l.filter(o => o.open && !o.live).length,
+      noIn: l.filter(o => !o.worked).length, noOut: l.filter(o => o.noOut).length,
+      start: avgOf(w, "start"), end: avgOf(w.filter(o => !o.clocked), "end"), dept: titanMainDept(dept) };
   });
   const GRPS = [["all", "Everyone"], ["r", "Restoration"], ["c", "Cleaning"], ["p", "Repairs"], ["o", "Other"]].filter(([k]) => k === "all" || people.some(x => x.dept === k));
   const grp = GRPS.some(([k]) => k === titanT.grp) ? titanT.grp : "all";
@@ -10106,7 +10129,7 @@ function renderTitanTime(box) {
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: name }), sub ? h("small", { class: "meta", text: sub }) : null),
     h("div", { class: "dash-big" }, h("b", { class: "titan-big", text: big })), h("p", { class: "titan-sub-l", text: line }));
   const tiles = h("div", { class: "titan-tiles", id: "titanTTiles" },
-    tile("titanTHours", "Hours worked", titanDur(hours), nDays ? `${titanDur(hours / nDays)} a day on average` : "", `${fmt(shown.length)} ${shown.length === 1 ? "person" : "people"} · ${fmt(nDays)} day${nDays === 1 ? "" : "s"}`),
+    tile("titanTHours", "Hours worked", titanDur(hours), nDays ? `${titanDur(hours / nDays)} a day on average · clock in to out` : "clock in to out", `${fmt(shown.length)} ${shown.length === 1 ? "person" : "people"} · ${fmt(nDays)} day${nDays === 1 ? "" : "s"}`),
     tile("titanTJob", "On jobs", titanDur(tot("job")), pctOf(tot("job")), `${fmt(tot("visits"))} visit${tot("visits") === 1 ? "" : "s"}`),
     tile("titanTDrive", "Driving", titanDur(tot("drive")), pctOf(tot("drive")), "Dispatch to Arrive"),
     tile("titanTIdle", "Idle & non-job", titanDur(tot("idle") + tot("nj")), [pctOf(tot("idle") + tot("nj")), tot("nj") ? `${titanDur(tot("nj"))} non-job` : ""].filter(Boolean).join(" · "), "between jobs"));
@@ -10119,13 +10142,15 @@ function renderTitanTime(box) {
     grpChips,
     shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanTPeople" },
       h("thead", null, h("tr", null, h("th", { text: "Technician" }), h("th", { class: "n", text: "Days" }), h("th", { class: "n", text: "Hours" }), h("th", { class: "n ph-no", text: "On jobs" }),
-        h("th", { class: "n ph-no", text: "Driving" }), h("th", { class: "n ph-no", text: "Idle" }), h("th", { class: "n ph-no", text: "Visits" }), h("th", { class: "n", text: "Avg start" }), h("th", { class: "n", text: "Avg end" }))),
+        h("th", { class: "n ph-no", text: "Driving" }), h("th", { class: "n ph-no", text: "Idle" }), h("th", { class: "n ph-no", text: "Visits" }), h("th", { class: "n" }, h("span", { class: "t-long", text: "Avg clock in" }), h("span", { class: "t-short", text: "Avg in" })), h("th", { class: "n" }, h("span", { class: "t-long", text: "Avg clock out" }), h("span", { class: "t-short", text: "Avg out" })))),
       h("tbody", null, shown.map(x => h("tr", { class: "titan-etech" + (x.who === who ? " sel" : ""), "data-who": x.who, role: "button", tabindex: "0",
           onclick: () => { titanT.who = x.who === who ? "" : x.who; go(); }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } },
-        h("td", null, x.dept ? h("i", { class: "rev-dot " + x.dept }) : null, x.who, x.open ? h("small", { class: "titan-open-flag", title: "Visits never closed (no Done or Canceled)", text: ` ${x.open} not closed` }) : null),
+        h("td", null, x.dept ? h("i", { class: "rev-dot " + x.dept }) : null, x.who, x.open ? h("small", { class: "titan-open-flag", title: "Visits never closed (no Done or Canceled)", text: ` ${x.open} not closed` }) : null,
+          x.noIn ? h("small", { class: "titan-open-flag", title: "Days with visits and no clock-in: not counted", text: ` ${x.noIn} no clock-in` }) : null,
+          x.noOut ? h("small", { class: "titan-open-flag", title: "Days never clocked out: counted to the last thing done", text: ` ${x.noOut} no clock-out` }) : null),
         h("td", { class: "n", text: fmt(x.days) }), h("td", { class: "n" }, h("b", { text: titanDur(x.span) })), h("td", { class: "n ph-no", text: titanDur(x.job) }),
         h("td", { class: "n ph-no", text: titanDur(x.drive) }), h("td", { class: "n ph-no", text: titanDur(x.idle + x.nj) }), h("td", { class: "n ph-no", text: fmt(x.visits) }),
-        h("td", { class: "n", text: titanClock(x.start == null ? null : Math.round(x.start)) }), h("td", { class: "n", text: titanClock(x.end == null ? null : Math.round(x.end)) })))))) : h("p", { class: "meta", id: "titanTNone", text: "No timesheets in these days. They come from the technicians tapping Dispatch, Arrive and Done in ServiceTitan's app." }));
+        h("td", { class: "n", text: titanClock(x.start == null ? null : Math.round(x.start)) }), h("td", { class: "n", text: titanClock(x.end == null ? null : Math.round(x.end)) })))))) : h("p", { class: "meta", id: "titanTNone", text: "No timesheets in these days. They come from clocking in and out, and tapping Dispatch, Arrive and Done, in ServiceTitan's app." }));
   // the days: the person picked, or everyone shown; newest first, then who started first
   const inWho = new Set(shown.map(x => x.who)), list = days.filter(o => (who ? o.who === who : inWho.has(o.who))).sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : (a.start ?? 0) - (b.start ?? 0)));
   const LIM = 200 + 200 * (titanT.more || 0);
@@ -10134,20 +10159,23 @@ function renderTitanTime(box) {
       h("small", { class: "meta", text: `${fmt(list.length)} day${list.length === 1 ? "" : "s"} · ${titanDur(list.reduce((n, o) => n + o.span, 0))}` }),
       list.length ? h("button", { class: "btn small", type: "button", id: "titanTCsv", onclick: () => titanTCsv(list, r) }, "Download spreadsheet") : null),
     list.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanTTable" },
-      h("thead", null, h("tr", null, h("th", { text: "Day" }), who ? null : h("th", { text: "Technician" }), h("th", { class: "n", text: "Start" }), h("th", { class: "n ph-no", text: "First arrival" }),
-        h("th", { class: "n", text: "End" }), h("th", { class: "n", text: "Hours" }), h("th", { class: "n ph-no", text: "On jobs" }), h("th", { class: "n ph-no", text: "Driving" }), h("th", { class: "ph-no", text: "Visits" }))),
+      h("thead", null, h("tr", null, h("th", { text: "Day" }), who ? null : h("th", { text: "Technician" }), h("th", { class: "n" }, h("span", { class: "t-long", text: "Clock in" }), h("span", { class: "t-short", text: "In" })), h("th", { class: "n ph-no", text: "First arrival" }),
+        h("th", { class: "n" }, h("span", { class: "t-long", text: "Clock out" }), h("span", { class: "t-short", text: "Out" })), h("th", { class: "n", text: "Hours" }), h("th", { class: "n ph-no", text: "On jobs" }), h("th", { class: "n ph-no", text: "Driving" }), h("th", { class: "ph-no", text: "Visits" }))),
       h("tbody", null, list.slice(0, LIM).map(o => h("tr", { "data-day": o.day, "data-who": o.who },
         h("td", { text: lbDayText(o.day) + (o.day.slice(0, 4) !== today.slice(0, 4) ? `, ${o.day.slice(0, 4)}` : "") }),
         who ? null : h("td", null, h("i", { class: "rev-dot " + (titanMainDept(o.dept) || "o") }), o.who),
-        h("td", { class: "n", text: titanClock(o.start) }), h("td", { class: "n ph-no", text: titanClock(o.arrive) }),
-        h("td", { class: "n" }, o.live ? h("span", { class: "titan-est-st o", text: "On a job now" }) : titanClock(o.end),
-          o.open && !o.live ? h("span", { class: "titan-est-st d titan-nc", title: "A visit with no Done or Canceled: its time on the job isn't counted", text: `${o.open} not closed` }) : null),
+        h("td", { class: "n", text: o.worked ? titanClock(o.start) : "–" }), h("td", { class: "n ph-no", text: titanClock(o.arrive) }),
+        h("td", { class: "n" }, !o.worked ? "–" : o.live ? h("span", { class: "titan-est-st o" }, h("span", { class: "t-long", text: "On a job now" }), h("span", { class: "t-short", text: "On job" }))
+          : o.clocked ? h("span", { class: "titan-est-st o", text: "Clocked in" }) : titanClock(o.end),
+          o.open && !o.live ? h("span", { class: "titan-est-st d titan-nc", title: "A visit with no Done or Canceled: its time on the job isn't counted", text: `${o.open} not closed` }) : null,
+          !o.worked ? h("span", { class: "titan-est-st d titan-nc", title: "Visits but no clock-in: not a day worked, no hours" }, h("span", { class: "t-long", text: "No clock-in" }), h("span", { class: "t-short", text: "No in" })) : null,
+          o.noOut ? h("span", { class: "titan-est-st d titan-nc", title: "Never clocked out: counted to the last thing done" }, h("span", { class: "t-long", text: "No clock-out" }), h("span", { class: "t-short", text: "No out" })) : null),
         h("td", { class: "n" }, h("b", { text: titanDur(o.span) })), h("td", { class: "n ph-no", text: titanDur(o.job) }), h("td", { class: "n ph-no", text: titanDur(o.drive) }),
         h("td", { class: "titan-visits ph-no" },
           o.jobs.map(j => h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: titanTarget(), rel: "noopener", title: "Open the job in ServiceTitan" }, `${j[1]} ↗`)),
           o.njl.map(n => h("span", { class: "titan-nj", text: `${n[2]} ${n[4] == null ? "(open)" : titanDur(n[4] - n[3])}` })))))))) : h("p", { class: "meta", text: "No days here." }),
     list.length > LIM ? h("button", { class: "btn small", type: "button", id: "titanTMore", onclick: () => { titanT.more = (titanT.more || 0) + 1; renderTitan(); } }, `Show ${fmt(Math.min(200, list.length - LIM))} more`) : null);
-  const how = howFold("titanTHow", h("p", { class: "hint", text: "From the technicians' ServiceTitan app: each visit's Dispatch, Arrive and Done (or Canceled), and non-job time (a meeting, the shop). A day, as ServiceTitan counts it: from the first dispatch (or clock-in) to the last job done (or clock-out). On jobs: Arrive to Done. Driving: Dispatch to Arrive (or to Canceled). Idle: the rest of the day, between jobs. A visit never closed (no Done or Canceled) is flagged and its time on the job isn't counted. A person's department: where most of their visits were. Edits made in ServiceTitan show after Read again." }));
+  const how = howFold("titanTHow", h("p", { class: "hint", text: "From ServiceTitan's app: clock in and out, each visit's Dispatch, Arrive and Done (or Canceled), and non-job time (a meal, a meeting, the shop). Hours worked: clock-in to clock-out, less meal; still clocked in today: to now; never clocked out: to the last thing done that day. A day worked: one they clocked in; a day with visits and no clock-in is shown, flagged, with no hours. On jobs: Arrive to Done. Driving: Dispatch to Arrive (or to Canceled). Idle: the rest of the day, between jobs. A visit never closed (no Done or Canceled) is flagged and its time on the job isn't counted. A person's department: where most of their visits were. Edits made in ServiceTitan show after Read again." }));
   box.replaceChildren(...[...head,
     titanT.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanT.err} Showing what was read ${fmtTime(new Date(d.at))}.` })) : null,
     d.more ? h("p", { class: "dlg-err", id: "titanTMoreWarn", text: "So many timesheets that not every one could be read at once: pick fewer days." }) : null,
@@ -28263,7 +28291,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 419;                   // the same number as sw.js's CACHE ("voda-fleet-v419"): both go up with every change
+const APP_BUILD = 420;                   // the same number as sw.js's CACHE ("voda-fleet-v420"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
