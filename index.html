@@ -692,6 +692,11 @@ legend { font-weight: 700; font-size: .85rem; color: var(--muted); padding: 0 4p
 .check input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
 .check small { display: block; color: var(--muted); }
 .dlg-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.titan-depts { display: grid; gap: 4px; margin: 6px 0 12px; max-height: 60vh; overflow-y: auto; }
+.titan-drow { display: grid; grid-template-columns: minmax(0, 1fr) 132px; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel-2, #f4f6fa); }
+.titan-drow.o { background: color-mix(in srgb, #d97706 10%, transparent); }
+.titan-dn { overflow-wrap: anywhere; }
+.titan-dsel { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line, #d0d5dd); background: var(--card, #fff); font: inherit; }
 .dlg-foot .right { display: flex; gap: 8px; margin-left: auto; }
 .dlg-err { margin: 0; color: var(--due); font-weight: 600; }
 .dlg-err:empty { display: none; }
@@ -10229,6 +10234,31 @@ const titanErr = (e, fallback) => (e && e.error === "st_no_keys" ? `Not saved in
   : e && e.error === "st_report_columns" ? `The ServiceTitan report \u201cVODA Hub estimates\u201d is missing ${(e.missing || []).join(", ") || "columns"}. In ServiceTitan open it, Edit Report, tick them, Apply, then Save Changes.`
   : (e && TITAN_ERRORS[e.error]) || errText(e, fallback || "Nothing"));
 let titanLast = null;   // the last test (what came back, when), kept while the app is open
+/** Settings › ServiceTitan › Business units (admins): each business unit and the department it counts in (a guess
+ *  by its name until an admin picks one). Saved for every screen; days already read keep theirs until read again. */
+const TITAN_DEPTS_API = 222;
+const TITAN_DEPT_NAMES = [["r", "Restoration"], ["c", "Cleaning"], ["p", "Repairs"], ["o", "Other"]];
+function openTitanDepts() {
+  const box = h("div", { id: "titanDeptBox", "aria-live": "polite" }, h("p", { class: "loading", text: "Reading ServiceTitan's business units…" }));
+  const show = units => {
+    const sels = units.map(u => h("select", { class: "titan-dsel", "data-name": u.name, "aria-label": `${u.name}: department` },
+      TITAN_DEPT_NAMES.map(([k, t]) => h("option", { value: k, selected: k === u.k }, t))));
+    box.replaceChildren(
+      h("div", { class: "titan-depts", id: "titanDepts" }, units.map((u, i) => h("div", { class: "titan-drow" + (u.k === "o" ? " o" : ""), "data-name": u.name },
+        h("span", { class: "titan-dn" }, u.name, u.set ? null : h("small", { class: "meta", text: " · guessed" })), sels[i]))),
+      h("div", { class: "dlg-foot" }, h("span"), h("div", { class: "right" },
+        h("button", { class: "btn primary", type: "button", id: "titanDeptSave", onclick: async e => {
+          e.target.disabled = true;
+          try {
+            const r = await api("titanDepts", { map: Object.fromEntries(sels.map(x => [x.dataset.name, x.value])) });
+            toast("Saved. Days already read: Read again on them");
+            show(r.units || []);
+          } catch (err) { toast(titanErr(err)); e.target.disabled = false; }
+        } }, "Save"))));
+  };
+  openDialog(h("h3", { id: "dlgTitle", text: "Business units" }), h("p", { class: "hint", text: "The department each ServiceTitan business unit counts in." }), box);
+  api("titanDepts", {}).then(r => { if (box.isConnected) show(r.units || []); }, e => { if (box.isConnected) box.replaceChildren(h("p", { class: "dlg-err", id: "titanDeptErr", text: titanErr(e) })); });
+}
 function openTitanTest() {
   const out = h("div", { id: "titanOut", class: "hcp-out", "aria-live": "polite" });
   const go = async () => {
@@ -10266,7 +10296,8 @@ function openTitanTest() {
   openDialog(
     h("h3", { id: "dlgTitle", text: "ServiceTitan" }),
     h("p", { class: "hint", text: "Reads ServiceTitan through VODA Hub, the read-only app made in its Developer Portal, with the four keys saved in the Google script. Only counts and the departments' and job types' names come back here: no keys, no client names." }),
-    h("div", { class: "hcp-days" }, h("button", { class: "btn primary", type: "button", id: "titanGo", text: "Test connection", onclick: go })),
+    h("div", { class: "hcp-days" }, h("button", { class: "btn primary", type: "button", id: "titanGo", text: "Test connection", onclick: go }),
+      apiLevel >= TITAN_DEPTS_API ? h("button", { class: "btn", type: "button", id: "titanDeptsBtn", text: "Business units", onclick: openTitanDepts }) : null),
     out);
   if (titanLast) show(titanLast.r, titanLast.at);
   else out.replaceChildren(h("p", { class: "meta", id: "titanIdle", text: "Tap Test connection to sign in and read a little of each area (it takes up to a minute)." }));
@@ -20226,7 +20257,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
   supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
-  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDay: "ServiceTitan", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
+  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
   deleteService: "Truck: a service taken off", deleteTruck: "Truck taken off", supplyStatus: "Warehouse: status", saveChecklist: "Warehouse: a checklist", lbRename: "Leaderboard: a rename",
   comClients: "Commercial clients", pcAssign: "Past clients: who calls which", kpiPeople: "KPI: people", kpiImport: "KPI: import", estCall: "Estimates: a call", estCallDays: "Estimates: call days",
@@ -27778,7 +27809,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 407;                   // the same number as sw.js's CACHE ("voda-fleet-v407"): both go up with every change
+const APP_BUILD = 408;                   // the same number as sw.js's CACHE ("voda-fleet-v408"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
