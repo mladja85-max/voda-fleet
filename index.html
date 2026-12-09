@@ -8767,14 +8767,17 @@ function rcptParse(text, today) {
     const l = lines.slice(0, 6).find(x => /[a-z]{3}/i.test(x) && x.length <= 40 && !/receipt|invoice|order|date|customer|page|thank|www\.|http|@|phone|tel\b|fax|repair order|work order|^\d/i.test(x));
     if (l) out.shop = l.replace(/[^\w &'.-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
   }
-  // what was done
+  // what was done (a parts counter's lines too: "Moulding · BK3Z-6110176-CC · $223.71")
   const workRe = /replace|repair|install|labor|filter|wiper|battery|belt|coolant|fluid|flush|service|inspect/i;
+  let parts = 0;
   lines.forEach((l, i) => {
     if (/total|\btax\b|subtotal|balance|amount|payment|visa|mastercard|change due|cash|\bnext\b|\bdue\b|recommend|discount/i.test(l)) return;
     if (i < 3 && !money(l).length) return;   // the shop's name and address at the top ("Valvoline Instant Oil Change")
     const kind = RCPT_KINDS.find(([, re]) => re.test(l));
-    if (!kind && !workRe.test(l)) return;
-    const t = l.replace(/\$?\s?\d{1,3}(?:,\d{3})*\.\d{2}\b/g, "").replace(/\s{2,}/g, " ").replace(/[\s@x×*-]+$/i, "").trim();
+    const pt = rcptPart(l, money(l));
+    if (!kind && !workRe.test(l) && !pt) return;
+    if (pt) parts++;
+    const t = pt ? pt.text : l.replace(/\$?\s?\d{1,3}(?:,\d{3})*\.\d{2}\b/g, "").replace(/\s{2,}/g, " ").replace(/[\s@x×*-]+$/i, "").trim();
     if (t.length >= 3 && !out.work.includes(t)) out.work.push(t.slice(0, 80));
     if (kind) {
       const k = kind[0] === "TM service" && /repair|replace/i.test(l) ? "TM repair" : kind[0];
@@ -8782,11 +8785,40 @@ function rcptParse(text, today) {
     }
   });
   if (out.work.some(l => /repair|replace|install/i.test(l)) && !out.types.some(k => k !== "Oil change" && k !== "Inspection")) out.types.push("Repair");
+  if (parts && !out.types.length) out.types.push("Repair");   // parts only (a parts counter's receipt)
   out.work = out.work.slice(0, 8);
   out.summary = out.work.join("; ").slice(0, 500);
   out.oil = out.types.includes("Oil change");
   out.tm = out.types.some(k => /^TM /.test(k));
+  out.pay = rcptPay(raw, out.date);
   return out;
+}
+/** A parts line: its part number (letters and digits with dashes: BK3Z-6110176-CC, FL-820S), what it is, what it cost
+ *  → { text: "Moulding · BK3Z-6110176-CC · $223.71" }; else null. A plate or an order number isn't a part. */
+function rcptPart(l, amts) {
+  if (/licen[cs]e|plate|\btag\b|\bvin\b|stock|\bunit\b|p\.?\s?o\.?\b|order|invoice|\bro\b|phone|fax|account|acct|approval/i.test(l)) return null;
+  const m = l.match(/(?:^|[\s|#:])((?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{2,8}-[A-Z0-9]{2,9}(?:-[A-Z0-9]{1,5})?)(?=$|[\s|,;])/);
+  if (!m) return null;
+  const no = m[1];
+  if (no.replace(/-/g, "").length < 6 || /^\d{1,2}W-?\d{2}$/i.test(no)) return null;   // too short; an oil's weight (5W-30)
+  if (!amts.length && no.split("-").length < 3) return null;   // two parts and no price: could be anything
+  const words = l.replace(no, " ").split(/[\s|]+/).filter(w => /^[A-Za-z][A-Za-z&/'.]{1,}$/.test(w) && !/^(qty|each|ea|list|net|price|amt|bin|pc|pcs)\.?$/i.test(w)).slice(0, 4);
+  if (!words.length || words.join("").replace(/[^A-Za-z]/g, "").length < 3) return null;
+  const what = words.join(" ").toLowerCase().replace(/^./, c => c.toUpperCase());
+  const amt = amts.length ? "$" + amts[amts.length - 1].toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "";
+  return { text: [what, no, amt].filter(Boolean).join(" · ") };
+}
+/** How a receipt was paid, for the payment note: the card's brand or the way it was paid ("Paid by Mastercard 12/9").
+ *  Never a card's digits. "" when it doesn't say. */
+function rcptPay(raw, date) {
+  const s = String(raw || "");
+  const brand = [["Mastercard", /master\s?card/i], ["Visa", /\bvisa\b/i], ["Amex", /\bamex\b|american express/i], ["Discover", /\bdiscover\s?card\b|\bdiscover\b(?=[\s:]*(?:x|\*|\d|$))/im]].find(([, re]) => re.test(s));
+  const how = brand ? brand[0] : /\bcred(?:it)?\.?\s*c(?:ar)?d\b|\bdebit\b|card\s*(?:tender|payment|type)/i.test(s) ? "card"
+    : /paid by check|\bche(?:ck|que)\s*(?:#|no\.?|number)|\bchk\s*#|tender[a-z]*[\s:]*check/i.test(s) ? "check"
+    : /paid (?:in |by )?cash|cash tender|tender[a-z]*[\s:]*cash|^\s*cash\b/im.test(s) ? "cash" : "";
+  if (!how) return "";
+  const md = isoDay(date) ? ` ${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}` : "";
+  return (how === "cash" ? "Paid in cash" : `Paid by ${how}`) + md;
 }
 const rcptNorm = s => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 /** Which truck a receipt is for: its VIN, then its plate, then (only one truck that close) its miles; else null. */
@@ -8808,13 +8840,17 @@ function rcptBox(t, got, reopen) {
   if (!got) return box;
   box.dataset.id = got.id;
   const p = got.p, found = [p.date ? `date ${lbDayText(p.date)}` : "", isNum(p.miles) ? `${fmt(p.miles)} mi` : "", isNum(p.tmHrs) ? `${fmt(p.tmHrs)} TM hrs` : "",
-    isNum(p.total) ? "$" + p.total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "", p.shop, p.types.length ? p.types.join(", ") : ""].filter(Boolean);
+    isNum(p.total) ? "$" + p.total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "", p.shop, p.types.length ? p.types.join(", ") : "", p.pay || ""].filter(Boolean);
   const warn = [];
   if (!got.read) warn.push(`Google couldn't read this receipt${got.why ? ` (${got.why})` : ""}. It's kept with the service; type what it says.`);
   else if (!found.length) warn.push("Nothing on this receipt looked like a date, miles or a total. It's kept with the service; type what it says.");
   else {
     if (!p.date) warn.push("No date found on it: today is used. Change it if the service was another day.");
-    if (!isNum(p.miles)) warn.push("No miles found on it: type them in.");
+    if (!isNum(p.miles)) {   // (a parts counter's receipt has none): the box keeps the truck's miles
+      const v = t ? currentValues(t) : {}, m = t ? (isNum(v.miles) ? v.miles : t.milesNow) : null;
+      warn.push(!isNum(m) ? "No miles found on it: type them in."
+        : `No miles on it: the truck's ${gpsMiles(t) && m === t.milesNow ? "GPS miles" : "current miles"} (${fmt(m)}) are filled in. Change them if they're off.`);
+    }
     if (!isNum(p.total)) warn.push("No total found on it: type the cost in.");
   }
   if (t && isNum(p.miles) && isNum(t.milesNow) && (p.miles > t.milesNow + 15000 || p.miles < (isNum(t.milesAtOil) ? t.milesAtOil : 0) - 1000)) warn.push(`Check the miles: ${label(t)} was at ${fmt(t.milesNow)} mi.`);
@@ -8875,7 +8911,7 @@ function rcptFill(kind, got) {
     set("sv-date", p.date); set("sv-miles", p.miles); set("sv-shop", p.shop); set("sv-cost", cost); set("sv-hrs", p.tmHrs); set("sv-note", p.summary);
     if (p.oil && $("sv-oil")) $("sv-oil").checked = true;
   } else {
-    set("sr-date", p.date); set("sr-miles", p.miles); set("sr-shop", p.shop); set("sr-cost", cost); set("sr-hrs", p.tmHrs); set("sr-what", p.summary);
+    set("sr-date", p.date); set("sr-miles", p.miles); set("sr-shop", p.shop); set("sr-cost", cost); set("sr-hrs", p.tmHrs); set("sr-what", p.summary); set("sr-pay", p.pay);
     for (const k of p.types) { const b = dlg.querySelector(`input[name="sr-type"][value="${k}"]`); if (b) b.checked = true; }
   }
   dlgDirty = true;
@@ -27953,7 +27989,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 413;                   // the same number as sw.js's CACHE ("voda-fleet-v413"): both go up with every change
+const APP_BUILD = 414;                   // the same number as sw.js's CACHE ("voda-fleet-v414"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
