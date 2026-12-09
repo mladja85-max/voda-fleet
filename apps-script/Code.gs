@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 211;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 212;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -5940,12 +5940,14 @@ function titanDay_(req) {
     });
   }
   const doneOn = function (j) { const d = j.completedOn ? new Date(j.completedOn) : null; return d && !isNaN(d) ? Utilities.formatDate(d, tz, "yyyy-MM-dd") : ""; };
+  const pfirst = titanProjFirst_(Object.keys(jobs).map(function (id) { return jobs[id]; }).filter(function (j) { return !off(j); }), k, names);   // a project: only its first job is new
+  const isNew = function (j) { return !titanLater_(pfirst, j) && !!inDay[String(j.firstAppointmentId || "")]; };
   const row = function (j, fin) {
     const bu = names.bu[String(j.businessUnitId || "")] || "";
     return [String(j.id), String(j.jobNumber || j.id), titanDept_(bu), bu, names.jt[String(j.jobTypeId || "")] || "", techs[String(j.id)] || [], cents(j),
-      inDay[String(j.firstAppointmentId || "")] ? 1 : 0, fin ? doneOn(j) || (last === day ? day : "") : ""];
+      isNew(j) ? 1 : 0, fin ? doneOn(j) || (last === day ? day : "") : ""];
   };
-  const newJobs = Object.keys(jobs).filter(function (id) { return !off(jobs[id]) && inDay[String(jobs[id].firstAppointmentId || "")]; }).length;
+  const newJobs = Object.keys(jobs).filter(function (id) { return !off(jobs[id]) && isNew(jobs[id]); }).length;
   const out = { ok: true, day: day, to: last, today: today, at: new Date().toISOString(), jobs: fin.map(function (j) { return row(j, true); }),
     open: open.map(function (j) { return row(j, false); }), newJobs: newJobs, visits: visits.length, warn: warn, more: !!(done.more || appts.more), ms: REQ_ST_MS_ };
   try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, last === today ? TITAN_TODAY_S : TITAN_PAST_S); } catch (e) { /* too big to keep */ }
@@ -7470,6 +7472,71 @@ function revBooked_(req) {
  *  nothing on its invoice left out; an old Housecall Pro job carried on: only what Housecall Pro didn't count; its
  *  department by its business unit. One line a job a day; its id is Operations' ("st-<job>i<invoice>"). The same answer
  *  as Housecall Pro's, src "st". */
+/* ---- A ServiceTitan project (its jobs: Housecall Pro's segments) is one job: only its first job (its first visit the
+   earliest; an estimate visit with nothing charged isn't one; canceled ones left out) counts as a new job; the others add
+   their money on their own days, not a job. A job in no project: new on its first visit, as before. → { project id: its
+   first job's id ("" none) } for these jobs' projects; a project that can't be read is left out (its jobs each new on
+   their first visit, as before). Kept 15 minutes. ---- */
+const TITAN_PROJ_S = 900;
+const titanPid_ = j => { const p = String((j && j.projectId) || ""); return p && p !== "0" ? p : ""; };
+/** Not its project's first job (so not new): true; a job in no project, or its project not read: false. */
+const titanLater_ = (first, j) => { const p = titanPid_(j); return !!p && first[p] !== undefined && first[p] !== String(j.id); };
+function titanProjFirst_(list, k, names) {
+  const out = {}, off = function (x) { return /cancel/i.test(String((x && (x.jobStatus || x.status)) || "")); };
+  const pids = list.map(titanPid_).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+  if (!pids.length) return out;
+  let cache = null;
+  try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
+  const ck = function (p) { return "st_pfirst_" + k.tenant + "_" + p; };
+  let need = pids;
+  if (cache) {
+    const got = cache.getAll(pids.map(ck)) || {};
+    need = pids.filter(function (p) { const v = got[ck(p)]; if (typeof v === "string") { out[p] = v; return false; } return true; });
+  }
+  if (!need.length) return out;
+  const pr = titanBatch_("/jpm/v2/tenant/{tenant}/projects", "ids", need, k);
+  if (pr.error) return out;
+  const known = {}, ids = {};
+  list.forEach(function (j) { if (j && j.id != null) known[String(j.id)] = j; });
+  pr.list.forEach(function (p) {
+    if (!p || p.id == null) return;
+    if (Array.isArray(p.jobIds)) { ids[String(p.id)] = p.jobIds.map(String); return; }
+    const r = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { projectId: p.id, pageSize: 200 }, k, 2);   // (no jobIds on it: its jobs)
+    if (r.error) return;
+    ids[String(p.id)] = r.list.filter(function (j) { return j && j.id != null; }).map(function (j) { known[String(j.id)] = j; return String(j.id); });
+  });
+  const all = [];
+  Object.keys(ids).forEach(function (p) { Array.prototype.push.apply(all, ids[p]); });
+  const miss = all.filter(function (id, i, a) { return !known[id] && a.indexOf(id) === i; });
+  if (miss.length) {
+    const r = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", miss, k);
+    if (r.error) return out;
+    r.list.forEach(function (j) { if (j && j.id != null) known[String(j.id)] = j; });
+  }
+  const js = all.map(function (id) { return known[id]; }).filter(function (j) { return j && !off(j); });
+  // each job's first visit (its time) and what it charged (an estimate visit with nothing on it isn't the first job)
+  const ap = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", js.map(function (j) { return String(j.firstAppointmentId || ""); }), k);
+  if (ap.error) return out;
+  const startOf = {};
+  ap.list.forEach(function (a) { if (a && a.id != null) startOf[String(a.id)] = String(a.start || ""); });
+  const est = js.filter(function (j) { return /estimate/i.test(names.jt[String(j.jobTypeId || "")] || ""); });
+  const tot = {};
+  if (est.length) {
+    const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", est.map(function (j) { return String(j.invoiceId || ""); }), k);
+    if (inv.error) return out;
+    inv.list.forEach(function (x) { if (x && x.id != null) tot[String(x.id)] = Number(x.total) || 0; });
+  }
+  const put = {};
+  Object.keys(ids).forEach(function (p) {
+    const c = ids[p].map(function (id) { return known[id]; }).filter(function (j) {
+      return j && !off(j) && startOf[String(j.firstAppointmentId || "")] && !(/estimate/i.test(names.jt[String(j.jobTypeId || "")] || "") && !(tot[String(j.invoiceId || "")] > 0));
+    }).sort(function (a, b) { return startOf[String(a.firstAppointmentId)].localeCompare(startOf[String(b.firstAppointmentId)]) || (Number(a.id) - Number(b.id)); });
+    out[p] = c.length ? String(c[0].id) : "";
+    put[ck(p)] = out[p];
+  });
+  if (cache) { try { cache.putAll(put, TITAN_PROJ_S); } catch (e) { /* read again next time */ } }
+  return out;
+}
 function revBookedSt_(future, today, from, k) {
   const tz = Session.getScriptTimeZone();
   const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
@@ -7515,6 +7582,7 @@ function revBookedSt_(future, today, from, k) {
   if (!cu.error) cu.list.forEach(function (x) { if (x && x.id != null) cuBy[String(x.id)] = x; });
   let hcp = null;
   const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(stFrom_()); return hcp[num] || null; };
+  const pfirst = titanProjFirst_(live, k, names);   // a project: only its first job is new
   const depts = {}, list = [], seen = {};
   REV_DEPTS.forEach(function (x) { depts[x] = { cents: 0, jobs: 0, visits: 0 }; });
   let last = "";
@@ -7526,7 +7594,7 @@ function revBookedSt_(future, today, from, k) {
     const x = invBy[String(j.invoiceId || "")], total = Math.round((Number(x ? x.total : j.total) || 0) * 100);
     if (!old && /estimate/i.test(jt) && total <= 0) return;   // an estimate visit: on Estimates, not here
     const dk = old ? old.k : titanDept_(bu), cents = old ? Math.max(0, total - old.c) : total, d = dayOf(a), A = depts[dk] || depts.o;
-    const money = String(a.id) === moneyOf[jid] ? cents : 0, first = !old && String(a.id) === String(j.firstAppointmentId || "");
+    const money = String(a.id) === moneyOf[jid] ? cents : 0, first = !old && !titanLater_(pfirst, j) && String(a.id) === String(j.firstAppointmentId || "");
     A.visits++;
     if (d > last) last = d;
     const key = jid + "|" + d;
@@ -7982,6 +8050,7 @@ function revSyncSt_(list, force) {
   // old Housecall Pro jobs carried on here: what Housecall Pro already counted
   let hcp = null;
   const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(stFrom_()); return hcp[num] || null; };
+  const pfirst = titanProjFirst_(live, k, names);   // a project (Housecall Pro's segments): only its first job is new
   // each job's visits in these days: new on its first visit's day, its money on its last's
   const byJob = {};
   visits.forEach(function (a) { (byJob[String(a.jobId)] = byJob[String(a.jobId)] || []).push(a); });
@@ -8017,7 +8086,7 @@ function revSyncSt_(list, force) {
       seenDay[d] = true;
       const mine = byJob[jid].filter(function (b) { return dayOf(b) === d; });
       const money = mine.some(function (b) { return String(b.id) === moneyId; }) ? cents : 0;
-      const first = !old && mine.some(function (b) { return String(b.id) === String(j.firstAppointmentId || ""); }) ? 1 : 0;
+      const first = !old && !titanLater_(pfirst, j) && mine.some(function (b) { return String(b.id) === String(j.firstAppointmentId || ""); }) ? 1 : 0;
       const owes = money ? Math.min(owesAll, money) : 0;
       A[k2][0] += money;
       if (first) A[k2][1]++;
