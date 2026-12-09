@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 220;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 221;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6679,7 +6679,7 @@ function cashCmp_(rows, have, items, from, to, jf, jt) {
 }
 
 /* ---- Services: each job's service lines (its line items in Housecall Pro: Carpet cleaning, Stretching, Maxim, the
-   card fee, discounts…), kept on the "Service lines" tab and read in turns like Money in. The app adds them up by
+   card fee, discounts…; from the switch on, its invoice's items in ServiceTitan), kept on the "Service lines" tab and read in turns like Money in. The app adds them up by
    service, day by day, as in the TOTAL SERVICES REVENUE workbook; which column a service name goes to is the
    service map (an admin picks it once; the app guesses the rest). ---- */
 const SRV_SHEET = "Service lines";
@@ -6717,7 +6717,7 @@ function srvRows_(s) {
 }
 /** The jobs (each visit) on the Revenue tab's days from..to: id → { day, dep, inv, type, c }. */
 function srvJobs_(from, to, rows) {
-  rows = rows || revRows_(revSheet_(false));
+  rows = rows || revRowsAll_();   // Housecall Pro's days, ServiceTitan's from the switch on
   const out = {};
   Object.keys(rows).sort().forEach(function (d) {
     if (d < from || d > to) return;
@@ -6748,39 +6748,83 @@ function srvLinesOf_(r) {
   });
   return out;
 }
+/** ServiceTitan jobs' service lines (ids "st-<job>i<invoice>"), as Housecall Pro's: each invoice item's name (its
+ *  display name, else its pricebook name), type and money. A job that counts less than its invoice on its day (one moved
+ *  from Housecall Pro: what was counted there is left out): its lines cut to that share. A job with no invoice: none.
+ *  { lines: { id: [[name, kind, cents]] } } | { error } */
+function srvLinesSt_(ids, jobs, k) {
+  const invOf = {};
+  ids.forEach(function (id) { const m = /^st-p?\d+i(\d{1,15})$/.exec(id); if (m) invOf[id] = m[1]; });
+  const r = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", Object.keys(invOf).map(function (id) { return invOf[id]; }), k);
+  if (r.error) return r;
+  const by = {}, out = {};
+  r.list.forEach(function (x) { if (x && x.id != null) by[String(x.id)] = x; });
+  ids.forEach(function (id) {
+    const x = invOf[id] ? by[invOf[id]] : null;
+    if (invOf[id] && !x) return;   // the invoice not found (deleted): read again next time
+    const ls = [];
+    (x && Array.isArray(x.items) ? x.items : []).forEach(function (it) {
+      if (!it) return;
+      const name = stText_(it.displayName || it.skuName || it.description).slice(0, 80) || "(no name)";
+      const amt = it.total !== undefined && it.total !== null ? Number(it.total) : (Number(it.price) || 0) * (it.quantity !== undefined && it.quantity !== null ? Number(it.quantity) || 0 : 1);
+      const c = Math.round((amt || 0) * 100);
+      if (c) ls.push([name, String(it.type || "").slice(0, 20), c]);
+    });
+    const total = Math.round((Number(x && x.total) || 0) * 100), want = jobs[id] ? jobs[id].c : total;
+    if (x && total > 0 && want > 0 && want < total && ls.length) {   // its share
+      let left = want;
+      ls.forEach(function (l, i) { const c = i === ls.length - 1 ? left : Math.round(l[2] * want / total); l[2] = c; left -= c; });
+    }
+    out[id] = ls.filter(function (l) { return l[2]; });
+  });
+  return { lines: out };
+}
 const SRV_BUDGET = 22000, SRV_BATCH = 12;
 /** Reads the service lines of the jobs from..to (on the Revenue tab) not read yet, or whose amount changed (force: all
  *  of them again), the newest first, in turns. { ok, read, failed, left, done } */
 function srvSync_(req) {
-  if (!hcpKey_()) return { ok: false, error: "no_key" };
   const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
   const from = String(req.from || ""), to = String(req.to || "");
   if (!ok(from) || !ok(to) || to < from) return { ok: false, error: "bad_request" };
   const start = Date.now(), s = srvSheet_(true), have = srvRows_(s), jobs = srvJobs_(from, to);
-  const todo = Object.keys(jobs).filter(function (id) { const j = jobs[id], h = have[id]; return j.c !== 0 && (!h || h.c !== j.c || (req.force && h.at < start - 60e3)); })
+  const all = Object.keys(jobs).filter(function (id) { const j = jobs[id], h = have[id]; return j.c !== 0 && (!h || h.c !== j.c || (req.force && h.at < start - 60e3)); })
     .sort(function (a, b) { return jobs[a].day < jobs[b].day ? 1 : jobs[a].day > jobs[b].day ? -1 : 0; });
-  let read = 0, failed = 0;
+  const todo = all.filter(function (id) { return !/^st-/.test(id); }), stTodo = all.filter(function (id) { return /^st-/.test(id); });
+  let read = 0, failed = 0, stop = todo.length && !hcpKey_() ? "no_key" : false, stErr = null;   // (no Housecall Pro key: ServiceTitan's still read)
   const lines = [];
-  for (let i = 0; i < todo.length && Date.now() - start < SRV_BUDGET; i += SRV_BATCH) {
+  // ServiceTitan's: their invoices' items (50 a read)
+  const k = stTodo.length ? titanKeys_() : null;
+  if (k && k.missing.length) stErr = { ok: false, error: "st_no_keys", missing: k.missing };
+  for (let i = 0; !stErr && i < stTodo.length && Date.now() - start < SRV_BUDGET; i += 50) {
+    const part = stTodo.slice(i, i + 50), r = srvLinesSt_(part, jobs, k);
+    if (r.error) { stErr = { ok: false, error: r.error, status: r.status || 0, area: "invoices" }; break; }
+    part.forEach(function (id) {
+      const j = jobs[id];
+      if (!r.lines[id]) { failed++; return; }
+      lines.push([id, j.day, j.dep, j.inv, j.type, j.c, new Date().toISOString(), JSON.stringify(r.lines[id])]);
+      read++;
+    });
+  }
+  for (let i = 0; !stop && i < todo.length && Date.now() - start < SRV_BUDGET; i += SRV_BATCH) {
     const part = todo.slice(i, i + SRV_BATCH);
     const res = hcpGetAll_(part.map(function (id) { return { path: "/jobs/" + encodeURIComponent(id) + "/line_items" }; }));
-    let stop = false;
-    part.forEach(function (id, k) {
-      const ls = srvLinesOf_(res[k]);
-      if (!ls) { failed++; if (res[k] && (res[k].error === "hcp_key" || res[k].error === "hcp_forbidden")) stop = res[k].error; return; }
+    part.forEach(function (id, n) {
+      const ls = srvLinesOf_(res[n]);
+      if (!ls) { failed++; if (res[n] && (res[n].error === "hcp_key" || res[n].error === "hcp_forbidden")) stop = res[n].error; return; }
       const j = jobs[id];
       lines.push([id, j.day, j.dep, j.inv, j.type, j.c, new Date().toISOString(), JSON.stringify(ls)]);
       read++;
     });
-    if (stop) return { ok: false, error: stop };
   }
   if (lines.length) withLock_(function () {
     const now = srvRows_(s), adds = [];
     lines.forEach(function (l) { const h = now[l[0]]; if (h) s.getRange(h.row, 1, 1, SRV_COLS.length).setValues([l]); else { adds.push(l); now[l[0]] = { row: -1 }; } });
     if (adds.length) appendRows_(s, SRV_COLS.length, adds);
   });
-  const left = Math.max(0, todo.length - read - failed);
-  return { ok: true, read: read, failed: failed, left: left, done: left === 0 };
+  if (stop) return { ok: false, error: stop };   // (what was read is kept)
+  if (stErr && !read) return stErr;
+  const left = Math.max(0, all.length - read - failed);
+  return { ok: true, read: read, failed: failed, left: left, done: left === 0, stErr: stErr ? { error: stErr.error, status: stErr.status || 0, missing: stErr.missing } : null };
 }
 /** The jobs from..to (on the Revenue tab) with their service lines: items [[job id, day, department, invoice #, job
  *  type, charged ¢, lines]] (lines null: not read yet); left: still to read; map: the service map; at: newest read. */
