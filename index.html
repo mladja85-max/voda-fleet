@@ -9584,7 +9584,15 @@ const TITAN_DEPS = [["r", "Restoration", "Restoration"], ["c", "Cleaning", "Clea
 const TITAN_STATES = ["VA", "MD", "DC"];
 const TITAN_AREAS = { report: "The report \u201cVODA Hub estimates\u201d", payments: "Payments", names: "Business units and job types", bu: "Business units", jt: "Job types", jobs: "Jobs", appts: "Appointments", invoices: "Invoices", estimates: "Estimates", timesheets: "Job timesheets", calls: "Calls" };
 const TITAN_STALE = 3 * 60e3;                            // today: read again when what's on screen is older than this
-const titanJobUrl = id => `https://go.servicetitan.com/#/Job/Index/${encodeURIComponent(id)}`;
+/** A page of ServiceTitan's office side ("Job/Index/123"). On an Android phone its technician app (ServiceTitan Mobile)
+ *  takes every go.servicetitan.com link and shows its own dashboard, never the job: there the link opens it in Chrome
+ *  (ServiceTitan's office side on a phone: Chrome), the page itself if Chrome isn't there. */
+const titanAndroid = () => /Android/i.test(navigator.userAgent || "");
+const titanHref = path => (titanAndroid()
+  ? `intent://go.servicetitan.com/#/${path}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(`https://go.servicetitan.com/#/${path}`)};end`
+  : `https://go.servicetitan.com/#/${path}`);
+const titanTarget = () => (titanAndroid() ? null : "_blank");   // (Chrome opens on its own; a new tab here would stay blank)
+const titanJobUrl = id => titanHref(`Job/Index/${encodeURIComponent(id)}`);
 const K_TITAN_SUB = "voda.titanSub", K_TITAN_PER = "voda.titanPer";
 const TITAN_WEEK_API = 195;                              // the Google script version that reads a week (Revenue & jobs › Week)
 // day: the day picked (Week: the week it's in, Sunday to Saturday); data: what came back, by titanRange's key; busy: the key being read
@@ -9723,7 +9731,7 @@ function renderTitan() {
   const order = { r: 0, c: 1, p: 2, o: 3 };
   const dayCol = wk && jobs.length;   // a week: the day each job was finished
   const jobRow = (j, fin) => h("tr", { "data-job": j[0], "data-dep": j[2] },
-    h("td", null, h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: "_blank", rel: "noopener", title: "Open in ServiceTitan" }, `${j[1]} ↗`),
+    h("td", null, h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: titanTarget(), rel: "noopener", title: "Open in ServiceTitan" }, `${j[1]} ↗`),
       j[7] ? null : h("small", { class: "meta", text: " · visit 2+" })),
     fin && dayCol ? h("td", { class: "titan-done-on", text: j[8] ? lbDayText(j[8]) : "–" }) : null,
     h("td", null, h("span", { class: "titan-bu" + (j[2] === "o" ? " o" : ""), text: j[3] || "No business unit" })),
@@ -9867,7 +9875,7 @@ function renderTitanEst(box) {
       h("tbody", null, list.slice(0, LIM).map(e => h("tr", { "data-est": e[0], class: e[15] ? "titan-x" : null },
         h("td", { text: lbDayText(e[6]) + (e[6].slice(0, 4) !== today.slice(0, 4) ? `, ${e[6].slice(0, 4)}` : "") }),
         h("td", { text: e[3] || "–" }),
-        h("td", null, e[1] ? h("a", { class: "titan-job", href: titanJobUrl(e[1]), target: "_blank", rel: "noopener", title: "Open the job in ServiceTitan" }, `${e[2] || e[1]} ↗`) : "–"),
+        h("td", null, e[1] ? h("a", { class: "titan-job", href: titanJobUrl(e[1]), target: titanTarget(), rel: "noopener", title: "Open the job in ServiceTitan" }, `${e[2] || e[1]} ↗`) : "–"),
         h("td", { text: e[14] || "–" }),
         h("td", null, h("span", { class: "titan-bu" + (e[8] === "o" ? " o" : ""), text: e[10] || "No business unit" })),
         h("td", { text: (e[12] || []).join(", ") || "–" }),
@@ -10049,7 +10057,7 @@ function renderTitanTime(box) {
           o.open && !o.live ? h("span", { class: "titan-est-st d titan-nc", title: "A visit with no Done or Canceled: its time on the job isn't counted", text: `${o.open} not closed` }) : null),
         h("td", { class: "n" }, h("b", { text: titanDur(o.span) })), h("td", { class: "n ph-no", text: titanDur(o.job) }), h("td", { class: "n ph-no", text: titanDur(o.drive) }),
         h("td", { class: "titan-visits ph-no" },
-          o.jobs.map(j => h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: "_blank", rel: "noopener", title: "Open the job in ServiceTitan" }, `${j[1]} ↗`)),
+          o.jobs.map(j => h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: titanTarget(), rel: "noopener", title: "Open the job in ServiceTitan" }, `${j[1]} ↗`)),
           o.njl.map(n => h("span", { class: "titan-nj", text: `${n[2]} ${n[4] == null ? "(open)" : titanDur(n[4] - n[3])}` })))))))) : h("p", { class: "meta", text: "No days here." }),
     list.length > LIM ? h("button", { class: "btn small", type: "button", id: "titanTMore", onclick: () => { titanT.more = (titanT.more || 0) + 1; renderTitan(); } }, `Show ${fmt(Math.min(200, list.length - LIM))} more`) : null);
   const how = howFold("titanTHow", h("p", { class: "hint", text: "From the technicians' ServiceTitan app: each visit's Dispatch, Arrive and Done (or Canceled), and non-job time (a meeting, the shop). A day, as ServiceTitan counts it: from the first dispatch (or clock-in) to the last job done (or clock-out). On jobs: Arrive to Done. Driving: Dispatch to Arrive (or to Canceled). Idle: the rest of the day, between jobs. A visit never closed (no Done or Canceled) is flagged and its time on the job isn't counted. A person's department: where most of their visits were. Edits made in ServiceTitan show after Read again." }));
@@ -18253,12 +18261,12 @@ const HCP_WEB = "https://pro.housecallpro.com/app/";
 function hcpLink(kind, id, text) {
   // a ServiceTitan job (Operations' days from the switch on): its invoice (the line items; it links to its job), or the job
   const st = /^st-(\d{1,15})(?:i(\d{1,15}))?$/.exec(String(id || ""));
-  if (st) return h("a", { class: "hcp-link", href: st[2] ? `https://go.servicetitan.com/#/EditInvoice/${st[2]}` : titanJobUrl(st[1]), target: "_blank", rel: "noopener noreferrer",
+  if (st) return h("a", { class: "hcp-link", href: st[2] ? titanHref(`EditInvoice/${st[2]}`) : titanJobUrl(st[1]), target: titanTarget(), rel: "noopener noreferrer",
     title: st[2] ? "Open its invoice in ServiceTitan: the line items" : "Open in ServiceTitan", onclick: ev => ev.stopPropagation() }, text);
   // a ServiceTitan estimate (Estimates from the switch on): the estimate itself, its line items (an estimate visit with
   // nothing built yet: its job, above)
   const se = /^st-e(\d{1,15})(?:j(\d{1,15}))?$/.exec(String(id || ""));
-  if (se) return h("a", { class: "hcp-link", href: `https://go.servicetitan.com/#/estimate/${se[1]}`, target: "_blank", rel: "noopener noreferrer", title: "Open the estimate in ServiceTitan: its line items", onclick: ev => ev.stopPropagation() }, text);
+  if (se) return h("a", { class: "hcp-link", href: titanHref(`estimate/${se[1]}`), target: titanTarget(), rel: "noopener noreferrer", title: "Open the estimate in ServiceTitan: its line items", onclick: ev => ev.stopPropagation() }, text);
   if (!id || !/^[A-Za-z0-9_-]{4,80}$/.test(String(id))) return text;
   return h("a", { class: "hcp-link", href: `${HCP_WEB}${kind === "est" ? "estimates" : kind === "cust" ? "customers" : "jobs"}/${encodeURIComponent(id)}`, target: "_blank", rel: "noopener noreferrer",
     title: "Open in Housecall Pro", onclick: ev => ev.stopPropagation() }, text);
@@ -27770,7 +27778,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 406;                   // the same number as sw.js's CACHE ("voda-fleet-v406"): both go up with every change
+const APP_BUILD = 407;                   // the same number as sw.js's CACHE ("voda-fleet-v407"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
