@@ -16960,6 +16960,8 @@ async function priceLoad(scan) {
   }
 }
 const priceCash = c => lbCash(c / 100);
+const priceNum = w => (/^\d/.test(String(w.inv || "")) ? `#${w.inv}` : String(w.inv || ""));   // a ServiceTitan project: "Project 1501"
+const priceLink = w => hcpLink("job", w.link || w.job, priceNum(w));   // ServiceTitan's: its latest job, in ServiceTitan
 const priceChange = w => { const d = w.now - w.was; return `${d < 0 ? "−" : "+"}${lbCash(Math.abs(d) / 100)}${w.was ? ` (${d < 0 ? "−" : "+"}${Math.abs(Math.round(d / w.was * 1000) / 10)}%)` : ""}`; };
 const priceWhen = iso => (iso ? `${fmtWhen(iso).replace(/, \d{4}$/, "")}, ${fmtTime(new Date(iso))}` : "");
 const priceNotesOpen = new Map();                      // warning id → 1 (its newest notes open) or 2 (every note); this window only
@@ -16976,7 +16978,7 @@ function priceCard(w, may) {
   const shown = open === 2 ? notes : notes.slice(0, 3);
   return h("div", { class: "price-card" + (d < 0 ? " down" : " up"), "data-price": w.id, "data-inv": w.inv },
     h("div", { class: "price-who" },
-      h("div", { class: "price-top" }, h("b", { class: "price-inv" }, hcpLink("job", w.job, `#${w.inv}`)), h("span", { class: "price-client", text: w.client || "(no name)" })),
+      h("div", { class: "price-top" }, h("b", { class: "price-inv" }, priceLink(w)), h("span", { class: "price-client", text: w.client || "(no name)" })),
       h("div", { class: "price-line" }, h("span", { class: "price-dep" }, h("i", { class: "rev-dot " + dep[0] }), dep[1]), w.mon ? h("span", { class: "price-chip mon", text: "Monumental" }) : null,
         w.day ? h("span", { class: "price-day", text: `visit ${lbDayText(w.day)}${w.day.slice(0, 4) !== String(clockNow().getFullYear()) ? `, ${w.day.slice(0, 4)}` : ""}` }) : null,
         h("span", { class: "price-day", text: `Noticed ${priceWhen(w.noticed)}` }))),
@@ -16990,14 +16992,14 @@ function priceCard(w, may) {
         !open && notes.length ? h("span", { class: "price-prev", text: notes[0].c }) : null),
       open ? [meta ? h("p", { class: "price-meta", text: meta }) : null,
         notes.length ? shown.map(n => h("p", { class: "price-note" + (n.n ? " new" : "") }, n.n ? h("span", { class: "price-chip new", text: "New" }) : null, n.c))
-          : h("p", { class: "price-note none", text: "No Private notes on the job." }),
+          : h("p", { class: "price-note none", text: w.src === "st" ? "No notes on its jobs in ServiceTitan." : "No Private notes on the job." }),
         open === 1 && notes.length > 3 ? h("button", { class: "btn small ghost price-all", type: "button", onclick: () => { priceNotesOpen.set(w.id, 2); renderRevenue(); } }, `Show all ${notes.length} notes`) : null] : null));
 }
 /** Marking warnings checked: what was found (optional). */
 function priceCheckDlg(list) {
   const err = h("p", { class: "dlg-err", role: "alert" }), note = h("textarea", { id: "priceNote", rows: "3", maxlength: "300", placeholder: "e.g. The adjuster asked for it; Anahi wrote it in the notes" });
-  openDialog(h("h2", { text: list.length === 1 ? `Checked: #${list[0].inv}` : `Mark ${list.length} price changes checked` }),
-    h("p", { class: "meta", text: list.length === 1 ? `${list[0].client || ""} · ${priceCash(list[0].was)} → ${priceCash(list[0].now)} (${priceChange(list[0])})` : list.map(w => `#${w.inv} ${priceChange(w)}`).join(" · ") }),
+  openDialog(h("h2", { text: list.length === 1 ? `Checked: ${priceNum(list[0])}` : `Mark ${list.length} price changes checked` }),
+    h("p", { class: "meta", text: list.length === 1 ? `${list[0].client || ""} · ${priceCash(list[0].was)} → ${priceCash(list[0].now)} (${priceChange(list[0])})` : list.map(w => `${priceNum(w)} ${priceChange(w)}`).join(" · ") }),
     h("div", { class: "field" }, h("label", { for: "priceNote", text: "What you found (optional)" }), note), err,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" },
       h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Cancel" }),
@@ -17065,7 +17067,7 @@ function priceHistoryDlg() {
     box.replaceChildren(bar, sum,
       h("p", { class: "meta", text: `Price changes made ${per === "day" ? "on" : "in"} ${r.label.replace(/^Week of/, "the week of")}${r.to >= today && r.from <= today && per !== "day" ? " (so far)" : ""}: ${fmt(out.n || 0)}, the day each was noticed in Housecall Pro.` }),
       list.length ? h("div", { class: "price-hist", id: "priceHist" }, list.map(w => h("div", { class: "price-hrow" + (w.status === "open" ? " open" : ""), "data-id": w.id },
-        h("b", null, hcpLink("job", w.job, `#${w.inv}`), ` ${w.client || ""}`),
+        h("b", null, priceLink(w), ` ${w.client || ""}`),
         h("span", { text: `${priceCash(w.was)} → ${priceCash(w.now)} (${priceChange(w)})${w.day ? ` · visit ${lbDayText(w.day)}` : ""} · changed ${priceWhen(w.noticed)}` }),
         w.status === "open" ? h("small", { class: "price-hopen", text: "Still to check" })
           : h("small", { text: `Checked by ${w.by || "?"}, ${priceWhen(w.at)}${w.note ? `: ${w.note}` : ""}` }))),
@@ -17081,7 +17083,7 @@ function priceHistoryOld() {
   const list = (priceDoc && priceDoc.checked) || [];
   openDialog(h("h2", { text: "Price changes checked" }),
     list.length ? h("div", { class: "price-hist", id: "priceHist" }, list.map(w => h("div", { class: "price-hrow" },
-      h("b", null, hcpLink("job", w.job, `#${w.inv}`), ` ${w.client || ""}`), h("span", { text: `${priceCash(w.was)} → ${priceCash(w.now)} (${priceChange(w)})${w.day ? ` · visit ${lbDayText(w.day)}` : ""}` }),
+      h("b", null, priceLink(w), ` ${w.client || ""}`), h("span", { text: `${priceCash(w.was)} → ${priceCash(w.now)} (${priceChange(w)})${w.day ? ` · visit ${lbDayText(w.day)}` : ""}` }),
       h("small", { text: `Checked by ${w.by || "?"}, ${priceWhen(w.at)}${w.note ? `: ${w.note}` : ""}` }))))
       : h("p", { class: "meta", text: "None checked yet." }),
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" }))));
@@ -17092,13 +17094,15 @@ function revPriceEl() {
   priceLoad(false);
   const P = priceDoc;
   if (!P) return priceErr ? h("p", { class: "price-ok bad", id: "priceOk", text: `Price changes: ${priceErr}` }) : null;
-  const when = P.scanAt ? `Housecall Pro looked at ${priceWhen(new Date(P.scanAt).toISOString())}` : "Not looked at yet";
+  const at = Math.max(P.scanAt || 0, P.stAt || 0), sys = [P.hcp !== false ? "Housecall Pro" : "", P.st ? "ServiceTitan" : ""].filter(Boolean).join(" and ") || "Housecall Pro";
+  const when = at ? `${sys} looked at ${priceWhen(new Date(at).toISOString())}` : "Not looked at yet";
   const btn = (text, id, f, dis) => h("button", { class: "btn small" + (id === "priceNow" ? "" : " ghost"), type: "button", id, disabled: !!dis, onclick: f }, text);
   // Check now and Mark all checked: only whom the owner of Settings switched on (an older Google script: as before)
   const bulk = !apiLevel || apiLevel < PRICE_BULK_API || !!P.mayBulk;
   const tools = [bulk ? btn(priceBusy ? "Checking…" : "Check now", "priceNow", () => priceLoad(true), priceBusy || !P.connected) : null, btn("History", "priceHistBtn", priceHistoryDlg)].filter(Boolean);
   const setup = P.trigger === false ? h("p", { class: "price-sub", text: "The hourly check isn't running: in the Google Sheet, Extensions > Apps Script, pick priceWatchSetup and press Run once." }) : null;
-  const err = P.err ? h("p", { class: "price-sub bad", text: `Housecall Pro: ${revErrText({ error: P.err })}` }) : null;
+  const err = P.err || P.stErr ? [P.err ? h("p", { class: "price-sub bad", text: `Housecall Pro: ${revErrText({ error: P.err })}` }) : null,
+    P.stErr ? h("p", { class: "price-sub bad", id: "priceStErr", text: `ServiceTitan: ${titanDayErr(Object.assign({ area: "invoices" }, P.stErr))}` }) : null] : null;
   if (!P.open.length) return h("div", { class: "price-ok", id: "priceOk" }, h("span", { text: `✓ No price changes to check · ${when}` }), ...tools, setup, err);
   const n = P.open.length, shown = priceMore ? P.open : P.open.slice(0, 3);
   const toggle = () => { priceOpen = !priceOpen; store.set("voda.priceOpen", priceOpen); renderRevenue(); };
@@ -17107,10 +17111,10 @@ function revPriceEl() {
     h("div", { class: "price-head" },
       h("button", { class: "price-toggle", type: "button", id: "priceToggle", "aria-expanded": String(priceOpen), "aria-controls": "priceList", onclick: toggle },
         h("span", { class: "price-ic", "aria-hidden": "true", text: "!" }),
-        h("span", { class: "price-title" }, h("strong", { text: `${n} price change${n === 1 ? "" : "s"} in Housecall Pro to check` }),
+        h("span", { class: "price-title" }, h("strong", { text: `${n} price change${n === 1 ? "" : "s"} to check` }),
           h("span", { class: "price-show", text: priceOpen ? "Hide ▴" : "Show ▾" }))),
       h("div", { class: "price-tools" }, ...tools, priceOpen && P.mayCheck && bulk && n > 1 ? btn(`Mark all ${n} checked`, "priceAll", () => priceCheckDlg(P.open)) : null)),
-    priceOpen ? howFold("priceHow", h("p", { class: "price-sub", text: `Amounts changed after the job (on a later day, or after it was finished), shown 48 hours after the appointment with where the amount ended up (one line a job; changed back by then: not shown). Changed later than that: shown at once. Housecall Pro doesn't say who: see the Private notes, or the job's Activity feed in Housecall Pro (search the job #). ${when}.` }), "How it's counted") : null,
+    priceOpen ? howFold("priceHow", h("p", { class: "price-sub", text: `Amounts changed after the job (on a later day, or after it was finished), shown 48 hours after the appointment with where the amount ended up (one line a job; changed back by then: not shown). Changed later than that: shown at once. Housecall Pro doesn't say who: see the Private notes, or the job's Activity feed in Housecall Pro (search the job #). ServiceTitan (from the switch on): a project is one line (its jobs' invoices together, so items moved between them for one invoice aren't a change), its last visit the project's latest; the amount is what Operations counts; its jobs' notes show (new: written after the old amount was seen), and its # opens its latest job. ${when}.` }), "How it's counted") : null,
     setup, err,
     priceOpen ? h("div", { class: "price-list", id: "priceList" }, shown.map(w => priceCard(w, P.mayCheck))) : null,
     priceOpen && !P.mayCheck ? h("p", { class: "price-sub", id: "priceWait", text: "Someone switched on for it marks them checked (Settings › Users › Checks price changes)." }) : null,
@@ -27725,7 +27729,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 394;                   // the same number as sw.js's CACHE ("voda-fleet-v394"): both go up with every change
+const APP_BUILD = 395;                   // the same number as sw.js's CACHE ("voda-fleet-v395"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
