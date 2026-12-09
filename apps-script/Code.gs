@@ -536,6 +536,9 @@ function doPost(e) {
       case "payMatch":    // Accounts receivable › Match a payment: who a payment could be from
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(payMatch_(req));
+      case "payMatchRead":   // Match a payment › a screenshot or PDF of the payment: what it says (nothing kept)
+        if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
+        return json_(payMatchRead_(req));
       case "unsentRead":
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         return json_(unsentRead_(req));
@@ -6695,6 +6698,19 @@ const PM_STOP = ["zelle", "venmo", "payment", "payments", "paid", "invoice", "in
 function pmWords_(name, memo) {
   const w = function (t, n) { return String(t || "").toLowerCase().split(/[^a-z0-9']+/).filter(function (x) { return x.length >= n && !/^\d+$/.test(x) && PM_STOP.indexOf(x) === -1; }); };
   return w(name, 3).concat(w(memo, 4)).filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, 8);
+}
+/** A screenshot or PDF of a payment (a Zelle email, a bank's page, a check): { data (base64) } → { text, read, why }.
+ *  Google reads it as it reads a receipt (a Doc for a moment, then the trash); the file itself isn't kept anywhere. */
+function payMatchRead_(req) {
+  let bytes;
+  try { bytes = Utilities.base64Decode(String(req.data || "")); } catch (e) { return { ok: false, error: "bad_request" }; }
+  if (!bytes || !bytes.length) return { ok: false, error: "bad_request" };
+  if (bytes.length > RCPT_MAX) return { ok: false, error: "too_big" };
+  const kind = rcptKind_(bytes);
+  if (!kind) return { ok: false, error: "not_receipt" };
+  let text = "", why = "";
+  try { text = String(rcptOcr_(Utilities.newBlob(bytes, kind, "payment")) || ""); } catch (e) { why = String(e && e.message || e).slice(0, 200); }
+  return { ok: true, text: text.replace(/\uFEFF/g, "").slice(0, 20000), read: !why, why: why };
 }
 /** { cents, day, name, memo, notes: [job ids still owed] } → { paid: the same amount recorded within PM_DAYS of the day
  *  [day, cents, department, job day, invoice #, client, job id], cust: [{ sys, id, name, company, city, balance }],
