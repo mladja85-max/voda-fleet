@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 213;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 214;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9686,7 +9686,12 @@ function pcSorted_(list, by) {
  *  read, page, pages, at } */
 function pcSync_(req, pages) {
   const P = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), now = tmNow_().getTime();
-  if (!hcpKey_()) return { ok: false, error: "no_key" };
+  if (!hcpKey_()) {
+    // Housecall Pro not connected any more: what it was read stays; ServiceTitan's jobs still come in
+    if (P.getProperty(PC_DONE) !== "yes" || req.full === true) return { ok: false, error: "no_key" };
+    const st = pcSyncStRun_(tz);
+    return { ok: !st || st.ok, error: st && !st.ok ? st.error : undefined, done: true, next: false, read: 0, at: Number(P.getProperty(PC_AT)) || 0, st: st };
+  }
   const done = P.getProperty(PC_DONE) === "yes";
   let cur = {};
   try { cur = JSON.parse(P.getProperty(PC_CUR) || "{}") || {}; } catch (e) { cur = {}; }
@@ -9751,8 +9756,117 @@ function pcSync_(req, pages) {
   } else if (passDone) { P.setProperty(PC_AT, String(cur.at)); P.deleteProperty(PC_CUR); }
   else P.setProperty(PC_CUR, JSON.stringify(cur));
   P.setProperty(PC_SORTS, JSON.stringify(sorts));
+  // then ServiceTitan's (from the switch on), once Housecall Pro's changes are all read; its error kept apart
+  const st = passDone && P.getProperty(PC_DONE) === "yes" ? pcSyncStRun_(tz) : null;
   return { ok: true, done: P.getProperty(PC_DONE) === "yes", full: !!cur.full && !backDone, next: !backDone && !passDone, read: jobs.length + custs.length, wrote: out,
-    stage: cur.stage, page: cur.page, pages: total, at: Number(P.getProperty(PC_AT)) || 0, sorts: sorts };
+    stage: cur.stage, page: cur.page, pages: total, at: Number(P.getProperty(PC_AT)) || 0, sorts: sorts, st: st };
+}
+/* ---- Past clients from ServiceTitan (from the switch on): its jobs on the same tabs as Housecall Pro's, so a job
+   finished there restarts the client's clock and one booked (scheduled, on hold) takes them off the lists until it's
+   done, as Housecall Pro's did. An estimate visit with nothing charged is left out (Housecall Pro's estimates weren't
+   jobs); an old Housecall Pro job carried on (its Housecall Pro #) is Housecall Pro's already. Each ServiceTitan client
+   is the same client Housecall Pro had when a phone number is the same, else the same name and house number; else a new
+   client ("st-<id>": their name, phones, ServiceTitan's Do not service). A Commercial client's job reads "(Commercial)".
+   Read with Housecall Pro's (what changed since the last read; the first time: from the switch). ---- */
+const PC_ST_AT = "PC_ST_AT", PC_ST_ERR = "PC_ST_ERR", PC_ST_PAGES = 20, PC_ST_CONTACTS = 300;
+function pcSyncSt_(tz) {
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: true, skipped: "no_keys" };
+  const P = PropertiesService.getScriptProperties(), now = Date.now(), last = Number(P.getProperty(PC_ST_AT)) || 0;
+  const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const since = last ? new Date(last - 15 * 60e3).toISOString() : titanUtc_(stFrom_());
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { modifiedOnOrAfter: since, pageSize: 200 }, k, PC_ST_PAGES);
+  if (jr.error) return fail(jr, "jobs");
+  const list = jr.list.filter(function (j) { return j && j.id != null && j.customerId && !/^\d{1,7}(-\d{1,3})?$/.test(String(j.jobNumber || "")); });
+  if (!list.length) { P.setProperty(PC_ST_AT, String(now)); return { ok: true, read: 0, jobs: 0 }; }
+  const ids = function (f) { return list.map(f).map(String).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; }); };
+  const ap = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", ids(function (j) { return j.firstAppointmentId || ""; }).concat(ids(function (j) { return j.lastAppointmentId || ""; })), k);
+  if (ap.error) return fail(ap, "appts");
+  const apBy = {};
+  ap.list.forEach(function (a) { if (a && a.id != null) apBy[String(a.id)] = a; });
+  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", ids(function (j) { return j.invoiceId || ""; }), k);
+  if (inv.error) return fail(inv, "invoices");
+  const invBy = {};
+  inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", ids(function (j) { return j.customerId || ""; }), k);
+  if (cu.error) return fail(cu, "customers");
+  const cuBy = {};
+  cu.list.forEach(function (c) { if (c && c.id != null) cuBy[String(c.id)] = c; });
+  const lo = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", ids(function (j) { return j.locationId || ""; }), k);
+  const loBy = {};
+  if (!lo.error) lo.list.forEach(function (x) { if (x && x.id != null) loBy[String(x.id)] = x; });
+  // Housecall Pro's clients: by phone, and by name and house number (their jobs' addresses)
+  const crows = pcRows_(PC_CUST, PC_CUST_COLS.length), byPhone = {}, byHouse = {}, nameOf = {};
+  const digits = function (v) { const d = String(v || "").replace(/\D/g, ""); return d.length === 11 && d.charAt(0) === "1" ? d.slice(1) : d; };
+  crows.forEach(function (r) {
+    const id = String(r[0] || "");
+    if (!id || /^st-/.test(id)) return;
+    nameOf[id] = [pickName_(r[1]), pickName_(r[5])].filter(String);
+    [r[2], r[3]].forEach(function (p) { const d = digits(p); if (d.length === 10 && !byPhone[d]) byPhone[d] = id; });
+  });
+  pcRows_(PC_JOBS, PC_JOB_COLS.length).forEach(function (r) {
+    const id = String(r[1] || ""), h = pickHouse_(r[7]);
+    if (!id || /^st-/.test(id) || !h || !nameOf[id]) return;
+    nameOf[id].forEach(function (n) { if (!byHouse[n + "|" + h]) byHouse[n + "|" + h] = id; });
+  });
+  // each ServiceTitan client: their phones (read for each, a few hundred at most a read), then who they are
+  const who = {}, newCust = [];
+  let read = 0;
+  Object.keys(cuBy).forEach(function (cid) {
+    const c = cuBy[cid], phones = [];
+    if (read < PC_ST_CONTACTS) {
+      read++;
+      const r = titanAll_("/crm/v2/tenant/{tenant}/customers/" + encodeURIComponent(cid) + "/contacts", { pageSize: 50 }, k, 1);
+      if (!r.error) r.list.forEach(function (x) { if (x && /phone/i.test(String(x.type || "")) && x.value) phones.push(String(x.value)); });
+    }
+    const loc = list.filter(function (j) { return String(j.customerId) === cid; }).map(function (j) { return loBy[String(j.locationId || "")]; }).filter(Boolean)[0];
+    const house = pickHouse_(((loc && loc.address) || (c.address) || {}).street), nm = pickName_(c.name);
+    const hit = phones.map(digits).filter(function (d) { return byPhone[d]; }).map(function (d) { return byPhone[d]; })[0] || (nm && house ? byHouse[nm + "|" + house] : "") || "";
+    who[cid] = hit || "st-" + cid;
+    if (!hit) {
+      const ph = phones.map(pcPhone_).filter(function (p, i, a) { return p && a.indexOf(p) === i; }), com = /commercial/i.test(String(c.type || ""));
+      newCust.push(["st-" + cid, stText_(c.name).slice(0, 80), ph[0] || "", ph[1] || "", "", com ? stText_(c.name).slice(0, 80) : "", c.doNotService ? "yes" : "", String(c.modifiedOn || "").slice(0, 40), ""]);
+    }
+  });
+  const dayOf = function (v) { const d = new Date(v || ""); return v && !isNaN(d.getTime()) ? Utilities.formatDate(d, tz, "yyyy-MM-dd") : ""; };
+  const rows = [];
+  list.forEach(function (j) {
+    const cid = who[String(j.customerId)];
+    if (!cid) return;
+    const jt = names.jt[String(j.jobTypeId || "")] || "", x = invBy[String(j.invoiceId || "")], cents = Math.round((Number(x ? x.total : j.total) || 0) * 100);
+    const status = String(j.jobStatus || "");
+    const st = /estimate/i.test(jt) && cents <= 0 ? "estimate" : /^completed$/i.test(status) ? "done" : /cancel/i.test(status) ? "canceled" : "open";
+    const firstA = apBy[String(j.firstAppointmentId || "")], lastA = apBy[String(j.lastAppointmentId || "")];
+    const day = st === "done" ? dayOf(lastA && lastA.start) || dayOf(j.completedOn) : dayOf(firstA && firstA.start);
+    const c = cuBy[String(j.customerId)] || {}, a = (loBy[String(j.locationId || "")] || {}).address || {};
+    const addr = [stText_(a.street), stText_(a.city)].filter(String).join(", ").slice(0, 120);
+    const type = (jt + (/commercial/i.test(String(c.type || "")) ? " (Commercial)" : "")).slice(0, 80);
+    rows.push(["st-" + j.id, cid, String(j.jobNumber || j.id).slice(0, 30), st, day, dayOf(j.createdOn), type, addr, String(j.modifiedOn || "").slice(0, 40), "", String(cents)]);
+  });
+  const out = withLock_(function () {
+    const wj = pcUpsert_(PC_JOBS, PC_JOB_COLS, rows), wc = pcUpsert_(PC_CUST, PC_CUST_COLS, newCust);
+    if (wj || wc) pcTouch_();
+    return { jobs: wj, customers: wc };
+  });
+  P.setProperty(PC_ST_AT, String(now));
+  return Object.assign({ ok: true, read: list.length, matched: Object.keys(who).filter(function (c) { return !/^st-/.test(who[c]); }).length }, out);
+}
+/** pcSyncSt_, its error kept (or cleared) for the app. */
+function pcSyncStRun_(tz) {
+  let st = null;
+  try { st = pcSyncSt_(tz); } catch (e) { st = { ok: false, error: "st_unreachable", why: String((e && e.message) || e).slice(0, 120), area: "jobs" }; }
+  if (!st.skipped) PropertiesService.getScriptProperties().setProperty(PC_ST_ERR, st.ok ? "" : JSON.stringify({ error: st.error || "error", status: st.status || 0, why: st.why || "", area: st.area || "jobs" }));
+  return st.skipped ? null : st;
+}
+/** ServiceTitan's side of Past clients for the app: when it was last read (stAt) and, for Admins, its error (stErr). */
+function pcStState_(admin) {
+  const P = PropertiesService.getScriptProperties();
+  if (titanKeys_().missing.length) return {};
+  let err = null;
+  try { err = JSON.parse(String(P.getProperty(PC_ST_ERR) || "null")); } catch (e) { err = null; }
+  return { stAt: Number(P.getProperty(PC_ST_AT)) || 0, stErr: admin && err && err.error ? err : null };
 }
 /** Admin: a step of the first read (or all of it again: full), from the app's "Read from Housecall Pro". */
 function pcSyncStep_(req) {
@@ -9958,7 +10072,8 @@ function pcRead_(req, user) {
   let sync = null;
   let cur = {};
   try { cur = JSON.parse(P.getProperty(PC_CUR) || "{}") || {}; } catch (e) { cur = {}; }
-  if (req.sync !== false && cur.stage !== "back" && (req.force === true || now - (Number(P.getProperty(PC_AT)) || 0) > HCP_STALE_MS) && now - (Number(P.getProperty(PC_BUSY)) || 0) > 90e3) {
+  const readAt = Number(P.getProperty(hcpKey_() ? PC_AT : PC_ST_AT)) || 0;   // (Housecall Pro not connected: ServiceTitan's read)
+  if (req.sync !== false && cur.stage !== "back" && (req.force === true || now - readAt > HCP_STALE_MS) && now - (Number(P.getProperty(PC_BUSY)) || 0) > 90e3) {
     P.setProperty(PC_BUSY, String(now));
     try { sync = pcSync_({}, PC_READ_PAGES); } catch (e) { sync = { ok: false, error: "server", message: String((e && e.message) || e).slice(0, 200) }; }
     P.deleteProperty(PC_BUSY);
@@ -10029,7 +10144,7 @@ function pcRead_(req, user) {
   try { sorts = JSON.parse(P.getProperty(PC_SORTS) || "{}") || {}; } catch (e) { sorts = {}; }
   return Object.assign({ ok: true, ready: true, admin: admin, day: day, today: today, start: start, groups: only(groups), at: Number(P.getProperty(PC_AT)) || 0, now: tmNow_().getTime(),
     reread: admin && P.getProperty(PC_SCHEMA) !== PC_V, rereading: cur.stage === "back",
-    sync: sync && !sync.ok ? { error: sync.error, status: sync.status || 0 } : null, sorts: admin ? sorts : undefined }, who);
+    sync: sync && !sync.ok ? { error: sync.error, status: sync.status || 0 } : null, sorts: admin ? sorts : undefined }, who, pcStState_(admin));
 }
 /** A week, a month or a year (from..to): each group's clients whose day for it falls in the period (week and month: the
  *  list, by day, PC_PERIOD_MAX at most; year: counted by month, with what came of the calls), who's left off, and the
