@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 226;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 227;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -386,6 +386,9 @@ function doPost(e) {
       case "stubEdit":    // Payroll stubs: numbers typed by hand for one person's pay period (Payroll admins)
         if (!canPay_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return stubEditPut_(req, user); }));
+      case "stubDays":    // Payroll stubs: days marked by hand (worked, vacation, sick, paid day off, absent; paid or not)
+        if (!canPay_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return stubDaysPut_(req, user); }));
       case "stubPdf":     // Payroll stubs: one person's stub for a pay period, as a PDF (worked out in the app)
         if (!canPay_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(stubPdfOut_(req));
@@ -13912,7 +13915,8 @@ function stubEditPut_(req, user) {
   lbRows_(s).forEach(function (r) { byKey[r.key] = r; });
   const doc = (lbParse_(byKey[key] ? byKey[key].json : "") || {});
   const people = doc.people && typeof doc.people === "object" ? doc.people : {};
-  Object.keys(people).forEach(function (k) { if (k.toLowerCase() === name.toLowerCase()) delete people[k]; });
+  let marks = null;   // the days marked by hand stay (stubDaysPut_)
+  Object.keys(people).forEach(function (k) { if (k.toLowerCase() === name.toLowerCase()) { if (people[k] && people[k].days) marks = people[k].days; delete people[k]; } });
   const cells = stubEditClean_(req, from), now = new Date().toISOString();
   if (cells) {
     const e = { cells: cells, at: now, by: req.by || (user && user.name) || "" };
@@ -13920,6 +13924,44 @@ function stubEditPut_(req, user) {
     if (note) e.note = note;
     people[name] = e;
   }
+  if (marks) people[name] = Object.assign(people[name] || {}, { days: marks });
+  lbSaveRow_(s, byKey, key, JSON.stringify({ people: people }), now, req.by);
+  return { ok: true, people: people };
+}
+/* Days marked by hand on a stub (Payroll admins): a day he didn't work (or did) as it really was: Worked, Vacation, Sick,
+   Paid day off, Absent, each paid or not (Worked: a work day). In place of what Attendance and Production say for that
+   day; numbers typed by hand still go over it. Kept with the typed numbers: people[name].days = { day: { k, paid, note,
+   at, by } }. */
+const STUB_MARKS = ["work", "vac", "sick", "paid", "absent"];
+/** { from, name, days: { day: { k, paid, note } | null (back to Attendance) } } → { ok, people: that period's }. */
+function stubDaysPut_(req, user) {
+  const from = String(req.from || ""), name = lbTeam_(req.name);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || new Date(from + "T12:00:00Z").getUTCDay() !== 0 || !name || !req.days || typeof req.days !== "object") return { ok: false, error: "bad_request" };
+  const inPeriod = {};
+  for (let i = 0; i < 14; i++) inPeriod[new Date(Date.parse(from + "T12:00:00Z") + i * 864e5).toISOString().slice(0, 10)] = true;
+  const s = paySheet_(true), byKey = {}, key = "edits:" + from;
+  lbRows_(s).forEach(function (r) { byKey[r.key] = r; });
+  const doc = (lbParse_(byKey[key] ? byKey[key].json : "") || {});
+  const people = doc.people && typeof doc.people === "object" ? doc.people : {};
+  const k0 = Object.keys(people).filter(function (k) { return k.toLowerCase() === name.toLowerCase(); })[0] || name;
+  const e = people[k0] && typeof people[k0] === "object" ? people[k0] : {}, days = e.days && typeof e.days === "object" ? e.days : {};
+  const now = new Date().toISOString(), by = supText_(req.by || (user && user.name) || "", 60);
+  let n = 0;
+  Object.keys(req.days).slice(0, 14).forEach(function (day) {
+    if (!inPeriod[day]) return;
+    const m = req.days[day];
+    if (m === null) { if (days[day]) { delete days[day]; n++; } return; }
+    if (!m || typeof m !== "object" || STUB_MARKS.indexOf(String(m.k)) === -1) return;
+    const o = { k: String(m.k), at: now, by: by };
+    if (o.k !== "work") o.paid = m.paid === true;
+    const note = supText_(m.note, 120);
+    if (note) o.note = note;
+    days[day] = o; n++;
+  });
+  if (!n) return { ok: false, error: "bad_request" };
+  if (Object.keys(days).length) e.days = days; else delete e.days;
+  delete people[k0];
+  if (e.cells || e.days) people[k0 === name ? name : k0] = e;
   lbSaveRow_(s, byKey, key, JSON.stringify({ people: people }), now, req.by);
   return { ok: true, people: people };
 }

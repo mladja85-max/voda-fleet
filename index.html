@@ -3052,6 +3052,20 @@ input.emp-filled { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, t
 .stub-note { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--surface); color: var(--ink); }
 .stub-typed { margin: 0; font-size: .86rem; font-weight: 700; color: #b7791f; } .stub-typed-flag { color: #b7791f; font-weight: 800; font-size: .8rem; white-space: nowrap; }
 .stub-hol { display: block; font-size: .7rem; font-weight: 800; color: #b7791f; white-space: nowrap; }
+.stub-hol.mk { display: inline-block; margin-top: 2px; padding: 1px 7px; border-radius: 999px; font-weight: 700; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
+.stub-hol.mk-sick { background: color-mix(in srgb, var(--due) 10%, transparent); color: var(--due); }
+.stub-hol.mk-paid { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+.stub-hol.mk-work { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.stub-hol.mk.unpaid, .stub-hol.mk-absent { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); }
+.stub-mk-btn { margin-left: 6px; border: 0; background: transparent; color: var(--accent); font-weight: 700; cursor: pointer; padding: 0 3px; border-radius: 6px; font-size: .85rem; }
+.stub-mk-btn:hover, .stub-mk-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.stub-card tr.mk-open th, .stub-card tr.mk-open td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.stub-card tr.stub-mk-row td { padding: 0 0 8px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.stub-mk { display: grid; gap: 8px; margin: 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); text-align: left; white-space: normal; }
+.stub-mk-ks, .stub-mk-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.stub-mk-ks .chip-btn[aria-checked="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.stub-mk-paid { justify-self: start; }
+.stub-mk .stub-note { max-width: 420px; }
 .at-paid { all: unset; box-sizing: border-box; display: inline-block; margin-left: 10px; padding: 2px 10px; border-radius: 999px; border: 1.5px solid var(--hol-ink); color: var(--hol-ink); font-size: .78rem; font-weight: 800; line-height: 1.5; cursor: default; vertical-align: middle; }
 button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .at-paid.on { background: var(--hol-ink); color: var(--hol-bg); }
@@ -13481,6 +13495,9 @@ let stubClosed = {};                       // the closed days as set in Attendan
 let stubEdits = {};                        // numbers typed by hand on the stubs: { "2026-12-06": { name: { cells: { day: { col: cents } }, note, at, by } } }
 const STUB_EDIT_API = 190;                 // the Google script version that keeps them
 const STUB_EDIT_COLS = ["pay", "tech", "wa", "wt", "swt", "ot", "bonus"];
+/* Days marked by hand on a stub: what each one is (paid or not, except Worked), and the Google script version keeping them. */
+const STUB_MARKS = { work: "Worked", vac: "Vacation", sick: "Sick", paid: "Paid day off", absent: "Absent" };
+const STUB_DAYS_API = 227;
 /** Someone's typed numbers for a pay period, or null. */
 const stubEditOf = (from, name) => { const e = Object.entries(stubEdits[from] || {}).find(([n]) => n.toLowerCase() === String(name).toLowerCase()); return e ? e[1] : null; };
 /** A closed day on one of his working days (not a Sunday; a Saturday only for a 6-day week), while he's here: { name, paid }
@@ -13582,7 +13599,7 @@ function stubAll(r, months) {
     const payOf = d => (type === "salary" ? (perC + (wdList.indexOf(d) > -1 && wdList.indexOf(d) < remC ? 1 : 0)) / 100 : dayPay);
     const list = days.map(d => {
       const x = stubDay(docOf(d), name, asst, rates, shared);
-      x.day = d; x.ot = 0; x.bonus = 0;
+      x.day = d; x.ot = 0; x.bonus = 0; x.dayPay = payOf(d);
       const a = stubAttOf(attName, d), away = !!(a && AT_DAYS_OFF.includes(a.k));
       // a work day: Production's (his truck, or a day he helped on); for those paid from Attendance, every working day
       // of his week too, unless Attendance marks him away (Off, Sick, Vacation, No call / no show, Company closed)
@@ -13595,6 +13612,14 @@ function stubAll(r, months) {
       // away (Attendance): Vacation and Sick paid as set for him (his Pay tab); Off, No call / no show: nothing
       else if (!x.work && a && (a.k === "vac" || a.k === "sick")) { const paid = a.k === "vac" ? !!su.vac : !!su.sick; x.hol = `${AT_KINDS[a.k]} · ${paid ? "paid" : "not paid"}`; if (paid && here(d) && isWd(d)) { x.holPaid = true; x.pay = payOf(d); } }
       else if (!x.work && a && (a.k === "off" || a.k === "noshow" || a.k === "closed")) x.hol = a.k === "closed" ? "Company closed · not paid" : AT_KINDS[a.k];
+      // a day marked by hand (✎ on the day): Worked, or away (Vacation, Sick, Paid day off, Absent) paid or not, in place
+      // of what Attendance and Production say about it (a paid closed day worked still pays twice)
+      const mk = ed && ed.days && ed.days[d];
+      if (mk && STUB_MARKS[mk.k]) {
+        x.mark = mk; x.holPaid = false; delete x.hol;
+        if (mk.k === "work") { x.work = true; x.pay = cd && cd.paid ? lbRound2(2 * payOf(d)) : payOf(d); if (cd) { x.hol = `${cd.name} · ${cd.paid ? "paid + worked" : "worked"}`; x.holPaid = !!cd.paid; } }
+        else { x.work = false; x.pay = mk.paid ? payOf(d) : 0; x.holPaid = !!mk.paid; x.hol = `${STUB_MARKS[mk.k]} · ${mk.paid ? "paid" : "not paid"}`; }
+      }
       // numbers typed by hand (✎ Change numbers): in place of the ones worked out
       const typed = ed && ed.cells && ed.cells[d];
       if (typed) for (const c of STUB_EDIT_COLS) if (typeof typed[c] === "number") { (x.calc = x.calc || {})[c] = x[c] || 0; x[c] = typed[c] / 100; (x.man = x.man || {})[c] = true; }
@@ -13604,11 +13629,11 @@ function stubAll(r, months) {
     const extra = lbRound2(list.reduce((a, x) => a + x.ot + x.bonus, 0)), typedN = list.reduce((a, x) => a + Object.keys(x.man || {}).length, 0);
     const pay = lbRound2(list.reduce((a, x) => a + x.pay, 0)), checks = [...new Set(list.flatMap(x => x.checks))];
     if (!(dayPay > 0) && !comm && !typedN && !list.some(x => x.work && !x.att)) { idle.push({ name, unit, role, why: "No pay set" }); continue; }   // set him up in Team members › Pay
-    if (!work && !hols && !comm && !typedN && !pay) { idle.push({ name, unit, role, why: "No work days" }); continue; }
+    if (!work && !hols && !comm && !typedN && !pay && !list.some(x => x.mark)) { idle.push({ name, unit, role, why: "No work days" }); continue; }
     if ((work || hols) && !(dayPay > 0)) checks.unshift(type === "salary" ? "No salary set" : type === "hour" ? "No hourly rate set" : "No day rate in Pay rates");
     if (comm === 0 && list.some(x => x.lines.length)) checks.push("Sales with no commission %: check Pay rates");
     if (basis === "att" && !attName && stubAttPeople().length) checks.push("Not found in Attendance: every working day counts (set their employee name in Attendance in Team members › Pay)");
-    out.push({ name, unit, role, kind, asst, basis, type, rates, days: list, work, hols, pay, comm, extra, total: lbRound2(pay + comm + extra), checks, typed: typedN, edit: ed });
+    out.push({ name, unit, role, kind, asst, basis, type, rates, days: list, work, hols, pay, comm, extra, total: lbRound2(pay + comm + extra), checks, typed: typedN, marked: list.filter(x => x.mark).length, edit: ed });
   }
   const order = [...LB_GROUPS, "Office"], kinds = ["tech", "asst", "office"];
   const sorted = out.sort((a, b) => (order.indexOf(a.unit) + 1 || 9) - (order.indexOf(b.unit) + 1 || 9) || kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || a.name.localeCompare(b.name));
@@ -13627,7 +13652,7 @@ async function stubMonths(r) {
   }
   return Object.assign({}, ...Object.values(lbYearCache).map(c => (c && c.months) || {}), (lbData && lbData.months) || {});
 }
-const stubView = { from: "", who: "", edit: false };
+const stubView = { from: "", who: "", edit: false, mark: "" };
 async function openPayStubs() {
   if (apiLevel && apiLevel < STUB_API) {
     openDialog(h("h3", { id: "dlgTitle", text: "Payroll stubs" }),
@@ -13636,7 +13661,7 @@ async function openPayStubs() {
     return;
   }
   if (!stubView.from) stubView.from = stubPeriod(lbAddDays(lbToday(), -1)).from;   // the period that ended yesterday, or this one
-  stubView.who = ""; stubView.edit = false;
+  stubView.who = ""; stubView.edit = false; stubView.mark = "";
   const body = h("div", { class: "stub-body", id: "stubBody" }, h("p", { class: "loading", text: "Working out the stubs…" }));
   openDialog(h("h3", { id: "dlgTitle", text: "Payroll stubs" }), body);
   try { const pr = await api("payRead"); lbRates = payDoc(pr.rates); stubClosed = pr.closed || {}; stubEdits = pr.edits || {}; }
@@ -13649,6 +13674,47 @@ async function openPayStubs() {
   if (f) f._rebuild = () => { const keep = stubView.from; openPayStubs().then(() => { stubView.from = keep; }); };   // back from someone's pay: worked out again
   stubRender();
 }
+/** The row that opens under a day (✎): Worked, Vacation, Sick, Paid day off, Absent; Paid or Not paid (not for Worked);
+ *  a note; Save, the same for the rest of the week's working days, back to Attendance (a mark there). */
+function stubMarkRow(st, x, list, r, span) {
+  const mk = x.mark, su = paySetupOf(st.name), a = /^(Vacation|Sick) · (paid|not paid)$/.exec(x.hol || "");
+  const pick = { k: mk ? mk.k : a ? (a[1] === "Vacation" ? "vac" : "sick") : x.work ? "work" : "absent", paid: mk ? !!mk.paid : a ? a[2] === "paid" : false, note: (mk && mk.note) || "" };
+  const box = h("div", { class: "stub-mk", id: "stubMk" });
+  const wdOk = d => { const w = lbDate(d).getDay(); return w !== 0 && (w !== 6 || (su.wk || (st.unit === "Restoration" ? 6 : 5)) === 6); };
+  const rest = list.filter(y => y.day > x.day && wdOk(y.day));
+  const dayTxt = d => `${LB_WD[lbDate(d).getDay()]} ${lbDate(d).getMonth() + 1}/${lbDate(d).getDate()}`;
+  const save = async (days, msg) => {
+    if (apiLevel && apiLevel < STUB_DAYS_API) { toast("Marking days needs the newest Google script: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
+    box.querySelectorAll("button").forEach(b => { b.disabled = true; });
+    try {
+      const out = await api("stubDays", { from: r.from, name: st.name, days });
+      stubEdits = Object.assign({}, stubEdits, { [r.from]: out.people || {} });
+      stubView.mark = ""; toast(msg);
+    } catch (e) { toast(`Not saved. ${errText(e, "The day")}`); }
+    stubRender();
+  };
+  const one = () => (pick.k === "work" ? { k: "work", note: pick.note } : { k: pick.k, paid: pick.paid, note: pick.note });
+  const label = () => (pick.k === "work" ? "Worked" : `${STUB_MARKS[pick.k]}, ${pick.paid ? "paid" : "not paid"}`);
+  const draw = () => {
+    box.replaceChildren(
+      h("div", { class: "stub-mk-h" }, h("b", { text: `${dayTxt(x.day)} · ${st.name}` }), mk ? h("span", { class: "meta", text: ` marked by ${mk.by || "?"}${mk.at ? `, ${lbDayText(mk.at.slice(0, 10))}` : ""}` }) : null),
+      h("div", { class: "stub-mk-ks", role: "radiogroup", "aria-label": "What the day was" }, Object.entries(STUB_MARKS).map(([k, t]) =>
+        h("button", { class: `chip-btn sm mk-${k}`, type: "button", role: "radio", "data-k": k, "aria-checked": String(pick.k === k), "aria-pressed": String(pick.k === k),
+          onclick: () => { if (pick.k !== k) { pick.k = k; pick.paid = mk && mk.k === k ? !!mk.paid : k === "vac" || k === "paid" ? true : k === "sick" ? !!su.sick : false; } draw(); } }, t))),
+      pick.k === "work" ? h("p", { class: "meta", text: "A work day: their day's pay." }) : h("div", { class: "seg stub-mk-paid", role: "tablist", "aria-label": "Paid or not" },
+        [[true, `Paid ${lbCash(x.dayPay || 0)}`], [false, "Not paid"]].map(([v, t]) =>
+          h("button", { class: "seg-btn", type: "button", "data-paid": String(v), "aria-pressed": String(pick.paid === v), onclick: () => { pick.paid = v; draw(); } }, t))),
+      h("input", { class: "stub-note", id: "stubMkNote", type: "text", maxlength: "120", value: pick.note, placeholder: "Note (optional)", oninput: e => { pick.note = e.target.value; } }),
+      h("div", { class: "stub-mk-acts" },
+        h("button", { class: "btn small primary", type: "button", id: "stubMkSave", onclick: () => save({ [x.day]: one() }, `${dayTxt(x.day)}: ${label()}.`) }, "Save"),
+        rest.length ? h("button", { class: "btn small", type: "button", id: "stubMkRest", onclick: () => save(Object.fromEntries([x].concat(rest).map(y => [y.day, one()])), `${dayTxt(x.day)} – ${dayTxt(rest[rest.length - 1].day)}: ${label()}.`) },
+          `Same for ${LB_WD[lbDate(rest[0].day).getDay()]}${rest.length > 1 ? ` – ${LB_WD[lbDate(rest[rest.length - 1].day).getDay()]}` : ""}`) : null,
+        mk ? h("button", { class: "btn small ghost", type: "button", id: "stubMkClear", onclick: () => save({ [x.day]: null }, `${dayTxt(x.day)}: back to Attendance.`) }, "Back to Attendance") : null,
+        h("button", { class: "btn small ghost", type: "button", id: "stubMkCancel", onclick: () => { stubView.mark = ""; stubRender(); } }, "Cancel")));
+  };
+  draw();
+  return h("tr", { class: "stub-mk-row" }, h("td", { colspan: String(span) }, box));
+}
 async function stubRender() {
   const body = $("stubBody");
   if (!body) return;
@@ -13658,7 +13724,7 @@ async function stubRender() {
   await stubAttLoad(r);
   if (!$("stubBody")) return;
   const all = stubAll(r, months), st = stubView.who ? all.find(x => x.name === stubView.who) : null;
-  const step = n => { stubView.from = lbAddDays(r.from, 14 * n); stubView.who = ""; stubView.edit = false; stubRender(); };
+  const step = n => { stubView.from = lbAddDays(r.from, 14 * n); stubView.who = ""; stubView.edit = false; stubView.mark = ""; stubRender(); };
   const bar = h("div", { class: "stub-bar" },
     h("button", { class: "btn small", type: "button", id: "stubPrev", "aria-label": "Earlier", onclick: () => step(-1) }, "‹"),
     h("strong", { id: "stubLabel", text: `Pay period ${lbSpanText(r.from, r.to)}${r.to >= today && r.from <= today ? " (in progress)" : r.from > today ? " (to come)" : ""}` }),
@@ -13669,12 +13735,13 @@ async function stubRender() {
     body.replaceChildren(bar,
       all.length ? h("div", { class: "lb-scroll" }, h("table", { class: "stub-list", id: "stubList" },
         h("thead", null, h("tr", null, ["Person", "Role", "Work days", "Salary pay", "Commissions", "Total pay", ""].map((t, i) => h("th", { class: (i >= 2 && i <= 5 ? "n" : "") + (i >= 1 && i <= 4 ? " ph-no" : ""), text: t })))),
-        h("tbody", null, all.map(x => h("tr", { "data-name": x.name, role: "button", tabindex: "0", onclick: () => { stubView.who = x.name; stubRender(); }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } },
+        h("tbody", null, all.map(x => h("tr", { "data-name": x.name, role: "button", tabindex: "0", onclick: () => { stubView.who = x.name; stubView.mark = ""; stubRender(); }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } },
           h("td", null, h("strong", { text: x.name }), x.unit ? h("small", { class: `lb-unit ${x.unit}`, text: ` ${x.unit}` }) : null),
           h("td", { class: "ph-no", text: (LB_ROLES[x.role] || (x.kind === "office" ? "Office" : "No role")) + (x.type === "salary" ? " · salary" : x.type === "hour" ? " · hourly" : "") }), h("td", { class: "n ph-no", text: fmt(x.work) + (x.hols ? ` + ${x.hols} paid` : ""), title: x.hols ? `${x.work} work days and ${x.hols} paid ${x.hols === 1 ? "holiday" : "holidays"}` : "" }), h("td", { class: "n ph-no", text: money(x.pay) }), h("td", { class: "n ph-no", text: money(x.comm) }),
           h("td", { class: "n" }, h("b", { text: lbCash(x.total) })),
           h("td", null, x.checks.length ? h("span", { class: "stub-flag", title: x.checks.join("\n"), text: `⚑ ${x.checks.length === 1 ? "check" : x.checks.length + " checks"}` }) : null,
-            x.typed ? h("span", { class: "stub-typed-flag", title: `${x.typed} ${x.typed === 1 ? "number" : "numbers"} typed by hand${x.edit && x.edit.note ? `: ${x.edit.note}` : ""}`, text: " ✎ changed" }) : null)))),
+            x.typed ? h("span", { class: "stub-typed-flag", title: `${x.typed} ${x.typed === 1 ? "number" : "numbers"} typed by hand${x.edit && x.edit.note ? `: ${x.edit.note}` : ""}`, text: " ✎ changed" }) : null,
+            x.marked ? h("span", { class: "stub-typed-flag", title: x.days.filter(d => d.mark).map(d => `${lbDayText(d.day)}: ${d.hol || STUB_MARKS[d.mark.k]}`).join("\n"), text: ` ✎ ${x.marked} day${x.marked === 1 ? "" : "s"} marked` }) : null)))),
         h("tfoot", null, h("tr", { class: "tot" }, h("th", { text: `Total · ${all.length} ${all.length === 1 ? "person" : "people"}` }), h("td", { class: "ph-no" }), h("td", { class: "n ph-no", text: fmt(tot.work) }),
           h("td", { class: "n ph-no", text: lbCash(tot.pay) }), h("td", { class: "n ph-no", text: lbCash(tot.comm) }), h("td", { class: "n", text: lbCash(tot.total) }), h("td"))))) : h("p", { class: "meta", id: "stubNone", text: "No work days or sales in Production for this pay period." }),
       all.idle && all.idle.length ? h("details", { class: "stub-idle", id: "stubIdle", open: all.idle.some(x => x.why === "No pay set") },
@@ -13689,9 +13756,14 @@ async function stubRender() {
   const rowTot = x => lbRound2(cols.reduce((a, [c]) => a + val(x, c), 0));
   const sumOf = list => Object.fromEntries(cols.map(([c]) => [c, lbRound2(list.reduce((a, x) => a + val(x, c), 0))]));
   const totRow = (label, o, cls) => h("tr", { class: cls }, h("th", { colspan: "2", text: label }), cols.map(([c]) => h("td", { class: "n", text: lbCash(o[c]) })), h("td", { class: "n", text: lbCash(lbRound2(cols.reduce((a, [c]) => a + o[c], 0))) }));
-  const week = (list, label) => [...list.map(x => { const dt = lbDate(x.day);
-    return h("tr", { "data-day": x.day, class: (x.work || x.holPaid ? "" : "off") + (x.hol ? " hol" : "") }, h("th", { text: LB_WD[dt.getDay()] }),
-      h("td", { class: "dt" }, `${dt.getMonth() + 1}/${dt.getDate()}`, x.hol ? h("small", { class: "stub-hol", text: x.hol }) : null),
+  const canMark = !editing && (!apiLevel || apiLevel >= STUB_DAYS_API);
+  const week = (list, label) => [...list.flatMap(x => { const dt = lbDate(x.day);
+    const tr = h("tr", { "data-day": x.day, class: (x.work || x.holPaid ? "" : "off") + (x.hol ? " hol" : "") + (x.mark ? " marked" : "") + (stubView.mark === x.day ? " mk-open" : "") }, h("th", { text: LB_WD[dt.getDay()] }),
+      h("td", { class: "dt" }, `${dt.getMonth() + 1}/${dt.getDate()}`,
+        canMark ? h("button", { class: "stub-mk-btn", type: "button", "data-day": x.day, "aria-expanded": String(stubView.mark === x.day), "aria-label": `${LB_WD[dt.getDay()]} ${dt.getMonth() + 1}/${dt.getDate()}: mark the day`,
+          title: "Mark the day: worked, or away (paid or not)", onclick: () => { stubView.mark = stubView.mark === x.day ? "" : x.day; stubRender(); } }, "✎") : null,
+        x.hol ? h("small", { class: "stub-hol" + (x.mark ? ` mk mk-${x.mark.k}${x.mark.k !== "work" && !x.mark.paid ? " unpaid" : ""}` : ""), text: x.hol + (x.mark && x.mark.by ? ` · ${x.mark.by.split(" ")[0]}` : ""), title: x.mark && x.mark.note ? x.mark.note : "" })
+          : x.mark ? h("small", { class: "stub-hol mk mk-work", text: `Worked · ${x.mark.by ? x.mark.by.split(" ")[0] : "marked"}`, title: x.mark.note || "" }) : null),
       cols.map(([c], i) => {
         const man = x.man && x.man[c];
         if (editing) return h("td", { class: "n" + (man ? " man" : ""), "data-c": c }, h("input", { class: "stub-in", type: "text", inputmode: "decimal", "data-day": x.day, "data-c": c, "aria-label": `${LB_WD[dt.getDay()]} ${dt.getMonth() + 1}/${dt.getDate()}, ${cols[i][1]}`,
@@ -13699,7 +13771,8 @@ async function stubRender() {
         return h("td", { class: "n" + (man ? " man" : ""), "data-c": c, title: man ? `Typed by hand: ${lbCash(val(x, c))} · worked out: ${lbCash((x.calc || {})[c] || 0)}` : "" },
           i === 0 && !x.work && !x.holPaid && !rowTot(x) && !man ? h("span", { class: "stub-off", text: x.hol ? "CLOSED" : "DAY OFF" }) : money(val(x, c)));
       }),
-      h("td", { class: "n" }, h("b", { text: money(rowTot(x)) }))); }), totRow(label, sumOf(list), "wk")];
+      h("td", { class: "n" }, h("b", { text: money(rowTot(x)) })));
+    return stubView.mark === x.day && canMark ? [tr, stubMarkRow(st, x, list, r, cols.length + 3)] : [tr]; }), totRow(label, sumOf(list), "wk")];
   const w1 = st.days.slice(0, 7), w2 = st.days.slice(7);
   const head = h("tr", null, h("th", { text: "Day" }), h("th", { text: "Date" }), cols.map(([, t]) => h("th", { class: "n", text: t })), h("th", { class: "n", text: "Total pay" }));
   const lines = st.days.filter(x => x.lines.length).map(x => h("li", null, h("b", { text: `${LB_WD[lbDate(x.day).getDay()]} ${lbDate(x.day).getMonth() + 1}/${lbDate(x.day).getDate()}: ` }),
@@ -13761,7 +13834,7 @@ async function stubRender() {
       h("tfoot", null, totRow("Total 2 weeks", sumOf(st.days), "tot")))),
     lines.length ? h("details", { class: "stub-lines", id: "stubLines" }, h("summary", { text: "What each commission is" }), h("ul", null, lines)) : null,
     editing ? null : h("div", { class: "dlg-foot" },
-      h("button", { class: "btn", type: "button", id: "stubEditBtn", onclick: () => { stubView.edit = true; stubRender(); } }, "✎ Change numbers"),
+      h("button", { class: "btn", type: "button", id: "stubEditBtn", onclick: () => { stubView.edit = true; stubView.mark = ""; stubRender(); } }, "✎ Change numbers"),
       h("div", { class: "right" }, pdfBtn, h("button", { class: "btn", type: "button", onclick: () => closeDialog(), text: "Close" })))].filter(Boolean));
   if (editing) body.querySelector("input.stub-in")?.focus();
 }
@@ -27880,7 +27953,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 412;                   // the same number as sw.js's CACHE ("voda-fleet-v412"): both go up with every change
+const APP_BUILD = 413;                   // the same number as sw.js's CACHE ("voda-fleet-v413"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
