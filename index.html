@@ -25286,7 +25286,7 @@ function ofRange(per, off) {
    serviced, the change ---- */
 const OF_BK_API = 107;                                   // the Google script version that keeps the booked jobs
 const OF_BK_XL_API = 108;                                // the version that saves Booked jobs from the Excel
-const OF_BK_HOW = { tag: "Tag in Housecall Pro", pc: "Past clients call", est: "Estimate call", admin: "Picked by an admin", out: "Office" };
+const OF_BK_HOW = { tag: "Tag in Housecall Pro", st: "Made it in ServiceTitan", pc: "Past clients call", est: "Estimate call", admin: "Picked by an admin", out: "Office" };
 const OF_BK_PICK_API = 143;                              // ... and keeps the Admins' picks (Who booked each job)
 const ofBk = { docs: {}, loading: {}, err: "", old: false, after: 0, open: "" };
 /** Those days' booked jobs (kept 5 minutes; Update reads them again); null the first time, while they load. */
@@ -25324,7 +25324,7 @@ function ofBkSum(jobs) {
  *  change, the day it was booked, its status and who it's credited to (how). */
 function ofBkRowEl(j, showDay, showWho) {
   const diff = j.st === "d" && j.bc > 0 && j.fc != null ? j.fc - j.bc : null;
-  const st = j.st === "x" ? "Canceled" : j.st === "d" ? (j.pf ? "Paid in full, not finished in Housecall Pro" : "Serviced") : "Not serviced yet";
+  const st = j.st === "x" ? "Canceled" : j.st === "d" ? (j.pf ? `Paid in full, not finished in ${/^st-/.test(j.jid || "") ? "ServiceTitan" : "Housecall Pro"}` : "Serviced") : "Not serviced yet";
   const how = j.how === "admin" ? `Picked by ${j.pickBy || "an admin"}${showWho ? `: ${j.name}` : ""}` : j.how === "out" ? `Office (${j.pickBy || "an admin"})`
     : j.how ? `${OF_BK_HOW[j.how] || j.how}${showWho ? `: ${j.name}` : ""}` : "Not credited to anyone";
   return h("li", { class: "of-bk-row", "data-inv": j.inv, "data-st": j.st },
@@ -25418,12 +25418,13 @@ function ofBkFootEl(bk, per, cfg) {
   const names = cfg.people.map(x => x.name).slice(0, 3);
   const out = [];
   if (bk.err && bk.connected) out.push(h("p", { class: "dlg-err", text: `The hourly check of Housecall Pro didn't run: ${HCP_ERRORS[bk.err] || bk.err}` }));
+  if (bk.bkStErr && isAdmin()) out.push(h("p", { class: "dlg-err", id: "ofBkStErr", text: `ServiceTitan's bookings couldn't be read just now: ${titanDayErr(Object.assign({ area: "jobs" }, bk.bkStErr))}` }));
   if (isAdmin() && apiLevel >= OF_BK_PICK_API) out.push(per === "day" ? ofBkWhoEl(bk, per, cfg)
     : howFold("ofBkWhoFold", ofBkWhoEl(bk, per, cfg), `Who booked each job${none.length ? ` (${none.length} not credited)` : ""}`));
   else if (none.length) out.push(howFold("ofBkNone", h("div", {},
-    h("p", { class: "hint", text: `Add a tag "Booked: ${names[0] || "name"}" to the job in Housecall Pro (or mark the call Booked in the app): within the hour it counts for her.` }),
+    h("p", { class: "hint", text: `A ServiceTitan job counts for whoever of the office made it there. In Housecall Pro: add a tag "Booked: ${names[0] || "name"}" to the job (or mark the call Booked in the app): within the hour it counts for her.` }),
     h("ul", { class: "of-bk-list" }, none.map(j => ofBkRowEl(j, per !== "day", true)))), `Booked, not on anyone's scorecard (${none.length})`));
-  out.push(howFold("ofBkHow", h("p", { class: "hint", text: `Booked jobs: the jobs on the schedule for these days in Housecall Pro (the day of their first visit; a job's visits count once), whenever they were booked. A canceled job isn't counted (it shows as canceled). Who booked it: an admin's pick (Who booked each job), else the tag "Booked: <name>" on the job, else a call she marked Booked in the app (Past clients, Office › Estimates) for that client within 3 days of booking it. Booked revenue: each job's amount when it was booked (one priced later, before the visit: that price; one booked before ${bk.since ? lbDayText(bk.since) : "the app kept them"}: its amount that day). Increase / decrease: once every visit is done (finished in Housecall Pro, or its invoice paid in full once its day has gone by), what the job came to (less a card fee line) against that; jobs booked at $0 aren't in it. Read from Housecall Pro every hour. Days before ${bk.since ? lbDayText(bk.since) : "then"}: Booked jobs is the number from the Excel's SCHEDULED / COMPLETED column (Load from Excel › Only Booked jobs), with no amounts.` }), "How booked jobs are counted"));
+  out.push(howFold("ofBkHow", h("p", { class: "hint", text: `Booked jobs: the jobs on the schedule for these days in Housecall Pro (the day of their first visit; a job's visits count once), whenever they were booked. A canceled job isn't counted (it shows as canceled). Who booked it: an admin's pick (Who booked each job), else the tag "Booked: <name>" on the job, else a call she marked Booked in the app (Past clients, Office › Estimates) for that client within 3 days of booking it. Booked revenue: each job's amount when it was booked (one priced later, before the visit: that price; one booked before ${bk.since ? lbDayText(bk.since) : "the app kept them"}: its amount that day). Increase / decrease: once every visit is done (finished in Housecall Pro, or its invoice paid in full once its day has gone by), what the job came to (less a card fee line) against that; jobs booked at $0 aren't in it. Read from Housecall Pro every hour. ServiceTitan (from the switch on): its jobs the same way, each credited to whoever of the office made it there (someone not on People: a Booked mark, as above); a project counts once (its first job), and one whose first job came before the switch isn't a new booking. Days before ${bk.since ? lbDayText(bk.since) : "then"}: Booked jobs is the number from the Excel's SCHEDULED / COMPLETED column (Load from Excel › Only Booked jobs), with no amounts.` }), "How booked jobs are counted"));
   return h("div", { class: "of-bk-foot", id: "ofBkFoot" }, out);
 }
 /** All CSRs, beside the Scorecard's list: the jobs they booked in all (from incoming and outbound calls) and their % of
@@ -27761,7 +27762,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 399;                   // the same number as sw.js's CACHE ("voda-fleet-v399"): both go up with every change
+const APP_BUILD = 400;                   // the same number as sw.js's CACHE ("voda-fleet-v400"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
