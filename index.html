@@ -15581,7 +15581,7 @@ async function srvFixJob() {
   } catch (e) { /* tried again the next time the lines are read */ }
   finally { srvSt.fixing = false; }
 }
-/** Reads the jobs' service lines from Housecall Pro in turns until they're all read (force: all again: Read again). */
+/** Reads the jobs' service lines (Housecall Pro's, ServiceTitan's from the switch on) in turns until they're all read (force: all again: Read again). */
 async function srvSync(from, to, force) {
   if (srvSt.syncing || (!force && !retryDue("srvSync"))) return;
   srvSt.syncing = true; srvSt.err = ""; srvPaint();
@@ -15598,7 +15598,7 @@ async function srvSync(from, to, force) {
   if (srvDoc) srvDoc.t = 0;
   srvRedraw();
 }
-const srvStatusText = () => (srvSt.syncing ? `Reading the jobs' service lines from Housecall Pro…${srvSt.left ? ` ${fmt(srvSt.left)} job${srvSt.left === 1 ? "" : "s"} to go` : ""}` : "");
+const srvStatusText = () => (srvSt.syncing ? `Reading the jobs' service lines…${srvSt.left ? ` ${fmt(srvSt.left)} job${srvSt.left === 1 ? "" : "s"} to go` : ""}` : "");
 function srvPaint() { const el = $("srvSyncing"); if (el) el.textContent = srvStatusText(); }
 /** A line's column: the service map's, else the guess; carpet cleaning on a Commercial job is Commercial carpet; a line
  *  Housecall Pro marks as a discount (its kind) is a discount, whatever its name (unless set to Not counted). */
@@ -15615,10 +15615,10 @@ const srvAmt = (k, cents) => (SRV_LESS.has(k) ? -Math.abs(cents) : cents);
 /** A job's lines: each one's column and money (¢). A discount given as a percent on the whole job (25% off)
  *  comes from Housecall Pro as the percent (25 → $25.00), not the money: when the job's total only works out with it
  *  read as a percent of the other lines, it's what was taken off (the rest less the job's total). */
-function srvJobLines(doc, lines, dep, type, c) {
+function srvJobLines(doc, lines, dep, type, c, id) {
   const out = lines.map(([name, kind, raw]) => { const key = srvKey(doc, name, dep, type, kind); return { name, key, cents: key === "skip" ? raw : srvAmt(key, raw) }; });
   const less = out.filter(l => SRV_LESS.has(l.key));
-  if (less.length !== 1) return out;
+  if (less.length !== 1 || /^st-/.test(String(id || ""))) return out;   // (ServiceTitan's discounts come as money)
   const pct = -less[0].cents, rest = out.reduce((n, l) => n + (l === less[0] ? 0 : l.cents), 0);
   if (pct > 0 && pct <= 10000 && rest - pct !== c && rest > c && Math.abs(rest - Math.round(rest * pct / 10000) - c) <= 1) { less[0].cents = c - rest; less[0].pct = pct / 100; }
   return out;
@@ -15633,7 +15633,7 @@ function srvSum(doc, a, b) {
     if (!Array.isArray(lines)) { if (c) o.unread++; continue; }
     o.jobs++;
     let sum = 0;
-    for (const { name, key, cents } of srvJobLines(doc, lines, dep, type, c)) {
+    for (const { name, key, cents } of srvJobLines(doc, lines, dep, type, c, id)) {
       const low = String(name).toLowerCase();
       sum += cents;
       const nm = o.names.get(low) || { name, low, cents: 0, jobs: new Set(), deps: {} };
@@ -15685,7 +15685,7 @@ function srvOfficeEl() {
         h("button", { class: "btn small", type: "button", id: "srvPrev", "aria-label": "Earlier", onclick: () => step(-1) }, "‹"),
         h("strong", { id: "srvLabel", text: r.label + (r.to >= today && r.from <= today && per !== "day" ? " (so far)" : "") }),
         h("button", { class: "btn small", type: "button", id: "srvNext", "aria-label": "Later", disabled: off >= 0, onclick: () => step(1) }, "›")),
-    h("button", { class: "btn small", type: "button", id: "srvReadBtn", disabled: srvSt.syncing || r.from > today, title: "Read these days' service lines from Housecall Pro again", onclick: () => srvSync(r.from, to, true) }, "Read again"));
+    h("button", { class: "btn small", type: "button", id: "srvReadBtn", disabled: srvSt.syncing || r.from > today, title: "Read these days' service lines again", onclick: () => srvSync(r.from, to, true) }, "Read again"));
   return [bar, ...srvEl(per, r, today)];
 }
 /** The services for the period on screen. */
@@ -15762,7 +15762,7 @@ function srvEl(per, r, today) {
   if (o.notIn) notes.push(h("p", { class: "hint", id: "srvNotIn", text: `The jobs' totals differ from their lines by ${lbCash(o.notIn / 100)} on ${fmt(o.notInN)} job${o.notInN === 1 ? "" : "s"} (a discount or tax on the job, not on a line). Operations counts the jobs' totals; this counts the lines.` }));
   const xlBtn = h("button", { class: "btn small", type: "button", id: "srvXlBtn", disabled: per !== "month" ? true : null, title: per !== "month" ? "Pick a month: your workbook has a tab per month" : "Compare this month with its tab in your workbook",
     onclick: () => srvXlPick(o, r) }, "Check against my Excel");
-  const how = howFold("srvHow", h("p", { class: "hint", text: "Total Services Revenue: each job's lines in Housecall Pro (its services, the card fee, discounts), on the job's day, in the columns of the TOTAL SERVICES REVENUE workbook. Total: the services and the card fee less the discounts. Cleaning: all but Water, Mold and Repair (with the card fee, less the discounts), as in the workbook; Restoration: Water and Mold; Repairs: Repair. Position: the services by money (not the card fee or discounts). Check against my Excel reads the workbook on this device; the file isn't sent anywhere." }), "How it's counted");
+  const how = howFold("srvHow", h("p", { class: "hint", text: "Total Services Revenue: each job's lines in Housecall Pro (its services, the card fee, discounts), on the job's day; from the switch on, its invoice's items in ServiceTitan (a job moved from Housecall Pro: its items cut to what's counted in ServiceTitan), in the columns of the TOTAL SERVICES REVENUE workbook. Total: the services and the card fee less the discounts. Cleaning: all but Water, Mold and Repair (with the card fee, less the discounts), as in the workbook; Restoration: Water and Mold; Repairs: Repair. Position: the services by money (not the card fee or discounts). Check against my Excel reads the workbook on this device; the file isn't sent anywhere." }), "How it's counted");
   const cmpBtn = h("button", { class: "btn small", type: "button", id: "srvCmpBtn", title: "Why these numbers differ from Operations, step by step, with the jobs behind each", onclick: () => srvCmpDlg(doc, r, to, today) }, "Compare with Operations");
   return [status, tiles, h("div", { class: "rp-actions srv-acts" }, cmpBtn, xlBtn), table, namesBox, days, ...notes, how];
 }
@@ -15785,7 +15785,7 @@ function srvCompare(doc, a, b, today) {
     if (!Array.isArray(lines)) { if (d !== "o" && c) { x.unread[d] += c; x.unreadN[d]++; } continue; }   // ($0: nothing to read)
     const by = z(), names = { r: [], c: [], p: [] }, off = [];
     let sum = 0;
-    for (const { name, key, cents } of srvJobLines(doc, lines, dep, type, c)) {
+    for (const { name, key, cents } of srvJobLines(doc, lines, dep, type, c, id)) {
       const ld = srvLineDep(key);
       if (key === "skip" || SRV_LESS.has(key)) off.push([name, key, cents]);
       if (!ld) continue;
@@ -27770,7 +27770,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 405;                   // the same number as sw.js's CACHE ("voda-fleet-v405"): both go up with every change
+const APP_BUILD = 406;                   // the same number as sw.js's CACHE ("voda-fleet-v406"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
