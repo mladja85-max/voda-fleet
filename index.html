@@ -3762,6 +3762,11 @@ dialog#dlg .dlg-foot.lb-emp-foot { position: sticky; bottom: 0; z-index: 3; back
 .est-filters select, .est-filters input[type="search"] { font: inherit; font-size: .9rem; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); min-width: 0; }
 .est-filters input[type="search"] { flex: 1 1 160px; }
 .est-rows { display: grid; }
+.pc-stm-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 420px; overflow-y: auto; }
+.pc-stm { display: grid; grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr) 150px; gap: 4px 10px; align-items: baseline; padding: 7px 2px; border-bottom: 1px solid var(--line); font-size: .88rem; }
+.pc-stm-st, .pc-stm-to { min-width: 0; } .pc-stm-st small { display: block; } .pc-stm-arrow { color: var(--muted); text-align: center; }
+.pc-stm-how { font-size: .72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #e7f5ec; color: #1a7f45; white-space: nowrap; justify-self: end; } .pc-stm-how.new { background: #eef2fb; color: #2547a8; }
+@media (max-width: 640px) { .pc-stm { grid-template-columns: minmax(0, 1fr) auto; } .pc-stm-arrow { display: none; } .pc-stm-to { grid-column: 1; } .pc-stm-how { grid-row: 1; grid-column: 2; } }
 .est-row { display: grid; grid-template-columns: 70px 92px minmax(0, 1fr) 140px 120px 136px 178px; gap: 14px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line); font-size: .9rem; }
 .est-row.est-hdr { font-size: .7rem; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); font-weight: 700; padding: 4px; }
 .est-row:not(.est-hdr):hover { background: var(--surface-2); }
@@ -24718,6 +24723,24 @@ function pcAskSure(key) {
   pcSureTimer = setTimeout(() => { pcSure = ""; if (pcShowing()) renderOffice(); }, 5000);
   renderOffice();
 }
+/** Admins: each client with a ServiceTitan job since the switch and who they are here (the same phone or the same name and
+ *  house number as a Housecall Pro client, else a new client), folded; to check the matches by eye. */
+const PC_ST_HOW = { phone: ["Same phone", "ok"], house: ["Same name & house #", "ok"], new: ["New client", "new"] };
+const PC_ST_JOB = { done: "finished", open: "booked", canceled: "canceled" };
+function pcStMatchEl(M) {
+  const n = M.n || {}, tot = (n.phone || 0) + (n.house || 0) + (n.new || 0);
+  const label = `From ServiceTitan · ${fmt(tot)} client${tot === 1 ? "" : "s"}: ${[n.phone ? `${fmt(n.phone)} by phone` : "", n.house ? `${fmt(n.house)} by name & house #` : "", n.new ? `${fmt(n.new)} new` : ""].filter(Boolean).join(" · ")}`;
+  const row = x => h("li", { class: "pc-stm", "data-st": x.st, "data-how": x.how },
+    h("div", { class: "pc-stm-st" }, h("strong", { text: x.name || "(no name)" }), h("small", { class: "meta" }, ...x.jobs.map((j, i) => [i ? " · " : "", hcpLink("job", j[0], `#${j[1]}`),
+      ` ${PC_ST_JOB[j[2]] || j[2]}${j[3] ? ` ${lbDayText(j[3]).replace(/^\w+, /, "")}` : ""}`]))),
+    h("span", { class: "pc-stm-arrow", "aria-hidden": "true", text: "→" }),
+    h("div", { class: "pc-stm-to" }, x.how === "new" ? h("em", { text: "New client" }) : [hcpLink("cust", x.id, x.client || x.id), x.contact ? h("small", { class: "meta", text: ` ${x.contact}` }) : null]),
+    h("span", { class: `pc-stm-how ${(PC_ST_HOW[x.how] || ["", ""])[1]}`, text: (PC_ST_HOW[x.how] || [x.how])[0] }));
+  return howFold("pcStMatch", h("div", { class: "pc-stm-box" },
+    h("p", { class: "hint", text: "Each client with a ServiceTitan job since the switch, and the client here whose clock it restarts. A wrong match? Tell Claude the two names." }),
+    h("ul", { class: "pc-stm-list", id: "pcStMatch" }, M.list.map(row)),
+    M.more ? h("p", { class: "meta", text: `…and ${fmt(M.more)} more (the latest shown)` }) : null), label);
+}
 /** Admins: Housecall Pro read (the first time, or all of it again), step by step until it's done. */
 async function pcBackfill(full) {
   if (pcSyncing) return;
@@ -24790,6 +24813,7 @@ function pcEl() {
   if (pcErr) out.push(h("p", { class: "dlg-err", text: pcErr }));
   if (pcData.reread && !pcData.rereading) out.push(h("div", { class: "panel pc-reread", id: "pcReread" }, h("p", { class: "meta", text: "One more step (Admins): read Housecall Pro all again once, so the lists also use the tags on jobs (moved to another state, do not call), and Commercial clients (Office › Estimates) has every year and what each client spent. A few minutes (longer the first time: every year); the lists keep working for everyone meanwhile." }),
     h("button", { class: "btn primary small", type: "button", id: "pcRereadGo", onclick: () => pcBackfill(true) }, "Read all again now")));
+  if (pcData.stMatch && pcData.stMatch.list && pcData.stMatch.list.length) out.push(pcStMatchEl(pcData.stMatch));
   if (pcData.stErr) out.push(h("p", { class: "meta pc-note", id: "pcStErr", text: `Couldn't read ServiceTitan's jobs just now (${titanDayErr(Object.assign({ area: "jobs" }, pcData.stErr)).replace(/\.$/, "")}). Clients with a job there since the last read may still be listed.` }));
   if (pcData.sync && pcData.sync.error) out.push(h("p", { class: "meta pc-note", text: `Couldn't read what changed in Housecall Pro just now (${revErrText(pcData.sync).replace(/\.$/, "")}). These lists are from the last read.` }));
   if (per !== "day") return out.concat(pcPeriodEl(rg, today));
@@ -27730,7 +27754,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 397;                   // the same number as sw.js's CACHE ("voda-fleet-v397"): both go up with every change
+const APP_BUILD = 398;                   // the same number as sw.js's CACHE ("voda-fleet-v398"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

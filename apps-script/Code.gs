@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 214;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 215;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9769,6 +9769,8 @@ function pcSync_(req, pages) {
    client ("st-<id>": their name, phones, ServiceTitan's Do not service). A Commercial client's job reads "(Commercial)".
    Read with Housecall Pro's (what changed since the last read; the first time: from the switch). ---- */
 const PC_ST_AT = "PC_ST_AT", PC_ST_ERR = "PC_ST_ERR", PC_ST_PAGES = 20, PC_ST_CONTACTS = 300;
+// how each ServiceTitan client was matched (Admins check it on Past clients): one row a ServiceTitan client, their jobs
+const PC_ST_SHEET = "Past clients ST", PC_ST_COLS = ["ServiceTitan client id", "Client id", "Matched by", "Name in ServiceTitan", "Jobs", "Read at"], PC_ST_SHOW = 300;
 function pcSyncSt_(tz) {
   const k = titanKeys_();
   if (k.missing.length) return { ok: true, skipped: "no_keys" };
@@ -9812,7 +9814,7 @@ function pcSyncSt_(tz) {
     nameOf[id].forEach(function (n) { if (!byHouse[n + "|" + h]) byHouse[n + "|" + h] = id; });
   });
   // each ServiceTitan client: their phones (read for each, a few hundred at most a read), then who they are
-  const who = {}, newCust = [];
+  const who = {}, how = {}, newCust = [];
   let read = 0;
   Object.keys(cuBy).forEach(function (cid) {
     const c = cuBy[cid], phones = [];
@@ -9823,8 +9825,10 @@ function pcSyncSt_(tz) {
     }
     const loc = list.filter(function (j) { return String(j.customerId) === cid; }).map(function (j) { return loBy[String(j.locationId || "")]; }).filter(Boolean)[0];
     const house = pickHouse_(((loc && loc.address) || (c.address) || {}).street), nm = pickName_(c.name);
-    const hit = phones.map(digits).filter(function (d) { return byPhone[d]; }).map(function (d) { return byPhone[d]; })[0] || (nm && house ? byHouse[nm + "|" + house] : "") || "";
+    const byP = phones.map(digits).filter(function (d) { return byPhone[d]; }).map(function (d) { return byPhone[d]; })[0] || "";
+    const hit = byP || (nm && house ? byHouse[nm + "|" + house] : "") || "";
     who[cid] = hit || "st-" + cid;
+    how[cid] = byP ? "phone" : hit ? "house" : "new";
     if (!hit) {
       const ph = phones.map(pcPhone_).filter(function (p, i, a) { return p && a.indexOf(p) === i; }), com = /commercial/i.test(String(c.type || ""));
       newCust.push(["st-" + cid, stText_(c.name).slice(0, 80), ph[0] || "", ph[1] || "", "", com ? stText_(c.name).slice(0, 80) : "", c.doNotService ? "yes" : "", String(c.modifiedOn || "").slice(0, 40), ""]);
@@ -9845,8 +9849,22 @@ function pcSyncSt_(tz) {
     const type = (jt + (/commercial/i.test(String(c.type || "")) ? " (Commercial)" : "")).slice(0, 80);
     rows.push(["st-" + j.id, cid, String(j.jobNumber || j.id).slice(0, 30), st, day, dayOf(j.createdOn), type, addr, String(j.modifiedOn || "").slice(0, 40), "", String(cents)]);
   });
+  // how each was matched, with their jobs (kept with the ones read before)
+  const at = new Date(now).toISOString(), mrows = Object.keys(who).map(function (cid) {
+    const js = rows.filter(function (r) { return r[1] === who[cid] && list.some(function (j) { return "st-" + j.id === r[0] && String(j.customerId) === cid; }); })
+      .map(function (r) { return [r[0], r[2], r[3], r[4]]; });
+    return [cid, who[cid], how[cid], stText_((cuBy[cid] || {}).name).slice(0, 80), JSON.stringify(js), at];
+  });
+  const merge = function (row, old) {
+    if (!old) return row;
+    let was = [];
+    try { was = JSON.parse(String(old[4] || "[]")) || []; } catch (e) { was = []; }
+    const now2 = JSON.parse(row[4]), ids = now2.map(function (x) { return x[0]; });
+    return row.slice(0, 4).concat([JSON.stringify(now2.concat(was.filter(function (x) { return ids.indexOf(x[0]) < 0; })).slice(0, 40)), row[5]]);
+  };
   const out = withLock_(function () {
     const wj = pcUpsert_(PC_JOBS, PC_JOB_COLS, rows), wc = pcUpsert_(PC_CUST, PC_CUST_COLS, newCust);
+    pcUpsert_(PC_ST_SHEET, PC_ST_COLS, mrows, merge);
     if (wj || wc) pcTouch_();
     return { jobs: wj, customers: wc };
   });
@@ -9861,12 +9879,34 @@ function pcSyncStRun_(tz) {
   return st.skipped ? null : st;
 }
 /** ServiceTitan's side of Past clients for the app: when it was last read (stAt) and, for Admins, its error (stErr). */
-function pcStState_(admin) {
+function pcStState_(admin, cust) {
   const P = PropertiesService.getScriptProperties();
   if (titanKeys_().missing.length) return {};
   let err = null;
   try { err = JSON.parse(String(P.getProperty(PC_ST_ERR) || "null")); } catch (e) { err = null; }
-  return { stAt: Number(P.getProperty(PC_ST_AT)) || 0, stErr: admin && err && err.error ? err : null };
+  const out = { stAt: Number(P.getProperty(PC_ST_AT)) || 0, stErr: admin && err && err.error ? err : null };
+  if (admin) out.stMatch = pcStMatches_(cust || {});
+  return out;
+}
+/** Admins: each ServiceTitan client since the switch and who they were matched to: { list: [{ st, name (in ServiceTitan),
+ *  id (the client), client (their name here), contact, how: phone | house | new, jobs: [[id, #, status, day]], last }],
+ *  n: { phone, house, new }, more }, the latest first. */
+function pcStMatches_(cust) {
+  const n = { phone: 0, house: 0, new: 0 }, list = [];
+  pcRows_(PC_ST_SHEET, PC_ST_COLS.length).forEach(function (r) {
+    const st = String(r[0] || ""), id = String(r[1] || ""), how = String(r[2] || "");
+    if (!st || !id) return;
+    let jobs = [];
+    try { jobs = JSON.parse(String(r[4] || "[]")) || []; } catch (e) { jobs = []; }
+    jobs = jobs.filter(function (j) { return Array.isArray(j) && j[2] !== "estimate"; });
+    if (!jobs.some(function (j) { return j[2] === "done" || j[2] === "open"; })) return;   // (only an estimate visit or a canceled job: nothing to go by)
+    n[how] = (n[how] || 0) + 1;
+    const nm = pcName_(cust[id] || []);
+    list.push({ st: st, name: String(r[3] || ""), id: id, client: nm.name, contact: nm.contact, how: how, jobs: jobs.slice(0, 6),
+      last: jobs.map(function (j) { return String(j[3] || ""); }).sort().pop() || "" });
+  });
+  list.sort(function (a, b) { return a.last < b.last ? 1 : a.last > b.last ? -1 : a.name < b.name ? -1 : 1; });
+  return { list: list.slice(0, PC_ST_SHOW), n: n, more: Math.max(0, list.length - PC_ST_SHOW) };
 }
 /** Admin: a step of the first read (or all of it again: full), from the app's "Read from Housecall Pro". */
 function pcSyncStep_(req) {
@@ -10144,7 +10184,7 @@ function pcRead_(req, user) {
   try { sorts = JSON.parse(P.getProperty(PC_SORTS) || "{}") || {}; } catch (e) { sorts = {}; }
   return Object.assign({ ok: true, ready: true, admin: admin, day: day, today: today, start: start, groups: only(groups), at: Number(P.getProperty(PC_AT)) || 0, now: tmNow_().getTime(),
     reread: admin && P.getProperty(PC_SCHEMA) !== PC_V, rereading: cur.stage === "back",
-    sync: sync && !sync.ok ? { error: sync.error, status: sync.status || 0 } : null, sorts: admin ? sorts : undefined }, who, pcStState_(admin));
+    sync: sync && !sync.ok ? { error: sync.error, status: sync.status || 0 } : null, sorts: admin ? sorts : undefined }, who, pcStState_(admin, cust));
 }
 /** A week, a month or a year (from..to): each group's clients whose day for it falls in the period (week and month: the
  *  list, by day, PC_PERIOD_MAX at most; year: counted by month, with what came of the calls), who's left off, and the
