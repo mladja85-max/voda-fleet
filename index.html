@@ -23808,7 +23808,7 @@ function openRpExcel() {
   };
 }
 /* ---- Office › Tech Report Cards (admins and the CSRs picked): Calls: a day's cleaning and restoration jobs from
-   Housecall Pro (yesterday's, to start), each with its techs and the client's phone; the CSR calls the client and taps
+   Housecall Pro (from the switch on, ServiceTitan; yesterday's, to start), each with its techs and the client's phone; the CSR calls the client and taps
    Reached, then what the tech did as the client tells it, or Voicemail. Report cards: each tech's jobs called in a
    week, month or year, and how many had each item (and the %), like the Excel; months before the app from the Excel
    (Load from Excel). A mark can be changed only the day it's made (admins: any day). ---- */
@@ -23829,9 +23829,9 @@ const trcNice = n => String(n || "").trim().replace(/\s+/g, " ").replace(/\b([A-
 async function trcLoadDay(day, force) {
   if (trcBusy[day] || (!force && !retryDue(`trc:${day}`))) return;   // after a failure: not again at once (it was asked every few seconds)
   trcBusy[day] = true;
-  try { const out = await api("trcDay", { day }, 120000); trcDays[day] = { jobs: out.jobs || [], at: Date.now(), today: out.today }; trcErr = ""; trcOld = false; retryOk(`trc:${day}`); }
+  try { const out = await api("trcDay", { day }, 120000); trcDays[day] = { jobs: out.jobs || [], at: Date.now(), today: out.today, src: out.src || "hcp" }; trcErr = ""; trcOld = false; retryOk(`trc:${day}`); }
   catch (e) { trcOld = !!(e && e.error === "bad_request" && (Number(e.api) || 0) < TRC_API);
-    trcErr = trcOld || retryLater(`trc:${day}`, e, () => { if (view.tab === "office" && ofView.tab === "trc") renderOffice(); }) ? "" : e && e.error ? (HCP_ERRORS[e.error] || errText(e, "The jobs")) : errText(e, "The jobs"); if (force) toast(trcErr || "The Google script needs its new version"); }
+    trcErr = trcOld || retryLater(`trc:${day}`, e, () => { if (view.tab === "office" && ofView.tab === "trc") renderOffice(); }) ? "" : e && /^st_/.test(String(e.error || "")) ? revErrText(e) : e && e.error ? (HCP_ERRORS[e.error] || errText(e, "The jobs")) : errText(e, "The jobs"); if (force) toast(trcErr || "The Google script needs its new version"); }
   trcBusy[day] = false;
   if (view.tab === "office" && ofView.tab === "trc") renderOffice();
 }
@@ -23867,8 +23867,8 @@ function trcCallsEl() {
     h("button", { class: "btn small", type: "button", id: "trcPrev", "aria-label": "Previous day", onclick: () => go(lbAddDays(day, -1)) }, "‹"),
     lbDateInput({ id: "trcDay", value: day, max: today, "aria-label": "Day" }, v => go(v), "2020-01-01", today),
     h("button", { class: "btn small", type: "button", id: "trcNext", "aria-label": "Next day", disabled: day >= today, onclick: () => go(lbAddDays(day, 1)) }, "›"),
-    h("button", { class: "btn small", type: "button", id: "trcRead", disabled: !!trcBusy[day], title: "Read this day's jobs from Housecall Pro again", onclick: () => trcLoadDay(day, true) }, trcBusy[day] ? "Reading…" : "Read again"))));
-  if (!D) { out.push(h("p", { class: "loading", text: trcErr || "Reading the day's jobs from Housecall Pro…" })); return out; }
+    h("button", { class: "btn small", type: "button", id: "trcRead", disabled: !!trcBusy[day], title: "Read this day's jobs again", onclick: () => trcLoadDay(day, true) }, trcBusy[day] ? "Reading…" : "Read again"))));
+  if (!D) { out.push(h("p", { class: "loading", text: trcErr || "Reading the day's jobs…" })); return out; }
   const admin = isAdmin(), dep = trcView.dep;
   const jobs = D.jobs.filter(j => dep === "all" || j.dept === dep);
   const reached = jobs.filter(j => j.m && !j.m.vm).length, vm = jobs.filter(j => j.m && j.m.vm).length, left = jobs.length - reached - vm;
@@ -23877,7 +23877,7 @@ function trcCallsEl() {
     h("div", { class: "of-tot" }, h("small", { text: "Reached" }), h("b", { id: "trcReached", text: fmt(reached) })),
     h("div", { class: "of-tot" }, h("small", { text: "Voicemail" }), h("b", { id: "trcVm", text: fmt(vm) })),
     h("div", { class: "of-tot" + (left ? " down" : "") }, h("small", { text: "To call" }), h("b", { id: "trcLeft", text: fmt(left) }))));
-  if (!jobs.length) { out.push(h("p", { class: "meta", id: "trcNone", text: `No ${dep === "c" ? "cleaning " : dep === "r" ? "restoration " : "cleaning or restoration "}jobs in Housecall Pro on ${lbDayText(day)}.` })); return out; }
+  if (!jobs.length) { out.push(h("p", { class: "meta", id: "trcNone", text: `No ${dep === "c" ? "cleaning " : dep === "r" ? "restoration " : "cleaning or restoration "}jobs in ${D.src === "st" ? "ServiceTitan" : "Housecall Pro"} on ${lbDayText(day)}.` })); return out; }
   out.push(h("div", { class: "trc-list", id: "trcList" }, jobs.map(j => trcJobEl(j, day, admin, D.today || today))));
   return out;
 }
@@ -23892,7 +23892,7 @@ function trcJobEl(j, day, admin, today) {
       j.inv ? h("span", { class: "meta", text: `#${j.inv}` }) : null,
       tel ? h("a", { class: "pc-tel", href: `tel:+1${tel.slice(-10)}` }, j.phone) : h("span", { class: "meta", text: j.gone ? "" : "no phone" }),
       h("span", { class: "meta", text: [j.time, j.type].filter(Boolean).join(" · ") })),
-    h("div", { class: "trc-techs" }, h("b", { text: j.techs.length ? j.techs.join(", ") : "(no tech on the job)" }), j.gone ? h("span", { class: "meta", text: " · moved to another day in Housecall Pro" }) : null),
+    h("div", { class: "trc-techs" }, h("b", { text: j.techs.length ? j.techs.join(", ") : "(no tech on the job)" }), j.gone ? h("span", { class: "meta", text: ` · moved to another day in ${/^st-/.test(j.id) ? "ServiceTitan" : "Housecall Pro"}` }) : null),
     h("div", { class: "trc-acts" },
       h("button", { class: "chip-btn trc-st", type: "button", "data-s": "ok", "aria-pressed": String(state === "ok"), disabled: locked, onclick: () => (state === "ok" ? trcClear(j, day) : set(false, m && !m.vm ? m.items : [])) }, "Reached"),
       h("button", { class: "chip-btn trc-st", type: "button", "data-s": "vm", "aria-pressed": String(state === "vm"), disabled: locked, onclick: () => (state === "vm" ? trcClear(j, day) : set(true, [])) }, "Voicemail"),
@@ -27770,7 +27770,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 404;                   // the same number as sw.js's CACHE ("voda-fleet-v404"): both go up with every change
+const APP_BUILD = 405;                   // the same number as sw.js's CACHE ("voda-fleet-v405"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
