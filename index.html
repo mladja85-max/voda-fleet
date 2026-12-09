@@ -10591,6 +10591,13 @@ async function openUsers(opts = {}) {
           onclick: () => call("setDocs", { id: u.id, own: true, on: !hasOwnDoc }, `${me ? "You" : u.name} ${hasOwnDoc ? (me ? "no longer have" : "no longer has") : (me ? "now have" : "now has")} documents of ${me ? "your" : "their"} own`) }, "Own documents")
       : hasOwnDoc ? h("span", { class: "user-meta", text: "Own documents" }) : null;
     // Vendor costs (Operations): the owner of Settings always; the admins he switches on (only he can)
+    // Closed days paid (Attendance: Christmas… paid or not): only the owner of Settings switches it, for anyone (himself too)
+    const hasCp = Array.isArray(u.access) && u.access.includes("closedpay");
+    const cp = apiLevel < AT_CP_API || !owner || u.status === "invited" ? null
+      : session.id === owner ? h("button", { class: "chip-btn sm", type: "button", "data-acc": "closedpay", id: "cp-" + (u.username || u.id), "aria-pressed": String(hasCp),
+          title: hasCp ? "Tap to take it away" : "Tap to let them mark a closed day (Christmas…) paid or not paid in Attendance (nobody else can)",
+          onclick: () => call("setDocs", { id: u.id, flag: "closedpay", on: !hasCp }, `${me ? "You" : u.name} ${hasCp ? "no longer mark" + (me ? "" : "s") : "now mark" + (me ? "" : "s")} closed days paid or not`) }, "Closed days paid")
+      : hasCp ? h("span", { class: "user-meta", text: "Marks closed days paid" }) : null;
     const hasVen = Array.isArray(u.access) && u.access.includes("vendors");
     const dv = u.role !== "admin" || apiLevel < VEN_API || !owner || u.status === "invited" ? null
       : isOwner ? h("span", { class: "user-meta", id: "ven-owner", text: "Sees Vendor invoices (owns Settings)" })
@@ -10600,10 +10607,11 @@ async function openUsers(opts = {}) {
       : h("span", { class: "user-meta", text: hasVen ? "Sees Vendor invoices" : "No Vendor invoices" });
     const sees = u.role === "admin"
       ? h("div", { class: "acc-sec" }, h("p", { class: "acc-h", text: "Sees" }), h("p", { class: "meta", text: "Admin: sees everything" + (apiLevel >= PAY_API ? `, VODA Payroll${dc ? " and Documents" : ""} only when on.` : ".") }),
-          h("div", { class: "acc" }, can ? pay : null, can ? pc : null, pb, dc, dco, dv))
+          h("div", { class: "acc" }, can ? pay : null, can ? pc : null, pb, dc, dco, dv, cp))
       : apiLevel >= SUP_API ? h("div", { class: "acc-ed", id: "uAcc" }, ...accessEditor(access, save, off, "acc-" + (u.username || u.id)).filter(Boolean),
           pc ? h("div", { class: "acc acc-pc" }, h("span", { class: "acc-lbl", text: "Price changes:" }), can ? pc : h("span", { class: "user-meta", text: (u.access || []).includes("pricecheck") ? "Checks price changes" : "Doesn't check price changes" }), pb,
-            (u.access || []).includes("pricecheck") && !access.includes("revenue") ? h("span", { class: "user-meta warn", text: "Tick Operations too, so they see them." }) : null) : null) : null;
+            (u.access || []).includes("pricecheck") && !access.includes("revenue") ? h("span", { class: "user-meta warn", text: "Tick Operations too, so they see them." }) : null) : null,
+          cp ? h("div", { class: "acc acc-cp" }, h("span", { class: "acc-lbl", text: "Attendance:" }), cp) : null) : null;
     const acts = me || !can || isOwner ? null : h("div", { class: "user-acts u-acts" },
       u.status === "invited"
         ? [h("button", { class: "btn small", type: "button", text: "New code", onclick: async () => { const out = await call("resetUser", { id: u.id }); if (out) showCode(u.name, out.code, false); } }),
@@ -26389,7 +26397,7 @@ async function atLoad(year) {
   atLoading = true;
   try {
     const out = await api("attendance", { year: y });
-    atData = { year: y, config: out.config || { people: [] }, months: out.months || {}, years: out.years || [], admin: !!out.admin, closed: out.closed || {}, at: new Date().toISOString() };
+    atData = { year: y, config: out.config || { people: [] }, months: out.months || {}, years: out.years || [], admin: !!out.admin, closedPay: !!out.closedPay, closed: out.closed || {}, at: new Date().toISOString() };
     atReapply();
     store.set(K_AT, atData);
     atErr = ""; atOld = false; retryOk(`at:${y}`);
@@ -26629,12 +26637,13 @@ function atApply(doc, days) {
 }
 /** What was read from the Sheet, with the days still being saved put back on top. */
 function atReapply() { for (const j of atInflight) { const hd = atHolder(j.key); if (hd) hd[j.key] = atApply(lbClone(hd[j.key] || { days: {} }), j.days); } }
-/** A closed day's Paid day / Not paid: Admins tap to change it (Payroll stubs pay the day rate for a paid one); everyone
- *  else sees it. */
+/** A closed day's Paid day / Not paid: only whoever has Closed days paid (the owner of Settings switches it) taps to change
+ *  it (Payroll stubs pay the day rate for a paid one); everyone else sees it. */
+const AT_CP_API = 226;
 function atPaidChip(day, cd, mini) {
   const text = cd.paid ? "✓ Paid day" : "Not paid", tip = `${cd.name}: ${cd.paid ? "a paid day (Payroll stubs pay the day rate)" : "not paid"}${cd.set ? "" : " — the usual for this day"}`;
   const cls = `at-paid${cd.paid ? " on" : ""}${mini ? " mini" : ""}`;
-  if (!(atData && atData.admin)) return h("span", { class: cls, title: tip, text });
+  if (!(atData && (apiLevel >= AT_CP_API ? atData.closedPay : atData.admin))) return h("span", { class: cls, title: tip, text });
   return h("button", { class: cls, type: "button", "data-day": day, "aria-pressed": String(cd.paid), title: `${tip}. Tap to change.`,
     onclick: ev => { ev.stopPropagation(); atSetPaid(day, cd); } }, text);
 }
@@ -27871,7 +27880,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 411;                   // the same number as sw.js's CACHE ("voda-fleet-v411"): both go up with every change
+const APP_BUILD = 412;                   // the same number as sw.js's CACHE ("voda-fleet-v412"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

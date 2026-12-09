@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 225;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 226;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -1066,6 +1066,7 @@ function saveUser_(req) {
     if (parseAccess_(x.u.access).indexOf(DOCS) !== -1) access.push(DOCS);                 // ... and Documents (docAccessPut_)
     if (parseAccess_(x.u.access).indexOf(DOCS_OWN) !== -1) access.push(DOCS_OWN);         // ... and his own documents
     if (parseAccess_(x.u.access).indexOf(VEN) !== -1) access.push(VEN);                   // ... and Vendor costs
+    if (parseAccess_(x.u.access).indexOf(CLOSED_PAY) !== -1) access.push(CLOSED_PAY);     // ... and Closed days paid
     if (parseAccess_(x.u.access).indexOf(PRICE_BULK) !== -1) access.push(PRICE_BULK);     // ... and Check now / Mark all checked
     if (accessText_(access) !== accessText_(parseAccess_(x.u.access))) { x.u.access = accessText_(access); writeUser_(s, x.rowIndex, x.u); }
   }
@@ -1627,6 +1628,8 @@ function canDocs_(user) {
   const owner = settingsOwner_();
   return !owner || user.id === owner || parseAccess_(user.access).indexOf(DOCS) !== -1;
 }
+const CLOSED_PAY = "closedpay";   // the one who marks a closed day (Christmas…) paid or not in Attendance (switched on by the owner of Settings)
+const canClosedPay_ = user => !!user && parseAccess_(user.access).indexOf(CLOSED_PAY) !== -1;   // (not every admin: only whoever has it)
 const DOCS_OWN = "documents-own";   // an admin with documents of his own: only he sees them (switched on by the owner of Settings)
 /** Has documents of his own (his own space in Documents, that only he sees). */
 function canDocsOwn_(user) { return !!user && user.role === "admin" && parseAccess_(user.access).indexOf(DOCS_OWN) !== -1; }
@@ -1637,8 +1640,8 @@ function docAccessPut_(req) {
   if (!owner || req.user.id !== owner) return { ok: false, error: "not_allowed" };
   const s = usersSheet_(), x = readUsers_(s).filter(function (y) { return y.u.id === String(req.id || ""); })[0];
   if (!x) return { ok: false, error: "gone" };
-  if (x.u.role !== "admin") return { ok: false, error: "bad_request" };
-  const FLAG = req.flag === "vendors" ? VEN : req.own === true ? DOCS_OWN : DOCS;   // Documents, his own documents, or Vendor costs
+  const FLAG = req.flag === "closedpay" ? CLOSED_PAY : req.flag === "vendors" ? VEN : req.own === true ? DOCS_OWN : DOCS;   // Closed days paid, Documents, his own documents, or Vendor costs
+  if (x.u.role !== "admin" && FLAG !== CLOSED_PAY) return { ok: false, error: "bad_request" };
   if (x.u.id === owner && (FLAG === DOCS || FLAG === VEN)) return { ok: true, user: publicUser_(x.u) };
   const access = parseAccess_(x.u.access).filter(function (a) { return a !== FLAG; });
   if (req.on) access.push(FLAG);
@@ -13671,7 +13674,7 @@ function atClosedRead_() {
 /** The people and one year's months; which years have any; the closed days, paid or not. */
 function atRead_(user, year) {
   const y = /^\d{4}$/.test(String(year || "")) ? String(year) : String(new Date().getFullYear());
-  const out = { ok: true, config: { people: [] }, months: {}, years: [], admin: user.role === "admin", closed: {} };
+  const out = { ok: true, config: { people: [] }, months: {}, years: [], admin: user.role === "admin", closedPay: canClosedPay_(user), closed: {} };
   const ys = {};
   lbRows_(atSheet_(false)).forEach(function (r) {
     if (r.key === "config") out.config = atConfig_(lbParse_(r.json));
@@ -13691,7 +13694,9 @@ function atRead_(user, year) {
 function atPut_(req) {
   const admin = req.user.role === "admin";
   const writes = (Array.isArray(req.writes) ? req.writes : []).slice(0, 24);
-  if (!admin && writes.some(function (w) { return w && (w.key === "config" || w.key === "closed" || (w.data && typeof w.data === "object")); })) return { ok: false, error: "not_allowed" };
+  if (!admin && writes.some(function (w) { return w && (w.key === "config" || (w.data && typeof w.data === "object")); })) return { ok: false, error: "not_allowed" };
+  // a closed day paid or not: only whoever has Closed days paid (switched on by the owner of Settings), admin or not
+  if (!canClosedPay_(req.user) && writes.some(function (w) { return w && w.key === "closed"; })) return { ok: false, error: "not_allowed" };
   const s = atSheet_(true);
   const byKey = {};
   lbRows_(s).forEach(function (r) { byKey[r.key] = r; });
