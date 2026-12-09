@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 222;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 223;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8290,8 +8290,9 @@ function cpmImport_(req, user) {
 
 /* ---- Referral Partners (Office, admins and Revenue): who sends us clients, their jobs and money each month, and the
    rewards (a partner's rule: a % of the money, $ a job or $ a month; what's been sent, when and how). Who referred a
-   client: the customer's tag in Housecall Pro ("Referral Client By Maple Ridge Realty, LLC"), kept with Past clients'
-   customers (read again as they change). Each job's day, number and money come from the Revenue tab's jobs (the app
+   client: the customer's tag in Housecall Pro ("Referral Client By Maple Ridge Realty, LLC"; a client new in
+   ServiceTitan: the same tag there; the app also credits a ServiceTitan job whose Campaign is a partner's name), kept
+   with Past clients' customers (read again as they change). Each job's day, number and money come from the Revenue tab's jobs (the app
    reads those like Operations); a job → its customer from Past clients' jobs. Months before Housecall Pro: the
    "9. REFERRAL PARTNERS" Excel, loaded by an admin (each month's jobs, $, reward and gift card notes per partner). ---- */
 const RP_RULES = "Referral partners", RP_RULE_COLS = ["Partner", "Reward", "Amount", "Note", "Changed by", "Changed at", "Starts"];
@@ -9942,7 +9943,7 @@ function pcSyncSt_(tz) {
   });
   // each ServiceTitan client: their phones (read for each, a few hundred at most a read), then who they are
   const who = {}, how = {}, newCust = [];
-  let read = 0;
+  let read = 0, mk = null;
   Object.keys(cuBy).forEach(function (cid) {
     const c = cuBy[cid], phones = [];
     if (read < PC_ST_CONTACTS) {
@@ -9958,7 +9959,11 @@ function pcSyncSt_(tz) {
     how[cid] = byP ? "phone" : hit ? "house" : "new";
     if (!hit) {
       const ph = phones.map(pcPhone_).filter(function (p, i, a) { return p && a.indexOf(p) === i; }), com = /commercial/i.test(String(c.type || ""));
-      newCust.push(["st-" + cid, stText_(c.name).slice(0, 80), ph[0] || "", ph[1] || "", "", com ? stText_(c.name).slice(0, 80) : "", c.doNotService ? "yes" : "", String(c.modifiedOn || "").slice(0, 40), ""]);
+      // its tags in ServiceTitan, as Housecall Pro's ("Referral Client By Maple Ridge Realty, LLC": Referral Partners)
+      if (!mk) mk = titanMktNames_(k, false);
+      const tg = (Array.isArray(c.tagTypeIds) ? c.tagTypeIds : []).map(function (t) { return mk.tag[String(t)] || ""; }).filter(Boolean);
+      newCust.push(["st-" + cid, stText_(c.name).slice(0, 80), ph[0] || "", ph[1] || "", tg.join(", ").slice(0, 300), com ? stText_(c.name).slice(0, 80) : "", c.doNotService ? "yes" : "",
+        String(c.modifiedOn || "").slice(0, 40), rpOfTags_(tg)]);
     }
   });
   const dayOf = function (v) { const d = new Date(v || ""); return v && !isNaN(d.getTime()) ? Utilities.formatDate(d, tz, "yyyy-MM-dd") : ""; };
