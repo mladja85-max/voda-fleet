@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 216;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 217;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -5966,7 +5966,11 @@ function titanPeople_(k, fresh) {
   const out = {};
   ["technicians", "employees"].forEach(function (w) {
     const r = titanAll_("/settings/v2/tenant/{tenant}/" + w, { pageSize: 200, active: "Any" }, k, 5);
-    if (!r.error) r.list.forEach(function (x) { if (x && x.id != null && x.name) out[String(x.id)] = String(x.name).slice(0, 60); });
+    if (!r.error) r.list.forEach(function (x) {
+      if (!x || x.id == null || !x.name) return;
+      out[String(x.id)] = String(x.name).slice(0, 60);
+      if (x.userId != null) out["u" + x.userId] = String(x.name).slice(0, 60);   // (by their login too: who made a job)
+    });
   });
   try { cache.put(ck, JSON.stringify(out), TITAN_NAMES_S); } catch (e) { /* read each time */ }
   return out;
@@ -11240,6 +11244,11 @@ function priceScan(e) {
   try { st = priceScanSt_(Date.now()); } catch (err) { st = { ok: false, error: "st_unreachable", why: String((err && err.message) || err).slice(0, 120), area: "invoices" }; }
   P.setProperty(PRICE_ST_ERR, st.ok ? "" : JSON.stringify({ error: st.error || "error", status: st.status || 0, why: st.why || "", area: st.area || "invoices" }));
   out.st = st;
+  // and its bookings (Office Scorecard)
+  let bk = null;
+  try { bk = bkStepSt_(Date.now()); } catch (err) { bk = { ok: false, error: "st_unreachable", why: String((err && err.message) || err).slice(0, 120), area: "jobs" }; }
+  if (!bk.skipped) P.setProperty(BK_ST_ERR, bk.ok ? "" : JSON.stringify({ error: bk.error || "error", status: bk.status || 0, area: bk.area || "jobs" }));
+  out.stBooked = bk;
   // the hourly run (a trigger: e is its event): Operations' invoices not sent read again too, so the app finds them ready
   if (e && e.triggerUid) { try { unsentRead_({ force: true }); } catch (err) { /* the app reads them itself then */ } }
   return out;
@@ -11875,7 +11884,7 @@ function bkCredit_(groups, tz) {
   groups.forEach(function (g) {
     const k = picks[g.key];
     if (k && k.who) { g.name = k.who === "-" ? "" : k.who; g.how = k.who === "-" ? "out" : "admin"; g.pickBy = k.by; g.pickAt = k.at; }
-    else if (g.tag) { g.name = g.tag; g.how = "tag"; }
+    else if (g.tag) { g.name = g.tag; g.how = /^st-/.test(g.jid) ? "st" : "tag"; }   // (ServiceTitan's: who made the job there)
   });
   const pick = function (list, day) {   // the one booked closest to the mark
     return list.filter(function (g) { return !g.how && gap(g.bday, day) <= BK_MARK_DAYS; }).sort(function (a, b) { return gap(a.bday, day) - gap(b.bday, day); })[0];
@@ -11921,7 +11930,7 @@ function ofBooked_(req) {
   // credited across every booking (a mark goes to the job closest to it), then the days asked
   const groups = bkCredit_(bkGroups_(bkRows_(), tz, Date.parse(since) || 0), tz).filter(function (g) { return g.day >= from && g.day <= to; });
   return { ok: true, from: from, to: to, since: since ? pcDay_(new Date(since), tz) : "", scanAt: Number(P.getProperty(PRICE_AT)) || 0, err: err,
-    bkErr: String(P.getProperty(BK_ERR) || ""), trigger: trigger, connected: !!hcpKey_(), jobs: bkJobsOut_(groups) };
+    bkErr: String(P.getProperty(BK_ERR) || ""), bkStErr: bkStErr_(), trigger: trigger, connected: !!hcpKey_(), jobs: bkJobsOut_(groups) };
 }
 /** The booked jobs as the app gets them, each with the office person it's credited to (by). */
 function bkJobsOut_(groups) {
@@ -11999,8 +12008,96 @@ function dashBooked_(req) {
     t[0] += g.bc || 0; t[1]++;
   });
   return { ok: true, day: day, today: today, since: since ? pcDay_(new Date(since), tz) : "", scanAt: Number(P.getProperty(PRICE_AT)) || 0, err: err,
-    bkErr: String(P.getProperty(BK_ERR) || ""), trigger: trigger, connected: !!hcpKey_(), sums: sums,
+    bkErr: String(P.getProperty(BK_ERR) || ""), bkStErr: bkStErr_(), trigger: trigger, connected: !!hcpKey_(), sums: sums,
     jobs: bkJobsOut_(groups.filter(function (g) { return g.bday === day; })) };
+}
+/* ---- Booked jobs from ServiceTitan (from the switch on), on the same Bookings tab as Housecall Pro's: with the hourly
+   check, its jobs changed since the last one (the first time: from the switch), each as a row the way Housecall Pro's
+   are kept: on the schedule for its first visit's day, booked when it was made, its booked $ then (priced later, before
+   the visit: that), done once Completed, its card fee (a "Credit Card" line on its invoice). Who booked it: the person who
+   made it in ServiceTitan, when that's someone of the office (People); else a Booked mark in the app, as Housecall Pro's.
+   A project is one job (Housecall Pro's segments): its later jobs join its first one ("#<first>-2"), and a project
+   whose first job came before the switch isn't a new booking. Its client: the Past clients' (the same matching); an old
+   Housecall Pro job carried on is Housecall Pro's. ---- */
+const BK_ST_AT = "BK_ST_AT", BK_ST_ERR = "BK_ST_ERR", BK_ST_PAGES = 20;
+/** ServiceTitan's bookings read: its last error ({ error, status, area }), or null. */
+function bkStErr_() {
+  if (titanKeys_().missing.length) return null;
+  try { const e = JSON.parse(String(PropertiesService.getScriptProperties().getProperty(BK_ST_ERR) || "null")); return e && e.error ? e : null; } catch (x) { return null; }
+}
+/** The office person (People) a name is: the whole name, else the only one with that first name; "" when nobody. */
+function bkOfficeName_(name, cfg) {
+  const norm = function (v) { return String(v || "").toLowerCase().replace(/\s+/g, " ").trim(); }, n = norm(name);
+  if (!n) return "";
+  const whole = cfg.people.filter(function (y) { return norm(y.name) === n; })[0];
+  if (whole) return whole.name;
+  const f = n.split(" ")[0], firsts = cfg.people.filter(function (y) { return norm(y.name).split(" ")[0] === f; });
+  return firsts.length === 1 ? firsts[0].name : "";
+}
+function bkStepSt_(now) {
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: true, skipped: "no_keys" };
+  const P = PropertiesService.getScriptProperties(), tz = Session.getScriptTimeZone(), last = Number(P.getProperty(BK_ST_AT)) || 0;
+  const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const from = stFrom_(), since = last ? new Date(last - 15 * 60e3).toISOString() : titanUtc_(from);
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { modifiedOnOrAfter: since, pageSize: 200 }, k, BK_ST_PAGES);
+  if (jr.error) return fail(jr, "jobs");
+  const old = function (j) { return /^\d{1,7}(-\d{1,3})?$/.test(String(j.jobNumber || "")); };   // an old Housecall Pro job: Housecall Pro's
+  let list = jr.list.filter(function (j) { return j && j.id != null && !old(j); });
+  if (!list.length) { P.setProperty(BK_ST_AT, String(now)); return { ok: true, read: 0 }; }
+  const ids = function (l, f) { return l.map(f).map(String).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; }); };
+  const ap = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", ids(list, function (j) { return j.firstAppointmentId || ""; }), k);
+  if (ap.error) return fail(ap, "appts");
+  const apBy = {};
+  ap.list.forEach(function (a) { if (a && a.id != null) apBy[String(a.id)] = a; });
+  const dayOf = function (v) { const d = new Date(v || ""); return v && !isNaN(d.getTime()) ? Utilities.formatDate(d, tz, "yyyy-MM-dd") : ""; };
+  // kept: made since the switch, or on the schedule from its day on
+  const fromMs = Date.parse(titanUtc_(from)) || 0;
+  list = list.filter(function (j) { const a = apBy[String(j.firstAppointmentId || "")]; return (Date.parse(j.createdOn || "") || 0) >= fromMs || dayOf(a && a.start) >= from; });
+  if (!list.length) { P.setProperty(BK_ST_AT, String(now)); return { ok: true, read: jr.list.length, kept: 0 }; }
+  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", ids(list, function (j) { return j.invoiceId || ""; }), k);
+  if (inv.error) return fail(inv, "invoices");
+  const invBy = {};
+  inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", ids(list, function (j) { return j.customerId || ""; }), k);
+  const cuBy = {};
+  if (!cu.error) cu.list.forEach(function (c) { if (c && c.id != null) cuBy[String(c.id)] = c; });
+  // a project's jobs join its first one (its #, "-2" after it); the first job not among them: read for its #
+  const pfirst = titanProjFirst_(list, k, names), firstNum = {};
+  list.forEach(function (j) { firstNum[String(j.id)] = String(j.jobNumber || j.id); });
+  const need = Object.keys(pfirst).map(function (p) { return pfirst[p]; }).filter(function (id) { return id && !firstNum[id]; });
+  if (need.length) { const r = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", need, k); if (!r.error) r.list.forEach(function (j) { if (j && j.id != null) firstNum[String(j.id)] = String(j.jobNumber || j.id); }); }
+  // its client: the Past clients' (the same matching), else ServiceTitan's own
+  const client = {};
+  pcRows_(PC_ST_SHEET, PC_ST_COLS.length).forEach(function (r) { if (r[0] && r[1]) client[String(r[0])] = String(r[1]); });
+  let cfg = { people: [] };
+  lbRows_(ofSheet_(false)).forEach(function (r) { if (r.key === "config") cfg = ofConfig_(lbParse_(r.json)); });
+  const people = titanPeople_(k, false);
+  const fee = {}, jobs = list.map(function (j) {
+    const jid = "st-" + j.id, x = invBy[String(j.invoiceId || "")], cents = Math.round((Number(x ? x.total : j.total) || 0) * 100);
+    const p = titanPid_(j), f = p ? pfirst[p] : undefined, later = f !== undefined && f !== String(j.id);
+    const num = later ? (f && firstNum[f] ? firstNum[f] + "-2" : String(j.jobNumber || j.id) + "-2") : String(j.jobNumber || j.id);
+    const st = String(j.jobStatus || ""), a = apBy[String(j.firstAppointmentId || "")];
+    const ws = /^completed$/i.test(st) ? "complete" : /cancel/i.test(st) ? "canceled" : /progress|working/i.test(st) ? "in progress" : "scheduled";
+    const maker = people[String(j.createdById || "")] || people["u" + String(j.createdById || "")] || "", office = bkOfficeName_(maker, cfg);
+    const c = cuBy[String(j.customerId || "")] || {}, bu = names.bu[String(j.businessUnitId || "")] || "";
+    const dep = { r: "Restoration", c: "Cleaning", p: "Repairs", o: "Other" }[titanDept_(bu)];
+    const items = x && Array.isArray(x.items) ? x.items : [];
+    if (ws === "complete") fee[jid] = items.filter(function (it) { return /credit\s*card/i.test(String((it && (it.displayName || it.skuName || it.description)) || "")); })
+      .reduce(function (n, it) { return n + Math.round((Number(it.total) || 0) * 100); }, 0);
+    return { id: jid, invoice_number: num, created_at: String(j.createdOn || ""), updated_at: String(j.modifiedOn || ""), total_amount: cents, work_status: ws,
+      outstanding_balance: x && x.balance !== undefined && x.balance !== null ? Math.round((Number(x.balance) || 0) * 100) : "",
+      work_timestamps: { on_my_way_at: /dispatch/i.test(st) ? String(j.modifiedOn || "") : "", started_at: ws === "in progress" ? String(j.modifiedOn || "") : "", completed_at: String(j.completedOn || "") },
+      schedule: { scheduled_start: a && !/cancel/i.test(String(a.status || "")) ? String(a.start || "") : "" },
+      tags: office ? [{ name: "Booked: " + office }] : maker ? [{ name: "Made by " + maker }] : [],
+      customer: { id: client[String(j.customerId || "")] || "st-" + j.customerId, company: stText_(c.name).slice(0, 80) },
+      job_fields: { job_type: { name: (dep + " · " + (names.jt[String(j.jobTypeId || "")] || "")).slice(0, 80) } } };
+  });
+  const out = withLock_(function () { return bkKeep_(jobs, now, fee); });
+  P.setProperty(BK_ST_AT, String(now));
+  return Object.assign({ ok: true, read: jr.list.length }, out);
 }
 /* ---- Office Scorecard › Who booked each job (Admins only): the jobs on the schedule for the days on screen, each one's
    person picked by an Admin (one of the office, or Not office), over its tag or Booked mark; a pick taken back: its tag
