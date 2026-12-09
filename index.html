@@ -24623,12 +24623,19 @@ async function pcLoad(force) {
   if (pcLoading || !session || !ofCan() || (force !== true && !retryDue("pc"))) return;
   const day = pcDay(), rg = pcRange(), key = pcRangeKey();
   pcLoading = true;
+  if (force === true && pcShowing()) renderOffice();   // Read again: "Reading…" at once
   try {
     const q = rg.per === "day" ? { day } : { day, per: rg.per, from: rg.from, to: rg.to };
     if (force === true) q.force = true;   // Read again: Housecall Pro now, not up to an hour later
     const out = await api("pcRead", q, 120000);
     for (const G of Object.values(out.groups || {})) for (const r of G.callbacks || []) r.cbAt = r.m && r.m.at;   // the call-back that brought them back
     pcData = Object.assign(out, { key }); pcErr = ""; pcMarksAt = out.now || 0; pcPolledAt = pcLoadedAt = performance.now(); retryOk("pc");
+    // Read again: say what was read (the time may not move within the same minute)
+    if (force === true) {
+      const r = out.readNow;
+      toast(r ? `Read just now: ${[`Housecall Pro ${r.hcp ? `${fmt(r.hcp)} change${r.hcp === 1 ? "" : "s"}` : "nothing new"}`, r.st === null || r.st === undefined ? "" : `ServiceTitan ${r.st ? `${fmt(r.st)} job${r.st === 1 ? "" : "s"}` : "nothing new"}`].filter(Boolean).join(" · ")}.`
+        : out.sync && out.sync.error ? "Couldn't read just now; the lists are from the last read." : "Read just a moment ago; the lists are up to date.");
+    }
   } catch (e) {
     if (e && (e.error === "bad_code" || e.error === "signed_out")) { pcLoading = false; signOut("Your sign-in ended. Please sign in again."); return; }
     pcErr = e && e.error === "bad_request" && (Number(e.api) || 0) < PC_API ? "old" : retryLater("pc", e, () => { if (pcShowing()) renderOffice(); }) ? "" : revErrText(e);
@@ -27754,7 +27761,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 398;                   // the same number as sw.js's CACHE ("voda-fleet-v398"): both go up with every change
+const APP_BUILD = 399;                   // the same number as sw.js's CACHE ("voda-fleet-v399"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

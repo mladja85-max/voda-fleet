@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 215;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 216;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9776,13 +9776,15 @@ function pcSyncSt_(tz) {
   if (k.missing.length) return { ok: true, skipped: "no_keys" };
   const P = PropertiesService.getScriptProperties(), now = Date.now(), last = Number(P.getProperty(PC_ST_AT)) || 0;
   const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
-  const since = last ? new Date(last - 15 * 60e3).toISOString() : titanUtc_(stFrom_());
+  // the first time (or the matches' tab not there yet: made after the first reads), from the switch: every client since
+  const fresh = !SpreadsheetApp.getActive().getSheetByName(PC_ST_SHEET);
+  const since = last && !fresh ? new Date(last - 15 * 60e3).toISOString() : titanUtc_(stFrom_());
   const names = titanNames_(k, false);
   if (names.error) return fail(names, "names");
   const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { modifiedOnOrAfter: since, pageSize: 200 }, k, PC_ST_PAGES);
   if (jr.error) return fail(jr, "jobs");
   const list = jr.list.filter(function (j) { return j && j.id != null && j.customerId && !/^\d{1,7}(-\d{1,3})?$/.test(String(j.jobNumber || "")); });
-  if (!list.length) { P.setProperty(PC_ST_AT, String(now)); return { ok: true, read: 0, jobs: 0 }; }
+  if (!list.length) { if (fresh) withLock_(function () { pcSheet_(PC_ST_SHEET, PC_ST_COLS); }); P.setProperty(PC_ST_AT, String(now)); return { ok: true, read: 0, jobs: 0 }; }
   const ids = function (f) { return list.map(f).map(String).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; }); };
   const ap = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", ids(function (j) { return j.firstAppointmentId || ""; }).concat(ids(function (j) { return j.lastAppointmentId || ""; })), k);
   if (ap.error) return fail(ap, "appts");
@@ -9864,6 +9866,7 @@ function pcSyncSt_(tz) {
   };
   const out = withLock_(function () {
     const wj = pcUpsert_(PC_JOBS, PC_JOB_COLS, rows), wc = pcUpsert_(PC_CUST, PC_CUST_COLS, newCust);
+    pcSheet_(PC_ST_SHEET, PC_ST_COLS);
     pcUpsert_(PC_ST_SHEET, PC_ST_COLS, mrows, merge);
     if (wj || wc) pcTouch_();
     return { jobs: wj, customers: wc };
@@ -10184,7 +10187,8 @@ function pcRead_(req, user) {
   try { sorts = JSON.parse(P.getProperty(PC_SORTS) || "{}") || {}; } catch (e) { sorts = {}; }
   return Object.assign({ ok: true, ready: true, admin: admin, day: day, today: today, start: start, groups: only(groups), at: Number(P.getProperty(PC_AT)) || 0, now: tmNow_().getTime(),
     reread: admin && P.getProperty(PC_SCHEMA) !== PC_V, rereading: cur.stage === "back",
-    sync: sync && !sync.ok ? { error: sync.error, status: sync.status || 0 } : null, sorts: admin ? sorts : undefined }, who, pcStState_(admin, cust));
+    sync: sync && !sync.ok ? { error: sync.error, status: sync.status || 0 } : null, sorts: admin ? sorts : undefined,
+    readNow: sync && sync.ok ? { hcp: Number(sync.read) || 0, st: sync.st && sync.st.ok ? Number(sync.st.read) || 0 : null } : null }, who, pcStState_(admin, cust));
 }
 /** A week, a month or a year (from..to): each group's clients whose day for it falls in the period (week and month: the
  *  list, by day, PC_PERIOD_MAX at most; year: counted by month, with what came of the calls), who's left off, and the
