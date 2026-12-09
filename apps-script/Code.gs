@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 229;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 230;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3823,16 +3823,29 @@ function stopJobsByStart_(from, to, tz, note, force) {
 function stopAppts_(from, to, tz, rows, force) {
   const days = {}, note = [];
   const put = function (day, ap) { (days[day] = days[day] || []).push(ap); };
-  if (hcpKey_()) {
-    const byStart = stopJobsByStart_(tmAddDays_(from, -7), to, tz, note, force);   // a job that started up to a week before still counts on its later days
+  // each day from one schedule: Housecall Pro's before the switch, ServiceTitan's from it (connected; else Housecall Pro's)
+  const cut = stFrom_(), stOn = !titanKeys_().missing.length, hcTo = stOn && to >= cut ? tmAddDays_(cut, -1) : to;
+  const putHc = function (day, ap) { if (day <= hcTo) put(day, ap); };
+  if (hcpKey_() && hcTo >= from) {
+    const byStart = stopJobsByStart_(tmAddDays_(from, -7), hcTo, tz, note, force);   // a job that started up to a week before still counts on its later days
     Object.keys(byStart).sort().forEach(function (first) {
       byStart[first].forEach(function (c) {
         const ap = { kind: "job", id: c.id, n: c.n, client: c.client, addr: c.addr, who: c.who, time: c.time, st: c.st,
           lat: c.lat === null ? NaN : Number(c.lat), lng: c.lng === null ? NaN : Number(c.lng), k: stopAddrKey_(c.street, c.zip), gone: /cancel/i.test(c.st), cust: c.cust || "" };
-        for (let d = first < from ? from : first; d <= c.last && d <= to; d = tmAddDays_(d, 1)) put(d, ap);
+        for (let d = first < from ? from : first; d <= c.last && d <= to; d = tmAddDays_(d, 1)) putHc(d, ap);
       });
     });
-  } else note.push("Housecall Pro isn't connected, so only the estimates in the Estimates tab are compared.");
+  } else if (!hcpKey_() && hcTo >= from) note.push("Housecall Pro isn't connected, so only the estimates in the Estimates tab are compared.");
+  // ServiceTitan's visits from the switch on (jobs and estimate visits, each tech on it)
+  const sFrom = from < cut ? cut : from;
+  let dbgSt = null;
+  if (sFrom <= to && !stOn) note.push("ServiceTitan isn't connected: days from " + cut + " are compared with Housecall Pro's schedule.");
+  else if (sFrom <= to) {
+    const st = stopApptsSt_(sFrom, to, tz, force);
+    if (st.error) note.push("ServiceTitan's schedule couldn't be read just now (" + (st.area || "") + (st.status ? " " + st.status : "") + "): Read again in a minute.");
+    else st.list.forEach(function (x) { put(x.day, x.ap); });
+    dbgSt = { from: sFrom, n: st.list ? st.list.length : 0, err: st.error ? [st.error, st.area, st.status].filter(Boolean).join(" ") : "", kept: !!st.kept };
+  }
   // the estimates scheduled around these days (the Estimates tab), each as it is in Housecall Pro now: its address and
   // schedule can have changed since the tab read it (an approved one isn't read again)
   const near = [];
@@ -3842,6 +3855,7 @@ function stopAppts_(from, to, tz, rows, force) {
     const day = Utilities.formatDate(at, tz, "yyyy-MM-dd");
     if (day >= tmAddDays_(from, -STOP_EST_AROUND) && day <= tmAddDays_(to, STOP_EST_AROUND)) near.push({ id: id, day: day, at: at });
   });
+  if (hcTo < from) near.length = 0;   // every day shown is ServiceTitan's
   near.sort(function (a, b) { const ia = a.day >= from && a.day <= to ? 0 : 1, ib = b.day >= from && b.day <= to ? 0 : 1; return ia - ib || (a.day < b.day ? -1 : 1); });   // the days shown first
   const asked = near.slice(0, STOP_EST_READS).map(function (x) { return x.id; });
   const now = hcpKey_() ? stopEstNow_(asked, tz, force) : {};
@@ -3864,10 +3878,75 @@ function stopAppts_(from, to, tz, rows, force) {
     const day = Utilities.formatDate(at, tz, "yyyy-MM-dd");
     if (day < from || day > to) return;
     who = who.concat([String(r[21] || "")]).map(function (w) { return String(w).trim(); }).filter(function (w, i, a) { return w && a.indexOf(w) === i; });
-    put(day, { kind: "est", id: x.id, n: String(r[1] || ""), client: String(r[4] || ""), addr: full || street, who: who,
+    putHc(day, { kind: "est", id: x.id, n: String(r[1] || ""), client: String(r[4] || ""), addr: full || street, who: who,
       time: Utilities.formatDate(at, tz, "HH:mm"), st: gone && !/cancel|delet/i.test(st) ? "canceled" : st, lat: lat, lng: lng, k: stopAddrKey_(street, full), gone: gone, cust: e && e.cust || "" });
   });
-  return { days: days, note: note, dbg: dbg };
+  return { days: days, note: note, dbg: dbg, dbgSt: dbgSt };
+}
+/** ServiceTitan's visits from..to (from the switch on): { list: [{ day, ap }] } (ap as Housecall Pro's: kind job or est
+ *  (an Estimate job type), its job #, client, address and spot, the techs on it, the time, the status; a canceled one:
+ *  gone), or the error. A visit over several days is on each (a week at most). Kept 6 hours for days gone by, else 3
+ *  minutes (force: read again). */
+function stopApptsSt_(from, to, tz, force) {
+  const k = titanKeys_();
+  if (k.missing.length) return { error: "st_no_keys" };
+  const today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), C = CacheService.getScriptCache(), ck = "stopst:" + k.tenant + ":" + from + ":" + to;
+  if (!force) {
+    try {
+      const c = C.get(ck);
+      if (c) {   // (a spot not known was kept as null: not a number again)
+        const o = JSON.parse(c);
+        o.list.forEach(function (x) { if (typeof x.ap.lat !== "number" || typeof x.ap.lng !== "number") { x.ap.lat = NaN; x.ap.lng = NaN; } });
+        o.kept = true;
+        return o;
+      }
+    } catch (e) { /* read again */ }
+  }
+  const fail = function (r, area) { return { error: r.error, status: r.status || 0, area: r.area || area }; };
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(from), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 10);
+  if (ap.error) return fail(ap, "appts");
+  const visits = ap.list.filter(function (a) { return a && a.id != null && a.jobId != null && !isNaN(Date.parse(a.start)); });
+  if (!visits.length) return { list: [] };
+  const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", visits.map(function (a) { return String(a.jobId); }), k);
+  if (jr.error) return fail(jr, "jobs");
+  const jobBy = {};
+  jr.list.forEach(function (j) { if (j && j.id != null) jobBy[String(j.id)] = j; });
+  const asg = titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", visits.map(function (a) { return String(a.id); }), k);
+  if (asg.error) return fail(asg, "techs");
+  const techs = {};
+  asg.list.forEach(function (a) {
+    const id = String((a && a.appointmentId) || ""), n = stText_(a && a.technicianName).slice(0, 60);
+    if (!id || !n || (a && a.active === false)) return;
+    const t = techs[id] || (techs[id] = []);
+    if (t.indexOf(n) < 0) t.push(n);
+  });
+  const ids = function (f) { return Object.keys(jobBy).map(function (id) { return String(f(jobBy[id]) || ""); }).filter(function (v, i, a) { return v && a.indexOf(v) === i; }); };
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", ids(function (j) { return j.customerId; }), k), cuBy = {};
+  if (!cu.error) cu.list.forEach(function (c) { if (c && c.id != null) cuBy[String(c.id)] = c; });
+  const lo = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", ids(function (j) { return j.locationId; }), k), loBy = {};
+  if (!lo.error) lo.list.forEach(function (x) { if (x && x.id != null) loBy[String(x.id)] = x; });
+  const num = function (v) { const n = v === "" || v === null || v === undefined ? NaN : Number(v); return isFinite(n) && n !== 0 ? n : NaN; };
+  const list = [];
+  visits.forEach(function (a) {
+    const j = jobBy[String(a.jobId)];
+    if (!j) return;
+    const c = cuBy[String(j.customerId || "")] || {}, ad = (loBy[String(j.locationId || "")] || {}).address || c.address || {};
+    const jt = names.jt[String(j.jobTypeId || "")] || "", street = stText_(ad.street), zip = String(ad.zip || "").slice(0, 10);
+    const gone = /cancel/i.test(String(a.status || "")) || /cancel/i.test(String(j.jobStatus || "")) || a.active === false;
+    const lat = num(ad.latitude), lng = num(ad.longitude), start = new Date(a.start), end = new Date(a.end || a.start);
+    const x = { kind: /\bestimates?\b/i.test(jt) ? "est" : "job", id: "st-" + j.id + "a" + a.id, n: String(j.jobNumber || j.id).slice(0, 20), client: stText_(c.name).slice(0, 80),
+      addr: [street, stText_(ad.city), [ad.state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ").slice(0, 120), who: (techs[String(a.id)] || []).slice(0, 8),
+      time: Utilities.formatDate(start, tz, "HH:mm"), st: gone ? "canceled" : String(a.status || j.jobStatus || "").slice(0, 30), lat: isFinite(lat) && isFinite(lng) ? lat : NaN, lng: isFinite(lat) && isFinite(lng) ? lng : NaN,
+      k: stopAddrKey_(street, zip), gone: gone, cust: "", sys: "st" };
+    const first = Utilities.formatDate(start, tz, "yyyy-MM-dd"), last0 = isNaN(end) || end <= start ? first : Utilities.formatDate(new Date(end.getTime() - 1), tz, "yyyy-MM-dd");
+    const last = last0 > tmAddDays_(first, 6) ? tmAddDays_(first, 6) : last0;
+    for (let d = first < from ? from : first; d <= last && d <= to; d = tmAddDays_(d, 1)) list.push({ day: d, ap: x });
+  });
+  const out = { list: list };
+  try { C.put(ck, JSON.stringify(out), to < today ? 21600 : 180); } catch (e) { /* too big to keep */ }
+  return out;
 }
 const STOP_EST_AROUND = 14, STOP_EST_READS = 40, STOP_CUST_READS = 25;   // clients whose addresses are read: 25 at most
 /** Every address Housecall Pro has for each client (by id): { id: [{ addr, street, zip, lat, lng }] }. Kept 6 hours. */
@@ -4094,6 +4173,7 @@ function gpsStops_(req) {
   const ap = stopAppts_(from, end, tz, estAll, req.force === true);
   ap.note.forEach(function (n) { note.push(n); });
   dbg.est = ap.dbg || [];
+  if (ap.dbgSt) dbg.st = ap.dbgSt;
   // every address Housecall Pro has for the clients of his appointments: a job or estimate can carry the client's main
   // address while he goes to another of theirs
   const hisAll = [];
@@ -4135,7 +4215,7 @@ function gpsStops_(req) {
         });
         return top ? { x: top, how: how } : null;
       };
-      const appt = function (x) { return { kind: x.kind, n: x.n, client: x.client, addr: x.addr, who: x.who.join(", "), time: x.time, st: x.st }; };
+      const appt = function (x) { const o = { kind: x.kind, n: x.n, client: x.client, addr: x.addr, who: x.who.join(", "), time: x.time, st: x.st }; if (x.sys) o.sys = x.sys; return o; };
       const m = best(mine);
       if (m && m.how !== "zip") { out.kind = "his"; out.how = m.how; out.appt = appt(m.x); seen[m.x.kind + m.x.id] = true; return out; }
       // at another address of one of his clients (that address exactly, or within 150 m of it)
@@ -4156,7 +4236,7 @@ function gpsStops_(req) {
       return out;
     });
     const missed = mine.filter(function (x) { return !seen[x.kind + x.id]; })
-      .map(function (x) { return { kind: x.kind, n: x.n, client: x.client, addr: x.addr, time: x.time, st: x.st }; });
+      .map(function (x) { const o = { kind: x.kind, n: x.n, client: x.client, addr: x.addr, time: x.time, st: x.st }; if (x.sys) o.sys = x.sys; return o; });
     days.push({ day: d, stops: stops, appts: mine.length, missed: missed });
   }
   stopPast_(days, note, estAll);
