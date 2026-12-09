@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 232;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 233;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -11376,7 +11376,7 @@ function rbEstimate_(eid) {
 function rbMoney_(dollars) { const c = Math.round((Number(dollars) || 0) * 100); return "$" + String(Math.floor(c / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + String(c % 100).padStart(2, "0"); }
 /* ServiceTitan's (from the switch on): a Repairs estimate sold there (by the client or the office) goes on the calendar
    the same way, from the "Estimates ST" tab (read every 15 minutes with the rest). ServiceTitan's API doesn't hand out
-   an estimate's PDF, so the event says what it would: the job #, the job's and the estimates' summaries and the sold
+   an estimate's PDF, so the event says what's in it (its Xactimate PDF comes from the estimate emails: rbStPdf_): the job #, the job's and the estimates' summaries and the sold
    estimates' line items (each: how many, what, its description, its total), with the client's phone (ServiceTitan's
    contacts). Only estimates sold on or after REBUILD_ST_FROM (yyyy-MM-dd; the day this first ran, unless set earlier). */
 const RB_ST_ITEMS = 60, RB_DESC_MAX = 7500;
@@ -11482,6 +11482,7 @@ function rebuildBook_() {
       if (ev && ev.getTitle().indexOf(RB_CANCEL) === 0) ev.setTitle(ev.getTitle().slice(RB_CANCEL.length));
       s.getRange(x.row, 7).setValues([["booked"]]); out.back++;
     } else if (x.rec.status === "booked" && approved && !isSt) rbNotesLater_(x, r, eid, ev, s, out, today, id);
+    else if (x.rec.status === "booked" && approved) rbStPdfLater_(x, r, ev, s, out, today, id);
     rbPdfExpire_(x, s, out, today, id);
   });
   return out;
@@ -11500,7 +11501,8 @@ function rbBookSt_(eid, r, day, cal, s, out, now, P) {
   const start = Utilities.parseDate(day + " " + String(RB_HOUR).padStart(2, "0") + ":00", tz, "yyyy-MM-dd HH:mm");
   const ev = cal.createEvent(title, start, new Date(start.getTime() + 3600e3), { location: addr, description: desc });
   try { ev.setColor(CalendarApp.EventColor.RED); } catch (e) { /* the color is a nicety */ }
-  appendRows_(s, RB_COLS.length, [[eid, String(r[1]), String(r[4] || ""), day, ev.getId(), now, "booked", title, "[]", now, "ServiceTitan: no PDF (its details written in)", "[]", ""]]);
+  const pdf = rbStPdf_(r[1], ev.getId(), out, String(P.getProperty("REBUILD_CALENDAR_ID") || "").trim());
+  appendRows_(s, RB_COLS.length, [[eid, String(r[1]), String(r[4] || ""), day, ev.getId(), now, "booked", title, "[]", now, pdf.status, "[]", pdf.file || ""]]);
   out.booked++;
 }
 /** Private notes written after it went on the calendar (and, for one booked before the phone and the whole address were
@@ -11671,7 +11673,12 @@ function rbPdf_(eid, amt, evId, read, out, calId) {
   const money = rbMoney_(cents / 100);
   if (!hits.length) return { status: left ? "more PDFs to read" : err ? "error: " + err : "no PDF with " + money + " yet (" + read.length + " read)", read: read };
   hits.sort(function (p, q) { return (q.top - p.top) || String(q.a.at).localeCompare(String(p.a.at)); });
-  const best = hits[0].a, file = hubSub_("RB_FOLDER_ID").createFile(Utilities.newBlob(hits[0].bytes, "application/pdf", best.name));
+  return rbAttachPdf_(hits[0].bytes, hits[0].a.name, evId, calId, emails, read, out);
+}
+/** A PDF onto the calendar event: copied into VODA Hub › Rebuild estimates, shared view-only with the vendor's account
+ *  (no "shared with you" email), attached after what's on the event: { status, read, file }. */
+function rbAttachPdf_(bytes, name, evId, calId, emails, read, out) {
+  const best = { name: name }, file = hubSub_("RB_FOLDER_ID").createFile(Utilities.newBlob(bytes, "application/pdf", name));
   const drop = function (why) { try { file.setTrashed(true); } catch (e) { /* gone */ } return { status: "error: " + why, read: read }; };
   // view-only for the vendor's account, without Drive's "shared with you" email
   for (let i = 0; i < emails.length; i++) {
@@ -11689,6 +11696,52 @@ function rbPdf_(eid, amt, evId, read, out, calId) {
   if (put.code >= 300) return drop("couldn't attach it to the event (" + put.code + ")");
   out.pdfs = (out.pdfs || 0) + 1;
   return { status: RB_PDF_ON + best.name, read: read, file: file.getId() };
+}
+/* ServiceTitan's PDF: ServiceTitan's API doesn't hand out an estimate's PDF, but every estimate email it sends is copied
+   (BCC, ServiceTitan › Settings › Invoicing › Email › Estimate) to this account, with the estimate # in its subject.
+   Of the PDFs on those emails (the newest email first), only an Xactimate one (made by Xactimate: its file says so) goes
+   on the event, not ServiceTitan's own estimate PDF. Looked for when it's booked, then once an hour for a month until
+   one is on it. Gmail is read only for that: emails from ServiceTitan with the estimate # in the subject. */
+const RB_ST_MAIL_DAYS = 180;
+/** Made by Xactimate: its file says so (its Creator, in the PDF's information). */
+function rbXact_(bytes) {
+  const n = bytes.length, part = function (a, b) { return Utilities.newBlob(bytes.slice(a, b)).getDataAsString("ISO-8859-1"); };
+  const txt = n <= 4e6 ? part(0, n) : part(0, 2e6) + part(n - 2e6, n);
+  return /Xactimate/i.test(txt);
+}
+/** The Xactimate PDF emailed for this ServiceTitan estimate (its job #, num), onto its event: { status, file }. */
+function rbStPdf_(num, evId, out, calId) {
+  num = String(num || "").replace(/\D/g, "");
+  if (!num || !evId || !calId) return { status: "" };
+  let msgs = [];
+  try {
+    GmailApp.search("from:onservicetitan.com subject:" + num + " has:attachment newer_than:" + RB_ST_MAIL_DAYS + "d", 0, 20).forEach(function (t) {
+      t.getMessages().forEach(function (m) { if (String(m.getSubject() || "").indexOf(num) !== -1) msgs.push(m); });
+    });
+  } catch (e) { return { status: "waiting: Gmail not allowed yet (run rebuildCalendarSetup once in the editor)" }; }
+  msgs.sort(function (a, b) { return b.getDate().getTime() - a.getDate().getTime(); });
+  for (let i = 0; i < msgs.length; i++) {
+    const pdfs = msgs[i].getAttachments().filter(function (a) { return /pdf/i.test(String(a.getContentType() || "")) || /\.pdf$/i.test(String(a.getName() || "")); });
+    for (let j = 0; j < pdfs.length; j++) {
+      const bytes = pdfs[j].getBytes();
+      if (rcptKind_(bytes) !== "application/pdf" || bytes.length > RB_PDF_MAX || !rbXact_(bytes)) continue;
+      const who = rbVendors_(calId, out, PropertiesService.getScriptProperties());
+      if (who.error) return { status: "waiting: " + who.error };
+      return rbAttachPdf_(bytes, String(pdfs[j].getName() || "Estimate.pdf"), evId, calId, who.list, [], out);
+    }
+  }
+  return { status: msgs.length ? "no Xactimate PDF on the estimate emails yet" : "no estimate email with #" + num + " yet" };
+}
+/** A booked ServiceTitan one with no PDF on it yet: looked for once an hour, for a month after it was approved. */
+function rbStPdfLater_(x, r, ev, s, out, today, calId) {
+  if (!ev || x.rec.pdf.indexOf(RB_PDF_ON) === 0 || x.rec.pdf.indexOf(RB_PDF_GONE) === 0) return;
+  if ((out.checked || 0) >= RB_NOTES_PER_RUN || Date.now() - x.rec.checked < RB_NOTES_EVERY) return;
+  const dayMs = Date.parse(x.rec.day + "T12:00:00Z");
+  if (dayMs && Date.parse(today + "T12:00:00Z") - dayMs > RB_NOTES_DAYS * 864e5) return;
+  out.checked = (out.checked || 0) + 1;
+  const pdf = rbStPdf_(r[1], ev.getId(), out, calId);
+  s.getRange(x.row, 10, 1, 4).setValues([[new Date().toISOString(), pdf.status, "[]", pdf.file || ""]]);
+  x.rec.pdf = pdf.status; x.rec.file = pdf.file || "";
 }
 /** Every 15 minutes (rebuildCalendarSetup turns it on): what changed in Housecall Pro and ServiceTitan, then the calendar. */
 function rebuildCalendarTick() {
