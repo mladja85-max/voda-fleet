@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 240;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 241;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6542,8 +6542,9 @@ function finderFiles_(req) {
   try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* only a speed-up */ }
   return out;
 }
-/** { id } (ServiceTitan's job attachment) → { mime, name, size, data (base64) } or { big: true, size } (opened in
- *  ServiceTitan). Nothing is kept. */
+/** { id } (ServiceTitan's job attachment) → { url } (ServiceTitan sends each file from its storage with a link that
+ *  works for a short while: the app shows the file from there, any size, a video streaming), else { mime, name, size,
+ *  data (base64) } or { big: true, size }. Nothing is kept. */
 function finderFile_(req) {
   const id = String(req.id || "");
   if (!/^\d{1,15}$/.test(id)) return { ok: false, error: "bad_request" };
@@ -6556,12 +6557,18 @@ function finderFile_(req) {
     const t0 = Date.now();
     try {
       res = UrlFetchApp.fetch(titanUrl_("/forms/v2/tenant/{tenant}/jobs/attachment/" + id, {}, k.tenant),
-        { method: "get", muteHttpExceptions: true, followRedirects: true, headers: { Authorization: "Bearer " + tok.token, "ST-App-Key": k.app } });
+        { method: "get", muteHttpExceptions: true, followRedirects: false, headers: { Authorization: "Bearer " + tok.token, "ST-App-Key": k.app } });
     } catch (e) { return { ok: false, error: /exceed|too large|limit/i.test(String(e && e.message || e)) ? "too_big" : titanThrown_(e) }; }
     finally { REQ_ST_MS_ += Date.now() - t0; }
     const code = res.getResponseCode();
     if (code === 401 && !tries) { tok = titanToken_(k, true); if (tok.error) return Object.assign({ ok: false }, tok); continue; }
     if (code === 429) { Utilities.sleep(1200); continue; }
+    if (code >= 300 && code < 400) {   // the file's own short-lived link: shown from there
+      const hd = res.getAllHeaders ? res.getAllHeaders() : res.getHeaders(), loc = hd && (hd.Location || hd.location);
+      const url = String(Array.isArray(loc) ? loc[0] : loc || "");
+      if (/^https:\/\//.test(url)) return { ok: true, url: url, name: String(req.name || "").slice(0, 160) };
+      return { ok: false, error: "st_unreachable", status: code };
+    }
     if (code >= 300) return { ok: false, error: code === 403 ? "st_forbidden" : code === 404 ? "st_not_found" : "st_unreachable", status: code };
     break;
   }

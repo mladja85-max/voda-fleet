@@ -10142,7 +10142,7 @@ function findClientEl(g) {
    both systems, seen here: photos as a grid (opening as they come into view), a tap opens the viewer (‹ › for the next).
    Housecall Pro's from its own link; ServiceTitan's read one at a time through the script (kept only while the app is
    open). ---------- */
-const FIND_FILES_API = 240;
+const FIND_FILES_API = 240;   // (241: ServiceTitan files shown from their own link, any size)
 Object.assign(titanF, { files: {}, fileUrl: new Map(), fileFilter: "all", viewer: null });
 const FIND_FILE_KIND = { img: "Photos", vid: "Videos", pdf: "PDFs", file: "Other" };
 async function findFilesLoad(g, fresh) {
@@ -10160,11 +10160,13 @@ const findFileReads = new Map();
 function findFileUrl(f) {
   if (f[0] === "hc") return Promise.resolve({ url: f[4] });
   const k = `st_${f[1]}`;
-  if (titanF.fileUrl.has(k)) return Promise.resolve(titanF.fileUrl.get(k));
+  const had = titanF.fileUrl.get(k);
+  if (had && !(had.link && Date.now() - had.at > 30 * 60e3)) return Promise.resolve(had);   // a link: asked for again after 30 minutes
   if (findFileReads.has(k)) return findFileReads.get(k);
   const p = api("finderFile", { id: f[1], name: f[2] }, 240000).then(r => {
     let out;
     if (!r || !r.ok) out = { error: r && r.error ? titanErr(r) : "It couldn't be read." };
+    else if (r.url) out = { url: r.url, link: true, at: Date.now() };   // ServiceTitan's own short-lived link: any size, straight from there
     else if (r.big) out = { big: true, size: r.size };
     else { const b = atob(r.data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); out = { url: URL.createObjectURL(new Blob([a], { type: r.mime })), mime: r.mime }; }
     titanF.fileUrl.set(k, out); return out;
@@ -10238,8 +10240,9 @@ function findView(list, i) {
     if (r.error) return body.replaceChildren(h("p", { class: "dlg-err", text: r.error }));
     if (r.big) return body.replaceChildren(h("p", { class: "ffv-msg", text: `Too big to show here (${Math.round(r.size / 1048576)} MB): open it in ServiceTitan.` }));
     const kind = f[3] === "file" && r.mime ? (/^image\//.test(r.mime) ? "img" : /^video\//.test(r.mime) ? "vid" : /pdf/.test(r.mime) ? "pdf" : "file") : f[3];
-    body.replaceChildren(kind === "img" ? h("img", { src: r.url, alt: f[2] })
-      : kind === "vid" ? h("video", { src: r.url, controls: true, autoplay: true, playsinline: true })
+    const cant = () => body.replaceChildren(h("p", { class: "ffv-msg" }, "This browser can't show this file here. ", h("a", { href: r.url, target: "_blank", rel: "noopener noreferrer", download: f[2], text: "Open or download it" })));
+    body.replaceChildren(kind === "img" ? h("img", { src: r.url, alt: f[2], onerror: cant })
+      : kind === "vid" ? h("video", { src: r.url, controls: true, autoplay: true, playsinline: true, onerror: cant })
       : kind === "pdf" ? h("iframe", { src: r.url, title: f[2] })
       : h("p", { class: "ffv-msg" }, "This file can't be shown here. ", h("a", { href: r.url, download: f[2], text: "Download it" })));
   });
@@ -29113,7 +29116,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 433;                   // the same number as sw.js's CACHE ("voda-fleet-v433"): both go up with every change
+const APP_BUILD = 434;                   // the same number as sw.js's CACHE ("voda-fleet-v434"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
