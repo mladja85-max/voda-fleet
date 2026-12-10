@@ -9946,7 +9946,7 @@ const TITAN_TIPS = {
    the device. ---------- */
 const FIND_API = 236;   // (237: the full search, built in the background)   // the Google script version that finds clients
 const titanF = { q: "", busy: "", err: "", res: null, sel: null, data: {}, kind: "inv", inv: null, invData: {} };
-const FIND_INV_API = 238;   // the Google script version that reads one invoice's line items
+const FIND_INV_API = 238, FIND_FAST_API = 239;   // the Google script version that reads one invoice's line items
 const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan" };
 const findSysEl = sys => h("span", { class: `find-sys ${sys}`, title: FIND_SYS[sys], text: sys === "hc" ? "HCP" : "ST" });
 /** The same client in both: the same name (letters only) at the same street number, or the same name with no street. */
@@ -9966,26 +9966,47 @@ function findGroups(list) {
   for (const g of by.values()) { out.push({ key: g.key, hc: g.hc, st: g.st, why: why(g.hc, g.st), score: g.score }); for (const c of g.all) out.push({ key: `${g.key}|${c.sys}${c.id}`, [c.sys]: c, [c.sys === "hc" ? "st" : "hc"]: null, why: why(c), score: c.score || 0 }); }
   return out.sort((a, b) => b.score - a.score);
 }
-const FIND_TYPE_MS = 450;   // searched by itself this long after the last key
+const FIND_TYPE_MS = 280;   // searched by itself this long after the last key
 async function findSearch(q, typing) {
   q = String(q || "").trim();
   if (q.replace(/[^A-Za-z0-9]/g, "").length < 2) { if (!typing) { titanF.err = "Type at least 2 letters or numbers."; renderTitan(); } return; }
-  const n = titanF.seq = (titanF.seq || 0) + 1;
-  titanF.q = q; titanF.busy = "search"; titanF.err = ""; titanF.sel = null; titanF.inv = null;
+  const n = titanF.seq = (titanF.seq || 0) + 1, seen = findSeen.get(q.toLowerCase());
+  titanF.q = q; titanF.busy = seen ? "" : "search"; titanF.err = ""; titanF.sel = null; titanF.inv = null;
+  if (seen) { titanF.res = seen.res; renderTitan(); if (Date.now() - seen.at < FIND_SEEN_MS) return; titanF.busy = "search"; }   // searched a moment ago: shown at once
   renderTitan();
   let res = null, err = "";
   try { res = await api("finderSearch", { q }, 60000); } catch (e) { err = titanDayErr(e); }
+  if (res && res.ok) { findSeen.set(q.toLowerCase(), { res, at: Date.now() }); if (findSeen.size > 60) findSeen.delete(findSeen.keys().next().value); }
   if (n !== titanF.seq) return;   // typed on since: the newer search shows
   titanF.busy = ""; titanF.err = err; if (res) titanF.res = res;
   if (view.tab === "titan") renderTitan();
 }
+const findSeen = new Map(), FIND_SEEN_MS = 120e3;   // searches made this visit (shown again at once; read again after 2 minutes)
+/** A client or an invoice read ahead while the pointer rests on it (a computer): a tap then opens it at once (or waits
+ *  for that same read, not a second one). */
+const findAhead = new Map();   // kind + key → { t: timer } or { p: the read }
+const findAheadKey = (kind, x) => (kind === "c" ? `${x.hc ? x.hc.id : ""}_${x.st ? x.st.id : ""}` : `${x[0]}_${x[1]}`);
+function findPrefetch(kind, x) {
+  if (matchMedia("(hover: none)").matches) return;
+  const key = findAheadKey(kind, x);
+  if ((kind === "c" ? titanF.data : titanF.invData)[key] || findAhead.has(kind + key)) return;
+  findAhead.set(kind + key, { t: setTimeout(() => {
+    const p = (kind === "c" ? api("finderClient", { hc: x.hc ? x.hc.id : "", st: x.st ? x.st.id : "" }, 240000) : api("finderInvoice", { sys: x[0], id: x[1] }, 120000))
+      .then(d => { if (d && d.ok) (kind === "c" ? titanF.data : titanF.invData)[key] = d; return d; }).catch(() => null).finally(() => findAhead.delete(kind + key));
+    findAhead.set(kind + key, { p });
+  }, 120) });
+}
+function findStopAhead(kind, x) { const a = findAhead.get(kind + findAheadKey(kind, x)); if (a && a.t && !a.p) { clearTimeout(a.t); findAhead.delete(kind + findAheadKey(kind, x)); } }
+/** The read already under way for it, if any. */
+const findAheadRead = (kind, x) => { const a = findAhead.get(kind + findAheadKey(kind, x)); return a && a.p ? a.p : null; };
 async function findOpen(g, fresh) {
   const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`;
   titanF.sel = g; titanF.err = "";
   if (titanF.data[key] && !fresh) { renderTitan(); return; }
   titanF.busy = key;
   renderTitan();
-  try { titanF.data[key] = await api("finderClient", { hc: g.hc ? g.hc.id : "", st: g.st ? g.st.id : "", fresh: !!fresh }, 240000); }
+  const ahead = !fresh && findAheadRead("c", g);
+  try { titanF.data[key] = (ahead && await ahead) || await api("finderClient", { hc: g.hc ? g.hc.id : "", st: g.st ? g.st.id : "", fresh: !!fresh }, 240000); }
   catch (e) { titanF.err = titanDayErr(e); }
   titanF.busy = "";
   if (view.tab === "titan") renderTitan();
@@ -10036,7 +10057,8 @@ function findListEl(res) {
     errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null, ixLine,
     groups.length ? h("div", { class: "find-rows" }, groups.map(g => {
       const c = g.hc || g.st, bal = g.st && g.st.balance;
-      return h("button", { type: "button", class: "find-row", "data-key": g.key, onclick: () => findOpen(g) },
+      return h("button", { type: "button", class: "find-row", "data-key": g.key, onclick: () => findOpen(g), onmouseenter: () => findPrefetch("c", g),
+          onmouseleave: () => findStopAhead("c", g) },
         h("span", { class: "find-who" }, h("b", { text: c.name || "(no name)" }), c.person ? h("small", { class: "meta", text: ` ${c.person}` }) : null),
         h("span", { class: "find-where meta", text: where(c) || (g.hc && g.hc.phone) || "" }),
         h("span", { class: "find-tags" }, g.hc ? findSysEl("hc") : null, g.st ? findSysEl("st") : null,
@@ -10075,7 +10097,7 @@ function findClientEl(g) {
     h("tbody", null, inv.map(x => h("tr", { "data-sys": x[0], "data-id": x[1] },
       h("td", { text: x[3] ? lbDayText(x[3]) + (x[3].slice(0, 4) !== lbToday().slice(0, 4) ? `, ${x[3].slice(0, 4)}` : "") : "–" }),
       h("td", null, findSysEl(x[0]), " ", !apiLevel || apiLevel >= FIND_INV_API
-          ? [h("button", { type: "button", class: "find-inv-open", title: "See it here, with its line items", onclick: () => findInvOpen(x) }, `#${x[2] || "–"}`), " ", findLink("inv", x, "")]
+          ? [h("button", { type: "button", class: "find-inv-open", title: "See it here, with its line items", onclick: () => findInvOpen(x), onmouseenter: () => findPrefetch("i", x), onmouseleave: () => findStopAhead("i", x) }, `#${x[2] || "–"}`), " ", findLink("inv", x, "")]
           : findLink("inv", x, `#${x[2] || "–"}`), x[6] ? h("small", { class: "meta", text: ` ${x[6]}` }) : null),
       h("td", { class: "ph-no find-what", text: x[7] || "" }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
       h("td", { class: "n" + (x[5] > 0 ? " find-due" : " meta"), text: x[5] > 0 ? money(x[5]) : "–" })))),
@@ -10107,7 +10129,8 @@ async function findInvOpen(x, fresh) {
   if (titanF.invData[key] && !fresh) { renderTitan(); return; }
   titanF.busy = `inv_${key}`;
   renderTitan();
-  try { titanF.invData[key] = await api("finderInvoice", { sys: x[0], id: x[1], fresh: !!fresh }, 120000); }
+  const ahead = !fresh && findAheadRead("i", x);
+  try { titanF.invData[key] = (ahead && await ahead) || await api("finderInvoice", { sys: x[0], id: x[1], fresh: !!fresh }, 120000); }
   catch (e) { titanF.err = titanDayErr(e); }
   titanF.busy = "";
   if (view.tab === "titan") renderTitan();
@@ -28965,7 +28988,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 431;                   // the same number as sw.js's CACHE ("voda-fleet-v431"): both go up with every change
+const APP_BUILD = 432;                   // the same number as sw.js's CACHE ("voda-fleet-v432"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 238;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 239;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -5692,6 +5692,8 @@ function hcpUrl_(path, query) {
 // the first time, Google has to be told the script may reach Housecall Pro (run connectHousecallPro once)
 const hcpThrown_ = e => (/permission|authori[sz]/i.test(String(e && e.message ? e.message : e)) ? "needs_permission" : "hcp_unreachable");
 function hcpGet_(path, query) {
+  const pre = preGot_("hc", path, query);
+  if (pre) return pre;
   const key = hcpKey_();
   if (!key) return { error: "no_key" };
   let res;
@@ -5709,6 +5711,7 @@ const HCP_PAR = 6;   // Housecall Pro reads sent together (a job's invoices and 
  *  is asked again by itself a moment later. */
 function hcpGetAll_(list) {
   if (!list.length) return [];
+  if (list.every(function (x) { return preGot_("hc", x.path, x.query); })) return list.map(function (x) { return preGot_("hc", x.path, x.query); });
   const key = hcpKey_();
   if (!key) return list.map(function () { return { error: "no_key" }; });
   if (typeof UrlFetchApp.fetchAll !== "function") return list.map(function (x) { return hcpGet_(x.path, x.query); });
@@ -5843,7 +5846,7 @@ function titanUrl_(path, query, tenant) {
 }
 /** One read: path like /settings/v2/tenant/{tenant}/business-units → { data } or { error, status, why }. The sign-in is
  *  asked for again once if ServiceTitan doesn't take it; "too busy" waits and tries again twice. */
-function titanGet_(path, query, keys) { return titanReq_(path, query, keys, null); }
+function titanGet_(path, query, keys) { return preGot_("st", path, query) || titanReq_(path, query, keys, null); }
 /** The same with a JSON body sent (POST): a report's data. ServiceTitan lets the same report be read about once a minute,
  *  so "too busy" isn't tried again here. */
 function titanPost_(path, query, keys, body) { return titanReq_(path, query, keys, body || {}); }
@@ -6158,6 +6161,52 @@ function titanSplits_(fin, techId, k, out) {
   });
   return by;
 }
+/* ---------- Many reads at once, both systems together (UrlFetchApp.fetchAll): a screen's reads go out side by side,
+   not one after another; what comes back is kept for this request only, so the code that reads them one at a time
+   (hcpGet_, titanGet_) finds them already there. ---------- */
+let PRE_ = {};
+const preKey_ = (sys, path, query) => sys + "|" + path + "|" + JSON.stringify(Object.keys(query || {}).sort().reduce(function (o, k) { if (query[k] !== null && query[k] !== undefined && query[k] !== "") o[k] = String(query[k]); return o; }, {}));
+function preGot_(sys, path, query) { return PRE_[preKey_(sys, path, query)] || null; }
+const PRE_PAR = 25;   // sent together at most
+/** [{ sys: "hc" | "st", path, query }] → each answer, as hcpGet_ / titanGet_ give it; kept for this request. */
+function fetchMix_(list, k) {
+  const out = new Array(list.length), reqs = [], at = [];
+  const hk = list.some(function (x) { return x.sys === "hc"; }) ? hcpKey_() : "";
+  let tok = null;
+  if (list.some(function (x) { return x.sys === "st"; })) { k = k || titanKeys_(); if (!k.missing.length) tok = titanToken_(k, false); }
+  list.forEach(function (x, i) {
+    const pre = preGot_(x.sys, x.path, x.query);
+    if (pre) { out[i] = pre; return; }
+    if (x.sys === "hc") {
+      if (!hk) { out[i] = { error: "no_key" }; return; }
+      reqs.push({ url: hcpUrl_(x.path, x.query), method: "get", muteHttpExceptions: true, headers: { Authorization: "Token " + hk, Accept: "application/json" } });
+    } else {
+      if (!k || k.missing.length) { out[i] = { error: "st_no_keys", missing: k ? k.missing : [] }; return; }
+      if (!tok || tok.error) { out[i] = tok || { error: "st_login" }; return; }
+      reqs.push({ url: titanUrl_(x.path, x.query, k.tenant), method: "get", muteHttpExceptions: true, headers: { Authorization: "Bearer " + tok.token, "ST-App-Key": k.app, Accept: "application/json" } });
+    }
+    at.push(i);
+  });
+  if (typeof UrlFetchApp.fetchAll !== "function") at.forEach(function (i) { const x = list[i]; out[i] = x.sys === "hc" ? hcpGet_(x.path, x.query) : titanGet_(x.path, x.query, k); });
+  else for (let s = 0; s < reqs.length; s += PRE_PAR) {
+    const part = reqs.slice(s, s + PRE_PAR), idx = at.slice(s, s + PRE_PAR), t0 = Date.now();
+    let res = null;
+    try { res = UrlFetchApp.fetchAll(part); } catch (e) { res = null; }
+    const ms = Date.now() - t0;
+    REQ_ST_MS_ += ms;
+    idx.forEach(function (i, j) {
+      const x = list[i];
+      if (!res) { out[i] = x.sys === "hc" ? hcpGet_(x.path, x.query) : titanGet_(x.path, x.query, k); return; }
+      const r = res[j], code = r.getResponseCode();
+      if (x.sys === "hc") { const a = hcpAnswer_(r); out[i] = a.error === "hcp_busy" ? (Utilities.sleep(1200), hcpGet_(x.path, x.query)) : a; return; }
+      if (code === 401 || code === 429) { out[i] = titanReq_(x.path, x.query, k, null); return; }   // a new sign-in or too busy: by itself, as titanGet_ does
+      if (code < 300) { try { out[i] = { data: JSON.parse(r.getContentText()) }; } catch (e) { out[i] = { error: "st_bad_answer" }; } return; }
+      out[i] = { error: code === 403 ? "st_forbidden" : code === 404 ? "st_not_found" : code === 400 ? "st_bad_request" : "st_unreachable", status: code };
+    });
+  }
+  list.forEach(function (x, i) { if (out[i] && !out[i].error) PRE_[preKey_(x.sys, x.path, x.query)] = out[i]; });
+  return out;
+}
 /* ---------- ServiceTitan › Clients (Admins): find a client in Housecall Pro and ServiceTitan; their invoices and
    estimates in both, each opening where it lives. Read only. ---------- */
 const FIND_N = 25;         // clients found at most, in each system
@@ -6276,7 +6325,16 @@ function finderClient_(req) {
   if (!hc && !st) return { ok: false, error: "bad_request" };
   const cache = CacheService.getScriptCache(), ck = "find_" + hc + "_" + st;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), imported: 0 };
+  // everything both systems need, asked for together
+  const w = [];
+  if (hc) w.push({ sys: "hc", path: "/customers/" + encodeURIComponent(hc), query: {} },
+    { sys: "hc", path: "/jobs", query: { customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" } },
+    { sys: "hc", path: "/estimates", query: { customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" } });
+  if (st) w.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + st, query: {} }, { sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + st + "/contacts", query: { pageSize: 50, page: 1 } },
+    { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { customerId: st, pageSize: 100, page: 1 } }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1 } });
+  fetchMix_(w);
   if (hc) out.hc = finderHcClient_(hc, tz);
   if (st) out.st = finderStClient_(st, tz, !!hc, out);
   try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* the cache is only a speed-up */ }
@@ -6342,6 +6400,7 @@ function finderStClient_(id, tz, hasHc, top) {
     const jobs = jr.list.filter(function (j) { return j && j.id != null && (j.customerId == null || String(j.customerId) === id); })
       .sort(function (x, y) { return String(y.createdOn || "").localeCompare(String(x.createdOn || "")); }).slice(0, FIND_ST_JOBS);
     const num = {}; jobs.forEach(function (j) { num[String(j.id)] = String(j.jobNumber || j.id); });
+    fetchMix_(jobs.map(function (j) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: j.id, pageSize: 50, active: "Any", page: 1 } }; }), k);
     jobs.forEach(function (j) {
       const r = titanAll_("/sales/v2/tenant/{tenant}/estimates", { jobId: j.id, pageSize: 50, active: "Any" }, k, 1);
       if (r.error) { out.warn = out.warn || r.error; return; }
@@ -6366,6 +6425,7 @@ function finderInvoice_(req) {
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
   const cache = CacheService.getScriptCache(), ck = "finv_" + sys + "_" + id;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = sys === "hc" ? finderHcInvoice_(id, tz) : finderStInvoice_(id, tz);
   if (out.ok) { out.at = new Date().toISOString(); try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* only a speed-up */ } }
   return out;
@@ -6411,6 +6471,7 @@ function finderStInvoice_(id, tz) {
   });
   let visits = [], type = "", summary = stText_(v.summary).slice(0, 600);
   if (job.id != null) {
+    fetchMix_([{ sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: job.id, pageSize: 100, page: 1 } }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + job.id, query: {} }], k);
     const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: job.id, pageSize: 100 }, k, 1);
     if (!ap.error) visits = ap.list.filter(function (x) { return x && String(x.jobId) === String(job.id) && !/cancel/i.test(String(x.status || "")); })
       .map(function (x) { return findDay_(x.start, tz); }).filter(function (d, i, all) { return d && all.indexOf(d) === i; }).sort();
@@ -6442,20 +6503,45 @@ const FX_HC = [["cust", "/customers", "customers"], ["job", "/jobs", "jobs"], ["
 // phones (digits), emails, text (summary · notes · contacts' memos), day]
 const FX_I = { sys: 0, kind: 1, id: 2, cust: 3, name: 4, nums: 5, addr: 6, ph: 7, em: 8, text: 9, day: 10 };
 function fxNew_() { return { v: FX_V, at: "", r: {}, n: {}, c: {}, st: { tok: {}, done: {}, err: {} }, hc: { page: {}, total: {}, done: {}, full: 0, err: "" }, w: [] }; }
+const FX_PART = 95000, FX_CACHE_S = 21600;   // the file kept in the script's cache too, in parts (a search reads it from there: no Drive)
+function fxParse_(text) {
+  const o = JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(text), "application/x-gzip")).getDataAsString());
+  return o && o.v === FX_V ? o : null;
+}
 function fxLoad_() {
+  const C = CacheService.getScriptCache();
+  try {
+    const meta = JSON.parse(C.get("fx_meta") || "null");
+    if (meta && meta.n) {
+      const keys = []; for (let i = 0; i < meta.n; i++) keys.push("fx_p_" + meta.at + "_" + i);
+      const got = C.getAll(keys);
+      if (keys.every(function (k) { return got[k]; })) return fxParse_(keys.map(function (k) { return got[k]; }).join(""));
+    }
+  } catch (e) { /* from the Drive file below */ }
   const id = PropertiesService.getScriptProperties().getProperty("FX_FILE_ID");
   if (!id) return null;
   try {
     const f = DriveApp.getFileById(id);
     if (f.isTrashed()) return null;
-    const o = JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(f.getBlob().getDataAsString()), "application/x-gzip")).getDataAsString());
-    return o && o.v === FX_V ? o : null;
+    const text = f.getBlob().getDataAsString(), o = fxParse_(text);
+    if (o) fxCache_(text);
+    return o;
   } catch (e) { return null; }
+}
+function fxCache_(text) {
+  try {
+    const C = CacheService.getScriptCache(), at = String(Date.now()), parts = {};
+    for (let i = 0, n = 0; i < text.length; i += FX_PART, n++) parts["fx_p_" + at + "_" + n] = text.slice(i, i + FX_PART);
+    const keys = Object.keys(parts);
+    for (let i = 0; i < keys.length; i += 50) { const o = {}; keys.slice(i, i + 50).forEach(function (k) { o[k] = parts[k]; }); C.putAll(o, FX_CACHE_S); }
+    C.put("fx_meta", JSON.stringify({ at: at, n: keys.length }), FX_CACHE_S);
+  } catch (e) { /* too big to keep there: read from Drive */ }
 }
 function fxSave_(idx) {
   idx.at = new Date().toISOString();
   const text = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(idx), "application/json")).getBytes());
   const P = PropertiesService.getScriptProperties(), id = P.getProperty("FX_FILE_ID");
+  fxCache_(text);
   if (id) { try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) { f.setContent(text); return; } } catch (e) { /* made again below */ } }
   const f = hubFolder_().createFile(FX_FILE, text, "text/plain");
   P.setProperty("FX_FILE_ID", f.getId());
@@ -6507,6 +6593,7 @@ function clientIndexTick() {
     fxReadHc_(idx, t0);
     fxContacts_(idx);
     fxWords_(idx);
+    fxGroups_(idx);
     fxSave_(idx);
   } finally { lock.releaseLock(); }
 }
@@ -6618,6 +6705,16 @@ function fxWords_(idx) {
   });
   idx.w = Object.keys(w);
 }
+/** Each client's records (g) and all of their words in small letters (s): a search looks at s first and opens the
+ *  records only of the clients that have every word. */
+function fxGroups_(idx) {
+  const g = {}, s = {};
+  Object.keys(idx.r).forEach(function (key) { const r = idx.r[key], ck = r[0] + ":c:" + (r[1] === "c" ? r[2] : r[3]); (g[ck] = g[ck] || []).push(key); });
+  Object.keys(g).forEach(function (ck) {
+    s[ck] = g[ck].map(function (key) { const r = idx.r[key]; return [r[FX_I.name], r[FX_I.nums], r[FX_I.ph], r[FX_I.em], r[FX_I.addr], r[FX_I.text]].join("\n"); }).join("\n").toLowerCase();
+  });
+  idx.g = g; idx.s = s;
+}
 function fxLev_(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return max + 1;
   let prev2 = null, prev = [];
@@ -6652,15 +6749,16 @@ function fxSearch_(idx, q) {
   const W = [[FX_I.name, 6, "name"], [FX_I.nums, 6, "number"], [FX_I.ph, 6, "phone"], [FX_I.em, 4, "email"], [FX_I.addr, 3, "address"], [FX_I.text, 1.5, "notes"]];
   const edge = (s, at) => at === 0 || !/[a-z0-9]/.test(s[at - 1]), ends = (s, e) => e >= s.length || !/[a-z0-9]/.test(s[e]);
   // each client with all of their records: a word may be in the name, another in a job's notes
-  const groups = {};
-  Object.keys(idx.r).forEach(function (key) { const r = idx.r[key], ck = r[0] + ":c:" + (r[1] === "c" ? r[2] : r[3]); (groups[ck] = groups[ck] || []).push(r); });
+  if (!idx.g || !idx.s) fxGroups_(idx);
   const ref = r => (r[1] === "c" ? "" : (r[1] === "j" ? (r[0] === "hc" ? "invoice #" : "job #") : r[1] === "p" ? "project #" : r[1] === "e" ? "estimate #" : "location ") + (r[FX_I.nums] || r[FX_I.name] || r[2]));
   const snip = (r, m) => { const src = String(r[W[m.wi][0]] || ""), at = Math.max(0, m.at - 40), e = m.at + m.len + 60;
     return { f: m.f, t: (at ? "…" : "") + src.slice(at, e).trim() + (e < src.length ? "…" : ""), ref: ref(r) }; };
   const by = {};
-  Object.keys(groups).forEach(function (ck) {
-    const recs = groups[ck], low = recs.map(function (r) { return W.map(function (w) { return String(r[w[0]] || "").toLowerCase(); }); });
-    const all = low.map(function (f) { return f.join("\n"); }).join("\n");
+  Object.keys(idx.s).forEach(function (ck) {
+    const all = idx.s[ck];
+    const words = !variants.some(function (vs) { return !vs.some(function (v) { return all.indexOf(v) > -1; }); });
+    if (!words && !(phone && all.indexOf(digits.slice(-10)) > -1)) return;   // not about this client: its records aren't opened
+    const recs = idx.g[ck].map(function (key) { return idx.r[key]; }).filter(Boolean), low = recs.map(function (r) { return W.map(function (w) { return String(r[w[0]] || "").toLowerCase(); }); });
     let score = 0;
     const why = [];
     if (phone) recs.forEach(function (r, ri) {   // only digits typed: a phone number (or part of one) first
