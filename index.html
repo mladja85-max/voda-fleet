@@ -9916,20 +9916,28 @@ function titanTyped(from, to) {
   }
   return { roster, by: out };
 }
-/** Each technician's numbers: { name: { days: [days], jobs, even (¢), split (¢), dep: { dept: ¢ }, by: { day: { jobs, even, split } }, list: [jobs] } }. */
+/** What a finished job counts as: its project (a project counts as one job: once for each technician on any of its jobs),
+ *  else itself; "" an estimate visit with nothing charged (not a job, as on Operations). */
+const titanJobKey = (d, j) => (/estimate/i.test(j[4] || "") && !((j[6] || 0) > 0) ? "" : (d.proj || {})[j[0]] ? `p${d.proj[j[0]]}` : j[0]);
+/** The company's jobs those days: projects once, estimate visits left out. */
+const titanProdJobs = d => new Set((d.jobs || []).map(j => titanJobKey(d, j)).filter(Boolean)).size;
+/** Each technician's numbers: { name: { days: [days], jobs, even (¢), split (¢), dep: { dept: ¢ }, by: { day: { jobs, even, split } }, list: [jobs] } }.
+ *  Jobs: each project or job once (a project on the day of their last job of it). */
 function titanProdPeople(d) {
-  const P = {}, get = n => P[n] || (P[n] = { days: (d.worked || {})[n] || [], jobs: 0, even: 0, split: 0, dep: {}, by: {}, list: [] });
+  const P = {}, get = n => P[n] || (P[n] = { days: (d.worked || {})[n] || [], jobs: 0, even: 0, split: 0, dep: {}, by: {}, list: [], keys: {} });
   const onDay = (p, day) => p.by[day] || (p.by[day] = { jobs: 0, even: 0, split: 0 });
   Object.keys(d.worked || {}).forEach(get);
   const splits = d.splits || {}, noSplits = !!(d.warn && d.warn.splits);
   for (const j of d.jobs || []) {
-    const ts = j[5] && j[5].length ? j[5] : [""], c = j[6] || 0, day = j[8] || d.to;
-    ts.forEach(n => { const p = get(n), x = onDay(p, day); p.jobs++; p.even += c / ts.length; x.jobs++; x.even += c / ts.length; p.dep[j[2]] = (p.dep[j[2]] || 0) + c / ts.length + 1e-6; p.list.push(j); });
+    const ts = j[5] && j[5].length ? j[5] : [""], c = j[6] || 0, day = j[8] || d.to, key = titanJobKey(d, j);
+    ts.forEach(n => { const p = get(n), x = onDay(p, day); p.even += c / ts.length; x.even += c / ts.length; p.dep[j[2]] = (p.dep[j[2]] || 0) + c / ts.length + 1e-6; p.list.push(j);
+      if (key && !(p.keys[key] >= day)) p.keys[key] = day; });
     if (noSplits) continue;
     const sp = splits[j[0]] || [];
     if (!sp.length) { const p = get("\u0000"), x = onDay(p, day); p.split += c; x.split += c; continue; }   // no split: kept apart
     sp.forEach(([n, pct]) => { const p = get(n), x = onDay(p, day), v = c * (pct || 0) / 100; p.split += v; x.split += v; if (!ts.includes(n)) { p.list.push(j); p.dep[j[2]] = (p.dep[j[2]] || 0) + 1e-6; } });
   }
+  for (const p of Object.values(P)) for (const day of Object.values(p.keys)) { p.jobs++; onDay(p, day).jobs++; }
   return P;
 }
 function renderTitanProd(box) {
@@ -9956,7 +9964,7 @@ function renderTitanProd(box) {
   const P = titanProdPeople(d), noSplits = !!(d.warn && d.warn.splits), typed = titanTyped(r.from, r.end);
   const rows = Object.entries(P).filter(([n]) => n !== "\u0000").sort((a, b) => (!a[0]) - (!b[0]) || b[1].even - a[1].even || b[1].split - a[1].split || a[0].localeCompare(b[0]));
   const lost = P["\u0000"];
-  const tot = { days: rows.reduce((n, [, p]) => n + p.days.length, 0), jobs: (d.jobs || []).length, even: (d.jobs || []).reduce((n, j) => n + (j[6] || 0), 0) };
+  const tot = { days: rows.reduce((n, [, p]) => n + p.days.length, 0), jobs: titanProdJobs(d), even: (d.jobs || []).reduce((n, j) => n + (j[6] || 0), 0) };
   tot.split = rows.reduce((n, [, p]) => n + p.split, 0);
   const money = c => lbMoney(Math.round(c) / 100);
   const mainDep = p => (Object.entries(p.dep).sort((a, b) => b[1] - a[1])[0] || [""])[0];
@@ -10006,7 +10014,7 @@ function renderTitanProd(box) {
         h("td", { class: "n", text: money(tot.even) }), h("td", { class: "n", text: noSplits ? "–" : money(tot.split) }), h("td", { class: "n", text: typed ? lbMoney(Object.values(typed.by).reduce((n, x) => n + x.rev, 0)) : "…" })))))
       : h("p", { class: "meta", id: "titanPNone", text: "No visits in these days." }),
     lost && lost.split ? h("p", { class: "titan-bad", id: "titanPLost", text: `⚠ ${money(lost.split)} on jobs with no split in ServiceTitan: in Split evenly only` }) : null,
-    h("p", { class: "meta titan-pfoot", text: "Days: days with a visit. Jobs: finished, on the job's last visit (a shared job counts for each)." }));
+    h("p", { class: "meta titan-pfoot", text: "Days: days with a visit. Jobs: finished, credited to the techs on each job's last visit; a project counts as one job (for each tech on any of its jobs); estimate visits with nothing charged aren't jobs." }));
   // the shared jobs: how each way credits them; a split left at 100% for one is flagged
   const shared = (d.jobs || []).filter(j => (j[5] || []).length > 1 || ((d.splits || {})[j[0]] || []).length > 1)
     .sort((a, b) => (a[8] || "").localeCompare(b[8] || "") || (b[6] || 0) - (a[6] || 0));
@@ -28608,7 +28616,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 424;                   // the same number as sw.js's CACHE ("voda-fleet-v424"): both go up with every change
+const APP_BUILD = 425;                   // the same number as sw.js's CACHE ("voda-fleet-v425"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
