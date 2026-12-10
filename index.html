@@ -9989,15 +9989,44 @@ async function findSearch(q, typing) {
   q = String(q || "").trim();
   if (q.replace(/[^A-Za-z0-9]/g, "").length < 2) { if (!typing) { titanF.err = "Type at least 2 letters or numbers."; renderTitan(); } return; }
   const n = titanF.seq = (titanF.seq || 0) + 1, seen = findSeen.get(q.toLowerCase());
-  titanF.q = q; titanF.busy = seen ? "" : "search"; titanF.err = ""; titanF.sel = null; titanF.inv = null; titanF.allWeak = false;
-  if (seen) { titanF.res = seen.res; renderTitan(); if (Date.now() - seen.at < FIND_SEEN_MS) return; titanF.busy = "search"; }   // searched a moment ago: shown at once
+  titanF.q = q; titanF.busy = seen ? "" : "search"; titanF.err = ""; titanF.sel = null; titanF.inv = null; titanF.allWeak = false; titanF.deepBusy = false;
+  if (seen && Date.now() - seen.at < FIND_SEEN_MS) {   // searched a moment ago: shown at once (its notes looked in, if they weren't yet)
+    titanF.res = seen.res; titanF.deepBusy = seen.res.deep === 1; renderTitan();
+    if (titanF.deepBusy) findDeep(q, n, seen.res);
+    return;
+  }
+  if (seen) { titanF.res = seen.res; renderTitan(); titanF.busy = "search"; }
   renderTitan();
   let res = null, err = "";
   try { res = await api("finderSearch", { q }, 60000); } catch (e) { err = titanDayErr(e); }
-  if (res && res.ok) { findSeen.set(q.toLowerCase(), { res, at: Date.now() }); if (findSeen.size > 60) findSeen.delete(findSeen.keys().next().value); }
+  if (res && res.ok) findSeenPut(q, res);
   if (n !== titanF.seq) return;   // typed on since: the newer search shows
   titanF.busy = ""; titanF.err = err; if (res) titanF.res = res;
+  titanF.deepBusy = !!(res && res.ok && res.deep === 1);   // the names first; the notes (tenants, claim #) right after
   if (view.tab === "titan") renderTitan();
+  if (titanF.deepBusy) findDeep(q, n, res);
+}
+function findSeenPut(q, res) { findSeen.set(q.toLowerCase(), { res, at: Date.now() }); if (findSeen.size > 60) findSeen.delete(findSeen.keys().next().value); }
+const FIND_DEEP_MS = 450;   // the notes searched once the typing has stopped this long
+/** The notes (and tenants, claim numbers): searched after the names; the clients found only there added after them. */
+async function findDeep(q, n, fast) {
+  await new Promise(r => setTimeout(r, FIND_DEEP_MS));
+  if (n !== titanF.seq) return;
+  let d = null;
+  try { d = await api("finderSearch", { q, deep: 1 }, 90000); } catch (e) { d = null; }
+  if (n !== titanF.seq) return;
+  titanF.deepBusy = false;
+  if (d && d.ok) { titanF.res = findMerge(fast, d); findSeenPut(q, titanF.res); }
+  if (view.tab === "titan") renderTitan();
+}
+/** The names' results as they were (not moved under the pointer), then the ones only the notes found (weaker). Nothing
+ *  by the names: the notes' results as they are. */
+function findMerge(fast, deep) {
+  const list = fast.list || [];
+  if (!list.length) return Object.assign({}, deep, { deep: 2 });
+  const had = new Set(list.map(c => `${c.sys}:${c.id}`));
+  const more = (deep.list || []).filter(c => !had.has(`${c.sys}:${c.id}`)).map(c => Object.assign({}, c, { weak: 1 }));
+  return Object.assign({}, fast, { list: list.concat(more), deep: 2, idx: deep.idx || fast.idx });
 }
 const findSeen = new Map(), FIND_SEEN_MS = 120e3;   // searches made this visit (shown again at once; read again after 2 minutes)
 /** A client or an invoice read ahead while the pointer rests on it (a computer): a tap then opens it at once (or waits
@@ -10087,11 +10116,12 @@ function findListEl(res) {
   return h("section", { class: "dash-card titan-card", id: "findList" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: `${fmt(count)} client${count === 1 ? "" : "s"}` }), h("small", { class: "meta", text: `for “${res.q}” · tap one` })),
     errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null, ixLine,
+    titanF.deepBusy ? h("p", { class: "meta find-deep loading", id: "findDeep", text: "Also looking in notes, tenants and claim numbers…" }) : null,
     groups.length ? h("div", { class: "find-rows" }, (strong.length ? strong : []).map(row),
       strong.length && weak.length ? h("p", { class: "meta find-also", id: "findAlso", text: `Also in an address or notes · ${weak.length}` }) : null,
       shown.map(row),
       shown.length < weak.length ? h("button", { class: "btn small find-more", type: "button", id: "findMoreWeak", onclick: () => { titanF.allWeak = true; renderTitan(); } }, `Show ${weak.length - shown.length} more`) : null)
-      : h("p", { class: "meta", id: "findNone", text: "No clients found. Try part of the name, the last name, a phone number or the street address." }));
+      : titanF.deepBusy ? null : h("p", { class: "meta", id: "findNone", text: "No clients found. Try part of the name, the last name, a phone number or the street address." }));
 }
 function findClientEl(g) {
   const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`, d = titanF.data[key], busy = titanF.busy === key;
@@ -29151,7 +29181,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 435;                   // the same number as sw.js's CACHE ("voda-fleet-v435"): both go up with every change
+const APP_BUILD = 436;                   // the same number as sw.js's CACHE ("voda-fleet-v436"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

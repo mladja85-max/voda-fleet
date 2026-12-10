@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 242;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 243;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6234,11 +6234,23 @@ function finderSearch_(req) {
   const q0 = String(req.q || "").replace(/\s+/g, " ").trim().slice(0, 80);
   if (q0.replace(/[^A-Za-z0-9]/g, "").length < 2) return { ok: false, error: "bad_request" };
   fxTrigger_();
-  const idx = fxLoad_();
-  if (idx && fxReady_(idx)) { const r = fxSearch_(idx, q0); r.idx = fxStatus_(idx); return r; }
+  // the fast pack (names, addresses, phones, emails, numbers) while typing; the notes pack (deep) right after
+  const t0 = Date.now(), deep = !!req.deep;
+  let pack = fxPackLoad_(deep ? "d" : "a"), status = pack ? pack.status : null;
+  if (!pack) {   // not made yet (or not kept): from the working file, once
+    const idx = fxLoad_();
+    status = fxStatus_(idx);
+    if (idx && fxReady_(idx)) { const made = fxPacksSave_(idx); pack = deep ? made.d : made.a; }
+  }
+  if (pack && status && status.ready) {
+    fxGroups_(pack);
+    const r = fxSearch_(pack, q0);
+    r.idx = status; r.deep = deep ? 2 : pack.notes ? 1 : 0; r.ms = Date.now() - t0;
+    return r;
+  }
   // the index not built yet: each system's own search, and how far the index is
   const live = finderLive_(req);
-  if (live.ok) live.idx = fxStatus_(idx);
+  if (live.ok) live.idx = status || fxStatus_(null);
   return live;
 }
 function finderLive_(req) {
@@ -6617,40 +6629,91 @@ function fxParse_(text) {
   const o = JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(text), "application/x-gzip")).getDataAsString());
   return o && o.v === FX_V ? o : null;
 }
+/** The working file (everything the timer has read, to go on from): from Drive. A search never reads it (the packs). */
 function fxLoad_() {
-  const C = CacheService.getScriptCache();
-  try {
-    const meta = JSON.parse(C.get("fx_meta") || "null");
-    if (meta && meta.n) {
-      const keys = []; for (let i = 0; i < meta.n; i++) keys.push("fx_p_" + meta.at + "_" + i);
-      const got = C.getAll(keys);
-      if (keys.every(function (k) { return got[k]; })) return fxParse_(keys.map(function (k) { return got[k]; }).join(""));
-    }
-  } catch (e) { /* from the Drive file below */ }
   const id = PropertiesService.getScriptProperties().getProperty("FX_FILE_ID");
   if (!id) return null;
   try {
     const f = DriveApp.getFileById(id);
     if (f.isTrashed()) return null;
+    return fxParse_(f.getBlob().getDataAsString());
+  } catch (e) { return null; }
+}
+function fxCache_(kind, text) {
+  try {
+    const C = CacheService.getScriptCache(), at = String(Date.now()), parts = {};
+    for (let i = 0, n = 0; i < text.length; i += FX_PART, n++) parts["fx" + kind + "_p_" + at + "_" + n] = text.slice(i, i + FX_PART);
+    const keys = Object.keys(parts);
+    for (let i = 0; i < keys.length; i += 50) { const o = {}; keys.slice(i, i + 50).forEach(function (k) { o[k] = parts[k]; }); C.putAll(o, FX_CACHE_S); }
+    C.put("fx" + kind + "_meta", JSON.stringify({ at: at, n: keys.length }), FX_CACHE_S);
+  } catch (e) { /* too big to keep there: read from Drive */ }
+}
+/* ---------- The search packs, made by the timer from the working file: what a search reads ----------
+   "a" (fast): one line per client: their names (and their locations', projects'), every number (invoice, job, estimate,
+   project, PO), addresses, phones, emails. Small: searched while typing. "d" (deep): every record with its notes, once
+   (no copies). Each in the script's cache (in parts) and in its own private Drive file (when the cache lets it go). */
+const FX_PACK_FILE = { a: FX_FILE + " - names", d: FX_FILE + " - notes" };
+function fxPackLoad_(kind) {
+  const C = CacheService.getScriptCache();
+  try {
+    const meta = JSON.parse(C.get("fx" + kind + "_meta") || "null");
+    if (meta && meta.n) {
+      const keys = []; for (let i = 0; i < meta.n; i++) keys.push("fx" + kind + "_p_" + meta.at + "_" + i);
+      const got = C.getAll(keys);
+      if (keys.every(function (k) { return got[k]; })) { const o = fxParse_(keys.map(function (k) { return got[k]; }).join("")); if (o) return o; }
+    }
+  } catch (e) { /* from its Drive file below */ }
+  const id = PropertiesService.getScriptProperties().getProperty("FX" + kind.toUpperCase() + "_FILE_ID");
+  if (!id) return null;
+  try {
+    const f = DriveApp.getFileById(id);
+    if (f.isTrashed()) return null;
     const text = f.getBlob().getDataAsString(), o = fxParse_(text);
-    if (o) fxCache_(text);
+    if (o) fxCache_(kind, text);
     return o;
   } catch (e) { return null; }
 }
-function fxCache_(text) {
-  try {
-    const C = CacheService.getScriptCache(), at = String(Date.now()), parts = {};
-    for (let i = 0, n = 0; i < text.length; i += FX_PART, n++) parts["fx_p_" + at + "_" + n] = text.slice(i, i + FX_PART);
-    const keys = Object.keys(parts);
-    for (let i = 0; i < keys.length; i += 50) { const o = {}; keys.slice(i, i + 50).forEach(function (k) { o[k] = parts[k]; }); C.putAll(o, FX_CACHE_S); }
-    C.put("fx_meta", JSON.stringify({ at: at, n: keys.length }), FX_CACHE_S);
-  } catch (e) { /* too big to keep there: read from Drive */ }
+function fxPackSave_(kind, o) {
+  const text = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(o), "application/json")).getBytes());
+  fxCache_(kind, text);
+  const P = PropertiesService.getScriptProperties(), prop = "FX" + kind.toUpperCase() + "_FILE_ID", id = P.getProperty(prop);
+  if (id) { try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) { f.setContent(text); return; } } catch (e) { /* made again below */ } }
+  try { P.setProperty(prop, hubFolder_().createFile(FX_PACK_FILE[kind], text, "text/plain").getId()); } catch (e) { /* the cache only, this time */ }
+}
+/** Both packs from the working file (its records grouped by client): saved, and returned { a, d }. */
+function fxPacksSave_(idx) {
+  if (!idx.g) fxGroups_(idx);
+  const status = fxStatus_(idx), at = new Date().toISOString();
+  const uniq = function (vals, max) {
+    const seen = {}, out = [];
+    vals.forEach(function (v) { String(v || "").split(" · ").forEach(function (x) { x = x.trim(); const k = x.toLowerCase(); if (x && !seen[k]) { seen[k] = 1; out.push(x); } }); });
+    return out.join(" · ").slice(0, max);
+  };
+  const fr = {};
+  let notes = 0;
+  Object.keys(idx.g).forEach(function (ck) {
+    const recs = idx.g[ck].map(function (k) { return idx.r[k]; }).filter(Boolean);
+    if (!recs.length) return;
+    if (!notes && recs.some(function (x) { return x[FX_I.text]; })) notes = 1;
+    const own = idx.r[ck], rest = recs.filter(function (x) { return x !== own; }), list = own ? [own].concat(rest) : recs, p = ck.split(":");
+    const others = uniq(rest.map(function (x) { return x[FX_I.name]; }), 2000), ownName = own ? String(own[FX_I.name] || "") : "";
+    // the client's name (· their contact person) first; their locations' and projects' names after it (searched as names)
+    const name = !own ? others : !others ? ownName : (ownName.indexOf(" · ") > -1 ? ownName : ownName + " · ") + " · " + others;
+    const f = function (i, max) { return uniq(list.map(function (x) { return x[i]; }), max); };
+    fr[ck] = [p[0], "c", p[2], p[2], name, f(FX_I.nums, 20000), f(FX_I.addr, 6000), f(FX_I.ph, 2000), f(FX_I.em, 2000), "", own ? own[FX_I.day] || "" : ""];
+  });
+  const a = { v: FX_V, at: at, r: fr, w: [], status: status, notes: notes };
+  fxWords_(a);
+  const d = { v: FX_V, at: at, r: idx.r, w: idx.w, status: status, notes: notes };
+  fxPackSave_("a", a);
+  fxPackSave_("d", d);
+  return { a: a, d: d };
 }
 function fxSave_(idx) {
   idx.at = new Date().toISOString();
-  const text = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(idx), "application/json")).getBytes());
+  const text = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(Object.assign({}, idx, { g: undefined, s: undefined })), "application/json")).getBytes());
   const P = PropertiesService.getScriptProperties(), id = P.getProperty("FX_FILE_ID");
-  fxCache_(text);
+  try { CacheService.getScriptCache().remove("fx_meta"); } catch (e) { /* (the old copy, no longer read) */ }
   if (id) { try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) { f.setContent(text); return; } } catch (e) { /* made again below */ } }
   const f = hubFolder_().createFile(FX_FILE, text, "text/plain");
   P.setProperty("FX_FILE_ID", f.getId());
@@ -6704,6 +6767,7 @@ function clientIndexTick() {
     fxWords_(idx);
     fxGroups_(idx);
     fxSave_(idx);
+    fxPacksSave_(idx);
   } finally { lock.releaseLock(); }
 }
 /** ServiceTitan's export feeds: each from where it stopped (the first time: from the start). */
