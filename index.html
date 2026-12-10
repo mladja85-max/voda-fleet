@@ -3188,6 +3188,7 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .find-form { display: flex; gap: 8px; }
 .find-form input { flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 1rem; background: var(--surface); color: var(--ink); }
 .find-rows { display: grid; gap: 6px; }
+.find-also { margin: 10px 2px 0; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; } .find-more { justify-self: start; }
 .find-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto; gap: 10px; align-items: center; text-align: left; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
 .find-row:hover { border-color: var(--accent); }
 .find-who, .find-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -9979,15 +9980,16 @@ function findGroups(list) {
   }
   const out = [];
   const why = (...cs) => cs.filter(Boolean).flatMap(c => c.why || []).filter((w, i, a) => a.findIndex(x => x.t === w.t) === i).slice(0, 3);
-  for (const g of by.values()) { out.push({ key: g.key, hc: g.hc, st: g.st, why: why(g.hc, g.st), score: g.score }); for (const c of g.all) out.push({ key: `${g.key}|${c.sys}${c.id}`, [c.sys]: c, [c.sys === "hc" ? "st" : "hc"]: null, why: why(c), score: c.score || 0 }); }
-  return out.sort((a, b) => b.score - a.score);
+  const weak = (...cs) => (cs.filter(Boolean).every(c => c.weak) ? 1 : 0);   // every word in an address or notes, not the name
+  for (const g of by.values()) { out.push({ key: g.key, hc: g.hc, st: g.st, why: why(g.hc, g.st), score: g.score, weak: weak(g.hc, g.st) }); for (const c of g.all) out.push({ key: `${g.key}|${c.sys}${c.id}`, [c.sys]: c, [c.sys === "hc" ? "st" : "hc"]: null, why: why(c), score: c.score || 0, weak: weak(c) }); }
+  return out.sort((a, b) => a.weak - b.weak || b.score - a.score);
 }
 const FIND_TYPE_MS = 280;   // searched by itself this long after the last key
 async function findSearch(q, typing) {
   q = String(q || "").trim();
   if (q.replace(/[^A-Za-z0-9]/g, "").length < 2) { if (!typing) { titanF.err = "Type at least 2 letters or numbers."; renderTitan(); } return; }
   const n = titanF.seq = (titanF.seq || 0) + 1, seen = findSeen.get(q.toLowerCase());
-  titanF.q = q; titanF.busy = seen ? "" : "search"; titanF.err = ""; titanF.sel = null; titanF.inv = null;
+  titanF.q = q; titanF.busy = seen ? "" : "search"; titanF.err = ""; titanF.sel = null; titanF.inv = null; titanF.allWeak = false;
   if (seen) { titanF.res = seen.res; renderTitan(); if (Date.now() - seen.at < FIND_SEEN_MS) return; titanF.busy = "search"; }   // searched a moment ago: shown at once
   renderTitan();
   let res = null, err = "";
@@ -10068,10 +10070,10 @@ function findListEl(res) {
   const ixLine = !ix ? null : ix.ready ? (ix.cant && ix.cant.length ? h("p", { class: "meta find-ix", id: "findIx", text: `Some of ServiceTitan couldn't be read for the search (${ix.cant.map(x => FX_NAMES[x] || x).join(", ")}): in the Developer Portal, tick Read for those in VODA Hub's API scopes, then approve the app again.` })
       : ix.pct < 100 ? h("p", { class: "meta find-ix", id: "findIx", text: `Still reading everything for the search: ${ix.pct}% so far (some notes may not be found yet).` }) : null)
     : h("p", { class: "meta find-ix", id: "findIx", text: `Building the full search (notes, misspellings, everything about a client): ${ix.pct || 0}% so far. Until it's done, each system's own search is used.` });
-  return h("section", { class: "dash-card titan-card", id: "findList" },
-    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: `${fmt(groups.length)} client${groups.length === 1 ? "" : "s"}` }), h("small", { class: "meta", text: `for “${res.q}” · tap one` })),
-    errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null, ixLine,
-    groups.length ? h("div", { class: "find-rows" }, groups.map(g => {
+  // by name first; the ones only in an address or notes after them (the first few; the rest on a tap)
+  const strong = groups.filter(g => !g.weak), weak = groups.filter(g => g.weak), WEAK_N = 5;
+  const shown = strong.length && weak.length && !titanF.allWeak ? weak.slice(0, WEAK_N) : weak;
+  const row = g => {
       const c = g.hc || g.st, bal = g.st && g.st.balance;
       return h("button", { type: "button", class: "find-row", "data-key": g.key, onclick: () => findOpen(g), onmouseenter: () => findPrefetch("c", g),
           onmouseleave: () => findStopAhead("c", g) },
@@ -10080,7 +10082,16 @@ function findListEl(res) {
         h("span", { class: "find-tags" }, g.hc ? findSysEl("hc") : null, g.st ? findSysEl("st") : null,
           bal > 0 ? h("small", { class: "find-owes", title: "ServiceTitan's balance", text: `owes ${lbCash(bal / 100)}` }) : null),
         g.why && g.why.length ? h("span", { class: "find-why" }, g.why.map(w => h("small", { class: "find-why-l" }, h("b", { text: `${w.f[0].toUpperCase()}${w.f.slice(1)}${w.ref ? ` · ${w.ref}` : ""}: ` }), w.t))) : null);
-    })) : h("p", { class: "meta", id: "findNone", text: "No clients found. Try part of the name, the last name, a phone number or the street address." }));
+  };
+  const count = strong.length && weak.length ? strong.length : groups.length;
+  return h("section", { class: "dash-card titan-card", id: "findList" },
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: `${fmt(count)} client${count === 1 ? "" : "s"}` }), h("small", { class: "meta", text: `for “${res.q}” · tap one` })),
+    errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null, ixLine,
+    groups.length ? h("div", { class: "find-rows" }, (strong.length ? strong : []).map(row),
+      strong.length && weak.length ? h("p", { class: "meta find-also", id: "findAlso", text: `Also in an address or notes · ${weak.length}` }) : null,
+      shown.map(row),
+      shown.length < weak.length ? h("button", { class: "btn small find-more", type: "button", id: "findMoreWeak", onclick: () => { titanF.allWeak = true; renderTitan(); } }, `Show ${weak.length - shown.length} more`) : null)
+      : h("p", { class: "meta", id: "findNone", text: "No clients found. Try part of the name, the last name, a phone number or the street address." }));
 }
 function findClientEl(g) {
   const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`, d = titanF.data[key], busy = titanF.busy === key;
@@ -10108,9 +10119,9 @@ function findClientEl(g) {
   const tabs = h("div", { class: "seg find-kind", role: "tablist", id: "findKind" },
     [["inv", `Invoices ${inv.length}`], ["est", `Estimates ${est.length}`]].concat(!apiLevel || apiLevel >= FIND_FILES_API ? [["files", [h("span", { class: "t-long", text: "Photos & files" }), h("span", { class: "t-short", text: "Files" }), titanF.files[key] && titanF.files[key].ok ? ` ${titanF.files[key].files.length}` : ""]]] : []).map(([k, t]) => h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": k, "aria-selected": String(titanF.kind === k),
       onclick: () => { titanF.kind = k; renderTitan(); if (k === "files") findFilesLoad(g); } }, t)));
-  if (titanF.kind === "files" && !titanF.files[key] && titanF.busy !== `files_${key}`) setTimeout(() => findFilesLoad(g), 0);
+  if (titanF.kind === "files" && !titanF.files[key] && !findFilesBusy.has(key)) setTimeout(() => findFilesLoad(g), 0);
   const invTbl = inv.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl find-tbl", id: "findInv" },
-    h("thead", null, h("tr", null, h("th", { text: "Day" }), h("th", { text: "Invoice" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { class: "n", text: "Owes" }))),
+    h("thead", null, h("tr", null, h("th", { text: "Day", title: "The day the job was scheduled and dispatched to the technician (its first visit)" }), h("th", { text: "Invoice" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { class: "n", text: "Owes" }))),
     h("tbody", null, inv.map(x => h("tr", { "data-sys": x[0], "data-id": x[1] },
       h("td", { text: x[3] ? lbDayText(x[3]) + (x[3].slice(0, 4) !== lbToday().slice(0, 4) ? `, ${x[3].slice(0, 4)}` : "") : "–" }),
       h("td", null, findSysEl(x[0]), " ", !apiLevel || apiLevel >= FIND_INV_API
@@ -10121,7 +10132,7 @@ function findClientEl(g) {
     h("tfoot", null, h("tr", null, h("td", { text: `${inv.length} invoices` }), h("td"), h("td", { class: "ph-no" }), h("td", { class: "n", text: money(billed) }), h("td", { class: "n", text: owed ? money(owed) : "–" })))))
     : h("p", { class: "meta", text: "No invoices." });
   const estTbl = est.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl find-tbl", id: "findEst" },
-    h("thead", null, h("tr", null, h("th", { text: "Day" }), h("th", { text: "Estimate" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { text: "Status" }))),
+    h("thead", null, h("tr", null, h("th", { text: "Day", title: "The day the estimate visit was scheduled and dispatched to the technician" }), h("th", { text: "Estimate" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { text: "Status" }))),
     h("tbody", null, est.map(x => h("tr", { "data-sys": x[0], "data-id": x[1], class: x[5] === "x" ? "find-x" : null },
       h("td", { text: x[3] ? lbDayText(x[3]) + (x[3].slice(0, 4) !== lbToday().slice(0, 4) ? `, ${x[3].slice(0, 4)}` : "") : "–" }),
       h("td", null, findSysEl(x[0]), " ", findLink("est", x, x[2] ? `#${x[2]}` : "Estimate")),
@@ -10145,13 +10156,15 @@ function findClientEl(g) {
 const FIND_FILES_API = 240;   // (241: ServiceTitan files shown from their own link, any size)
 Object.assign(titanF, { files: {}, fileUrl: new Map(), fileFilter: "all", viewer: null });
 const FIND_FILE_KIND = { img: "Photos", vid: "Videos", pdf: "PDFs", file: "Other" };
+const findFilesBusy = new Set();   // clients whose files are being read
 async function findFilesLoad(g, fresh) {
   const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`;
-  if (titanF.busy === `files_${key}`) return;
-  titanF.busy = `files_${key}`;
+  if (findFilesBusy.has(key)) return;
+  findFilesBusy.add(key);
+  if (fresh) renderTitan();
   try { titanF.files[key] = await api("finderFiles", { hc: g.hc ? g.hc.id : "", st: g.st ? g.st.id : "", fresh: !!fresh }, 240000); }
   catch (e) { titanF.files[key] = { ok: false, error: titanDayErr(e) }; }
-  titanF.busy = "";
+  findFilesBusy.delete(key);
   if (view.tab === "titan") renderTitan();
 }
 /** A file's address in the app: Housecall Pro's own link; ServiceTitan's read once through the script (a blob kept
@@ -10205,10 +10218,7 @@ function findFilesEl(g, key) {
   // by where each one is (a job, an estimate, the client), the newest first
   const groups = new Map();
   list.forEach(f => { const w = `${f[0]}|${f[6]}`; if (!groups.has(w)) groups.set(w, []); groups.get(w).push(f); });
-  const tile = (f, i) => h("button", { type: "button", class: `ff-tile ff-${f[3]}`, "data-id": f[1], title: f[2], onclick: () => findView(list, list.indexOf(f)) },
-    f[3] === "img" ? (() => { const im = h("img", { alt: f[2], loading: "lazy", decoding: "async" }); if (f[0] === "hc") im.src = f[4]; else findThumb(im, f); return im; })()
-      : h("span", { class: "ff-icon", text: f[3] === "vid" ? "▶" : f[3] === "pdf" ? "PDF" : "FILE" }),
-    h("span", { class: "ff-name", text: f[2] }));
+  const tile = f => findTile(f, list);
   return h("div", { class: "ff-wrap" }, errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null,
     all.length ? chips : h("p", { class: "meta", id: "findFilesNone", text: "No photos, videos or files on their jobs and estimates." }),
     ...[...groups.entries()].map(([w, fs]) => h("section", { class: "ff-group" },
@@ -10216,6 +10226,31 @@ function findFilesEl(g, key) {
       h("div", { class: "ff-grid" }, fs.map(tile)))),
     d.more ? h("p", { class: "meta titan-pfoot", text: `ServiceTitan: the newest 40 of their ${d.more} jobs.` }) : null,
     h("button", { class: "btn small ff-again", type: "button", onclick: () => findFilesLoad(g, true) }, "Read again"));
+}
+/** One file's tile (a photo's picture, else its kind); a tap opens the viewer on it, with the rest of list. */
+function findTile(f, list) {
+  return h("button", { type: "button", class: `ff-tile ff-${f[3]}`, "data-id": f[1], title: f[2], onclick: () => findView(list, list.indexOf(f)) },
+    f[3] === "img" ? (() => { const im = h("img", { alt: f[2], loading: "lazy", decoding: "async" }); if (f[0] === "hc") im.src = f[4]; else findThumb(im, f); return im; })()
+      : h("span", { class: "ff-icon", text: f[3] === "vid" ? "▶" : f[3] === "pdf" ? "PDF" : "FILE" }),
+    h("span", { class: "ff-name", text: f[2] }));
+}
+/** An invoice's photos, videos and files: on its job and, in ServiceTitan, on the other jobs of its project (the
+ *  pictures are often on the first visit's job). Read with the client's (once). */
+function findInvFilesEl(d, sys) {
+  const g = titanF.sel;
+  if (!g || !d || !d.job || (apiLevel && apiLevel < FIND_FILES_API)) return null;
+  const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`, all = titanF.files[key];
+  if (!all && !findFilesBusy.has(key)) setTimeout(() => findFilesLoad(g), 0);
+  const mine = all && all.ok ? (all.files || []).filter(f => f[0] === sys && (f[7] === String(d.job) || (sys === "st" && d.project && f[8] === String(d.project)))) : [];
+  const noForms = all && all.ok && sys === "st" && (all.errs || []).includes("st_forms");
+  const toAll = h("button", { class: "btn small", type: "button", id: "findInvAllFiles", onclick: () => { titanF.inv = null; titanF.kind = "files"; renderTitan(); } }, "All of their files ›");
+  return h("section", { class: "dash-card titan-card", id: "findInvFiles" },
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: `Photos & files${mine.length ? ` · ${mine.length}` : ""}` }), toAll),
+    !all ? h("p", { class: "loading", text: "Finding the photos, videos and files…" })
+      : !all.ok ? h("p", { class: "dlg-err", text: all.error || "They couldn't be read." })
+      : noForms ? h("p", { class: "dlg-err", text: "ServiceTitan's files couldn't be read: in the Developer Portal, tick Read for Forms (job attachments) in VODA Hub's API scopes, then approve the app again." })
+      : mine.length ? h("div", { class: "ff-grid" }, mine.map(f => findTile(f, mine)))
+      : h("p", { class: "meta", id: "findInvNoFiles", text: sys === "st" && d.project ? "None on this job or its project." : "None on this job." }));
 }
 /** The viewer: one file at a time over the screen; ‹ › (or the arrow keys) for the next. */
 function findView(list, i) {
@@ -10320,7 +10355,7 @@ function findInvEl(ref) {
       : h("p", { class: "meta", text: "No line items." }),
     v.length > 1 ? h("p", { class: "meta titan-pfoot", text: `Visits: ${v.map(lbDayText).join(" · ")}` }) : null,
     sum && d.cents && Math.abs(sum - d.cents) > 1 ? h("p", { class: "meta titan-pfoot", text: `Line items add up to ${money(sum)}; the invoice total (with tax or discounts) is ${money(d.cents)}.` }) : null);
-  return h("div", { class: "find-wrap" }, head, table);
+  return h("div", { class: "find-wrap" }, head, table, findInvFilesEl(d, ref.sys));
 }
 /** Print / PDF: the invoice by itself in a new window, every description open. */
 function findInvPrint(d, lines) {
@@ -29116,7 +29151,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 434;                   // the same number as sw.js's CACHE ("voda-fleet-v434"): both go up with every change
+const APP_BUILD = 435;                   // the same number as sw.js's CACHE ("voda-fleet-v435"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
