@@ -3219,6 +3219,9 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .ffv-body iframe { width: min(1000px, 100%); height: calc(100vh - 90px); border: 0; background: #fff; border-radius: 8px; } .ffv-msg, .ffv-body .loading { color: #fff; }
 .ffv-nav { position: fixed; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; border: 0; border-radius: 10px; background: rgba(255,255,255,.12); color: #fff; font-size: 2rem; cursor: pointer; }
 .ffv-body img.ffv-wait { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ffv-body { overflow: hidden; } .ffv-body img { touch-action: none; transform-origin: center center; cursor: zoom-in; user-select: none; -webkit-user-drag: none; }
+.ffv-body img.ffv-zoomed { cursor: grab; } .ffv-body img.ffv-zoomed:active { cursor: grabbing; }
+.ffv-zoom { display: inline-flex; gap: 4px; margin-left: auto; } .ffv-zoom[hidden] { display: none; } .ffv-zoom:not([hidden]) + .ffv-crm { margin-left: 0; } .ffv-pct { min-width: 56px; }
 .ffv-nav.prev { left: 6px; } .ffv-nav.next { right: 6px; } .ffv-nav:disabled { opacity: .2; }
 @media (max-width: 560px) { .ff-grid { grid-template-columns: repeat(3, 1fr); gap: 5px; } .ffv-body { padding: 0 4px 10px; } .ffv-nav { width: 36px; } }
 
@@ -3227,6 +3230,8 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .inv-grid { display: grid; grid-template-columns: 1.5fr 1.1fr .8fr .8fr .8fr; gap: 14px; margin-top: 12px; align-items: end; }
 .inv-k { font-size: .7rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); } .inv-v { font-size: 1.1rem; font-weight: 900; font-variant-numeric: tabular-nums; } .inv-v.inv-due { color: var(--due); }
 .inv-kv .meta { font-size: .82rem; overflow-wrap: anywhere; }
+.inv-tbl { width: auto; min-width: min(100%, 640px); } .inv-tbl td:first-child { max-width: 760px; } .inv-tbl td.n, .inv-tbl th.n { padding-left: 22px; white-space: nowrap; }
+@media (max-width: 560px) { .inv-tbl { width: 100%; min-width: 0; } .inv-tbl td.n, .inv-tbl th.n { padding-left: 8px; } }
 .inv-tbl details > summary { cursor: pointer; list-style: none; } .inv-tbl details > summary::-webkit-details-marker { display: none; }
 .inv-code { font-family: ui-monospace, Menlo, monospace; font-size: .76rem; color: var(--muted); } .inv-more { color: var(--accent); font-size: .78rem; font-weight: 700; }
 .inv-desc { white-space: pre-line; color: var(--muted); font-size: .82rem; margin: 4px 0 2px; max-height: 340px; overflow: auto; }
@@ -10285,7 +10290,80 @@ function findInvFilesEl(d, sys) {
 }
 /** The viewer: one file at a time over the screen; ‹ › (the arrow keys, or a swipe on a phone) for the next. One viewer
  *  only: going on changes what it shows (a file skipped past isn't read; the ones around it are read ahead). */
-const ffv = { list: null, i: 0, box: null, tok: 0, x0: null };
+const ffv = { list: null, i: 0, box: null, tok: 0, x0: null, img: null, z: { s: 1, x: 0, y: 0 }, drag: null, pinch: null };
+/* ---- zoom (a photo): the wheel zooms where the pointer is, a drag moves it, a double click in or back; − % + up top;
+   two fingers on a phone. Back to the whole photo on the next one. ---- */
+const FFV_ZMAX = 8;
+function ffvApply() {
+  const im = ffv.img, z = ffv.z;
+  if (!im) return;
+  if (z.s <= 1.001) { z.s = 1; z.x = 0; z.y = 0; }
+  else {   // not moved further than the photo goes
+    const mx = (im.offsetWidth * (z.s - 1)) / 2 + 40, my = (im.offsetHeight * (z.s - 1)) / 2 + 40;
+    z.x = Math.max(-mx, Math.min(mx, z.x)); z.y = Math.max(-my, Math.min(my, z.y));
+  }
+  im.style.transform = z.s === 1 ? "" : `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+  im.classList.toggle("ffv-zoomed", z.s > 1);
+  const pct = ffv.box && ffv.box.querySelector(".ffv-pct");
+  if (pct) pct.textContent = `${Math.round(z.s * 100)}%`;
+}
+/** To s, keeping the spot under (cx, cy) (the screen's; none: the middle) where it is. */
+function ffvZoom(s, cx, cy) {
+  const im = ffv.img, z = ffv.z;
+  if (!im) return;
+  s = Math.max(1, Math.min(FFV_ZMAX, s));
+  const r = im.getBoundingClientRect(), ox = r.left + r.width / 2 - z.x, oy = r.top + r.height / 2 - z.y;   // its middle, not moved
+  const px = (cx == null ? r.left + r.width / 2 : cx) - ox, py = (cy == null ? r.top + r.height / 2 : cy) - oy;
+  const ux = (px - z.x) / z.s, uy = (py - z.y) / z.s;
+  z.s = s; z.x = px - ux * s; z.y = py - uy * s;
+  ffvApply();
+}
+function ffvZoomBy(f, cx, cy) { ffvZoom(ffv.z.s * f, cx, cy); }
+function ffvZoomOn(im) {   // the photo shown: zoom on it
+  ffv.img = im; ffv.z = { s: 1, x: 0, y: 0 };
+  im.draggable = false;
+  im.addEventListener("wheel", e => { e.preventDefault(); ffvZoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY); }, { passive: false });
+  im.addEventListener("dblclick", e => { if (ffv.z.s > 1) ffvZoom(1); else ffvZoom(2.5, e.clientX, e.clientY); });
+  im.addEventListener("pointerdown", e => {
+    if (e.pointerType === "touch" || ffv.z.s <= 1) return;
+    e.preventDefault(); im.setPointerCapture(e.pointerId);
+    ffv.drag = { x: e.clientX, y: e.clientY, zx: ffv.z.x, zy: ffv.z.y };
+  });
+  im.addEventListener("pointermove", e => { const d = ffv.drag; if (!d) return; ffv.z.x = d.zx + e.clientX - d.x; ffv.z.y = d.zy + e.clientY - d.y; ffvApply(); });
+  const up = () => { ffv.drag = null; };
+  im.addEventListener("pointerup", up); im.addEventListener("pointercancel", up);
+  const zb = ffv.box.querySelector(".ffv-zoom"); if (zb) zb.hidden = false;
+  ffvApply();
+}
+// a phone: two fingers zoom, one moves a zoomed photo; not zoomed, a swipe goes to the next
+function ffvTouchStart(e) {
+  const t = e.touches;
+  if (t.length === 2 && ffv.img) {
+    const d = Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    ffv.pinch = { d, s: ffv.z.s }; ffv.x0 = null; ffv.drag = null; e.preventDefault(); return;
+  }
+  if (t.length !== 1) return;
+  if (ffv.img && ffv.z.s > 1) { ffv.drag = { x: t[0].clientX, y: t[0].clientY, zx: ffv.z.x, zy: ffv.z.y }; ffv.x0 = null; }
+  else ffv.x0 = t[0].clientX;
+}
+function ffvTouchMove(e) {
+  const t = e.touches;
+  if (ffv.pinch && t.length === 2) {
+    e.preventDefault();
+    const d = Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    ffvZoom(ffv.pinch.s * d / ffv.pinch.d, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+  } else if (ffv.drag && t.length === 1) {
+    e.preventDefault();
+    ffv.z.x = ffv.drag.zx + t[0].clientX - ffv.drag.x; ffv.z.y = ffv.drag.zy + t[0].clientY - ffv.drag.y; ffvApply();
+  }
+}
+function ffvTouchEnd(e) {
+  if (ffv.pinch) { if (e.touches.length < 2) ffv.pinch = null; return; }
+  if (ffv.drag) { ffv.drag = null; return; }
+  if (ffv.x0 == null) return;
+  const dx = e.changedTouches[0].clientX - ffv.x0; ffv.x0 = null;
+  if (Math.abs(dx) > 60) findViewStep(dx < 0 ? 1 : -1);
+}
 function findView(list, i) {
   if (!list || !list[i]) return;
   ffv.list = list; ffv.i = i;
@@ -10296,6 +10374,9 @@ function findViewStep(d) { if (ffv.list && ffv.list[ffv.i + d]) findView(ffv.lis
 function findViewKeys(e) {
   if (!ffv.box || !ffv.box.isConnected) { document.removeEventListener("keydown", findViewKeys); return; }
   if (e.key === "Escape") findViewClose();
+  else if (ffv.img && (e.key === "+" || e.key === "=")) ffvZoomBy(1.25);
+  else if (ffv.img && (e.key === "-" || e.key === "_")) ffvZoomBy(0.8);
+  else if (ffv.img && e.key === "0") ffvZoom(1);
   else if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); findViewStep(e.key === "ArrowRight" ? 1 : -1); }
 }
 /** What's playing or still coming stopped (a video, a photo half read): the next one isn't kept waiting behind it. */
@@ -10314,9 +10395,12 @@ function findViewOpen() {
   const old = $("ffViewer"); if (old) old.remove();
   document.removeEventListener("keydown", findViewKeys);
   const box = h("div", { class: "ffv", id: "ffViewer", role: "dialog", onclick: e => { if (e.target === box) findViewClose(); },
-      ontouchstart: e => { ffv.x0 = e.touches.length === 1 ? e.touches[0].clientX : null; },
-      ontouchend: e => { if (ffv.x0 == null) return; const dx = e.changedTouches[0].clientX - ffv.x0; ffv.x0 = null; if (Math.abs(dx) > 60) findViewStep(dx < 0 ? 1 : -1); } },
+      ontouchstart: ffvTouchStart, ontouchmove: ffvTouchMove, ontouchend: ffvTouchEnd },
     h("div", { class: "ffv-bar" }, h("span", { class: "ffv-name" }), h("small", { class: "meta ffv-where" }),
+      h("span", { class: "ffv-zoom", hidden: true },
+        h("button", { class: "btn small", type: "button", "aria-label": "Zoom out", title: "Zoom out (−, or scroll)", onclick: () => ffvZoomBy(0.8) }, "−"),
+        h("button", { class: "btn small ffv-pct", type: "button", title: "The whole photo (0)", onclick: () => ffvZoom(1) }, "100%"),
+        h("button", { class: "btn small", type: "button", "aria-label": "Zoom in", title: "Zoom in (+, scroll or double click)", onclick: () => ffvZoomBy(1.25) }, "+")),
       h("a", { class: "btn small ffv-crm", rel: "noopener noreferrer" }),
       h("button", { class: "btn small", type: "button", "aria-label": "Close", onclick: findViewClose }, "✕")),
     h("button", { class: "ffv-nav prev", type: "button", "aria-label": "Earlier", onclick: () => findViewStep(-1) }, "‹"),
@@ -10330,6 +10414,7 @@ const FIND_VIEW_WAIT = 150, FIND_VIEW_AHEAD = 300;   // a ServiceTitan file aske
 function findViewShow() {
   const { list, i, box } = ffv, f = list[i], tok = ++ffv.tok, q = sel => box.querySelector(sel);
   findViewStop();
+  ffv.img = null; ffv.z = { s: 1, x: 0, y: 0 }; ffv.drag = null; ffv.pinch = null; q(".ffv-zoom").hidden = true;
   box.setAttribute("aria-label", f[2]);
   q(".ffv-name").textContent = `${i + 1} / ${list.length} · ${f[2]}`;
   q(".ffv-where").textContent = `${FIND_SYS[f[0]]} · ${f[6]}${f[5] ? ` · ${lbDayText(f[5])}` : ""}`;
@@ -10346,7 +10431,7 @@ function findViewShow() {
     const kind = f[3] === "file" && r.mime ? (/^image\//.test(r.mime) ? "img" : /^video\//.test(r.mime) ? "vid" : /pdf/.test(r.mime) ? "pdf" : "file") : f[3];
     const cant = () => { if (tok === ffv.tok) body.replaceChildren(h("p", { class: "ffv-msg" }, "This browser can't show this file here. ", h("a", { href: r.url, target: "_blank", rel: "noopener noreferrer", download: f[2], text: "Open or download it" }))); };
     if (kind === "img") {   // "Opening…" until the photo is in (a big one from a phone takes a moment)
-      const im = h("img", { alt: f[2], class: "ffv-wait", onload: () => { if (tok === ffv.tok) { wait.remove(); im.classList.remove("ffv-wait"); } }, onerror: cant });
+      const im = h("img", { alt: f[2], class: "ffv-wait", onload: () => { if (tok === ffv.tok) { wait.remove(); im.classList.remove("ffv-wait"); ffvZoomOn(im); } }, onerror: cant });
       im.src = r.url;
       return body.replaceChildren(wait, im);
     }
@@ -29232,7 +29317,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 437;                   // the same number as sw.js's CACHE ("voda-fleet-v437"): both go up with every change
+const APP_BUILD = 438;                   // the same number as sw.js's CACHE ("voda-fleet-v438"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
