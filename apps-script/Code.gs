@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 233;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 234;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -474,6 +474,9 @@ function doPost(e) {
       case "titanDay":    // the ServiceTitan tab (Admins): a day's jobs, straight from ServiceTitan
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanDay_(req));
+      case "titanProd":   // the ServiceTitan tab › Production (Admins, a test): each technician's days, jobs and revenue
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(titanDay_(Object.assign({}, req, { prod: true })));
       case "revenue":
         if (!canSee_(user, "revenue") && !canSee_(user, "marketing")) return json_({ ok: false, error: "not_allowed" });
         hcpAmTrigger_();   // Housecall Pro read each morning by itself (set up the first time)
@@ -6036,7 +6039,7 @@ function titanDay_(req) {
   if (last > today) last = today;
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
-  const cache = CacheService.getScriptCache(), ck = "st_day_" + k.tenant + "_" + day + (last === day ? "" : "_" + last);
+  const cache = CacheService.getScriptCache(), ck = "st_day_" + k.tenant + "_" + day + (last === day ? "" : "_" + last) + (req.prod ? "_p" : "");
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
   const next = new Date(Date.parse(last + "T12:00:00Z") + 864e5).toISOString().slice(0, 10), from = titanUtc_(day), to = titanUtc_(next);
@@ -6075,11 +6078,22 @@ function titanDay_(req) {
   fin.forEach(function (j) { if (j.lastAppointmentId) lastOf[String(j.lastAppointmentId)] = String(j.id); });
   visits.forEach(function (a) { if (seen[a.jobId]) lastOf[String(a.id)] = String(a.jobId); });
   let warn = null;
-  if (Object.keys(lastOf).length) {
-    const asg = titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", Object.keys(lastOf), k);
+  // Production (req.prod): who was on each visit of those days too, for their work days
+  const visitDay = {}, worked = {}, techId = {};
+  if (req.prod) visits.forEach(function (a) { const t = a.start ? new Date(a.start) : null; if (t && !isNaN(t)) visitDay[String(a.id)] = Utilities.formatDate(t, tz, "yyyy-MM-dd"); });
+  const asgIds = Object.keys(lastOf).concat(req.prod ? Object.keys(visitDay).filter(function (id) { return !lastOf[id]; }) : []);
+  if (asgIds.length) {
+    const asg = titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", asgIds, k);
     if (asg.error) warn = { techs: asg.error, status: asg.status || 0 };
     else asg.list.forEach(function (a) {
-      const id = lastOf[String((a && a.appointmentId) || "")] || String((a && a.jobId) || ""), n = String((a && a.technicianName) || "").trim().slice(0, 60);
+      const aid = String((a && a.appointmentId) || ""), n = String((a && a.technicianName) || "").trim().slice(0, 60);
+      if (req.prod && n) {
+        if (a.technicianId != null) techId[String(a.technicianId)] = n;
+        const vd = visitDay[aid];
+        if (vd) { const w = worked[n] || (worked[n] = []); if (w.indexOf(vd) < 0) w.push(vd); }
+        if (!lastOf[aid]) return;   // only a job's last visit credits the job
+      }
+      const id = lastOf[aid] || String((a && a.jobId) || "");
       if (!id || !n) return;
       const t = techs[id] || (techs[id] = []);
       if (t.indexOf(n) < 0) t.push(n);
@@ -6096,8 +6110,42 @@ function titanDay_(req) {
   const newJobs = Object.keys(jobs).filter(function (id) { return !off(jobs[id]) && isNew(jobs[id]); }).length;
   const out = { ok: true, day: day, to: last, today: today, at: new Date().toISOString(), jobs: fin.map(function (j) { return row(j, true); }),
     open: open.map(function (j) { return row(j, false); }), newJobs: newJobs, visits: visits.length, warn: warn, more: !!(done.more || appts.more), ms: REQ_ST_MS_ };
+  if (req.prod) {
+    Object.keys(worked).forEach(function (n) { worked[n].sort(); });
+    out.worked = worked;
+    out.splits = titanSplits_(fin, techId, k, out);
+    out.ms = REQ_ST_MS_;
+  }
   try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, last === today ? TITAN_TODAY_S : TITAN_PAST_S); } catch (e) { /* too big to keep */ }
   return out;
+}
+/** ServiceTitan's splits of the finished jobs (Adjust splits on the invoice; they add up to 100%): job id → [[technician,
+ *  %]]. Names by technician id: as on the visits, else ServiceTitan's list of people. Can't be read: {} and out.warn.splits. */
+function titanSplits_(fin, techId, k, out) {
+  const by = {};
+  if (!fin.length) return by;
+  const r = titanBatch_("/payroll/v2/tenant/{tenant}/jobs/splits", "jobIds", fin.map(function (j) { return j.id; }), k);
+  if (r.error) { out.warn = Object.assign({}, out.warn || {}, { splits: r.error, splitsStatus: r.status || 0 }); return by; }
+  let people = null;
+  const nameOf = function (id) {
+    id = String(id == null ? "" : id);
+    if (techId[id]) return techId[id];
+    if (!people) people = titanPeople_(k, false) || {};
+    return people[id] || (id ? "Technician " + id : "");
+  };
+  r.list.forEach(function (x) {
+    if (!x || x.active === false || x.jobId == null) return;
+    const pct = Number(x.split != null ? x.split : x.splitPercentage != null ? x.splitPercentage : x.percent);
+    const n = nameOf(x.technicianId);
+    if (!n || !isFinite(pct)) return;
+    (by[String(x.jobId)] = by[String(x.jobId)] || []).push([n, pct]);
+  });
+  Object.keys(by).forEach(function (id) {   // a share (0.5) or a percent (50): percents
+    const list = by[id], sum = list.reduce(function (a, x) { return a + x[1]; }, 0);
+    if (sum > 0 && sum <= 1.0001) list.forEach(function (x) { x[1] = x[1] * 100; });
+    list.forEach(function (x) { x[1] = Math.round(x[1] * 100) / 100; });
+  });
+  return by;
 }
 /* ---------- ServiceTitan: a period's estimates (the ServiceTitan tab › Estimates, Admins) ----------
    Every estimate made in the period (by the day it was made): sold, open or dismissed (declined), what it comes to (its

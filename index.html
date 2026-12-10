@@ -3162,6 +3162,18 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
   :is(#titanCWho, #titanCSrc, #titanCTable) :is(th, td) { padding-left: 4px; padding-right: 4px; } #titanCTable :is(th, td) { padding-left: 3px; padding-right: 3px; } :is(#titanCWho, #titanCSrc, #titanCTable) th { letter-spacing: 0; }
 }
 #titanTTable td:first-child, #titanTTable td.n, #titanTPeople td.n, #titanTPeople td:first-child { white-space: nowrap; } .titan-nc { display: block; width: max-content; margin: 3px 0 0 auto; }
+.titan-two.titan-p2 { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.titan-diff, .titan-diff b { color: var(--due); } .titan-flag { color: var(--due); font-weight: 700; white-space: nowrap; }
+.titan-pmore td { background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.titan-pdays { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.titan-pday { display: grid; padding: 6px 9px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); font-size: .8rem; }
+.titan-pday small { color: var(--muted); font-weight: 700; } .titan-pday b { font-size: .95rem; font-variant-numeric: tabular-nums; } .titan-pday.nv { border-style: dashed; }
+.titan-pfoot { margin: 4px 0 0; font-size: .78rem; }
+@media (max-width: 1100px) { .titan-two.titan-p2 { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) {
+  #titanPTechs .ph-no, #titanPShared .ph-no { display: none; } #titanPTechs, #titanPShared table { font-size: .8rem; }
+  #titanPTechs :is(th, td), #titanPShared :is(th, td) { padding-left: 4px; padding-right: 4px; } #titanPTechs th, #titanPShared th { letter-spacing: 0; }
+}
 .titan-when { min-width: 0; } .titan-when > .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 @media (max-width: 560px) {
   .titan-when .seg-btn { padding: 8px 10px; }
@@ -6688,7 +6700,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -9683,8 +9695,8 @@ const titanJobUrl = id => titanHref(`Job/Index/${encodeURIComponent(id)}`);
 const K_TITAN_SUB = "voda.titanSub", K_TITAN_PER = "voda.titanPer";
 const TITAN_WEEK_API = 195;                              // the Google script version that reads a week (Revenue & jobs › Week)
 // day: the day picked (Week: the week it's in, Sunday to Saturday); data: what came back, by titanRange's key; busy: the key being read
-const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };
-function titanForget() { titanSt.data = {}; titanSt.err = ""; titanE.data = {}; titanE.err = ""; titanT.data = {}; titanT.err = ""; titanC.data = {}; titanC.err = ""; }
+const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["prod", "est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };
+function titanForget() { titanSt.data = {}; titanSt.err = ""; titanE.data = {}; titanE.err = ""; titanT.data = {}; titanT.err = ""; titanC.data = {}; titanC.err = ""; titanP.data = {}; titanP.err = ""; }
 const titanStateOf = bu => { const m = /(?:^|\s)([A-Z]{2})$/.exec(String(bu || "").trim()); return m ? m[1] : ""; };
 function titanDayErr(e) {
   const area = e && TITAN_AREAS[e.area] ? `${TITAN_AREAS[e.area]}: ` : "";
@@ -9724,11 +9736,11 @@ function titanWeekStep(id, day, today, lo, onpick) {
 const titanSum = rows => rows.reduce((a, j) => [a[0] + (j[6] || 0), a[1] + 1], [0, 0]);
 /** The ServiceTitan tab's own tabs: Revenue & jobs, Estimates (then Timesheets and Calls, still to come). */
 function titanSubOn() {
-  const can = { rev: true, est: !apiLevel || apiLevel >= TITAN_EST_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
+  const can = { rev: true, prod: !apiLevel || apiLevel >= TITAN_PROD_API, est: !apiLevel || apiLevel >= TITAN_EST_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
   return can[titanSt.sub] ? titanSt.sub : "rev";
 }
 function titanSubEl() {
-  const estOk = !apiLevel || apiLevel >= TITAN_EST_API, timeOk = !apiLevel || apiLevel >= TITAN_TIME_API, callsOk = !apiLevel || apiLevel >= TITAN_CALLS_API, on = titanSubOn();
+  const prodOk = !apiLevel || apiLevel >= TITAN_PROD_API, estOk = !apiLevel || apiLevel >= TITAN_EST_API, timeOk = !apiLevel || apiLevel >= TITAN_TIME_API, callsOk = !apiLevel || apiLevel >= TITAN_CALLS_API, on = titanSubOn();
   const go = k => { titanSt.sub = k; store.set(K_TITAN_SUB, k); renderTitan(); };
   requestAnimationFrame(() => {   // a phone: the row scrolls sideways; keep the picked tab in view
     const row = $("titanSub"), b = row && row.querySelector('[aria-selected="true"]');
@@ -9738,6 +9750,8 @@ function titanSubEl() {
   });
   return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
     h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "rev", "aria-selected": String(on === "rev"), onclick: () => go("rev") }, "Revenue & jobs"),
+    h("button", { class: "seg-btn" + (prodOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "prod", "aria-selected": String(on === "prod"), disabled: !prodOk,
+      title: prodOk ? null : "Update the Google script first", onclick: () => go("prod") }, "Production"),
     h("button", { class: "seg-btn" + (estOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "est", "aria-selected": String(on === "est"), disabled: !estOk,
       title: estOk ? null : "Update the Google script first", onclick: () => go("est") }, "Estimates"),
     h("button", { class: "seg-btn" + (timeOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "time", "aria-selected": String(on === "time"), disabled: !timeOk,
@@ -9748,6 +9762,7 @@ function titanSubEl() {
 function renderTitan() {
   const box = $("titanView");
   if (!box || view.tab !== "titan" || !session) return;
+  if (titanSubOn() === "prod") return renderTitanProd(box);
   if (titanSubOn() === "est") return renderTitanEst(box);
   if (titanSubOn() === "time") return renderTitanTime(box);
   if (titanSubOn() === "calls") return renderTitanCalls(box);
@@ -9839,6 +9854,177 @@ function renderTitan() {
       h("button", { class: "btn small", type: "button", onclick: () => { titanSt.err = ""; titanLoad(r, true); } }, "Try again")) : null,
     d.more ? h("p", { class: "dlg-err", id: "titanMore", text: `A very busy ${wk ? "week" : "day"}: not every job could be read at once. Tell Claude.` }) : null,
     tiles, h("div", { class: "titan-two" }, techCard, jobsCard)].filter(Boolean));
+}
+/* ---------- ServiceTitan › Production (Admins, a test before it goes on the Leaderboard) ----------
+   Each technician's work days (a day with a visit), jobs and revenue: a job's money on the day it was finished, credited
+   to the technicians on its last visit, two ways side by side: split evenly, and by ServiceTitan's splits (Adjust splits
+   on the invoice). Sales stay typed on the Leaderboard; what's typed there is shown beside it to compare. Read only. */
+const TITAN_PROD_API = 234;                               // the Google script version that reads work days and splits
+const K_TITAN_PROD = "voda.titanProd";
+const TITAN_P_PER = { day: "Day", week: "Week", two: "2 weeks", month: "Month" };
+const titanP = Object.assign({ per: "week", off: 0 }, store.get(K_TITAN_PROD) || {}, { data: {}, busy: "", err: "", who: "" });
+const titanPSave = () => store.set(K_TITAN_PROD, { per: titanP.per, off: titanP.off });
+function titanPRange() {
+  const today = lbToday(), per = TITAN_P_PER[titanP.per] ? titanP.per : "week", off = Math.min(0, Number(titanP.off) || 0);
+  let r;
+  if (per === "two") { const sun = lbAddDays(lbWeekStart(today), -7 + 14 * off), to = lbAddDays(sun, 13); r = { from: sun, to, label: revSpanText(sun, to) }; }
+  else r = ofRange(per, off);
+  return Object.assign(r, { per, off, end: r.to > today ? today : r.to });
+}
+async function titanProdLoad(from, to, fresh) {
+  if (!titanCan() || !apiLevel || titanP.busy || apiLevel < TITAN_PROD_API) return;
+  const key = `${from}_${to}`;
+  titanP.busy = key; titanP.err = "";
+  renderTitan();
+  try { titanP.data[key] = await api("titanProd", { day: from, to, fresh: !!fresh }, 330000); }
+  catch (e) { if (`${titanPRange().from}_${titanPRange().end}` === key) titanP.err = titanDayErr(e); }
+  titanP.busy = "";
+  if (view.tab === "titan") renderTitan();
+}
+/** A ServiceTitan name's Leaderboard name: the same name, else (only one fitting) the first name, as the sheets spell it,
+ *  or a former name, or spelled within 2 letters. "" none. */
+function titanLbName(stName, roster) {
+  const k = String(stName || "").toLowerCase().trim(), first = k.split(/\s+/)[0] || "";
+  if (!first) return "";
+  const one = list => (list.length === 1 ? list[0].name : "");
+  const hit = roster.filter(p => p.name.toLowerCase() === k);
+  if (hit.length) return hit[0].name;
+  const sp = (lbName(first) || "").toLowerCase();
+  return one(roster.filter(p => p.name.toLowerCase() === first || (sp && p.name.toLowerCase() === sp)))
+    || one(roster.filter(p => (p.aka || []).some(a => String(a).toLowerCase() === first || String(a).toLowerCase() === k)))
+    || one(roster.filter(p => first.length > 3 && [p.name].concat(p.aka || []).some(x => !/\s/.test(x) && stubLev(String(x), first) <= 2)));
+}
+/** What's typed on the Leaderboard for those days, by its name: { jobs, days, rev } (helping on a shared job counted in). */
+function titanTyped(from, to) {
+  if (!lbData) { if (typeof canSeeLb === "function" && canSeeLb()) lbLoad(); return null; }
+  const months = Object.assign({}, ...Object.values(lbYearCache).map(c => (c && c.months) || {}), lbData.months || {}), cfg = lbCfg();
+  const roster = cfg.teams.concat(cfg.reviewers || []), out = {};
+  for (let day = from; day <= to; day = lbAddDays(day, 1)) {
+    const d = ((months[day.slice(0, 7)] || {}).days || {})[day];
+    if (!d) continue;
+    for (const t of roster) {
+      const p = lbPersonDay(d, t.name, lbSpell);
+      if (!p) continue;
+      const o = out[t.name] || (out[t.name] = { jobs: 0, days: 0, rev: 0 });
+      o.jobs += p.jobs || 0; o.days += p.workDays || 0; o.rev += p.revenue || 0;
+    }
+  }
+  return { roster, by: out };
+}
+/** Each technician's numbers: { name: { days: [days], jobs, even (¢), split (¢), dep: { dept: ¢ }, by: { day: { jobs, even, split } }, list: [jobs] } }. */
+function titanProdPeople(d) {
+  const P = {}, get = n => P[n] || (P[n] = { days: (d.worked || {})[n] || [], jobs: 0, even: 0, split: 0, dep: {}, by: {}, list: [] });
+  const onDay = (p, day) => p.by[day] || (p.by[day] = { jobs: 0, even: 0, split: 0 });
+  Object.keys(d.worked || {}).forEach(get);
+  const splits = d.splits || {}, noSplits = !!(d.warn && d.warn.splits);
+  for (const j of d.jobs || []) {
+    const ts = j[5] && j[5].length ? j[5] : [""], c = j[6] || 0, day = j[8] || d.to;
+    ts.forEach(n => { const p = get(n), x = onDay(p, day); p.jobs++; p.even += c / ts.length; x.jobs++; x.even += c / ts.length; p.dep[j[2]] = (p.dep[j[2]] || 0) + c / ts.length + 1e-6; p.list.push(j); });
+    if (noSplits) continue;
+    const sp = splits[j[0]] || [];
+    if (!sp.length) { const p = get("\u0000"), x = onDay(p, day); p.split += c; x.split += c; continue; }   // no split: kept apart
+    sp.forEach(([n, pct]) => { const p = get(n), x = onDay(p, day), v = c * (pct || 0) / 100; p.split += v; x.split += v; if (!ts.includes(n)) { p.list.push(j); p.dep[j[2]] = (p.dep[j[2]] || 0) + 1e-6; } });
+  }
+  return P;
+}
+function renderTitanProd(box) {
+  const today = lbToday(), r = titanPRange(), key = `${r.from}_${r.end}`, d = titanP.data[key], busy = titanP.busy === key;
+  const old = !!apiLevel && apiLevel < TITAN_PROD_API;
+  if (apiLevel && !old && !busy && !titanP.busy && !titanP.err && r.from <= today && (!d || (r.end >= today && Date.now() - (Date.parse(d.at) || 0) > TITAN_STALE))) setTimeout(() => titanProdLoad(r.from, r.end), 0);
+  const go = () => { titanP.err = ""; titanPSave(); renderTitan(); };
+  const bar = h("div", { class: "titan-bar" },
+    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "A test, straight from ServiceTitan" }), " · the Leaderboard doesn't change · sales stay typed there · Admins only"),
+    h("div", { class: "titan-when" },
+      lbSeg(Object.entries(TITAN_P_PER), r.per, k => { titanP.per = k; titanP.off = 0; go(); }, "Period"),
+      h("div", { class: "of-step" },
+        h("button", { class: "btn small", type: "button", id: "titanPPrev", "aria-label": "Earlier", onclick: () => { titanP.off = r.off - 1; go(); } }, "‹"),
+        h("strong", { id: "titanPLabel", text: r.label + (r.to > today && r.from <= today && r.per !== "day" ? " (so far)" : "") }),
+        h("button", { class: "btn small", type: "button", id: "titanPNext", "aria-label": "Later", disabled: r.off >= 0, onclick: () => { titanP.off = Math.min(0, r.off + 1); go(); } }, "›")),
+      h("span", { class: "meta", id: "titanAt", text: busy ? "Reading ServiceTitan…" : d ? `Read ${fmtTime(new Date(d.at))}` : "" }),
+      h("button", { class: "btn small", type: "button", id: "titanAgain", disabled: !!titanP.busy || old, onclick: () => titanProdLoad(r.from, r.end, true) }, "Read again")));
+  const head = [titanSubEl(), bar];
+  const wait = (...kids) => box.replaceChildren(...head, h("div", { class: "panel titan-wait" }, ...kids));
+  if (old) return wait(h("p", { class: "dlg-err", id: "titanErr", text: "Production needs the Google script updated first: Deploy › Manage deployments › ✎ › New version › Deploy." }));
+  if (!d) return wait(...(titanP.err
+    ? [h("p", { class: "dlg-err", id: "titanErr", text: titanP.err }), h("button", { class: "btn small", type: "button", onclick: () => { titanP.err = ""; titanProdLoad(r.from, r.end, true); } }, "Try again")]
+    : [h("p", { class: "loading", text: r.per === "month" ? "Reading ServiceTitan… (a month takes a few minutes)" : "Reading ServiceTitan… (a busy week takes a minute or two)" })]));
+  const P = titanProdPeople(d), noSplits = !!(d.warn && d.warn.splits), typed = titanTyped(r.from, r.end);
+  const rows = Object.entries(P).filter(([n]) => n !== "\u0000").sort((a, b) => (!a[0]) - (!b[0]) || b[1].even - a[1].even || b[1].split - a[1].split || a[0].localeCompare(b[0]));
+  const lost = P["\u0000"];
+  const tot = { days: rows.reduce((n, [, p]) => n + p.days.length, 0), jobs: (d.jobs || []).length, even: (d.jobs || []).reduce((n, j) => n + (j[6] || 0), 0) };
+  tot.split = rows.reduce((n, [, p]) => n + p.split, 0);
+  const money = c => lbMoney(Math.round(c) / 100);
+  const mainDep = p => (Object.entries(p.dep).sort((a, b) => b[1] - a[1])[0] || [""])[0];
+  const typedOf = n => { if (!typed || !n) return null; const lb = titanLbName(n, typed.roster); return lb ? Object.assign({ name: lb }, typed.by[lb] || { jobs: 0, days: 0, rev: 0 }) : { name: "" }; };
+  const typedTd = n => {
+    const t = typedOf(n);
+    if (!typed) return h("td", { class: "n meta", text: "…" });
+    if (!t || !t.name) return h("td", { class: "n meta", title: "No one on the Leaderboard by this name", text: "–" });
+    return h("td", { class: "n", title: `${t.name} on the Leaderboard` }, h("span", { class: "t-long", text: `${t.days} d · ${revJobs(t.jobs)} · ` }), h("b", { text: lbMoney(t.rev) }));
+  };
+  const diff = p => !noSplits && Math.abs(p.even - p.split) >= 100;
+  const dayList = (n, p) => {
+    const days = [...new Set(p.days.concat(Object.keys(p.by)))].filter(x => x >= r.from && x <= r.end).sort();
+    return h("div", { class: "titan-pdays" }, days.map(day => { const x = p.by[day];
+      return h("div", { class: "titan-pday" + (p.days.includes(day) ? "" : " nv"), "data-day": day }, h("small", { text: lbDayText(day) }),
+        x ? [h("b", { text: money(x.even) }), noSplits ? null : h("span", { class: diff({ even: x.even, split: x.split }) ? "titan-diff" : null, text: `splits ${money(x.split)}` }), h("span", { class: "meta", text: revJobs(x.jobs) })]
+          : h("span", { class: "meta", text: "visits, no job finished" }));
+    }));
+  };
+  const techRow = ([n, p]) => {
+    const on = titanP.who === n;
+    return [h("tr", { class: "titan-etech" + (on ? " sel" : ""), "data-tech": n || "none", onclick: () => { titanP.who = on ? "" : n; renderTitan(); } },
+      h("td", null, h("i", { class: "rev-dot " + mainDep(p) }), n || h("span", { class: "meta", text: "No technician" })),
+      h("td", { class: "n ph-no", text: fmt(p.days.filter(x => x >= r.from && x <= r.end).length) }),
+      h("td", { class: "n", text: fmt(p.jobs) }),
+      h("td", { class: "n" }, h("b", { text: money(p.even) })),
+      h("td", { class: "n" + (diff(p) ? " titan-diff" : "") }, noSplits ? "–" : h("b", { text: money(p.split) })),
+      typedTd(n)),
+      on ? h("tr", { class: "titan-pmore" }, h("td", { colspan: "6" }, dayList(n, p))) : null];
+  };
+  const warn = [d.warn && d.warn.techs ? h("p", { class: "dlg-err titan-warn", id: "titanTechWarn", text: d.warn.techs === "st_forbidden"
+      ? "Technicians couldn't be read: in the Developer Portal, edit VODA Hub's API scopes, tick Read for Dispatch (appointment assignments), then approve it again in ServiceTitan."
+      : `Technicians couldn't be read: ${titanErr({ error: d.warn.techs })}` }) : null,
+    noSplits ? h("p", { class: "dlg-err titan-warn", id: "titanSplitWarn", text: d.warn.splits === "st_forbidden"
+      ? "ServiceTitan's splits couldn't be read: in the Developer Portal, edit VODA Hub's API scopes, tick Read for Payroll (job splits), then approve it again in ServiceTitan."
+      : `ServiceTitan's splits couldn't be read: ${titanErr({ error: d.warn.splits })}` }) : null].filter(Boolean);
+  const techCard = h("section", { class: "dash-card titan-card", id: "titanPCard" },
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Production by technician" }), h("small", { class: "meta", text: "a job's money on the day it was finished · tap a name for their days" })),
+    ...warn,
+    rows.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanPTechs" },
+      h("thead", null, h("tr", null, h("th", { text: "Technician" }), h("th", { class: "n ph-no", text: "Days" }), h("th", { class: "n", text: "Jobs" }),
+        h("th", { class: "n" }, h("span", { class: "t-long", text: "Split evenly" }), h("span", { class: "t-short", text: "Even" })),
+        h("th", { class: "n" }, h("span", { class: "t-long", text: "ServiceTitan splits" }), h("span", { class: "t-short", text: "Splits" })),
+        h("th", { class: "n" }, h("span", { class: "t-long", text: "Typed on Leaderboard" }), h("span", { class: "t-short", text: "Typed" })))),
+      h("tbody", null, rows.flatMap(techRow)),
+      h("tfoot", null, h("tr", null, h("td", { text: `${fmt(rows.filter(([n]) => n).length)} technicians` }), h("td", { class: "n ph-no", text: fmt(tot.days) }), h("td", { class: "n", text: fmt(tot.jobs) }),
+        h("td", { class: "n", text: money(tot.even) }), h("td", { class: "n", text: noSplits ? "–" : money(tot.split) }), h("td", { class: "n", text: typed ? lbMoney(Object.values(typed.by).reduce((n, x) => n + x.rev, 0)) : "…" })))))
+      : h("p", { class: "meta", id: "titanPNone", text: "No visits in these days." }),
+    lost && lost.split ? h("p", { class: "titan-bad", id: "titanPLost", text: `⚠ ${money(lost.split)} on jobs with no split in ServiceTitan: in Split evenly only` }) : null,
+    h("p", { class: "meta titan-pfoot", text: "Days: days with a visit. Jobs: finished, on the job's last visit (a shared job counts for each)." }));
+  // the shared jobs: how each way credits them; a split left at 100% for one is flagged
+  const shared = (d.jobs || []).filter(j => (j[5] || []).length > 1 || ((d.splits || {})[j[0]] || []).length > 1)
+    .sort((a, b) => (a[8] || "").localeCompare(b[8] || "") || (b[6] || 0) - (a[6] || 0));
+  const first = n => String(n).split(/\s+/)[0];
+  const sharedCard = h("section", { class: "dash-card titan-card", id: "titanPShared" },
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Shared jobs" }), h("small", { class: "meta", text: "each opens in ServiceTitan" })),
+    shared.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl" },
+      h("thead", null, h("tr", null, h("th", { text: "Job #" }), h("th", { class: "ph-no", text: "Finished" }), h("th", { class: "n", text: "Total" }), h("th", { text: "Split evenly" }), h("th", { text: "ServiceTitan splits" }))),
+      h("tbody", null, shared.map(j => {
+        const sp = noSplits ? null : (d.splits || {})[j[0]] || [], ts = j[5] || [], one = sp && ts.length > 1 && sp.some(x => x[1] >= 99.5);
+        return h("tr", { "data-job": j[0] },
+          h("td", null, h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: titanTarget(), rel: "noopener", title: "Open in ServiceTitan" }, `${j[1]} ↗`)),
+          h("td", { class: "ph-no", text: j[8] ? lbDayText(j[8]) : "–" }), h("td", { class: "n" }, h("b", { text: money(j[6] || 0) })),
+          h("td", { text: ts.map(n => `${first(n)} ${money((j[6] || 0) / ts.length)}`).join(" · ") || "–" }),
+          h("td", { class: one ? "titan-diff" : null }, sp == null ? "–" : sp.length ? sp.map(([n, pct]) => `${first(n)} ${fmt(Math.round(pct))}%`).join(" · ") : "none",
+            one ? h("small", { class: "titan-flag", text: " ⚠ not adjusted?" }) : null));
+      }))))
+      : h("p", { class: "meta", text: "No shared jobs in these days." }));
+  box.replaceChildren(...[...head,
+    titanP.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanP.err} Showing what was read ${fmtTime(new Date(d.at))}.` }),
+      h("button", { class: "btn small", type: "button", onclick: () => { titanP.err = ""; titanProdLoad(r.from, r.end, true); } }, "Try again")) : null,
+    d.more ? h("p", { class: "dlg-err", id: "titanMore", text: "A very busy stretch: not every job could be read at once. Tell Claude." }) : null,
+    h("div", { class: "titan-two titan-p2" }, techCard, sharedCard)].filter(Boolean));
 }
 /* ---------- ServiceTitan › Estimates (Admins): a period's estimates, straight from ServiceTitan ----------
    Each estimate by the day it was made: sold, open or dismissed (declined). The approval rates, as on Estimates: sold of
@@ -20729,7 +20915,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
   supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
-  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
+  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
   deleteService: "Truck: a service taken off", deleteTruck: "Truck taken off", supplyStatus: "Warehouse: status", saveChecklist: "Warehouse: a checklist", lbRename: "Leaderboard: a rename",
   comClients: "Commercial clients", pcAssign: "Past clients: who calls which", kpiPeople: "KPI: people", kpiImport: "KPI: import", estCall: "Estimates: a call", estCallDays: "Estimates: call days",
@@ -28291,7 +28477,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 422;                   // the same number as sw.js's CACHE ("voda-fleet-v422"): both go up with every change
+const APP_BUILD = 423;                   // the same number as sw.js's CACHE ("voda-fleet-v423"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
