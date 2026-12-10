@@ -3204,6 +3204,17 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .find-wrap { display: grid; gap: 12px; }
 .find-what { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .find-tbl tr.find-x td { color: var(--muted); }
+.find-inv-open { border: 0; background: none; padding: 0; font: inherit; font-weight: 800; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.inv-title { margin: 0; font-size: 1.1rem; } .inv-head .find-opens { margin-left: auto; }
+.inv-grid { display: grid; grid-template-columns: 1.5fr 1.1fr .8fr .8fr .8fr; gap: 14px; margin-top: 12px; align-items: end; }
+.inv-k { font-size: .7rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); } .inv-v { font-size: 1.1rem; font-weight: 900; font-variant-numeric: tabular-nums; } .inv-v.inv-due { color: var(--due); }
+.inv-kv .meta { font-size: .82rem; overflow-wrap: anywhere; }
+.inv-tbl details > summary { cursor: pointer; list-style: none; } .inv-tbl details > summary::-webkit-details-marker { display: none; }
+.inv-code { font-family: ui-monospace, Menlo, monospace; font-size: .76rem; color: var(--muted); } .inv-more { color: var(--accent); font-size: .78rem; font-weight: 700; }
+.inv-desc { white-space: pre-line; color: var(--muted); font-size: .82rem; margin: 4px 0 2px; max-height: 340px; overflow: auto; }
+.inv-zero td { color: var(--muted); } .inv-day td { background: color-mix(in srgb, var(--muted) 7%, var(--surface)); font-weight: 800; font-size: .8rem; }
+@media (max-width: 760px) { .inv-grid { grid-template-columns: 1fr 1fr; } .inv-grid > :first-child { grid-column: 1 / -1; } .inv-head .find-opens { margin-left: 0; } }
+
 @media (max-width: 560px) { .find-row { grid-template-columns: minmax(0, 1fr) auto; } .find-where { grid-column: 1 / -1; grid-row: 2; } .find-tbl { font-size: .8rem; } .find-tbl :is(th, td) { padding-left: 4px; padding-right: 4px; } }
 
 th.titan-tip { cursor: help; } th.titan-tip > span, th.titan-tip:not(:has(span)) { text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-thickness: 1px; }
@@ -6742,7 +6753,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "finderInvoice", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -9934,7 +9945,8 @@ const TITAN_TIPS = {
    address; tap one for their invoices and estimates in both, each opening where it lives. Read only; nothing kept on
    the device. ---------- */
 const FIND_API = 236;   // (237: the full search, built in the background)   // the Google script version that finds clients
-const titanF = { q: "", busy: "", err: "", res: null, sel: null, data: {}, kind: "inv" };
+const titanF = { q: "", busy: "", err: "", res: null, sel: null, data: {}, kind: "inv", inv: null, invData: {} };
+const FIND_INV_API = 238;   // the Google script version that reads one invoice's line items
 const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan" };
 const findSysEl = sys => h("span", { class: `find-sys ${sys}`, title: FIND_SYS[sys], text: sys === "hc" ? "HCP" : "ST" });
 /** The same client in both: the same name (letters only) at the same street number, or the same name with no street. */
@@ -9942,19 +9954,29 @@ const findKey = c => `${String(c.name || "").toLowerCase().replace(/[^a-z]/g, ""
 function findGroups(list) {
   const by = new Map();
   for (const c of list) { const k = findKey(c), g = by.get(k) || { key: k, hc: null, st: null, all: [], score: 0 }; if (!g[c.sys]) g[c.sys] = c; else g.all.push(c); g.score = Math.max(g.score, c.score || 0); by.set(k, g); }
+  // one system only on each side with the same name (an address on a job there, not on the client): the same client
+  const nm = c => String(c.name || "").toLowerCase().replace(/\b(llc|inc|co|corp|ltd)\b/g, "").replace(/[^a-z0-9]/g, "");
+  const lone = sys => [...by.values()].filter(g => g[sys] && !g[sys === "hc" ? "st" : "hc"] && !g.all.length);
+  for (const g of lone("st")) {
+    const n = nm(g.st), twins = lone("hc").filter(x => nm(x.hc) === n);
+    if (n.length >= 4 && twins.length === 1 && lone("st").filter(x => nm(x.st) === n).length === 1) { g.hc = twins[0].hc; g.score = Math.max(g.score, twins[0].score); by.delete(twins[0].key); }
+  }
   const out = [];
   const why = (...cs) => cs.filter(Boolean).flatMap(c => c.why || []).filter((w, i, a) => a.findIndex(x => x.t === w.t) === i).slice(0, 3);
   for (const g of by.values()) { out.push({ key: g.key, hc: g.hc, st: g.st, why: why(g.hc, g.st), score: g.score }); for (const c of g.all) out.push({ key: `${g.key}|${c.sys}${c.id}`, [c.sys]: c, [c.sys === "hc" ? "st" : "hc"]: null, why: why(c), score: c.score || 0 }); }
   return out.sort((a, b) => b.score - a.score);
 }
-async function findSearch(q) {
+const FIND_TYPE_MS = 450;   // searched by itself this long after the last key
+async function findSearch(q, typing) {
   q = String(q || "").trim();
-  if (q.replace(/[^A-Za-z0-9]/g, "").length < 2) { titanF.err = "Type at least 2 letters or numbers."; renderTitan(); return; }
-  titanF.q = q; titanF.busy = "search"; titanF.err = ""; titanF.sel = null;
+  if (q.replace(/[^A-Za-z0-9]/g, "").length < 2) { if (!typing) { titanF.err = "Type at least 2 letters or numbers."; renderTitan(); } return; }
+  const n = titanF.seq = (titanF.seq || 0) + 1;
+  titanF.q = q; titanF.busy = "search"; titanF.err = ""; titanF.sel = null; titanF.inv = null;
   renderTitan();
-  try { titanF.res = await api("finderSearch", { q }, 60000); }
-  catch (e) { titanF.err = titanDayErr(e); }
-  titanF.busy = "";
+  let res = null, err = "";
+  try { res = await api("finderSearch", { q }, 60000); } catch (e) { err = titanDayErr(e); }
+  if (n !== titanF.seq) return;   // typed on since: the newer search shows
+  titanF.busy = ""; titanF.err = err; if (res) titanF.res = res;
   if (view.tab === "titan") renderTitan();
 }
 async function findOpen(g, fresh) {
@@ -9977,17 +9999,28 @@ function findLink(kind, row, text) {
 }
 const FIND_EST = { s: ["Sold", "s"], d: ["Declined", "d"], o: ["Open", "o"], x: ["Canceled", "x"] };
 function renderTitanFind(box) {
-  const head = [titanSubEl(), h("div", { class: "titan-bar" },
-    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Housecall Pro and ServiceTitan" }), " · each line opens where it lives · read only · Admins only"))];
-  const input = h("input", { type: "search", id: "findQ", value: titanF.q, placeholder: "Name, phone, email, address, job #, claim #, a tenant…", "aria-label": "Find a client: anything about them", autocomplete: "off", enterkeyhint: "search" });
-  const form = h("form", { class: "find-form", onsubmit: e => { e.preventDefault(); findSearch(input.value); } },
-    input, h("button", { class: "btn small primary", type: "submit", id: "findGo", disabled: titanF.busy === "search" }, titanF.busy === "search" ? "Finding…" : "Find"));
-  const parts = [...head, h("section", { class: "dash-card titan-card find-card" }, form,
-    titanF.err ? h("p", { class: "dlg-err", id: "findErr", text: titanF.err }) : null)];
-  if (titanF.sel) parts.push(findClientEl(titanF.sel));
+  // the box to type in stays put while the results change (it keeps the focus and what's typed)
+  let shell = box.querySelector("#findShell");
+  if (!shell || !box.contains(titanF.input)) {
+    const head = [titanSubEl(), h("div", { class: "titan-bar" },
+      h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Housecall Pro and ServiceTitan" }), " · each line opens where it lives · read only · Admins only"))];
+    const input = titanF.input = h("input", { type: "search", id: "findQ", value: titanF.typed ?? titanF.q, placeholder: "Name, phone, email, address, job #, claim #, a tenant…",
+      "aria-label": "Find a client: anything about them", autocomplete: "off", enterkeyhint: "search",
+      oninput: () => { titanF.typed = input.value; clearTimeout(titanF.timer); titanF.timer = setTimeout(() => { if (input.value.trim() !== titanF.q) findSearch(input.value, true); }, FIND_TYPE_MS); } });
+    titanF.go = h("button", { class: "btn small primary", type: "submit", id: "findGo" }, "Find");
+    titanF.errEl = h("p", { class: "dlg-err", id: "findErr", hidden: true });
+    const form = h("form", { class: "find-form", onsubmit: e => { e.preventDefault(); clearTimeout(titanF.timer); findSearch(input.value); } }, input, titanF.go);
+    shell = h("div", { id: "findShell", class: "find-wrap" });
+    box.replaceChildren(...head, h("section", { class: "dash-card titan-card find-card" }, form, titanF.errEl), shell);
+    if (!titanF.sel && !titanF.res) setTimeout(() => { try { if (document.activeElement === document.body) input.focus(); } catch (e) { /* only a convenience */ } }, 0);
+  }
+  titanF.go.textContent = titanF.busy === "search" ? "Finding…" : "Find";
+  titanF.errEl.hidden = !titanF.err; titanF.errEl.textContent = titanF.err || "";
+  const parts = [];
+  if (titanF.sel && titanF.inv) parts.push(findInvEl(titanF.inv));
+  else if (titanF.sel) parts.push(findClientEl(titanF.sel));
   else if (titanF.res) parts.push(findListEl(titanF.res));
-  box.replaceChildren(...parts);
-  if (!titanF.sel && !titanF.res && !titanF.q) setTimeout(() => { try { if (document.activeElement === document.body) input.focus(); } catch (e) { /* only a convenience */ } }, 0);
+  shell.replaceChildren(...parts);
 }
 function findListEl(res) {
   const groups = findGroups(res.list || []);
@@ -10041,7 +10074,9 @@ function findClientEl(g) {
     h("thead", null, h("tr", null, h("th", { text: "Day" }), h("th", { text: "Invoice" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { class: "n", text: "Owes" }))),
     h("tbody", null, inv.map(x => h("tr", { "data-sys": x[0], "data-id": x[1] },
       h("td", { text: x[3] ? lbDayText(x[3]) + (x[3].slice(0, 4) !== lbToday().slice(0, 4) ? `, ${x[3].slice(0, 4)}` : "") : "–" }),
-      h("td", null, findSysEl(x[0]), " ", findLink("inv", x, `#${x[2] || "–"}`), x[6] ? h("small", { class: "meta", text: ` ${x[6]}` }) : null),
+      h("td", null, findSysEl(x[0]), " ", !apiLevel || apiLevel >= FIND_INV_API
+          ? [h("button", { type: "button", class: "find-inv-open", title: "See it here, with its line items", onclick: () => findInvOpen(x) }, `#${x[2] || "–"}`), " ", findLink("inv", x, "")]
+          : findLink("inv", x, `#${x[2] || "–"}`), x[6] ? h("small", { class: "meta", text: ` ${x[6]}` }) : null),
       h("td", { class: "ph-no find-what", text: x[7] || "" }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
       h("td", { class: "n" + (x[5] > 0 ? " find-due" : " meta"), text: x[5] > 0 ? money(x[5]) : "–" })))),
     h("tfoot", null, h("tr", null, h("td", { text: `${inv.length} invoices` }), h("td"), h("td", { class: "ph-no" }), h("td", { class: "n", text: money(billed) }), h("td", { class: "n", text: owed ? money(owed) : "–" })))))
@@ -10063,6 +10098,95 @@ function findClientEl(g) {
       titanF.kind === "est" ? estTbl : invTbl,
       d.imported ? h("p", { class: "meta titan-pfoot", text: `${d.imported} of ServiceTitan's copies of the Housecall Pro history left out: they're shown from Housecall Pro.` }) : null,
       d.st && d.st.more ? h("p", { class: "meta titan-pfoot", text: `ServiceTitan: estimates of the newest 40 of their ${d.st.more} jobs.` }) : null));
+}
+/** One invoice in the app (option A): who, where, what kind, visits, total and what's owed on top; every line item
+ *  below (code, name, qty, unit, amount), its description folded under ▸, $0 lines that repeat folded into one. */
+async function findInvOpen(x, fresh) {
+  const key = `${x[0]}_${x[1]}`;
+  titanF.inv = { sys: x[0], id: x[1], key, row: x }; titanF.err = "";
+  if (titanF.invData[key] && !fresh) { renderTitan(); return; }
+  titanF.busy = `inv_${key}`;
+  renderTitan();
+  try { titanF.invData[key] = await api("finderInvoice", { sys: x[0], id: x[1], fresh: !!fresh }, 120000); }
+  catch (e) { titanF.err = titanDayErr(e); }
+  titanF.busy = "";
+  if (view.tab === "titan") renderTitan();
+}
+const FIND_CODE = /^([A-Z0-9][A-Z0-9<>&/+.]{1,15})\s+-\s+(.+)$/;
+function findInvLines(lines) {
+  const out = [];
+  for (const l of lines) {
+    const m = FIND_CODE.exec(l[0] || ""), row = { code: m ? m[1] : "", name: m ? m[2] : l[0] || "(no name)", desc: l[1] || "", qty: l[2], unit: l[3], c: l[4], day: l[5] || "", n: 1 };
+    const same = !row.c && out.find(o => !o.c && o.name === row.name && o.code === row.code);
+    if (same) { same.n++; same.qty = (Number(same.qty) || 0) + (Number(row.qty) || 0); continue; }   // the same $0 line again: one line, × n
+    out.push(row);
+  }
+  return out;
+}
+function findInvEl(ref) {
+  const d = titanF.invData[ref.key], busy = titanF.busy === `inv_${ref.key}`, x = ref.row, money = c => lbCash((c || 0) / 100);
+  const back = h("button", { class: "btn small", type: "button", id: "findInvBack", onclick: () => { titanF.inv = null; renderTitan(); } }, "‹ Back");
+  const crm = findLink("inv", x, `Open in ${FIND_SYS[ref.sys]}`);
+  crm.classList.add("btn", "small"); crm.classList.remove("titan-job");
+  if (!d) return h("section", { class: "dash-card titan-card", id: "findInv1" }, h("div", { class: "find-chead" }, back, h("h3", { text: `Invoice #${x[2] || ""}` })),
+    titanF.err ? h("p", { class: "dlg-err", text: titanF.err }) : h("p", { class: "loading", text: "Reading the invoice and its line items…" }));
+  if (!d.ok) return h("section", { class: "dash-card titan-card", id: "findInv1" }, h("div", { class: "find-chead" }, back, crm), h("p", { class: "dlg-err", text: `It couldn't be read: ${titanErr(d)}` }));
+  const v = d.visits || [], span = v.length ? (v.length > 1 ? `${lbDayText(v[0])} – ${lbDayText(v[v.length - 1])}` : lbDayText(v[0])) : "";
+  const paid = Math.max(0, (d.cents || 0) - (d.due || 0)), lines = findInvLines(d.lines || []);
+  const kv = (k, big, sub, cls) => h("div", { class: "inv-kv" }, h("div", { class: "inv-k", text: k }), h("div", { class: "inv-v" + (cls ? ` ${cls}` : "") }, big), sub ? h("div", { class: "meta", text: sub }) : null);
+  const head = h("section", { class: "dash-card titan-card inv-head", id: "findInv1" },
+    h("div", { class: "find-chead" }, back, findSysEl(ref.sys),
+      h("h3", { class: "inv-title", text: `Invoice #${d.num || x[2] || ""}${d.client ? ` · ${d.client}` : ""}` }),
+      d.due > 0 ? h("span", { class: "titan-est-st d", text: `Owes ${money(d.due)}` }) : d.cents > 0 ? h("span", { class: "titan-est-st s", text: "Paid" }) : null,
+      h("span", { class: "find-opens" }, crm, h("button", { class: "btn small", type: "button", id: "findInvPrint", onclick: () => findInvPrint(d, lines) }, "Print / PDF"),
+        h("button", { class: "btn small", type: "button", disabled: busy, onclick: () => findInvOpen(x, true) }, busy ? "Reading…" : "Read again"))),
+    h("div", { class: "inv-grid" },
+      kv("Client · property", h("b", { text: d.client || "–" }), [d.address, d.phone, d.email].filter(Boolean).join(" · ")),
+      kv("Job type", h("b", { text: d.type || "–" }), d.summary ? d.summary.slice(0, 140) + (d.summary.length > 140 ? "…" : "") : ""),
+      kv("Visits", `${v.length || 1} day${v.length === 1 || !v.length ? "" : "s"}`, span || (d.day ? lbDayText(d.day) : "")),
+      kv("Total", money(d.cents), `Paid ${money(paid)}`),
+      kv("Amount due", money(d.due), d.terms || (d.day ? `Invoiced ${lbDayText(d.day)}` : ""), d.due > 0 ? "inv-due" : "")));
+  const days = [...new Set(lines.map(l => l.day).filter(Boolean))].sort();
+  const lineRow = l => {
+    const long = l.desc.length > 400, n = l.desc ? l.desc.split("\n").length : 0;
+    const label = h("span", null, l.code ? h("span", { class: "inv-code", text: `${l.code} ` }) : null, l.name, l.n > 1 ? h("span", { class: "meta", text: ` × ${l.n}` }) : null);
+    return h("tr", { class: l.c ? null : "inv-zero" },
+      h("td", null, l.desc && l.desc !== l.name ? h("details", null, h("summary", null, label, " ", h("span", { class: "inv-more", text: long ? "scope & terms ▸" : n > 1 ? `${n} lines ▸` : "▸" })), h("div", { class: "inv-desc", text: l.desc })) : label),
+      h("td", { class: "n", text: fmt(Math.round((Number(l.qty) || 0) * 100) / 100) }), h("td", { class: "n ph-no", text: money(l.unit) }), h("td", { class: "n" }, l.c ? h("b", { text: money(l.c) }) : h("span", { class: "meta", text: "$0.00" })));
+  };
+  const body = [];
+  if (days.length > 1) for (const day of days.concat(lines.some(l => !l.day) ? [""] : [])) {
+    const ls = lines.filter(l => l.day === day);
+    body.push(h("tr", { class: "inv-day" }, h("td", { colspan: "3", text: day ? lbDayText(day) : "Other" }), h("td", { class: "n", text: money(ls.reduce((a, l) => a + (l.c || 0), 0)) })), ...ls.map(lineRow));
+  } else body.push(...lines.map(lineRow));
+  const sum = lines.reduce((a, l) => a + (l.c || 0), 0);
+  const table = h("section", { class: "dash-card titan-card", id: "findInvLines" },
+    d.linesErr ? h("p", { class: "dlg-err", text: `The line items couldn't be read: ${titanErr({ error: d.linesErr })}` }) : null,
+    lines.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl inv-tbl", id: "findInvTbl" },
+      h("thead", null, h("tr", null, h("th", { text: "Item" }), h("th", { class: "n", text: "Qty" }), h("th", { class: "n ph-no", text: "Unit" }), h("th", { class: "n", text: "Amount" }))),
+      h("tbody", null, body),
+      h("tfoot", null, h("tr", null, h("td", { text: `${lines.length} item${lines.length === 1 ? "" : "s"}${v.length > 1 ? ` · ${v.length} visits` : ""}` }), h("td"), h("td", { class: "ph-no" }), h("td", { class: "n", text: money(d.cents || sum) })))))
+      : h("p", { class: "meta", text: "No line items." }),
+    v.length > 1 ? h("p", { class: "meta titan-pfoot", text: `Visits: ${v.map(lbDayText).join(" · ")}` }) : null,
+    sum && d.cents && Math.abs(sum - d.cents) > 1 ? h("p", { class: "meta titan-pfoot", text: `Line items add up to ${money(sum)}; the invoice total (with tax or discounts) is ${money(d.cents)}.` }) : null);
+  return h("div", { class: "find-wrap" }, head, table);
+}
+/** Print / PDF: the invoice by itself in a new window, every description open. */
+function findInvPrint(d, lines) {
+  const w = window.open("", "_blank");
+  if (!w) { toast("Allow pop-ups to print."); return; }
+  const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const money = c => esc(lbCash((c || 0) / 100));
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Invoice ${esc(d.num)}</title><style>body{font:12px/1.35 system-ui,sans-serif;margin:24px;color:#111}h1{font-size:18px;margin:0 0 4px}
+.m{color:#555}table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border-bottom:1px solid #ddd;padding:5px 6px;text-align:left;vertical-align:top}th{font-size:10px;text-transform:uppercase;color:#555}
+.n{text-align:right;white-space:nowrap}.d{color:#555;white-space:pre-line;font-size:11px}.t td{font-weight:800;border-top:2px solid #111}</style></head><body>
+<h1>Invoice #${esc(d.num)} · ${esc(d.client)}</h1><div class="m">${esc([d.address, d.phone, d.email].filter(Boolean).join(" · "))}</div>
+<div class="m">${esc([d.type, d.day ? "Invoiced " + d.day : "", (d.visits || []).length ? "Visits " + d.visits.join(", ") : ""].filter(Boolean).join(" · "))}</div>
+<table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Unit</th><th class="n">Amount</th></tr></thead><tbody>
+${lines.map(l => `<tr><td><b>${esc((l.code ? l.code + " " : "") + l.name)}${l.n > 1 ? " × " + l.n : ""}</b>${l.desc && l.desc !== l.name ? `<div class="d">${esc(l.desc)}</div>` : ""}</td><td class="n">${esc(l.qty)}</td><td class="n">${money(l.unit)}</td><td class="n">${money(l.c)}</td></tr>`).join("")}
+<tr class="t"><td>Total</td><td></td><td></td><td class="n">${money(d.cents)}</td></tr><tr><td>Paid</td><td></td><td></td><td class="n">${money(Math.max(0, d.cents - d.due))}</td></tr><tr class="t"><td>Amount due</td><td></td><td></td><td class="n">${money(d.due)}</td></tr>
+</tbody></table></body></html>`);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
 }
 /* ---------- ServiceTitan › Production (Admins, a test before it goes on the Leaderboard) ----------
    Each technician's work days (a day with a visit), jobs and revenue: a job's money on the day it was finished, credited
@@ -21279,7 +21403,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
   supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
-  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", finderSearch: "Clients: a search", finderClient: "Clients: a client", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
+  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", finderSearch: "Clients: a search", finderClient: "Clients: a client", finderInvoice: "Clients: an invoice", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
   deleteService: "Truck: a service taken off", deleteTruck: "Truck taken off", supplyStatus: "Warehouse: status", saveChecklist: "Warehouse: a checklist", lbRename: "Leaderboard: a rename",
   comClients: "Commercial clients", pcAssign: "Past clients: who calls which", kpiPeople: "KPI: people", kpiImport: "KPI: import", estCall: "Estimates: a call", estCallDays: "Estimates: call days",
@@ -28841,7 +28965,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 430;                   // the same number as sw.js's CACHE ("voda-fleet-v430"): both go up with every change
+const APP_BUILD = 431;                   // the same number as sw.js's CACHE ("voda-fleet-v431"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
