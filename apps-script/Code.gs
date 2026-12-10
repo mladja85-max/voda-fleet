@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 243;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 244;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6458,6 +6458,7 @@ function finderInvoice_(req) {
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = sys === "hc" ? finderHcInvoice_(id, tz) : finderStInvoice_(id, tz);
+  if (out.ok) { try { out.proj = sys === "hc" ? finderHcProject_(out, tz) : finderStProject_(out, tz); } catch (e) { out.proj = null; } delete out._j; }   // every visit of it
   if (out.ok) { out.at = new Date().toISOString(); try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* only a speed-up */ } }
   return out;
 }
@@ -6484,7 +6485,7 @@ function finderHcInvoice_(id, tz) {
     client: String(cu.company || [cu.first_name, cu.last_name].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim().slice(0, 120), custId: String(cu.id || ""),
     address: fxAddr_(a), phone: String(cu.mobile_number || cu.home_number || cu.work_number || ""), email: String(cu.email || ""),
     type: hcpJobType_(j), summary: stText_(j.description).slice(0, 600), status: String(j.work_status || "").replace(/_/g, " "),
-    cents: total, due: due, terms: "", visits: visits, lines: lines, linesErr: got[1] && got[1].error ? got[1].error : "" };
+    cents: total, due: due, terms: "", visits: visits, lines: lines, linesErr: got[1] && got[1].error ? got[1].error : "", _j: j };
 }
 function finderStInvoice_(id, tz) {
   const k = titanKeys_();
@@ -6494,12 +6495,7 @@ function finderStInvoice_(id, tz) {
   const v = r.list.filter(function (x) { return x && String(x.id) === id; })[0];
   if (!v) return { ok: false, error: "st_not_found" };
   const cu = v.customer || {}, loc = v.locationAddress || v.customerAddress || {}, job = v.job || {};
-  const lines = (Array.isArray(v.items) ? v.items : []).filter(Boolean).sort(function (a, b) { return (Number(a.order) || 0) - (Number(b.order) || 0); }).map(function (it) {
-    const q = it.quantity !== undefined && it.quantity !== null ? Number(it.quantity) || 0 : 1, unit = Math.round((Number(it.price) || 0) * 100);
-    const amt = it.total !== undefined && it.total !== null ? Number(it.total) * 100 : unit * q;
-    const code = String(it.skuName || ""), name = stText_(it.displayName || "") || code;
-    return [(code && name !== code ? code + " - " : "") + name, findDesc_(it.description), q, unit, Math.round(amt) || 0, findDay_(it.serviceDate, tz)];
-  });
+  const lines = findStLines_(v, tz);
   let visits = [], type = "", project = "", summary = stText_(v.summary).slice(0, 600);
   if (job.id != null) {
     fetchMix_([{ sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: job.id, pageSize: 100, page: 1 } }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + job.id, query: {} }], k);
@@ -6507,12 +6503,110 @@ function finderStInvoice_(id, tz) {
     if (!ap.error) visits = ap.list.filter(function (x) { return x && String(x.jobId) === String(job.id) && !/cancel/i.test(String(x.status || "")); })
       .map(function (x) { return findDay_(x.start, tz); }).filter(function (d, i, all) { return d && all.indexOf(d) === i; }).sort();
     const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + job.id, {}, k);
-    if (!jr.error && jr.data) { if (jr.data.projectId != null) project = String(jr.data.projectId); const nm = titanNames_(k, false); type = nm.error ? "" : String(nm.jt[String(jr.data.jobTypeId || "")] || ""); if (!summary) summary = stText_(jr.data.summary).slice(0, 600); }
+    if (!jr.error && jr.data) { PRE_["stjob"] = jr.data; if (jr.data.projectId != null) project = String(jr.data.projectId); const nm = titanNames_(k, false); type = nm.error ? "" : String(nm.jt[String(jr.data.jobTypeId || "")] || ""); if (!summary) summary = stText_(jr.data.summary).slice(0, 600); }
   }
   return { ok: true, sys: "st", id: id, job: job.id != null ? String(job.id) : "", project: project, num: String(v.referenceNumber || job.number || id), day: findDay_(v.invoiceDate || v.createdOn, tz),
     client: stText_(cu.name).slice(0, 120), custId: cu.id != null ? String(cu.id) : "", address: fxAddr_(loc), phone: "", email: "",
     type: type, summary: summary, status: String((v.status && (v.status.name || v.status)) || v.syncStatus || ""), cents: Math.round((Number(v.total) || 0) * 100),
     due: Math.max(0, Math.round((Number(v.balance) || 0) * 100)), terms: String((v.paymentTerm && v.paymentTerm.name) || ""), visits: visits, lines: lines, linesErr: "" };
+}
+/** A ServiceTitan invoice's line items: [name, description, qty, unit ¢, ¢, day], in their order. */
+function findStLines_(v, tz) {
+  return (Array.isArray(v && v.items) ? v.items : []).filter(Boolean).sort(function (a, b) { return (Number(a.order) || 0) - (Number(b.order) || 0); }).map(function (it) {
+    const q = it.quantity !== undefined && it.quantity !== null ? Number(it.quantity) || 0 : 1, unit = Math.round((Number(it.price) || 0) * 100);
+    const amt = it.total !== undefined && it.total !== null ? Number(it.total) * 100 : unit * q;
+    const code = String(it.skuName || ""), name = stText_(it.displayName || "") || code;
+    return [(code && name !== code ? code + " - " : "") + name, findDesc_(it.description), q, unit, Math.round(amt) || 0, findDay_(it.serviceDate, tz)];
+  });
+}
+/** Housecall Pro's line items of a job (its /line_items answer). */
+function findHcLines_(ld) {
+  const list = Array.isArray(ld) ? ld : Array.isArray(ld && ld.data) ? ld.data : Array.isArray(ld && ld.line_items) ? ld.line_items : [];
+  return list.filter(Boolean).map(function (it) {
+    const q = it.quantity !== undefined && it.quantity !== null ? Number(it.quantity) || 0 : 1, unit = Math.round(Number(it.unit_price) || 0);
+    const amt = it.amount !== undefined && it.amount !== null ? Number(it.amount) : it.total_price !== undefined && it.total_price !== null ? Number(it.total_price) : unit * q;
+    return [String(it.name || it.service_name || it.title || "").replace(/\s+/g, " ").trim().slice(0, 160), findDesc_(it.description), q, unit, Math.round(amt) || 0, ""];
+  });
+}
+/* ---------- An invoice's project: every visit of it on one page (the invoice's own job and the others of its project in
+   ServiceTitan; in Housecall Pro the same invoice # with another -n). Each visit: its day(s), when it was scheduled for,
+   on the way, arrived and done, who and how long on site, its invoice and line items. Read with the invoice. ---------- */
+const FIND_PROJ_MAX = 30;
+const findTime_ = (v, tz) => { const d = v ? new Date(v) : null; return d && !isNaN(d) ? Utilities.formatDate(d, tz, "h:mm a") : ""; };
+const findMins_ = (a, b) => { const x = Date.parse(a || ""), y = Date.parse(b || ""); return x && y && y > x ? Math.round((y - x) / 60000) : 0; };
+/** { visits: [{ sys, job, num, inv, invNum, day, days, st, win, omw, arr, done, on (minutes), techs: [[name, minutes]], cents, due, lines, cur }],
+ *  cents, due, n } (the visits by day). */
+function finderStProject_(cur, tz) {
+  const k = titanKeys_();
+  if (k.missing.length || !cur.job) return null;
+  let jobs = [];
+  if (cur.project) { const r = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { projectId: cur.project, pageSize: 100 }, k, 1); if (!r.error) jobs = r.list.filter(function (j) { return j && j.id != null && String(j.projectId || "") === cur.project; }); }
+  if (!jobs.some(function (j) { return String(j.id) === cur.job; })) jobs.push(PRE_["stjob"] || { id: cur.job, jobNumber: cur.num });
+  jobs = jobs.slice(0, FIND_PROJ_MAX);
+  // each job's visits, invoices and timesheets, asked for together
+  const pre = [];
+  jobs.forEach(function (j) {
+    pre.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: j.id, pageSize: 50, page: 1 } },
+      { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: j.id, pageSize: 20, page: 1 } },
+      { sys: "st", path: "/payroll/v2/tenant/{tenant}/jobs/" + j.id + "/timesheets", query: { pageSize: 100, page: 1 } });
+  });
+  fetchMix_(pre, k);
+  const people = titanPeople_(k, false), apptOf = {};
+  const per = jobs.map(function (j) {
+    const id = String(j.id);
+    const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: id, pageSize: 50 }, k, 1);
+    const appts = ap.error ? [] : ap.list.filter(function (a) { return a && String(a.jobId) === id; }).sort(function (a, b) { return String(a.start || "").localeCompare(String(b.start || "")); });
+    appts.forEach(function (a) { apptOf[String(a.id)] = id; });
+    const iv = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { jobId: id, pageSize: 20 }, k, 1);
+    const invs = iv.error ? [] : iv.list.filter(function (v) { return v && v.job && String(v.job.id) === id && v.active !== false; });
+    const ts = titanAll_("/payroll/v2/tenant/{tenant}/jobs/" + id + "/timesheets", { pageSize: 100 }, k, 1);
+    return { j: j, appts: appts, invs: invs, ts: ts.error ? [] : ts.list.filter(function (t) { return t && t.active !== false; }) };
+  });
+  // who was on each visit (when there are no timesheets)
+  const asg = {}, ids = Object.keys(apptOf);
+  if (ids.length) { const r = titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", ids, k);
+    if (!r.error) r.list.forEach(function (a) { const j = apptOf[String(a && a.appointmentId)], n = String((a && a.technicianName) || "").trim(); if (j && n) { const l = asg[j] || (asg[j] = []); if (l.indexOf(n) < 0) l.push(n); } }); }
+  const visits = per.map(function (x) {
+    const j = x.j, id = String(j.id), live = x.appts.filter(function (a) { return !/cancel/i.test(String(a.status || "")); }), a0 = live[0] || x.appts[0] || {};
+    const days = live.map(function (a) { return findDay_(a.start, tz); }).filter(function (d, i, all) { return d && all.indexOf(d) === i; });
+    const first = function (f) { return x.ts.map(function (t) { return t[f]; }).filter(Boolean).sort()[0] || ""; };
+    const last = x.ts.map(function (t) { return t.doneOn; }).filter(Boolean).sort().pop() || "";
+    const on = {}; x.ts.forEach(function (t) { const n = people[String(t.technicianId || "")] || ""; if (n) on[n] = (on[n] || 0) + findMins_(t.arrivedOn, t.doneOn); });
+    const techs = Object.keys(on).length ? Object.keys(on).map(function (n) { return [n, on[n]]; }) : (asg[id] || []).map(function (n) { return [n, null]; });
+    const inv = x.invs[0] || null, lines = [];
+    x.invs.forEach(function (v) { Array.prototype.push.apply(lines, findStLines_(v, tz)); });
+    const cents = x.invs.reduce(function (s, v) { return s + Math.round((Number(v.total) || 0) * 100); }, 0), due = x.invs.reduce(function (s, v) { return s + Math.max(0, Math.round((Number(v.balance) || 0) * 100)); }, 0);
+    return { sys: "st", job: id, num: String(j.jobNumber || id), inv: inv ? String(inv.id) : "", invNum: inv ? String(inv.referenceNumber || j.jobNumber || inv.id) : "",
+      day: days[0] || findDay_(a0.start || j.createdOn, tz), days: days, st: String(j.jobStatus || ""), win: a0.start ? findTime_(a0.start, tz) + (a0.end ? " – " + findTime_(a0.end, tz) : "") : "",
+      omw: findTime_(first("dispatchedOn"), tz), arr: findTime_(first("arrivedOn"), tz), done: findTime_(last, tz), on: findMins_(first("arrivedOn"), last),
+      techs: techs, cents: cents, due: due, lines: lines, cur: inv ? String(inv.id) === cur.id : id === cur.job };
+  }).sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : a.num < b.num ? -1 : 1; });
+  return { visits: visits, cents: visits.reduce(function (s, v) { return s + v.cents; }, 0), due: visits.reduce(function (s, v) { return s + v.due; }, 0), n: visits.length };
+}
+function finderHcProject_(cur, tz) {
+  const j = cur._j || {};
+  delete cur._j;
+  const num = String(j.invoice_number || ""), base = num.split("-")[0], cid = String((j.customer && j.customer.id) || "");
+  let sibs = [j];
+  if (num.indexOf("-") > -1 && base && cid) {
+    const r = hcpGet_("/jobs", { customer_id: cid, page_size: 100 });
+    const list = r.error ? [] : ((r.data && r.data.jobs) || []).filter(function (x) { const n = String((x && x.invoice_number) || ""); return x && x.id && (n === base || n.indexOf(base + "-") === 0); });
+    if (list.length) sibs = list;
+    if (!sibs.some(function (x) { return String(x.id) === cur.id; })) sibs.push(j);
+  }
+  const suffix = function (x) { return Number(String(x.invoice_number || "").split("-")[1]) || 0; };
+  sibs = sibs.sort(function (a, b) { return suffix(a) - suffix(b); }).slice(-FIND_PROJ_MAX);
+  const got = hcpGetAll_(sibs.map(function (x) { return { path: "/jobs/" + encodeURIComponent(x.id) + "/line_items", query: {} }; }));
+  const visits = sibs.map(function (x, i) {
+    const id = String(x.id), sc = x.schedule || {}, wt = x.work_timestamps || {};
+    const lines = String(x.id) === cur.id ? cur.lines : got[i] && !got[i].error ? findHcLines_(got[i].data) : [];
+    return { sys: "hc", job: id, num: String(x.invoice_number || ""), inv: id, invNum: String(x.invoice_number || ""), day: findDay_(sc.scheduled_start || x.created_at, tz), days: [],
+      st: String(x.work_status || "").replace(/_/g, " "), win: sc.scheduled_start ? findTime_(sc.scheduled_start, tz) + (sc.scheduled_end ? " – " + findTime_(sc.scheduled_end, tz) : "") : "",
+      omw: findTime_(wt.on_my_way_at, tz), arr: findTime_(wt.started_at, tz), done: findTime_(wt.completed_at, tz), on: findMins_(wt.started_at, wt.completed_at),
+      techs: (Array.isArray(x.assigned_employees) ? x.assigned_employees : []).map(function (e) { return [[e.first_name, e.last_name].filter(Boolean).join(" "), null]; }).filter(function (t) { return t[0]; }),
+      cents: Math.round(Number(x.total_amount) || 0), due: Math.max(0, Math.round(Number(x.outstanding_balance) || 0)), lines: lines, cur: id === cur.id };
+  });
+  return { visits: visits, cents: visits.reduce(function (s, v) { return s + v.cents; }, 0), due: visits.reduce(function (s, v) { return s + v.due; }, 0), n: visits.length };
 }
 /* ---------- ServiceTitan › Clients › Photos & files: every photo, video and file on a client's jobs, estimates and
    client page, in both systems, to see in the app. Housecall Pro's come with their own link (the app shows them from
