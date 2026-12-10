@@ -3204,6 +3204,22 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .find-wrap { display: grid; gap: 12px; }
 .find-what { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .find-tbl tr.find-x td { color: var(--muted); }
+#findKind { max-width: 100%; overflow-x: auto; }
+.ff-wrap { display: grid; gap: 12px; } .ff-again { justify-self: start; } .ff-group { display: grid; gap: 6px; } .ff-where { margin: 0; font-size: .85rem; }
+.ff-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.ff-tile { position: relative; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; padding: 0; background: color-mix(in srgb, var(--muted) 8%, var(--surface)); cursor: pointer; display: grid; place-items: center; font: inherit; color: var(--ink); }
+.ff-tile img { width: 100%; height: 100%; object-fit: cover; } .ff-tile.ff-none img { display: none; }
+.ff-icon { font-weight: 900; font-size: 1.3rem; color: var(--muted); } .ff-vid .ff-icon { font-size: 2rem; color: var(--accent); }
+.ff-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: .68rem; background: rgba(0,0,0,.55); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.ffv { position: fixed; inset: 0; z-index: 1000; background: rgba(8,12,18,.92); display: grid; grid-template-rows: auto 1fr; }
+.ffv-bar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; color: #fff; flex-wrap: wrap; } .ffv-bar .meta { color: #cbd5e1; } .ffv-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50vw; }
+.ffv-bar .btn:first-of-type { margin-left: auto; }
+.ffv-body { display: grid; place-items: center; min-height: 0; padding: 0 56px 16px; } .ffv-body img, .ffv-body video { max-width: 100%; max-height: calc(100vh - 80px); object-fit: contain; }
+.ffv-body iframe { width: min(1000px, 100%); height: calc(100vh - 90px); border: 0; background: #fff; border-radius: 8px; } .ffv-msg, .ffv-body .loading { color: #fff; }
+.ffv-nav { position: fixed; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; border: 0; border-radius: 10px; background: rgba(255,255,255,.12); color: #fff; font-size: 2rem; cursor: pointer; }
+.ffv-nav.prev { left: 6px; } .ffv-nav.next { right: 6px; } .ffv-nav:disabled { opacity: .2; }
+@media (max-width: 560px) { .ff-grid { grid-template-columns: repeat(3, 1fr); gap: 5px; } .ffv-body { padding: 0 4px 10px; } .ffv-nav { width: 36px; } }
+
 .find-inv-open { border: 0; background: none; padding: 0; font: inherit; font-weight: 800; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .inv-title { margin: 0; font-size: 1.1rem; } .inv-head .find-opens { margin-left: auto; }
 .inv-grid { display: grid; grid-template-columns: 1.5fr 1.1fr .8fr .8fr .8fr; gap: 14px; margin-top: 12px; align-items: end; }
@@ -6753,7 +6769,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "finderInvoice", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -10090,8 +10106,9 @@ function findClientEl(g) {
   const owed = inv.reduce((n, x) => n + (x[5] || 0), 0), billed = inv.reduce((n, x) => n + (x[4] || 0), 0);
   const sold = est.filter(x => x[5] === "s"), counted = est.filter(x => x[5] !== "x");
   const tabs = h("div", { class: "seg find-kind", role: "tablist", id: "findKind" },
-    [["inv", `Invoices ${inv.length}`], ["est", `Estimates ${est.length}`]].map(([k, t]) => h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": k, "aria-selected": String(titanF.kind === k),
-      onclick: () => { titanF.kind = k; renderTitan(); } }, t)));
+    [["inv", `Invoices ${inv.length}`], ["est", `Estimates ${est.length}`]].concat(!apiLevel || apiLevel >= FIND_FILES_API ? [["files", [h("span", { class: "t-long", text: "Photos & files" }), h("span", { class: "t-short", text: "Files" }), titanF.files[key] && titanF.files[key].ok ? ` ${titanF.files[key].files.length}` : ""]]] : []).map(([k, t]) => h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": k, "aria-selected": String(titanF.kind === k),
+      onclick: () => { titanF.kind = k; renderTitan(); if (k === "files") findFilesLoad(g); } }, t)));
+  if (titanF.kind === "files" && !titanF.files[key] && titanF.busy !== `files_${key}`) setTimeout(() => findFilesLoad(g), 0);
   const invTbl = inv.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl find-tbl", id: "findInv" },
     h("thead", null, h("tr", null, h("th", { text: "Day" }), h("th", { text: "Invoice" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { class: "n", text: "Owes" }))),
     h("tbody", null, inv.map(x => h("tr", { "data-sys": x[0], "data-id": x[1] },
@@ -10117,9 +10134,120 @@ function findClientEl(g) {
     h("section", { class: "dash-card titan-card", id: "findLists" },
       warn.length ? h("p", { class: "dlg-err", id: "findWarn", text: warn.join(" ") }) : null,
       h("div", { class: "dash-head" }, tabs, h("small", { class: "meta", text: `${owed ? `owes ${money(owed)} · ` : ""}read ${fmtTime(new Date(d.at))}` })),
-      titanF.kind === "est" ? estTbl : invTbl,
+      titanF.kind === "files" ? findFilesEl(g, key) : titanF.kind === "est" ? estTbl : invTbl,
       d.imported ? h("p", { class: "meta titan-pfoot", text: `${d.imported} of ServiceTitan's copies of the Housecall Pro history left out: they're shown from Housecall Pro.` }) : null,
       d.st && d.st.more ? h("p", { class: "meta titan-pfoot", text: `ServiceTitan: estimates of the newest 40 of their ${d.st.more} jobs.` }) : null));
+}
+/* ---------- Clients › Photos & files: every photo, video and file on the client's jobs, estimates and client page, in
+   both systems, seen here: photos as a grid (opening as they come into view), a tap opens the viewer (‹ › for the next).
+   Housecall Pro's from its own link; ServiceTitan's read one at a time through the script (kept only while the app is
+   open). ---------- */
+const FIND_FILES_API = 240;   // (241: ServiceTitan files shown from their own link, any size)
+Object.assign(titanF, { files: {}, fileUrl: new Map(), fileFilter: "all", viewer: null });
+const FIND_FILE_KIND = { img: "Photos", vid: "Videos", pdf: "PDFs", file: "Other" };
+async function findFilesLoad(g, fresh) {
+  const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`;
+  if (titanF.busy === `files_${key}`) return;
+  titanF.busy = `files_${key}`;
+  try { titanF.files[key] = await api("finderFiles", { hc: g.hc ? g.hc.id : "", st: g.st ? g.st.id : "", fresh: !!fresh }, 240000); }
+  catch (e) { titanF.files[key] = { ok: false, error: titanDayErr(e) }; }
+  titanF.busy = "";
+  if (view.tab === "titan") renderTitan();
+}
+/** A file's address in the app: Housecall Pro's own link; ServiceTitan's read once through the script (a blob kept
+ *  while the app is open). → { url, mime } or { big } / { error }. */
+const findFileReads = new Map();
+function findFileUrl(f) {
+  if (f[0] === "hc") return Promise.resolve({ url: f[4] });
+  const k = `st_${f[1]}`;
+  const had = titanF.fileUrl.get(k);
+  if (had && !(had.link && Date.now() - had.at > 30 * 60e3)) return Promise.resolve(had);   // a link: asked for again after 30 minutes
+  if (findFileReads.has(k)) return findFileReads.get(k);
+  const p = api("finderFile", { id: f[1], name: f[2] }, 240000).then(r => {
+    let out;
+    if (!r || !r.ok) out = { error: r && r.error ? titanErr(r) : "It couldn't be read." };
+    else if (r.url) out = { url: r.url, link: true, at: Date.now() };   // ServiceTitan's own short-lived link: any size, straight from there
+    else if (r.big) out = { big: true, size: r.size };
+    else { const b = atob(r.data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); out = { url: URL.createObjectURL(new Blob([a], { type: r.mime })), mime: r.mime }; }
+    titanF.fileUrl.set(k, out); return out;
+  }).catch(e => ({ error: titanDayErr(e) })).finally(() => findFileReads.delete(k));
+  findFileReads.set(k, p);
+  return p;
+}
+/** Photos load as they come into view, 4 at a time. */
+let findIo = null;
+const findQueue = [];
+let findActive = 0;
+function findThumbNext() {
+  while (findActive < 4 && findQueue.length) {
+    const [img, f] = findQueue.shift();
+    if (!img.isConnected) continue;
+    findActive++;
+    findFileUrl(f).then(r => { if (r.url) img.src = r.url; else img.closest(".ff-tile")?.classList.add("ff-none"); }).finally(() => { findActive--; findThumbNext(); });
+  }
+}
+function findThumb(img, f) {
+  if (!("IntersectionObserver" in window)) { findQueue.push([img, f]); findThumbNext(); return; }
+  findIo = findIo || new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { findIo.unobserve(e.target); findQueue.push([e.target, e.target._f]); findThumbNext(); } }), { rootMargin: "300px" });
+  img._f = f; findIo.observe(img);
+}
+function findFilesEl(g, key) {
+  const d = titanF.files[key];
+  if (!d) return h("p", { class: "loading", text: "Finding their photos, videos and files…" });
+  if (!d.ok) return h("p", { class: "dlg-err", text: d.error || "They couldn't be read." });
+  const errs = (d.errs || []).map(x => (x === "st_forms" ? "ServiceTitan's files couldn't be read: in the Developer Portal, tick Read for Forms (job attachments) in VODA Hub's API scopes, then approve the app again."
+    : `${FIND_SYS[x] || "One system"} couldn't be read just now.`));
+  const all = d.files || [], counts = {};
+  all.forEach(f => { counts[f[3]] = (counts[f[3]] || 0) + 1; });
+  const pick = titanF.fileFilter, list = all.filter(f => pick === "all" || f[3] === pick);
+  const chips = h("div", { class: "rps-chips", id: "findFileKinds" }, [["all", `All ${all.length}`]].concat(Object.keys(FIND_FILE_KIND).filter(k => counts[k]).map(k => [k, `${FIND_FILE_KIND[k]} ${counts[k]}`]))
+    .map(([k, t]) => h("button", { type: "button", class: "rps-chip" + (k === pick ? " on" : ""), "data-k": k, onclick: () => { titanF.fileFilter = k; renderTitan(); } }, t)));
+  // by where each one is (a job, an estimate, the client), the newest first
+  const groups = new Map();
+  list.forEach(f => { const w = `${f[0]}|${f[6]}`; if (!groups.has(w)) groups.set(w, []); groups.get(w).push(f); });
+  const tile = (f, i) => h("button", { type: "button", class: `ff-tile ff-${f[3]}`, "data-id": f[1], title: f[2], onclick: () => findView(list, list.indexOf(f)) },
+    f[3] === "img" ? (() => { const im = h("img", { alt: f[2], loading: "lazy", decoding: "async" }); if (f[0] === "hc") im.src = f[4]; else findThumb(im, f); return im; })()
+      : h("span", { class: "ff-icon", text: f[3] === "vid" ? "▶" : f[3] === "pdf" ? "PDF" : "FILE" }),
+    h("span", { class: "ff-name", text: f[2] }));
+  return h("div", { class: "ff-wrap" }, errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null,
+    all.length ? chips : h("p", { class: "meta", id: "findFilesNone", text: "No photos, videos or files on their jobs and estimates." }),
+    ...[...groups.entries()].map(([w, fs]) => h("section", { class: "ff-group" },
+      h("h4", { class: "ff-where" }, findSysEl(fs[0][0]), ` ${fs[0][6]}`, h("small", { class: "meta", text: ` · ${fs.length}${fs[0][5] ? ` · ${lbDayText(fs[0][5])}` : ""}` })),
+      h("div", { class: "ff-grid" }, fs.map(tile)))),
+    d.more ? h("p", { class: "meta titan-pfoot", text: `ServiceTitan: the newest 40 of their ${d.more} jobs.` }) : null,
+    h("button", { class: "btn small ff-again", type: "button", onclick: () => findFilesLoad(g, true) }, "Read again"));
+}
+/** The viewer: one file at a time over the screen; ‹ › (or the arrow keys) for the next. */
+function findView(list, i) {
+  const f = list[i];
+  if (!f) return;
+  const old = $("ffViewer"); if (old) old.remove();
+  const body = h("div", { class: "ffv-body" }, h("p", { class: "loading", text: "Opening…" }));
+  const close = () => { box.remove(); document.removeEventListener("keydown", keys); };
+  const keys = e => { if (e.key === "Escape") close(); else if (e.key === "ArrowRight") findView(list, i + 1); else if (e.key === "ArrowLeft") findView(list, i - 1); };
+  const crm = f[0] === "hc" ? `${HCP_WEB}${f[6].startsWith("estimate") ? "estimates" : "jobs"}/${encodeURIComponent(f[7] || "")}` : titanJobUrl(f[7] || "");
+  const box = h("div", { class: "ffv", id: "ffViewer", role: "dialog", "aria-label": f[2], onclick: e => { if (e.target === box) close(); } },
+    h("div", { class: "ffv-bar" }, h("span", { class: "ffv-name", text: `${i + 1} / ${list.length} · ${f[2]}` }), h("small", { class: "meta", text: `${FIND_SYS[f[0]]} · ${f[6]}${f[5] ? ` · ${lbDayText(f[5])}` : ""}` }),
+      h("a", { class: "btn small", href: crm, target: f[0] === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", text: `Open in ${FIND_SYS[f[0]]} ↗` }),
+      h("button", { class: "btn small", type: "button", "aria-label": "Close", onclick: close }, "✕")),
+    h("button", { class: "ffv-nav prev", type: "button", "aria-label": "Earlier", disabled: i <= 0, onclick: () => findView(list, i - 1) }, "‹"),
+    body,
+    h("button", { class: "ffv-nav next", type: "button", "aria-label": "Next", disabled: i >= list.length - 1, onclick: () => findView(list, i + 1) }, "›"));
+  document.addEventListener("keydown", keys);
+  document.body.appendChild(box);
+  findFileUrl(f).then(r => {
+    if (!box.isConnected) return;
+    if (r.error) return body.replaceChildren(h("p", { class: "dlg-err", text: r.error }));
+    if (r.big) return body.replaceChildren(h("p", { class: "ffv-msg", text: `Too big to show here (${Math.round(r.size / 1048576)} MB): open it in ServiceTitan.` }));
+    const kind = f[3] === "file" && r.mime ? (/^image\//.test(r.mime) ? "img" : /^video\//.test(r.mime) ? "vid" : /pdf/.test(r.mime) ? "pdf" : "file") : f[3];
+    const cant = () => body.replaceChildren(h("p", { class: "ffv-msg" }, "This browser can't show this file here. ", h("a", { href: r.url, target: "_blank", rel: "noopener noreferrer", download: f[2], text: "Open or download it" })));
+    body.replaceChildren(kind === "img" ? h("img", { src: r.url, alt: f[2], onerror: cant })
+      : kind === "vid" ? h("video", { src: r.url, controls: true, autoplay: true, playsinline: true, onerror: cant })
+      : kind === "pdf" ? h("iframe", { src: r.url, title: f[2] })
+      : h("p", { class: "ffv-msg" }, "This file can't be shown here. ", h("a", { href: r.url, download: f[2], text: "Download it" })));
+  });
+  // the next photo read ahead
+  if (list[i + 1] && list[i + 1][3] === "img") findFileUrl(list[i + 1]);
 }
 /** One invoice in the app (option A): who, where, what kind, visits, total and what's owed on top; every line item
  *  below (code, name, qty, unit, amount), its description folded under ▸, $0 lines that repeat folded into one. */
@@ -21426,7 +21554,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
   supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
-  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", finderSearch: "Clients: a search", finderClient: "Clients: a client", finderInvoice: "Clients: an invoice", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
+  changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", finderSearch: "Clients: a search", finderClient: "Clients: a client", finderInvoice: "Clients: an invoice", finderFiles: "Clients: photos and files", finderFile: "Clients: a file", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
   deleteService: "Truck: a service taken off", deleteTruck: "Truck taken off", supplyStatus: "Warehouse: status", saveChecklist: "Warehouse: a checklist", lbRename: "Leaderboard: a rename",
   comClients: "Commercial clients", pcAssign: "Past clients: who calls which", kpiPeople: "KPI: people", kpiImport: "KPI: import", estCall: "Estimates: a call", estCallDays: "Estimates: call days",
@@ -28988,7 +29116,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 432;                   // the same number as sw.js's CACHE ("voda-fleet-v432"): both go up with every change
+const APP_BUILD = 434;                   // the same number as sw.js's CACHE ("voda-fleet-v434"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
