@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 235;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 236;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -474,6 +474,12 @@ function doPost(e) {
       case "titanDay":    // the ServiceTitan tab (Admins): a day's jobs, straight from ServiceTitan
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanDay_(req));
+      case "finderSearch":   // ServiceTitan › Clients (Admins): clients by name, phone or address, in both systems
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(finderSearch_(req));
+      case "finderClient":   // ServiceTitan › Clients: a client's invoices and estimates, in both systems
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(finderClient_(req));
       case "titanProd":   // the ServiceTitan tab › Production (Admins, a test): each technician's days, jobs and revenue
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanDay_(Object.assign({}, req, { prod: true })));
@@ -6148,6 +6154,147 @@ function titanSplits_(fin, techId, k, out) {
     list.forEach(function (x) { x[1] = Math.round(x[1] * 100) / 100; });
   });
   return by;
+}
+/* ---------- ServiceTitan › Clients (Admins): find a client in Housecall Pro and ServiceTitan; their invoices and
+   estimates in both, each opening where it lives. Read only. ---------- */
+const FIND_N = 25;         // clients found at most, in each system
+const FIND_ST_JOBS = 40;   // a ServiceTitan client's jobs whose estimates are read (the newest)
+const FIND_KEEP_S = 300;   // a client's lists kept 5 minutes (Read again: read now)
+const findDay_ = (v, tz) => { const t = v ? new Date(v) : null; return t && !isNaN(t) ? Utilities.formatDate(t, tz, "yyyy-MM-dd") : ""; };
+const findCents_ = v => { const n = Number(v); return isFinite(n) ? Math.round(n * 100) : 0; };
+/** Housecall Pro's customer as the list shows it. */
+function findHc_(c) {
+  const a = (Array.isArray(c.addresses) ? c.addresses : [])[0] || {};
+  const person = [c.first_name, c.last_name].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  return { sys: "hc", id: String(c.id), name: String(c.company || person || "").slice(0, 80), person: c.company && person ? person.slice(0, 80) : "",
+    street: String(a.street || "").slice(0, 80), city: String(a.city || "").slice(0, 40), state: String(a.state || "").slice(0, 10),
+    phone: String(c.mobile_number || c.home_number || c.work_number || "").slice(0, 30), email: String(c.email || "").slice(0, 80) };
+}
+/** { q } (a name, a phone number or a street address) → { list: [{ sys, id, name, person, street, city, state, phone,
+ *  email, balance }], errs: [the system that couldn't be read], loose: [a system whose search couldn't narrow it] }. */
+function finderSearch_(req) {
+  const q = String(req.q || "").replace(/[^A-Za-z0-9 '&.,@#()+-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (q.replace(/[^A-Za-z0-9]/g, "").length < 3) return { ok: false, error: "bad_request" };
+  const digits = q.replace(/\D+/g, ""), phone = digits.length >= 7 && !/[A-Za-z]/.test(q), street = !phone && /^\d+\s+[A-Za-z]/.test(q);
+  const out = { ok: true, q: q, list: [], errs: [], loose: [] };
+  // Housecall Pro: one search finds a name, phone, email or address
+  if (hcpKey_()) {
+    const r = hcpGet_("/customers", { q: phone ? digits.slice(-10) : q, page_size: FIND_N });
+    if (r.error) out.errs.push("hc");
+    else ((r.data && r.data.customers) || []).forEach(function (c) { if (c && c.id) out.list.push(findHc_(c)); });
+  }
+  // ServiceTitan: by phone, street or name
+  const k = titanKeys_();
+  if (!k.missing.length) {
+    const by = phone ? { phone: digits.slice(-10) } : street ? { street: q } : { name: q };
+    const r = titanGet_("/crm/v2/tenant/{tenant}/customers", Object.assign({ pageSize: FIND_N, active: "Any" }, by), k);
+    if (r.error) out.errs.push("st");
+    else {
+      const d = r.data || {}, list = Array.isArray(d.data) ? d.data : [];
+      // a full page of names that don't have the words looked for: the filter wasn't taken; nothing shown from it
+      const words = q.toLowerCase().split(" ").filter(function (w) { return /[a-z]{2}/.test(w); });
+      const fits = function (c) { const t = (stText_(c.name) + " " + JSON.stringify(c.address || {})).toLowerCase(); return !words.length || words.some(function (w) { return t.indexOf(w) > -1; }); };
+      if (d.hasMore && list.length >= FIND_N && !list.some(fits)) out.loose.push("st");
+      else list.forEach(function (c) {
+        if (!c || c.id == null) return;
+        const a = c.address || {}, bal = Number(c.balance);
+        out.list.push({ sys: "st", id: String(c.id), name: stText_(c.name).slice(0, 80), person: "", street: String(a.street || "").slice(0, 80), city: String(a.city || "").slice(0, 40),
+          state: String(a.state || "").slice(0, 10), phone: "", email: "", balance: c.balance != null && isFinite(bal) ? Math.round(bal * 100) : null, active: c.active !== false });
+      });
+    }
+  }
+  return out;
+}
+/** { hc, st } (a client's ids in each, one or both; fresh: read now) → { hc: { contact, inv, est } | { error }, st: …,
+ *  imported: ServiceTitan's copies of Housecall Pro's history left out }. inv: [sys, id, #, day, ¢, ¢ owed, status,
+ *  summary, job id]; est: [sys, id, #, day, ¢, status (s sold, d declined/dismissed, o open, x canceled), name, job id,
+ *  day sold]. The newest first. */
+function finderClient_(req) {
+  const ok = function (v) { return /^[A-Za-z0-9_-]{1,80}$/.test(String(v || "")); };
+  const hc = ok(req.hc) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
+  if (!hc && !st) return { ok: false, error: "bad_request" };
+  const cache = CacheService.getScriptCache(), ck = "find_" + hc + "_" + st;
+  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), imported: 0 };
+  if (hc) out.hc = finderHcClient_(hc, tz);
+  if (st) out.st = finderStClient_(st, tz, !!hc, out);
+  try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* the cache is only a speed-up */ }
+  return out;
+}
+function finderHcClient_(id, tz) {
+  if (!hcpKey_()) return { error: "no_key" };
+  const got = hcpGetAll_([{ path: "/customers/" + encodeURIComponent(id), query: {} },
+    { path: "/jobs", query: { customer_id: id, page_size: 100, sort_by: "created_at", sort_direction: "desc" } },
+    { path: "/estimates", query: { customer_id: id, page_size: 100, sort_by: "created_at", sort_direction: "desc" } }]);
+  const bad = got.filter(function (r) { return r && r.error; })[0];
+  if (bad && got.every(function (r) { return r && r.error; })) return { error: bad.error };
+  const mine = function (x) { const c = (x && x.customer && x.customer.id) || (x && x.customer_id) || ""; return !c || String(c) === id; };
+  const c = got[0] && !got[0].error ? got[0].data || {} : {};
+  const out = { contact: c.id ? findHc_(c) : null, inv: [], est: [], warn: bad ? bad.error : "" };
+  ((got[1] && !got[1].error && got[1].data && got[1].data.jobs) || []).forEach(function (j) {
+    if (!j || !j.id || !mine(j)) return;
+    const day = findDay_((j.schedule && j.schedule.scheduled_start) || j.created_at, tz);
+    out.inv.push(["hc", String(j.id), String(j.invoice_number || ""), day, Math.round(Number(j.total_amount) || 0), Math.max(0, Math.round(Number(j.outstanding_balance) || 0)),
+      String(j.work_status || "").replace(/_/g, " ").slice(0, 30), stText_(j.description).slice(0, 120), String(j.id)]);
+  });
+  ((got[2] && !got[2].error && got[2].data && got[2].data.estimates) || []).forEach(function (e) {
+    if (!e || !e.id || !mine(e)) return;
+    const opts = Array.isArray(e.options) ? e.options : [], ap = opts.filter(function (o) { return /approved/i.test(String(o && o.approval_status || "")) && !/not|un/i.test(String(o.approval_status)); });
+    const dec = opts.length && opts.every(function (o) { return /declin/i.test(String(o && o.approval_status || "")); });
+    const cents = Math.max.apply(null, [0].concat((ap.length ? ap : opts).map(function (o) { return Math.round(Number(o && o.total_amount) || 0); })));
+    const can = /cancel/i.test(String(e.work_status || ""));
+    out.est.push(["hc", String(e.id), String(e.estimate_number || ""), findDay_((e.schedule && e.schedule.scheduled_start) || e.created_at, tz), cents,
+      can ? "x" : ap.length ? "s" : dec ? "d" : "o", opts.map(function (o) { return stText_(o && o.name); }).filter(Boolean).join(" · ").slice(0, 120), "", ""]);
+  });
+  return out;
+}
+function finderStClient_(id, tz, hasHc, top) {
+  const k = titanKeys_();
+  if (k.missing.length) return { error: "st_no_keys" };
+  const out = { contact: null, inv: [], est: [], warn: "" };
+  // who: the customer, their address and how to reach them
+  const cr = titanGet_("/crm/v2/tenant/{tenant}/customers/" + id, {}, k);
+  if (cr.error) return { error: cr.error };
+  const c = cr.data || {}, a = c.address || {};
+  out.contact = { sys: "st", id: id, name: stText_(c.name).slice(0, 80), person: "", street: String(a.street || "").slice(0, 80), city: String(a.city || "").slice(0, 40), state: String(a.state || "").slice(0, 10), phone: "", email: "" };
+  const ct = titanAll_("/crm/v2/tenant/{tenant}/customers/" + id + "/contacts", { pageSize: 50 }, k, 1);
+  if (!ct.error) ct.list.forEach(function (x) {
+    const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80);
+    if (!v) return;
+    if (/phone/i.test(t) && !out.contact.phone) out.contact.phone = v; else if (/email/i.test(t) && !out.contact.email) out.contact.email = v;
+  });
+  const names = titanNames_(k, false), bu = names.error ? {} : names.bu;
+  const imported = function (x) { return hasHc && /imported default/i.test(String(bu[String(x.businessUnitId || (x.businessUnit && x.businessUnit.id) || "")] || (x.businessUnit && x.businessUnit.name) || x.businessUnitName || "")); };
+  // invoices
+  const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { customerId: id, pageSize: 100 }, k, 3);
+  if (ir.error) out.warn = ir.error;
+  else ir.list.forEach(function (v) {
+    if (!v || v.id == null || (v.customer && v.customer.id != null && String(v.customer.id) !== id)) return;
+    if (imported(v)) { top.imported++; return; }
+    out.inv.push(["st", String(v.id), String(v.referenceNumber || (v.job && v.job.number) || v.id), findDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)),
+      "", stText_(v.summary).slice(0, 120), v.job && v.job.id != null ? String(v.job.id) : ""]);
+  });
+  // estimates: on each of their jobs (the newest FIND_ST_JOBS)
+  const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { customerId: id, pageSize: 100 }, k, 2);
+  if (jr.error) out.warn = out.warn || jr.error;
+  else {
+    const jobs = jr.list.filter(function (j) { return j && j.id != null && (j.customerId == null || String(j.customerId) === id); })
+      .sort(function (x, y) { return String(y.createdOn || "").localeCompare(String(x.createdOn || "")); }).slice(0, FIND_ST_JOBS);
+    const num = {}; jobs.forEach(function (j) { num[String(j.id)] = String(j.jobNumber || j.id); });
+    jobs.forEach(function (j) {
+      const r = titanAll_("/sales/v2/tenant/{tenant}/estimates", { jobId: j.id, pageSize: 50, active: "Any" }, k, 1);
+      if (r.error) { out.warn = out.warn || r.error; return; }
+      r.list.forEach(function (e) {
+        if (!e || e.id == null || (e.jobId != null && String(e.jobId) !== String(j.id))) return;
+        if (imported(e) || imported(j)) { top.imported++; return; }
+        const st = e.active === false ? "x" : titanEstSt_(e);
+        out.est.push(["st", String(e.id), num[String(j.id)] || "", findDay_(e.createdOn, tz), Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100),
+          st, stText_(e.name || e.summary).slice(0, 120), String(j.id), findDay_(e.soldOn, tz)]);
+      });
+    });
+    if (jr.list.length > FIND_ST_JOBS) out.more = jr.list.length;
+  }
+  return out;
 }
 /* ---------- ServiceTitan: a period's estimates (the ServiceTitan tab › Estimates, Admins) ----------
    Every estimate made in the period (by the day it was made): sold, open or dismissed (declined), what it comes to (its
