@@ -3243,8 +3243,14 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .fv-st.ok { background: #e7f6ec; color: #15803d; } .fv-st.sch { background: #e8f0fe; color: #1d4ed8; } .fv-st.x { background: #f1f5f9; color: #64748b; } .fv-st.hold { background: #fdeee6; color: #c2410c; }
 .fv-sec td { background: #f8fafc; } .fv-sec.cur td { background: #eef4ff; } .fv-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-weight: 400; font-size: .84rem; }
 .fv-head b { font-size: .9rem; } .fv-this { font-size: .7rem; font-weight: 800; color: #1d4ed8; text-transform: uppercase; letter-spacing: .04em; }
-.fv-steps { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; } .fv-steps small { color: var(--muted); } .fv-arrow { color: var(--muted); }
-.fv-techs { color: var(--ink); } .fv-inv { color: var(--muted); } .inv-tbl details > summary::-webkit-details-marker { display: none; }
+.fv-head { display: block; } .fv-top { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.fv-row { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; margin-top: 8px; }
+.fv-steps { display: flex; align-items: flex-start; } .fv-step { display: flex; flex-direction: column; align-items: center; min-width: 84px; font-size: .72rem; color: var(--muted); text-align: center; }
+.fv-step i { width: 26px; height: 26px; border-radius: 50%; background: #1d4ed8; color: #fff; display: grid; place-items: center; font-style: normal; font-size: .75rem; margin-bottom: 3px; }
+.fv-step span { white-space: pre-line; } .fv-step b { color: var(--ink); font-size: .74rem; font-weight: 700; } .fv-step.no i { background: #cbd5e1; } .fv-step.no b { color: var(--muted); font-weight: 600; }
+.fv-line { flex: 0 0 34px; height: 2px; background: #cbd5e1; margin-top: 12px; } .fv-line.on { background: #1d4ed8; }
+.fv-blk small { display: block; font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); } .fv-blk > div { font-size: .84rem; }
+@media (max-width: 560px) { .fv-step { min-width: 62px; } .fv-line { flex-basis: 10px; } } .inv-tbl details > summary::-webkit-details-marker { display: none; }
 .inv-code { font-family: ui-monospace, Menlo, monospace; font-size: .76rem; color: var(--muted); } .inv-more { color: var(--accent); font-size: .78rem; font-weight: 700; }
 .inv-desc { white-space: pre-line; overflow-wrap: anywhere; color: var(--muted); font-size: .82rem; margin: 0 0 6px; } .inv-desc.cols { columns: 360px; column-gap: 40px; column-rule: 1px solid var(--line); }
 .inv-zero td { color: var(--muted); } .inv-day td { background: color-mix(in srgb, var(--muted) 7%, var(--surface)); font-weight: 800; font-size: .8rem; }
@@ -10565,15 +10571,25 @@ function findVisitSt(st) {
   return t ? h("span", { class: `fv-st ${cls}`, text: String(st).replace(/\b\w/g, c => c.toUpperCase()) }) : null;
 }
 const findVisitTime = m => (m ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : "");
-/** A visit's line on the invoice page: its day, scheduled → on the way → arrived → done, who (and how long), its invoice. */
+/** A visit's line on the invoice page: its day and status; then scheduled → on the way → arrived → done (circles, the times
+ *  under them, grey till it happens), who was there (and how long), its invoice. */
 function findVisitHead(z) {
-  const steps = [z.win ? ["Scheduled", z.win] : null, z.omw ? ["On the way", z.omw] : null, z.arr ? ["Arrived", z.arr] : null, z.done ? ["Done", z.done + (z.on ? ` (${findVisitTime(z.on)})` : "")] : null].filter(Boolean);
+  const done = !!z.done, step = (icon, label, sub, on) => h("div", { class: "fv-step" + (on ? "" : " no") }, h("i", { text: icon }), h("b", { text: label }), h("span", { text: sub || "" }));
+  const line = on => h("span", { class: "fv-line" + (on ? " on" : "") });
+  const day = z.day ? lbDayText(z.day).replace(/^\w+, /, "") : "";
   const inv = z.inv ? h("a", { href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", text: `#${z.invNum || z.num} ↗` }) : null;
   return h("div", { class: "fv-head" },
-    h("b", { text: [z.day ? lbDayText(z.day) : "", ...(z.days || []).slice(1).map(lbDayText)].filter(Boolean).join(" · ") || "–" }), findVisitSt(z.st), z.cur ? h("span", { class: "fv-this", text: "this invoice" }) : null,
-    steps.length ? h("span", { class: "fv-steps" }, steps.flatMap((s, i) => [i ? h("span", { class: "fv-arrow", text: "→" }) : null, h("span", null, h("small", { text: `${s[0]} ` }), s[1])])) : null,
-    z.techs && z.techs.length ? h("span", { class: "fv-techs", text: z.techs.map(t => t[0] + (t[1] ? ` ${findVisitTime(t[1])}` : "")).join(" · ") }) : null,
-    inv ? h("span", { class: "fv-inv" }, "Invoice ", inv) : null);
+    h("div", { class: "fv-top" }, h("b", { text: [z.day ? lbDayText(z.day) : "", ...(z.days || []).slice(1).map(lbDayText)].filter(Boolean).join(" · ") || "–" }),
+      findVisitSt(z.st), z.cur ? h("span", { class: "fv-this", text: "this invoice" }) : null),
+    h("div", { class: "fv-row" },
+      h("div", { class: "fv-steps" },
+        step("📅", "Scheduled", [day, z.win].filter(Boolean).join("\n"), true), line(!!z.omw),
+        step("🚚", "On the way", z.omw, !!z.omw), line(!!z.arr),
+        step("▶", "Arrived", z.arr, !!z.arr), line(done),
+        step("■", "Done", done ? z.done + (z.on ? ` · ${findVisitTime(z.on)}` : "") : "", done)),
+      h("div", { class: "fv-blk" }, h("small", { text: "Techs" }),
+        z.techs && z.techs.length ? h("div", null, z.techs.flatMap((t, i) => [i ? " · " : null, h("b", { text: t[0] }), t[1] ? h("span", { class: "meta", text: ` ${findVisitTime(t[1])}` }) : null])) : h("div", { class: "meta", text: "No one assigned" })),
+      inv ? h("div", { class: "fv-blk" }, h("small", { text: "This visit" }), h("div", null, "Invoice ", inv)) : null));
 }
 /** Print / PDF: the invoice by itself in a new window, every description open. */
 function findInvPrint(d, lines) {
@@ -29371,7 +29387,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 439;                   // the same number as sw.js's CACHE ("voda-fleet-v439"): both go up with every change
+const APP_BUILD = 440;                   // the same number as sw.js's CACHE ("voda-fleet-v440"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
