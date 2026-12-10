@@ -3192,6 +3192,9 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .find-row:hover { border-color: var(--accent); }
 .find-who, .find-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .find-tags { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.find-why { grid-column: 1 / -1; display: grid; gap: 1px; min-width: 0; }
+.find-why-l { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .find-why-l b { color: var(--ink); font-weight: 700; }
+.find-ix { margin: 0 0 6px; }
 .find-sys { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: .68rem; font-weight: 800; letter-spacing: .03em; vertical-align: 1px; }
 .find-sys.hc { background: color-mix(in srgb, #1f6feb 14%, var(--surface)); color: #1f6feb; } .find-sys.st { background: color-mix(in srgb, #e8590c 14%, var(--surface)); color: #c2410c; }
 .find-owes, .find-due { color: var(--due); font-weight: 700; }
@@ -9930,7 +9933,7 @@ const TITAN_TIPS = {
 /* ---------- ServiceTitan › Clients (Admins): find a client in Housecall Pro and ServiceTitan by name, phone or
    address; tap one for their invoices and estimates in both, each opening where it lives. Read only; nothing kept on
    the device. ---------- */
-const FIND_API = 236;   // the Google script version that finds clients
+const FIND_API = 236;   // (237: the full search, built in the background)   // the Google script version that finds clients
 const titanF = { q: "", busy: "", err: "", res: null, sel: null, data: {}, kind: "inv" };
 const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan" };
 const findSysEl = sys => h("span", { class: `find-sys ${sys}`, title: FIND_SYS[sys], text: sys === "hc" ? "HCP" : "ST" });
@@ -9938,14 +9941,15 @@ const findSysEl = sys => h("span", { class: `find-sys ${sys}`, title: FIND_SYS[s
 const findKey = c => `${String(c.name || "").toLowerCase().replace(/[^a-z]/g, "")}|${(String(c.street || "").match(/^\d+/) || [""])[0]}`;
 function findGroups(list) {
   const by = new Map();
-  for (const c of list) { const k = findKey(c), g = by.get(k) || { key: k, hc: null, st: null, all: [] }; if (!g[c.sys]) g[c.sys] = c; else g.all.push(c); by.set(k, g); }
+  for (const c of list) { const k = findKey(c), g = by.get(k) || { key: k, hc: null, st: null, all: [], score: 0 }; if (!g[c.sys]) g[c.sys] = c; else g.all.push(c); g.score = Math.max(g.score, c.score || 0); by.set(k, g); }
   const out = [];
-  for (const g of by.values()) { out.push({ key: g.key, hc: g.hc, st: g.st }); for (const c of g.all) out.push({ key: `${g.key}|${c.sys}${c.id}`, [c.sys]: c, [c.sys === "hc" ? "st" : "hc"]: null }); }
-  return out;
+  const why = (...cs) => cs.filter(Boolean).flatMap(c => c.why || []).filter((w, i, a) => a.findIndex(x => x.t === w.t) === i).slice(0, 3);
+  for (const g of by.values()) { out.push({ key: g.key, hc: g.hc, st: g.st, why: why(g.hc, g.st), score: g.score }); for (const c of g.all) out.push({ key: `${g.key}|${c.sys}${c.id}`, [c.sys]: c, [c.sys === "hc" ? "st" : "hc"]: null, why: why(c), score: c.score || 0 }); }
+  return out.sort((a, b) => b.score - a.score);
 }
 async function findSearch(q) {
   q = String(q || "").trim();
-  if (q.replace(/[^A-Za-z0-9]/g, "").length < 3) { titanF.err = "Type at least 3 letters or numbers."; renderTitan(); return; }
+  if (q.replace(/[^A-Za-z0-9]/g, "").length < 2) { titanF.err = "Type at least 2 letters or numbers."; renderTitan(); return; }
   titanF.q = q; titanF.busy = "search"; titanF.err = ""; titanF.sel = null;
   renderTitan();
   try { titanF.res = await api("finderSearch", { q }, 60000); }
@@ -9975,7 +9979,7 @@ const FIND_EST = { s: ["Sold", "s"], d: ["Declined", "d"], o: ["Open", "o"], x: 
 function renderTitanFind(box) {
   const head = [titanSubEl(), h("div", { class: "titan-bar" },
     h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Housecall Pro and ServiceTitan" }), " · each line opens where it lives · read only · Admins only"))];
-  const input = h("input", { type: "search", id: "findQ", value: titanF.q, placeholder: "Name, phone or address", "aria-label": "Find a client: name, phone or address", autocomplete: "off", enterkeyhint: "search" });
+  const input = h("input", { type: "search", id: "findQ", value: titanF.q, placeholder: "Name, phone, email, address, job #, claim #, a tenant…", "aria-label": "Find a client: anything about them", autocomplete: "off", enterkeyhint: "search" });
   const form = h("form", { class: "find-form", onsubmit: e => { e.preventDefault(); findSearch(input.value); } },
     input, h("button", { class: "btn small primary", type: "submit", id: "findGo", disabled: titanF.busy === "search" }, titanF.busy === "search" ? "Finding…" : "Find"));
   const parts = [...head, h("section", { class: "dash-card titan-card find-card" }, form,
@@ -9989,16 +9993,22 @@ function findListEl(res) {
   const groups = findGroups(res.list || []);
   const where = c => [c.street, c.city, c.state].filter(Boolean).join(", ");
   const errs = (res.errs || []).map(x => `${FIND_SYS[x]} couldn't be searched just now.`).concat((res.loose || []).map(x => `${FIND_SYS[x]} can't search by that: try a name.`));
+  const ix = res.idx || null;
+  const FX_NAMES = { cust: "clients", ccon: "clients' contacts", loc: "locations", lcon: "locations' contacts (tenants)", job: "jobs", jnote: "job notes", proj: "projects", pnote: "project notes" };
+  const ixLine = !ix ? null : ix.ready ? (ix.cant && ix.cant.length ? h("p", { class: "meta find-ix", id: "findIx", text: `Some of ServiceTitan couldn't be read for the search (${ix.cant.map(x => FX_NAMES[x] || x).join(", ")}): in the Developer Portal, tick Read for those in VODA Hub's API scopes, then approve the app again.` })
+      : ix.pct < 100 ? h("p", { class: "meta find-ix", id: "findIx", text: `Still reading everything for the search: ${ix.pct}% so far (some notes may not be found yet).` }) : null)
+    : h("p", { class: "meta find-ix", id: "findIx", text: `Building the full search (notes, misspellings, everything about a client): ${ix.pct || 0}% so far. Until it's done, each system's own search is used.` });
   return h("section", { class: "dash-card titan-card", id: "findList" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: `${fmt(groups.length)} client${groups.length === 1 ? "" : "s"}` }), h("small", { class: "meta", text: `for “${res.q}” · tap one` })),
-    errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null,
+    errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null, ixLine,
     groups.length ? h("div", { class: "find-rows" }, groups.map(g => {
       const c = g.hc || g.st, bal = g.st && g.st.balance;
       return h("button", { type: "button", class: "find-row", "data-key": g.key, onclick: () => findOpen(g) },
         h("span", { class: "find-who" }, h("b", { text: c.name || "(no name)" }), c.person ? h("small", { class: "meta", text: ` ${c.person}` }) : null),
         h("span", { class: "find-where meta", text: where(c) || (g.hc && g.hc.phone) || "" }),
         h("span", { class: "find-tags" }, g.hc ? findSysEl("hc") : null, g.st ? findSysEl("st") : null,
-          bal > 0 ? h("small", { class: "find-owes", title: "ServiceTitan's balance", text: `owes ${lbCash(bal / 100)}` }) : null));
+          bal > 0 ? h("small", { class: "find-owes", title: "ServiceTitan's balance", text: `owes ${lbCash(bal / 100)}` }) : null),
+        g.why && g.why.length ? h("span", { class: "find-why" }, g.why.map(w => h("small", { class: "find-why-l" }, h("b", { text: `${w.f[0].toUpperCase()}${w.f.slice(1)}${w.ref ? ` · ${w.ref}` : ""}: ` }), w.t))) : null);
     })) : h("p", { class: "meta", id: "findNone", text: "No clients found. Try part of the name, the last name, a phone number or the street address." }));
 }
 function findClientEl(g) {
@@ -28831,7 +28841,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 429;                   // the same number as sw.js's CACHE ("voda-fleet-v429"): both go up with every change
+const APP_BUILD = 430;                   // the same number as sw.js's CACHE ("voda-fleet-v430"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
