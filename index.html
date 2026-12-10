@@ -3169,6 +3169,9 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .titan-pday { display: grid; padding: 6px 9px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); font-size: .8rem; }
 .titan-pday small { color: var(--muted); font-weight: 700; } .titan-pday b { font-size: .95rem; font-variant-numeric: tabular-nums; } .titan-pday.nv { border-style: dashed; }
 .titan-pfoot { margin: 4px 0 0; font-size: .78rem; }
+.titan-pwk td { font-weight: 800; font-size: .78rem; color: var(--muted); background: color-mix(in srgb, var(--muted) 7%, var(--surface)); }
+.titan-paydays tr.off td { color: var(--muted); }
+@media (max-width: 560px) { #titanPayList .ph-no { display: none; } #titanPayList { font-size: .8rem; } #titanPayList :is(th, td), .titan-paydays :is(th, td) { padding-left: 4px; padding-right: 4px; } #titanPayList th { letter-spacing: 0; } .titan-paydays { font-size: .78rem; } }
 @media (max-width: 1100px) { .titan-two.titan-p2 { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) {
   #titanPTechs .ph-no, #titanPShared .ph-no { display: none; } #titanPTechs, #titanPShared table { font-size: .8rem; }
@@ -9695,7 +9698,7 @@ const titanJobUrl = id => titanHref(`Job/Index/${encodeURIComponent(id)}`);
 const K_TITAN_SUB = "voda.titanSub", K_TITAN_PER = "voda.titanPer";
 const TITAN_WEEK_API = 195;                              // the Google script version that reads a week (Revenue & jobs › Week)
 // day: the day picked (Week: the week it's in, Sunday to Saturday); data: what came back, by titanRange's key; busy: the key being read
-const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["prod", "est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };
+const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["prod", "pay", "est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };
 function titanForget() { titanSt.data = {}; titanSt.err = ""; titanE.data = {}; titanE.err = ""; titanT.data = {}; titanT.err = ""; titanC.data = {}; titanC.err = ""; titanP.data = {}; titanP.err = ""; }
 const titanStateOf = bu => { const m = /(?:^|\s)([A-Z]{2})$/.exec(String(bu || "").trim()); return m ? m[1] : ""; };
 function titanDayErr(e) {
@@ -9736,7 +9739,7 @@ function titanWeekStep(id, day, today, lo, onpick) {
 const titanSum = rows => rows.reduce((a, j) => [a[0] + (j[6] || 0), a[1] + 1], [0, 0]);
 /** The ServiceTitan tab's own tabs: Revenue & jobs, Estimates (then Timesheets and Calls, still to come). */
 function titanSubOn() {
-  const can = { rev: true, prod: !apiLevel || apiLevel >= TITAN_PROD_API, est: !apiLevel || apiLevel >= TITAN_EST_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
+  const can = { rev: true, prod: !apiLevel || apiLevel >= TITAN_PROD_API, pay: canSeePayroll() && (!apiLevel || apiLevel >= TITAN_TIME_API), est: !apiLevel || apiLevel >= TITAN_EST_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
   return can[titanSt.sub] ? titanSt.sub : "rev";
 }
 function titanSubEl() {
@@ -9752,6 +9755,7 @@ function titanSubEl() {
     h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "rev", "aria-selected": String(on === "rev"), onclick: () => go("rev") }, "Revenue & jobs"),
     h("button", { class: "seg-btn" + (prodOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "prod", "aria-selected": String(on === "prod"), disabled: !prodOk,
       title: prodOk ? null : "Update the Google script first", onclick: () => go("prod") }, "Production"),
+    canSeePayroll() ? h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "pay", "aria-selected": String(on === "pay"), onclick: () => go("pay") }, "Payroll") : null,
     h("button", { class: "seg-btn" + (estOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "est", "aria-selected": String(on === "est"), disabled: !estOk,
       title: estOk ? null : "Update the Google script first", onclick: () => go("est") }, "Estimates"),
     h("button", { class: "seg-btn" + (timeOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "time", "aria-selected": String(on === "time"), disabled: !timeOk,
@@ -9763,6 +9767,7 @@ function renderTitan() {
   const box = $("titanView");
   if (!box || view.tab !== "titan" || !session) return;
   if (titanSubOn() === "prod") return renderTitanProd(box);
+  if (titanSubOn() === "pay") return renderTitanPay(box);
   if (titanSubOn() === "est") return renderTitanEst(box);
   if (titanSubOn() === "time") return renderTitanTime(box);
   if (titanSubOn() === "calls") return renderTitanCalls(box);
@@ -9884,7 +9889,7 @@ async function titanProdLoad(from, to, fresh) {
 /** A ServiceTitan name's Leaderboard name: the same name, else (only one fitting) the first name, as the sheets spell it,
  *  or a former name, or spelled within 2 letters. "" none. */
 function titanLbName(stName, roster) {
-  const k = String(stName || "").toLowerCase().trim(), first = k.split(/\s+/)[0] || "";
+  const k = String(stName || "").toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ").trim(), first = k.split(" ")[0] || "";   // ("J. Doe": J Doe)
   if (!first) return "";
   const one = list => (list.length === 1 ? list[0].name : "");
   const hit = roster.filter(p => p.name.toLowerCase() === k);
@@ -10025,6 +10030,126 @@ function renderTitanProd(box) {
       h("button", { class: "btn small", type: "button", onclick: () => { titanP.err = ""; titanProdLoad(r.from, r.end, true); } }, "Try again")) : null,
     d.more ? h("p", { class: "dlg-err", id: "titanMore", text: "A very busy stretch: not every job could be read at once. Tell Claude." }) : null,
     h("div", { class: "titan-two titan-p2" }, techCard, sharedCard)].filter(Boolean));
+}
+/* ---------- ServiceTitan › Payroll (Payroll admins, a test before it goes on the stubs) ----------
+   The Payroll stubs worked out the same way (pay rates, sales typed on the Leaderboard, paid holidays, days marked and
+   numbers typed on the stubs), except: someone who clocks in through ServiceTitan works the days they clocked in, and an
+   hourly person is paid their hours that day (clock-in to clock-out). Production's or Attendance's work days beside it;
+   hours over 40 in a pay week shown as OT hours (the OT pay stays typed). Everyone else: as on the stubs. Read only. */
+const titanPay = { from: "", data: {}, busy: "", err: "", who: "", ready: false };
+/** ServiceTitan's clock-ins for the stubs: { payroll name (lowercase): { name, days: { day: { worked, mins } } } }, and
+ *  the ServiceTitan names that match no one on payroll. */
+function titanPayDays(d, names) {
+  const roster = names.map(n => { const t = lbTeamOf(lbCfg(), n) || lbReviewerOf(lbCfg(), n); return { name: n, aka: (t && t.aka) || [] }; });
+  const st = {}, lost = new Set();
+  for (const o of titanTDays(d, lbToday())) {
+    if (!o.worked) continue;
+    const n = titanLbName(o.who, roster);
+    if (!n) { lost.add(o.who); continue; }
+    const x = st[n.toLowerCase()] || (st[n.toLowerCase()] = { name: n, who: o.who, days: {} });
+    x.days[o.day] = { worked: true, mins: Math.round(o.span || 0) };
+  }
+  return { st, lost: [...lost].sort() };
+}
+async function titanPayLoad(r, fresh) {
+  if (titanPay.busy) return;
+  const key = `${r.from}_${r.end}`;
+  titanPay.busy = key; titanPay.err = "";
+  renderTitan();
+  try {
+    if (!titanPay.ready || fresh) {
+      const pr = await api("payRead"); lbRates = payDoc(pr.rates); stubClosed = pr.closed || {}; stubEdits = pr.edits || {};
+      await stFetch("users", () => api("users")).catch(() => null);
+      titanPay.ready = true;
+    }
+    const months = await stubMonths(r);
+    await stubAttLoad(r);
+    const d = await api("titanTime", { from: r.from, to: r.end, fresh: !!fresh }, 240000);
+    titanPay.data[key] = { d, months, at: d.at || new Date().toISOString() };
+  } catch (e) { titanPay.err = e && e.error === "not_allowed" ? "Only admins switched on for Payroll see payroll." : titanDayErr(e); }
+  titanPay.busy = "";
+  if (view.tab === "titan") renderTitan();
+}
+function renderTitanPay(box) {
+  const today = lbToday();
+  if (!titanPay.from) titanPay.from = stubPeriod(lbAddDays(today, -1)).from;
+  const r = { from: titanPay.from, to: lbAddDays(titanPay.from, 13) }; r.end = r.to > today ? today : r.to;
+  const key = `${r.from}_${r.end}`, got = titanPay.data[key], busy = titanPay.busy === key;
+  if (!busy && !titanPay.busy && !titanPay.err && r.from <= today && (!got || (r.end >= today && Date.now() - (Date.parse(got.at) || 0) > 5 * 60e3))) setTimeout(() => titanPayLoad(r), 0);
+  const step = n => { titanPay.from = lbAddDays(r.from, 14 * n); titanPay.who = ""; titanPay.err = ""; renderTitan(); };
+  const bar = h("div", { class: "titan-bar" },
+    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "A test, straight from ServiceTitan" }), " · the Payroll stubs don't change · read only · Payroll admins"),
+    h("div", { class: "titan-when" },
+      h("div", { class: "of-step" },
+        h("button", { class: "btn small", type: "button", id: "titanPayPrev", "aria-label": "Earlier", onclick: () => step(-1) }, "‹"),
+        h("strong", { id: "titanPayLabel", text: `Pay period ${lbSpanText(r.from, r.to)}${r.to >= today && r.from <= today ? " (in progress)" : ""}` }),
+        h("button", { class: "btn small", type: "button", id: "titanPayNext", "aria-label": "Later", disabled: r.to >= today, onclick: () => step(1) }, "›")),
+      h("span", { class: "meta", id: "titanAt", text: busy ? "Reading ServiceTitan…" : got ? `Read ${fmtTime(new Date(got.at))}` : "" }),
+      h("button", { class: "btn small", type: "button", id: "titanAgain", disabled: !!titanPay.busy, onclick: () => titanPayLoad(r, true) }, "Read again")));
+  const head = [titanSubEl(), bar];
+  const wait = (...kids) => box.replaceChildren(...head, h("div", { class: "panel titan-wait" }, ...kids));
+  if (!canSeePayroll()) return wait(h("p", { class: "meta", text: "Only admins switched on for Payroll see payroll." }));
+  if (r.from > today) return wait(h("p", { class: "meta", text: "This pay period hasn't started yet." }));
+  if (!got) return wait(...(titanPay.err
+    ? [h("p", { class: "dlg-err", id: "titanErr", text: titanPay.err }), h("button", { class: "btn small", type: "button", onclick: () => { titanPay.err = ""; titanPayLoad(r, true); } }, "Try again")]
+    : [h("p", { class: "loading", text: "Working out payroll from ServiceTitan's timesheets…" })]));
+  const now = stubAll(r, got.months), names = now.map(x => x.name).concat((now.idle || []).map(x => x.name));
+  const { st, lost } = titanPayDays(got.d, names), all = stubAll(r, got.months, { st });
+  const nowOf = n => now.find(x => x.name === n), hrs = m => (m ? `${(Math.round(m / 6) / 10).toFixed(1)} h` : "–");
+  const money = v => (v ? lbCash(v) : "–");
+  const tot = all.reduce((a, x) => { const o = nowOf(x.name); return { st: a.st + x.total, now: a.now + (o ? o.total : 0) }; }, { st: 0, now: 0 });
+  const otOf = x => (x.st ? x.st.ot.reduce((a, v) => a + v, 0) : 0);
+  const row = x => {
+    const o = nowOf(x.name), on = titanPay.who === x.name, dif = lbRound2(x.total - (o ? o.total : 0)), ot = otOf(x);
+    return [h("tr", { class: "titan-etech" + (on ? " sel" : ""), "data-name": x.name, onclick: () => { titanPay.who = on ? "" : x.name; renderTitan(); } },
+      h("td", null, h("strong", { text: x.name }), x.unit ? h("small", { class: `lb-unit ${x.unit}`, text: ` ${x.unit}` }) : null,
+        x.st && x.st.who !== x.name ? h("small", { class: "meta ph-no", text: ` · ${x.st.who}` }) : null),
+      h("td", { class: "n" }, x.st ? fmt(x.work) : h("small", { class: "meta", text: x.basis === "att" ? "Attendance" : "Production" })),
+      h("td", { class: "n ph-no" }, x.st ? h("span", { class: x.st.was !== x.work ? "titan-diff" : null, text: fmt(x.st.was) }) : fmt(x.work)),
+      h("td", { class: "n ph-no", text: x.st ? hrs(x.st.mins) : "–" }),
+      h("td", { class: "n ph-no" }, ot > 0.04 ? h("b", { class: "titan-diff", text: `${ot.toFixed(1)} h` }) : "–"),
+      h("td", { class: "n ph-no", text: money(x.pay) }), h("td", { class: "n ph-no", text: money(x.comm) }),
+      h("td", { class: "n" }, h("b", { text: lbCash(x.total) })),
+      h("td", { class: "n" }, h("span", { class: Math.abs(dif) >= 0.01 ? "titan-diff" : "meta", text: o ? lbCash(o.total) : "–", title: Math.abs(dif) >= 0.01 ? `ServiceTitan ${dif > 0 ? "+" : "−"}${lbCash(Math.abs(dif))}` : "The same" }))),
+      on ? h("tr", { class: "titan-pmore" }, h("td", { colspan: "9" }, titanPayDetail(x, o))) : null];
+  };
+  const shown = all.filter(x => x.st || nowOf(x.name));
+  const card = h("section", { class: "dash-card titan-card", id: "titanPayCard" },
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Payroll" }), h("small", { class: "meta", text: "tap a name for their days" })),
+    got.d.more ? h("p", { class: "dlg-err", text: "Not every timesheet could be read at once. Tell Claude." }) : null,
+    shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanPayList" },
+      h("thead", null, h("tr", null, h("th", { text: "Person" }),
+        h("th", { class: "n" }, h("span", { class: "t-long", text: "Days ServiceTitan" }), h("span", { class: "t-short", text: "Days ST" })),
+        h("th", { class: "n ph-no", text: "Days now" }), h("th", { class: "n ph-no", text: "Hours" }), h("th", { class: "n ph-no", text: "OT hours" }),
+        h("th", { class: "n ph-no", text: "Salary pay" }), h("th", { class: "n ph-no", text: "Commissions" }),
+        h("th", { class: "n" }, h("span", { class: "t-long", text: "Total ServiceTitan" }), h("span", { class: "t-short", text: "ST" })),
+        h("th", { class: "n" }, h("span", { class: "t-long", text: "Stub now" }), h("span", { class: "t-short", text: "Now" })))),
+      h("tbody", null, shown.flatMap(row)),
+      h("tfoot", null, h("tr", null, h("td", { text: `${shown.length} people` }), h("td", { class: "n", text: fmt(shown.reduce((a, x) => a + (x.st ? x.work : 0), 0)) }), h("td", { class: "ph-no" }),
+        h("td", { class: "n ph-no", text: hrs(shown.reduce((a, x) => a + (x.st ? x.st.mins : 0), 0)) }), h("td", { class: "n ph-no", text: (() => { const t = shown.reduce((a, x) => a + otOf(x), 0); return t > 0.04 ? `${t.toFixed(1)} h` : "–"; })() }),
+        h("td", { class: "n ph-no", text: lbCash(shown.reduce((a, x) => a + x.pay, 0)) }), h("td", { class: "n ph-no", text: lbCash(shown.reduce((a, x) => a + x.comm, 0)) }),
+        h("td", { class: "n", text: lbCash(tot.st) }), h("td", { class: "n", text: lbCash(tot.now) })))))
+      : h("p", { class: "meta", id: "titanPayNone", text: "No one on payroll this pay period." }),
+    lost.length ? h("p", { class: "titan-bad", id: "titanPayLost", text: `⚠ Clocked in through ServiceTitan, not matched to anyone on payroll: ${lost.join(", ")}` }) : null,
+    h("p", { class: "meta titan-pfoot", text: "Days ServiceTitan: days they clocked in. Days now: as on the Payroll stubs (Production, or Attendance). OT hours: over 40 in a pay week; the OT pay stays typed on the stubs." }));
+  box.replaceChildren(...[...head,
+    titanPay.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanPay.err} Showing what was read ${fmtTime(new Date(got.at))}.` })) : null, card].filter(Boolean));
+}
+/** Someone's 14 days: ServiceTitan's clock hours beside the stub's work day now, and the pay worked out each way. */
+function titanPayDetail(x, o) {
+  const money = v => (v ? lbCash(v) : "–"), hrs = m => (m ? `${(Math.round(m / 6) / 10).toFixed(1)} h` : "–");
+  const tr = (d, i) => { const n = o && o.days[i], dt = lbDate(d.day), c = d.tech + d.wa + d.wt + d.swt;
+    return h("tr", { "data-day": d.day, class: d.work || d.holPaid ? "" : "off" }, h("td", { text: `${LB_WD[dt.getDay()]} ${dt.getMonth() + 1}/${dt.getDate()}` }),
+      h("td", { class: "n" }, x.st ? (d.work ? hrs(d.mins) : h("span", { class: "meta", text: "–" })) : h("span", { class: "meta", text: d.work ? "✓" : "–" })),
+      h("td", { class: "n" }, h("span", { class: n && x.st && !!n.work !== !!d.work ? "titan-diff" : "meta", text: n && n.work ? "✓" : "–" })),
+      h("td", { class: "n", text: money(d.pay) }), h("td", { class: "n", text: money(c) }), h("td", { class: "n" }, h("b", { text: money(lbRound2(d.pay + c + d.ot + d.bonus)) })),
+      h("td", null, d.hol ? h("small", { class: "meta", text: d.hol }) : null)); };
+  const wk = (list, i0, n) => [h("tr", { class: "titan-pwk" }, h("td", { colspan: "7" }, `Week ${n}` + (x.st && list.some(d => d.mins) ? ` · ${hrs(list.reduce((a, d) => a + (d.mins || 0), 0))}` + (x.st.ot[n - 1] > 0.04 ? ` · OT ${x.st.ot[n - 1].toFixed(1)} h` : "") : ""))),
+    ...list.map((d, i) => tr(d, i0 + i))];
+  return h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl titan-paydays" },
+    h("thead", null, h("tr", null, h("th", { text: "Day" }), h("th", { class: "n", text: x.st ? "ServiceTitan" : "Worked" }), h("th", { class: "n", text: "Now" }), h("th", { class: "n", text: "Pay" }), h("th", { class: "n", text: "Comm." }), h("th", { class: "n", text: "Total" }), h("th"))),
+    h("tbody", null, ...wk(x.days.slice(0, 7), 0, 1), ...wk(x.days.slice(7), 7, 2))),
+    x.checks.length ? h("p", { class: "meta", text: `⚑ ${x.checks.join(" · ")}` }) : null);
 }
 /* ---------- ServiceTitan › Estimates (Admins): a period's estimates, straight from ServiceTitan ----------
    Each estimate by the day it was made: sold, open or dismissed (declined). The approval rates, as on Estimates: sold of
@@ -13843,7 +13968,7 @@ function stubDay(d, me, asst, rates, shared) {
 }
 /** Everyone's stubs for a pay period: [{ name, role, asst, rates, days: 14 × stubDay + { day, pay }, work, pay, comm,
  *  total, checks }], those with a work day or a commission, by unit then name. */
-function stubAll(r, months) {
+function stubAll(r, months, opts) {
   const cfg = lbCfg(), shared = stubShared(), days = [], today = lbToday();
   for (let d = r.from; d <= r.to; d = lbAddDays(d, 1)) days.push(d);
   const docOf = d => ((months[d.slice(0, 7)] || {}).days || {})[d] || null;
@@ -13871,7 +13996,11 @@ function stubAll(r, months) {
     const attName = stubAttName(name, su);
     // a salary to the cent: the two weeks' cents spread over their working days, the odd cents on the first ones
     const wdList = days.filter(isWd), salC = Math.round((lbVal(su.salary) || 0) * 100), perC = Math.floor(salC / wds), remC = salC - perC * wds;
-    const payOf = d => (type === "salary" ? (perC + (wdList.indexOf(d) > -1 && wdList.indexOf(d) < remC ? 1 : 0)) / 100 : dayPay);
+    // ServiceTitan › Payroll (a test, opts.st): someone who clocks in through ServiceTitan works the days they clocked in,
+    // and hourly pay is their hours that day (clock-in to clock-out)
+    const sx = opts && opts.st ? opts.st[name.toLowerCase()] || null : null, stOn = d => !!(sx && sx.days[d] && sx.days[d].worked);
+    const payOf = d => (type === "salary" ? (perC + (wdList.indexOf(d) > -1 && wdList.indexOf(d) < remC ? 1 : 0)) / 100
+      : type === "hour" && stOn(d) ? lbRound2((lbVal(rates.hour) || 0) * sx.days[d].mins / 60) : dayPay);
     const list = days.map(d => {
       const x = stubDay(docOf(d), name, asst, rates, shared);
       x.day = d; x.ot = 0; x.bonus = 0; x.dayPay = payOf(d);
@@ -13880,6 +14009,7 @@ function stubAll(r, months) {
       // of his week too, unless Attendance marks him away (Off, Sick, Vacation, No call / no show, Company closed)
       const cd = stubClosedFor(d, t, wk);
       if (!x.work && basis === "att" && here(d) && isWd(d) && !away && !cd && d <= today) { x.work = true; x.att = true; }
+      if (sx) { x.was = x.work; x.work = stOn(d); x.att = false; x.mins = sx.days[d] ? sx.days[d].mins || 0 : 0; }
       x.pay = x.work ? payOf(d) : 0;
       // the company closed (Attendance): a paid day pays a day's pay; worked as well, twice
       if (cd && x.work) { x.hol = `${cd.name} · ${cd.paid ? "paid + worked" : "worked"}`; if (cd.paid) { x.holPaid = true; x.pay = lbRound2(2 * payOf(d)); } }
@@ -13904,11 +14034,12 @@ function stubAll(r, months) {
     const extra = lbRound2(list.reduce((a, x) => a + x.ot + x.bonus, 0)), typedN = list.reduce((a, x) => a + Object.keys(x.man || {}).length, 0);
     const pay = lbRound2(list.reduce((a, x) => a + x.pay, 0)), checks = [...new Set(list.flatMap(x => x.checks))];
     if (!(dayPay > 0) && !comm && !typedN && !list.some(x => x.work && !x.att)) { idle.push({ name, unit, role, why: "No pay set" }); continue; }   // set him up in Team members › Pay
-    if (!work && !hols && !comm && !typedN && !pay && !list.some(x => x.mark)) { idle.push({ name, unit, role, why: "No work days" }); continue; }
+    if (!work && !hols && !comm && !typedN && !pay && !list.some(x => x.mark || x.was)) { idle.push({ name, unit, role, why: "No work days" }); continue; }
     if ((work || hols) && !(dayPay > 0)) checks.unshift(type === "salary" ? "No salary set" : type === "hour" ? "No hourly rate set" : "No day rate in Pay rates");
     if (comm === 0 && list.some(x => x.lines.length)) checks.push("Sales with no commission %: check Pay rates");
     if (basis === "att" && !attName && stubAttPeople().length) checks.push("Not found in Attendance: every working day counts (set their employee name in Attendance in Team members › Pay)");
-    out.push({ name, unit, role, kind, asst, basis, type, rates, days: list, work, hols, pay, comm, extra, total: lbRound2(pay + comm + extra), checks, typed: typedN, marked: list.filter(x => x.mark).length, edit: ed });
+    const st = sx ? { who: sx.who, was: list.filter(x => x.was).length, mins: list.reduce((a, x) => a + (x.mins || 0), 0), ot: [list.slice(0, 7), list.slice(7)].map(w => Math.max(0, w.reduce((a, x) => a + (x.mins || 0), 0) / 60 - 40)) } : null;
+    out.push({ name, unit, role, kind, asst, basis, type, rates, days: list, work, hols, pay, comm, extra, total: lbRound2(pay + comm + extra), checks, typed: typedN, marked: list.filter(x => x.mark).length, edit: ed, st });
   }
   const order = [...LB_GROUPS, "Office"], kinds = ["tech", "asst", "office"];
   const sorted = out.sort((a, b) => (order.indexOf(a.unit) + 1 || 9) - (order.indexOf(b.unit) + 1 || 9) || kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || a.name.localeCompare(b.name));
@@ -28477,7 +28608,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 423;                   // the same number as sw.js's CACHE ("voda-fleet-v423"): both go up with every change
+const APP_BUILD = 424;                   // the same number as sw.js's CACHE ("voda-fleet-v424"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
