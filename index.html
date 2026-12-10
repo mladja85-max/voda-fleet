@@ -3185,6 +3185,7 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .titan-pday { display: grid; padding: 6px 9px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); font-size: .8rem; }
 .titan-pday small { color: var(--muted); font-weight: 700; } .titan-pday b { font-size: .95rem; font-variant-numeric: tabular-nums; } .titan-pday.nv { border-style: dashed; }
 .titan-pfoot { margin: 4px 0 0; font-size: .78rem; }
+th.titan-tip { cursor: help; } th.titan-tip > span, th.titan-tip:not(:has(span)) { text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .titan-forgot, .titan-open-flag.titan-forgot { color: var(--due); font-weight: 800; }
 .titan-pwk td { font-weight: 800; font-size: .78rem; color: var(--muted); background: color-mix(in srgb, var(--muted) 7%, var(--surface)); }
 .titan-paydays tr.off td { color: var(--muted); }
@@ -9877,6 +9878,33 @@ function renderTitan() {
     d.more ? h("p", { class: "dlg-err", id: "titanMore", text: `A very busy ${wk ? "week" : "day"}: not every job could be read at once. Tell Claude.` }) : null,
     tiles, h("div", { class: "titan-two" }, techCard, jobsCard)].filter(Boolean));
 }
+/** A column heading that says what it means: on hover (a computer), or a tap (a phone). */
+function titanTh(cls, long, short, tip) {
+  return h("th", { class: `${cls || ""} titan-tip`.trim(), title: tip, tabindex: "0", "aria-label": `${long}: ${tip}`,
+    onclick: () => { if (matchMedia("(hover: none)").matches) toast(`${long}: ${tip}`); } },
+    short ? [h("span", { class: "t-long", text: long }), h("span", { class: "t-short", text: short })] : long);
+}
+const TITAN_TIPS = {
+  pDays: "Days with at least one visit assigned to them in ServiceTitan.",
+  pJobs: "Finished jobs, credited to the techs on each job's last visit. A project counts as one job; an estimate visit with nothing charged isn't a job.",
+  pEven: "Each finished job's total divided equally among the techs on its last visit.",
+  pSplit: "Each finished job's total by the % set with Adjust splits on the invoice in ServiceTitan. If nobody adjusted it, ServiceTitan gives 100% to one tech.",
+  pTyped: "What's typed on Leaderboard › Production for the same days: work days · jobs · revenue.",
+  person: "Everyone on payroll this pay period. ⚠ forgot to clock out?: a day that may not have been clocked out; fix it in ServiceTitan.",
+  stDays: "Days they clocked in through ServiceTitan this pay period. These are the days this test pays.",
+  nowDays: "Days the Payroll stubs count today: technicians from what's typed on Leaderboard › Production, office staff from Attendance. Red when it's different from ServiceTitan.",
+  hours: "Hours on the clock in ServiceTitan: clock-in to clock-out, less meal breaks.",
+  ot: "Hours over 40 in a pay week (Sunday to Saturday). Shown only: the OT pay stays typed on the stubs. ⚠: includes a day that may not have been clocked out.",
+  salary: "Pay for the days or hours, from Settings › Pay rates: day rate × days clocked in, hourly rate × hours, or the salary. Paid holidays included.",
+  comm: "Commissions on the sales typed on the Leaderboard (up sales, add-ons, additional services), at each person's rates.",
+  stTotal: "Salary pay + commissions + anything typed on the stub, worked out with ServiceTitan's days and hours.",
+  stubNow: "The total on the Payroll stub today (Leaderboard › VODA Payroll). Red when it's different from ServiceTitan's total.",
+  dST: "Hours on the clock that day, less meal breaks. –: didn't clock in.",
+  dNow: "✓: the Payroll stub counts this day as worked today (Production or Attendance). Red when it's different from ServiceTitan.",
+  dPay: "That day's pay: the day rate, or the hourly rate × that day's hours.",
+  dComm: "That day's commissions on the sales typed on the Leaderboard.",
+  dTotal: "That day's pay + commissions (+ OT or a bonus typed on the stub).",
+};
 /* ---------- ServiceTitan › Production (Admins, a test before it goes on the Leaderboard) ----------
    Each technician's work days (a day with a visit), jobs and revenue: a job's money on the day it was finished, credited
    to the technicians on its last visit, two ways side by side: split evenly, and by ServiceTitan's splits (Adjust splits
@@ -10022,10 +10050,9 @@ function renderTitanProd(box) {
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Production by technician" }), h("small", { class: "meta", text: "a job's money on the day it was finished · tap a name for their days" })),
     ...warn,
     rows.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanPTechs" },
-      h("thead", null, h("tr", null, h("th", { text: "Technician" }), h("th", { class: "n ph-no", text: "Days" }), h("th", { class: "n", text: "Jobs" }),
-        h("th", { class: "n" }, h("span", { class: "t-long", text: "Split evenly" }), h("span", { class: "t-short", text: "Even" })),
-        h("th", { class: "n" }, h("span", { class: "t-long", text: "ServiceTitan splits" }), h("span", { class: "t-short", text: "Splits" })),
-        h("th", { class: "n" }, h("span", { class: "t-long", text: "Typed on Leaderboard" }), h("span", { class: "t-short", text: "Typed" })))),
+      h("thead", null, h("tr", null, h("th", { text: "Technician" }), titanTh("n ph-no", "Days", "", TITAN_TIPS.pDays), titanTh("n", "Jobs", "", TITAN_TIPS.pJobs),
+        titanTh("n", "Split evenly", "Even", TITAN_TIPS.pEven), titanTh("n", "ServiceTitan splits", "Splits", TITAN_TIPS.pSplit),
+        titanTh("n", "Typed on Leaderboard", "Typed", TITAN_TIPS.pTyped))),
       h("tbody", null, rows.flatMap(techRow)),
       h("tfoot", null, h("tr", null, h("td", { text: `${fmt(rows.filter(([n]) => n).length)} technicians` }), h("td", { class: "n ph-no", text: fmt(tot.days) }), h("td", { class: "n", text: fmt(tot.jobs) }),
         h("td", { class: "n", text: money(tot.even) }), h("td", { class: "n", text: noSplits ? "–" : money(tot.split) }), h("td", { class: "n", text: typed ? lbMoney(Object.values(typed.by).reduce((n, x) => n + x.rev, 0)) : "…" })))))
@@ -10144,12 +10171,12 @@ function renderTitanPay(box) {
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Payroll" }), h("small", { class: "meta", text: "tap a name for their days" })),
     got.d.more ? h("p", { class: "dlg-err", text: "Not every timesheet could be read at once. Tell Claude." }) : null,
     shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanPayList" },
-      h("thead", null, h("tr", null, h("th", { text: "Person" }),
-        h("th", { class: "n" }, h("span", { class: "t-long", text: "Days ServiceTitan" }), h("span", { class: "t-short", text: "Days ST" })),
-        h("th", { class: "n ph-no", text: "Days now" }), h("th", { class: "n ph-no", text: "Hours" }), h("th", { class: "n ph-no", text: "OT hours" }),
-        h("th", { class: "n ph-no", text: "Salary pay" }), h("th", { class: "n ph-no", text: "Commissions" }),
-        h("th", { class: "n" }, h("span", { class: "t-long", text: "Total ServiceTitan" }), h("span", { class: "t-short", text: "ST" })),
-        h("th", { class: "n" }, h("span", { class: "t-long", text: "Stub now" }), h("span", { class: "t-short", text: "Now" })))),
+      h("thead", null, h("tr", null, titanTh("", "Person", "", TITAN_TIPS.person),
+        titanTh("n", "Days ServiceTitan", "Days ST", TITAN_TIPS.stDays),
+        titanTh("n ph-no", "Days now", "", TITAN_TIPS.nowDays), titanTh("n ph-no", "Hours", "", TITAN_TIPS.hours), titanTh("n ph-no", "OT hours", "", TITAN_TIPS.ot),
+        titanTh("n ph-no", "Salary pay", "", TITAN_TIPS.salary), titanTh("n ph-no", "Commissions", "", TITAN_TIPS.comm),
+        titanTh("n", "Total ServiceTitan", "ST", TITAN_TIPS.stTotal),
+        titanTh("n", "Stub now", "Now", TITAN_TIPS.stubNow))),
       h("tbody", null, shown.flatMap(row)),
       h("tfoot", null, h("tr", null, h("td", { text: `${shown.length} people` }), h("td", { class: "n", text: fmt(shown.reduce((a, x) => a + (x.st ? x.work : 0), 0)) }), h("td", { class: "ph-no" }),
         h("td", { class: "n ph-no", text: hrs(shown.reduce((a, x) => a + (x.st ? x.st.mins : 0), 0)) }), h("td", { class: "n ph-no", text: (() => { const t = shown.reduce((a, x) => a + otOf(x), 0); return t > 0.04 ? `${t.toFixed(1)} h` : "–"; })() }),
@@ -10173,7 +10200,8 @@ function titanPayDetail(x, o) {
   const wk = (list, i0, n) => [h("tr", { class: "titan-pwk" }, h("td", { colspan: "7" }, `Week ${n}` + (x.st && list.some(d => d.mins) ? ` · ${hrs(list.reduce((a, d) => a + (d.mins || 0), 0))}` + (x.st.ot[n - 1] > 0.04 ? ` · OT ${x.st.ot[n - 1].toFixed(1)} h` : "") : ""))),
     ...list.map((d, i) => tr(d, i0 + i))];
   return h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl titan-paydays" },
-    h("thead", null, h("tr", null, h("th", { text: "Day" }), h("th", { class: "n", text: x.st ? "ServiceTitan" : "Worked" }), h("th", { class: "n", text: "Now" }), h("th", { class: "n", text: "Pay" }), h("th", { class: "n", text: "Comm." }), h("th", { class: "n", text: "Total" }), h("th"))),
+    h("thead", null, h("tr", null, h("th", { text: "Day" }), x.st ? titanTh("n", "ServiceTitan", "", TITAN_TIPS.dST) : h("th", { class: "n", text: "Worked" }), titanTh("n", "Now", "", TITAN_TIPS.dNow),
+      titanTh("n", "Pay", "", TITAN_TIPS.dPay), titanTh("n", "Comm.", "", TITAN_TIPS.dComm), titanTh("n", "Total", "", TITAN_TIPS.dTotal), h("th"))),
     h("tbody", null, ...wk(x.days.slice(0, 7), 0, 1), ...wk(x.days.slice(7), 7, 2))),
     x.checks.length ? h("p", { class: "meta", text: `⚑ ${x.checks.join(" · ")}` }) : null);
 }
@@ -28654,7 +28682,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 427;                   // the same number as sw.js's CACHE ("voda-fleet-v427"): both go up with every change
+const APP_BUILD = 428;                   // the same number as sw.js's CACHE ("voda-fleet-v428"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
