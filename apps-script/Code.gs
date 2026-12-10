@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 236;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 237;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6173,9 +6173,20 @@ function findHc_(c) {
 /** { q } (a name, a phone number or a street address) → { list: [{ sys, id, name, person, street, city, state, phone,
  *  email, balance }], errs: [the system that couldn't be read], loose: [a system whose search couldn't narrow it] }. */
 function finderSearch_(req) {
+  const q0 = String(req.q || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (q0.replace(/[^A-Za-z0-9]/g, "").length < 2) return { ok: false, error: "bad_request" };
+  fxTrigger_();
+  const idx = fxLoad_();
+  if (idx && fxReady_(idx)) { const r = fxSearch_(idx, q0); r.idx = fxStatus_(idx); return r; }
+  // the index not built yet: each system's own search, and how far the index is
+  const live = finderLive_(req);
+  if (live.ok) live.idx = fxStatus_(idx);
+  return live;
+}
+function finderLive_(req) {
   const q = String(req.q || "").replace(/[^A-Za-z0-9 '&.,@#()+-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   if (q.replace(/[^A-Za-z0-9]/g, "").length < 3) return { ok: false, error: "bad_request" };
-  const digits = q.replace(/\D+/g, ""), phone = digits.length >= 7 && !/[A-Za-z]/.test(q), street = !phone && /^\d+\s+[A-Za-z]/.test(q);
+  const digits = q.replace(/\D+/g, ""), phone = digits.length >= 7 && !/[A-Za-z]/.test(q), street = !phone && /^\d+[A-Za-z]?\s+\w/.test(q);
   const out = { ok: true, q: q, list: [], errs: [], loose: [] };
   // Housecall Pro: one search finds a name, phone, email or address
   if (hcpKey_()) {
@@ -6201,6 +6212,23 @@ function finderSearch_(req) {
         out.list.push({ sys: "st", id: String(c.id), name: stText_(c.name).slice(0, 80), person: "", street: String(a.street || "").slice(0, 80), city: String(a.city || "").slice(0, 40),
           state: String(a.state || "").slice(0, 10), phone: "", email: "", balance: c.balance != null && isFinite(bal) ? Math.round(bal * 100) : null, active: c.active !== false });
       });
+    }
+    // an address: a property manager's (or any client's) service locations at that street too
+    if (street) {
+      const lr = titanGet_("/crm/v2/tenant/{tenant}/locations", { street: q, pageSize: FIND_N, active: "Any" }, k);
+      const locs = lr.error ? [] : ((lr.data && lr.data.data) || []).filter(function (l) { return l && l.customerId != null && JSON.stringify(l.address || {}).toLowerCase().indexOf(q.toLowerCase().split(" ")[0]) > -1; });
+      const have = {}; out.list.forEach(function (c) { if (c.sys === "st") have[c.id] = true; });
+      const ids = locs.map(function (l) { return String(l.customerId); }).filter(function (id) { return !have[id]; });
+      if (ids.length) {
+        const cr = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", ids, k, { active: "Any" });
+        if (!cr.error) cr.list.forEach(function (c) {
+          if (!c || c.id == null || have[String(c.id)]) return;
+          have[String(c.id)] = true;
+          const a = c.address || {}, l = locs.filter(function (x) { return String(x.customerId) === String(c.id); })[0] || {};
+          out.list.push({ sys: "st", id: String(c.id), name: stText_(c.name).slice(0, 80), person: "", street: String(a.street || "").slice(0, 80), city: String(a.city || "").slice(0, 40), state: String(a.state || "").slice(0, 10),
+            phone: "", email: "", balance: null, why: [{ f: "address", t: [stText_(l.name), fxAddr_(l.address)].filter(Boolean).join(" · ").slice(0, 160), ref: "location" }] });
+        });
+      }
     }
   }
   return out;
@@ -6295,6 +6323,279 @@ function finderStClient_(id, tz, hasHc, top) {
     if (jr.list.length > FIND_ST_JOBS) out.more = jr.list.length;
   }
   return out;
+}
+/* ---------- Client search index: everything searchable about a client, from both systems, in one private file in
+   the app's Drive folder (gzip): names, companies, every address and location, phones, emails (and contacts' memos),
+   job / project / invoice / estimate numbers, summaries and notes (claim numbers and tenants are written there). No
+   line items. Built in the background (a timer every 15 minutes: ServiceTitan's changes since the last time from its
+   export feeds; Housecall Pro read in full once a week, a few pages each time), searched here with misspellings
+   forgiven. ---------- */
+const FX_FILE = "VODA Hub - Client search (private)";
+const FX_V = 1;
+const FX_RUN_MS = 270e3;    // one timer run's time to read (then the file is saved)
+const FX_TEXT = 4000;       // a record's summary and notes kept (characters)
+const FX_HC_DAYS = 7;       // Housecall Pro read again in full this often
+const FX_ST = [["cust", "/crm/v2/tenant/{tenant}/export/customers"], ["ccon", "/crm/v2/tenant/{tenant}/export/customers/contacts"],
+  ["loc", "/crm/v2/tenant/{tenant}/export/locations"], ["lcon", "/crm/v2/tenant/{tenant}/export/locations/contacts"],
+  ["job", "/jpm/v2/tenant/{tenant}/export/jobs"], ["jnote", "/jpm/v2/tenant/{tenant}/export/job-notes"],
+  ["proj", "/jpm/v2/tenant/{tenant}/export/projects"], ["pnote", "/jpm/v2/tenant/{tenant}/export/project-notes"]];
+const FX_HC = [["cust", "/customers", "customers"], ["job", "/jobs", "jobs"], ["est", "/estimates", "estimates"]];
+// a record: [sys, kind (c client, l location, j job, p project, e estimate), id, client id, name, numbers, address,
+// phones (digits), emails, text (summary · notes · contacts' memos), day]
+const FX_I = { sys: 0, kind: 1, id: 2, cust: 3, name: 4, nums: 5, addr: 6, ph: 7, em: 8, text: 9, day: 10 };
+function fxNew_() { return { v: FX_V, at: "", r: {}, n: {}, c: {}, st: { tok: {}, done: {}, err: {} }, hc: { page: {}, total: {}, done: {}, full: 0, err: "" }, w: [] }; }
+function fxLoad_() {
+  const id = PropertiesService.getScriptProperties().getProperty("FX_FILE_ID");
+  if (!id) return null;
+  try {
+    const f = DriveApp.getFileById(id);
+    if (f.isTrashed()) return null;
+    const o = JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(f.getBlob().getDataAsString()), "application/x-gzip")).getDataAsString());
+    return o && o.v === FX_V ? o : null;
+  } catch (e) { return null; }
+}
+function fxSave_(idx) {
+  idx.at = new Date().toISOString();
+  const text = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(idx), "application/json")).getBytes());
+  const P = PropertiesService.getScriptProperties(), id = P.getProperty("FX_FILE_ID");
+  if (id) { try { const f = DriveApp.getFileById(id); if (!f.isTrashed()) { f.setContent(text); return; } } catch (e) { /* made again below */ } }
+  const f = hubFolder_().createFile(FX_FILE, text, "text/plain");
+  P.setProperty("FX_FILE_ID", f.getId());
+}
+/** The timer, set up once (checked at most every 6 hours). */
+function fxTrigger_() {
+  const C = CacheService.getScriptCache();
+  if (C.get("fx_on")) return;
+  try {
+    if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "clientIndexTick"; })) ScriptApp.newTrigger("clientIndexTick").timeBased().everyMinutes(15).create();
+    C.put("fx_on", "1", 6 * 3600);
+  } catch (e) { /* tried again next time */ }
+}
+/** Searchable: ServiceTitan's clients read through once and Housecall Pro's clients and jobs read at least once. */
+function fxReady_(idx) { return !!(idx && (idx.st.done.cust || idx.hc.done.job)); }
+function fxStatus_(idx) {
+  if (!idx) return { ready: false, pct: 0, what: "Starting" };
+  const parts = [];
+  let have = 0, all = 0;
+  FX_ST.forEach(function (f) { all++; if (idx.st.done[f[0]] || idx.st.err[f[0]]) have++; });
+  FX_HC.forEach(function (f) { all++; if (idx.hc.done[f[0]]) have++; else if (idx.hc.total[f[0]]) have += Math.min(0.99, (idx.hc.page[f[0]] || 0) / idx.hc.total[f[0]]); });
+  Object.keys(idx.st.err).forEach(function (k) { parts.push(k); });
+  return { ready: fxReady_(idx), pct: Math.round(have / all * 100), at: idx.at, n: Object.keys(idx.r).length, cant: parts };
+}
+const fxDigits_ = v => String(v || "").replace(/\D+/g, "");
+const fxJoin_ = (list, max) => list.map(function (x) { return String(x || "").replace(/\s+/g, " ").trim(); }).filter(Boolean)
+  .filter(function (x, i, a) { return a.indexOf(x) === i; }).join(" · ").slice(0, max || 600);
+const fxAddr_ = a => (a ? [a.street, a.unit, a.city, a.state, a.zip].filter(Boolean).join(" ") : "");
+/** A record's text from its own summary and its notes. */
+function fxText_(idx, key, base) {
+  const notes = idx.n[key] ? Object.keys(idx.n[key]).sort().map(function (k) { return idx.n[key][k]; }) : [];
+  return fxJoin_([base].concat(notes), FX_TEXT);
+}
+function fxPut_(idx, rec, base) {
+  const key = rec[0] + ":" + rec[1] + ":" + rec[2];
+  const old = idx.r[key];
+  if (old) { if (!rec[FX_I.ph]) rec[FX_I.ph] = old[FX_I.ph]; if (!rec[FX_I.em]) rec[FX_I.em] = old[FX_I.em]; }
+  idx.r[key] = rec;
+  idx.b = idx.b || {}; idx.b[key] = base || "";
+  rec[FX_I.text] = fxText_(idx, key, idx.b[key]);
+}
+/** The timer: reads what changed (ServiceTitan) and the next pages (Housecall Pro), then saves. */
+function clientIndexTick() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    const t0 = Date.now(), idx = fxLoad_() || fxNew_();
+    fxReadSt_(idx, t0);
+    fxReadHc_(idx, t0);
+    fxContacts_(idx);
+    fxWords_(idx);
+    fxSave_(idx);
+  } finally { lock.releaseLock(); }
+}
+/** ServiceTitan's export feeds: each from where it stopped (the first time: from the start). */
+function fxReadSt_(idx, t0) {
+  const k = titanKeys_();
+  if (k.missing.length) return;
+  FX_ST.forEach(function (f) {
+    const name = f[0];
+    for (let n = 0; n < 200 && Date.now() - t0 < FX_RUN_MS * 0.55; n++) {
+      const q = { includeRecentChanges: "true" };
+      if (idx.st.tok[name]) q.from = idx.st.tok[name];
+      const r = titanGet_(f[1], q, k);
+      if (r.error) { if (r.error === "st_forbidden" || r.error === "st_not_found") idx.st.err[name] = r.error; return; }
+      delete idx.st.err[name];
+      const d = r.data || {};
+      (Array.isArray(d.data) ? d.data : []).forEach(function (x) { if (x) fxStRow_(idx, name, x); });
+      if (d.continueFrom) idx.st.tok[name] = String(d.continueFrom);
+      if (!d.hasMore) { idx.st.done[name] = true; return; }
+    }
+  });
+}
+function fxStRow_(idx, feed, x) {
+  const id = String(x.id == null ? "" : x.id);
+  if (feed === "cust" && id) fxPut_(idx, ["st", "c", id, id, stText_(x.name).slice(0, 120), "", fxAddr_(x.address), "", "", "", ""], "");
+  else if (feed === "loc" && id) fxPut_(idx, ["st", "l", id, String(x.customerId || ""), stText_(x.name).slice(0, 120), "", fxAddr_(x.address), "", "", "", ""], "");
+  else if ((feed === "ccon" || feed === "lcon") && id) {
+    const owner = feed === "ccon" ? "st:c:" + String(x.customerId || "") : "st:l:" + String(x.locationId || "");
+    if (x.active === false) delete idx.c["st" + feed + id];
+    else idx.c["st" + feed + id] = [owner, String(x.type || ""), String(x.value || "").slice(0, 100), stText_(x.memo).slice(0, 200)];
+  } else if (feed === "job" && id) {
+    fxPut_(idx, ["st", "j", id, String(x.customerId || ""), "", fxJoin_([x.jobNumber, x.customerPo], 120), "", "", "", "", String(x.createdOn || "").slice(0, 10)],
+      fxJoin_([stText_(x.summary)], 2000));
+    if (x.locationId != null) idx.r["st:j:" + id].loc = String(x.locationId);
+  } else if (feed === "proj" && id) {
+    fxPut_(idx, ["st", "p", id, String(x.customerId || ""), stText_(x.name).slice(0, 120), String(x.number || ""), "", "", "", "", String(x.startDate || x.createdOn || "").slice(0, 10)],
+      fxJoin_([stText_(x.summary)], 2000));
+  } else if (feed === "jnote" || feed === "pnote") {
+    const key = (feed === "jnote" ? "st:j:" : "st:p:") + String((feed === "jnote" ? x.jobId : x.projectId) || ""), t = stText_(x.text).slice(0, 1500);
+    if (!t || /:$/.test(key)) return;
+    (idx.n[key] = idx.n[key] || {})[String(x.createdOn || "") + "|" + t.slice(0, 20)] = t;
+    if (idx.r[key]) idx.r[key][FX_I.text] = fxText_(idx, key, (idx.b || {})[key] || "");
+  }
+}
+/** Housecall Pro: its clients, jobs (with their notes) and estimates, page by page; all of it again once a week. */
+function fxReadHc_(idx, t0) {
+  if (!hcpKey_()) return;
+  if (idx.hc.full && Date.now() - idx.hc.full > FX_HC_DAYS * 864e5) { idx.hc.page = {}; idx.hc.done = {}; idx.hc.full = 0; }
+  FX_HC.forEach(function (f) {
+    const name = f[0];
+    while (!idx.hc.done[name] && Date.now() - t0 < FX_RUN_MS) {
+      const from = (idx.hc.page[name] || 0) + 1, total = idx.hc.total[name] || from, pages = [];
+      for (let p = from; p < from + HCP_PAR && p <= Math.max(total, from); p++) pages.push(p);
+      const got = hcpGetAll_(pages.map(function (p) { return { path: f[1], query: { page: p, page_size: 100, sort_by: "created_at", sort_direction: "asc" } }; }));
+      let last = idx.hc.page[name] || 0, end = false;
+      for (let i = 0; i < got.length; i++) {
+        const r = got[i];
+        if (r.error) { idx.hc.err = r.error; return; }
+        const d = r.data || {}, list = Array.isArray(d[f[2]]) ? d[f[2]] : [];
+        if (d.total_pages) idx.hc.total[name] = Number(d.total_pages) || idx.hc.total[name];
+        list.forEach(function (x) { if (x && x.id) fxHcRow_(idx, name, x); });
+        last = pages[i];
+        if (!list.length || (d.total_pages && pages[i] >= Number(d.total_pages))) { end = true; break; }
+      }
+      idx.hc.page[name] = last; idx.hc.err = "";
+      if (end) idx.hc.done[name] = true;
+    }
+  });
+  if (FX_HC.every(function (f) { return idx.hc.done[f[0]]; }) && !idx.hc.full) idx.hc.full = Date.now();
+}
+function fxHcRow_(idx, feed, x) {
+  const id = String(x.id), cu = x.customer || {}, cid = String(cu.id || x.customer_id || "");
+  if (feed === "cust") {
+    const person = [x.first_name, x.last_name].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+    const adds = (Array.isArray(x.addresses) ? x.addresses : []).map(fxAddr_);
+    fxPut_(idx, ["hc", "c", id, id, fxJoin_([x.company, person], 160), "", fxJoin_(adds, 600),
+      fxJoin_([x.mobile_number, x.home_number, x.work_number].map(fxDigits_), 120), fxJoin_([x.email].concat(Array.isArray(x.emails) ? x.emails : []), 200), "", ""],
+      fxJoin_([x.notes].concat(Array.isArray(x.tags) ? x.tags : []), 2000));
+  } else {
+    const day = String((x.schedule && x.schedule.scheduled_start) || x.created_at || "").slice(0, 10);
+    const notes = priceNotes_(x).map(function (n) { return n[1]; });
+    const opts = feed === "est" && Array.isArray(x.options) ? x.options.map(function (o) { return o && o.name; }) : [];
+    fxPut_(idx, ["hc", feed === "job" ? "j" : "e", id, cid, "", String((feed === "job" ? x.invoice_number : x.estimate_number) || ""), fxAddr_(x.address), "", "", "", day],
+      fxJoin_([stText_(x.description)].concat(opts, notes, Array.isArray(x.tags) ? x.tags : [], [x.lead_source]), FX_TEXT));
+  }
+}
+/** ServiceTitan's contacts onto their client or location: phones (digits), emails, and the memos (a tenant's name). */
+function fxContacts_(idx) {
+  const by = {};
+  Object.keys(idx.c).forEach(function (k) {
+    const c = idx.c[k], o = by[c[0]] || (by[c[0]] = { ph: [], em: [], memo: [] });
+    if (/phone|mobile|fax/i.test(c[1])) o.ph.push(fxDigits_(c[2])); else if (/mail/i.test(c[1])) o.em.push(c[2]);
+    if (c[3]) o.memo.push(c[3]);
+  });
+  Object.keys(by).forEach(function (key) {
+    const r = idx.r[key];
+    if (!r) return;
+    r[FX_I.ph] = fxJoin_(by[key].ph, 200); r[FX_I.em] = fxJoin_(by[key].em, 300);
+    r[FX_I.text] = fxJoin_([fxText_(idx, key, (idx.b || {})[key] || "")].concat(by[key].memo), FX_TEXT);
+  });
+}
+const fxNorm_ = t => String(t || "").toLowerCase().replace(/[^a-z0-9@.]+/g, " ").replace(/\s+/g, " ").trim();
+/** Every word of 4 letters or more in names, addresses and text: the words a misspelled one is matched against. */
+function fxWords_(idx) {
+  const w = {};
+  Object.keys(idx.r).forEach(function (k) {
+    const r = idx.r[k];
+    fxNorm_([r[FX_I.name], r[FX_I.addr], r[FX_I.text], r[FX_I.em]].join(" ")).split(" ").forEach(function (x) { if (x.length >= 4 && /^[a-z]+$/.test(x)) w[x] = 1; });
+  });
+  idx.w = Object.keys(w);
+}
+function fxLev_(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null, prev = [];
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], prev2[j - 2] + 1);   // two letters swapped: one
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > max) return max + 1;
+    prev2 = prev; prev = cur;
+  }
+  return prev[b.length];
+}
+/** The search: every word typed must be somewhere about the client (a misspelled word: the words within a letter or two
+ *  of it); a phone by any 4 digits or more. → { list: [client …, score, why: [{ f: field, t: the words around it, ref }]] }. */
+function fxSearch_(idx, q) {
+  const toks = fxNorm_(q).split(" ").map(function (t) { return t.replace(/^[.]+|[.]+$/g, ""); }).filter(function (t) { return t.length >= 2 || /^\d$/.test(t); }).slice(0, 8);
+  const digits = fxDigits_(q), phone = digits.length >= 4 && !/[a-z]{2}/i.test(q.replace(/@.*/, ""));
+  const vocab = {}; idx.w.forEach(function (x) { vocab[x] = 1; });
+  const variants = toks.map(function (t) {
+    const out = [t];
+    if (/^[a-z]+$/.test(t) && t.length >= 4 && !vocab[t]) {
+      const max = t.length >= 7 ? 2 : 1;
+      idx.w.forEach(function (w) { if ((w[0] === t[0] || w[1] === t[1]) && fxLev_(t, w, max) <= max) out.push(w); });
+    }
+    return out.slice(0, 16);
+  });
+  const W = [[FX_I.name, 6, "name"], [FX_I.nums, 6, "number"], [FX_I.ph, 6, "phone"], [FX_I.em, 4, "email"], [FX_I.addr, 3, "address"], [FX_I.text, 1.5, "notes"]];
+  const edge = (s, at) => at === 0 || !/[a-z0-9]/.test(s[at - 1]), ends = (s, e) => e >= s.length || !/[a-z0-9]/.test(s[e]);
+  // each client with all of their records: a word may be in the name, another in a job's notes
+  const groups = {};
+  Object.keys(idx.r).forEach(function (key) { const r = idx.r[key], ck = r[0] + ":c:" + (r[1] === "c" ? r[2] : r[3]); (groups[ck] = groups[ck] || []).push(r); });
+  const ref = r => (r[1] === "c" ? "" : (r[1] === "j" ? (r[0] === "hc" ? "invoice #" : "job #") : r[1] === "p" ? "project #" : r[1] === "e" ? "estimate #" : "location ") + (r[FX_I.nums] || r[FX_I.name] || r[2]));
+  const snip = (r, m) => { const src = String(r[W[m.wi][0]] || ""), at = Math.max(0, m.at - 40), e = m.at + m.len + 60;
+    return { f: m.f, t: (at ? "…" : "") + src.slice(at, e).trim() + (e < src.length ? "…" : ""), ref: ref(r) }; };
+  const by = {};
+  Object.keys(groups).forEach(function (ck) {
+    const recs = groups[ck], low = recs.map(function (r) { return W.map(function (w) { return String(r[w[0]] || "").toLowerCase(); }); });
+    const all = low.map(function (f) { return f.join("\n"); }).join("\n");
+    let score = 0;
+    const why = [];
+    if (phone) recs.forEach(function (r, ri) {   // only digits typed: a phone number (or part of one) first
+      if (low[ri][2].indexOf(digits.slice(-10)) > -1) { score = Math.max(score, 12); if (why.length < 3) why.push({ f: "phone", t: r[FX_I.ph], ref: ref(r) }); }
+    });
+    if (!score) {   // the words (a phone number not found: its digits as a number, a claim # in notes)
+      for (let i = 0; i < toks.length; i++) {
+        let best = 0, bm = null;
+        variants[i].forEach(function (v, vi) {
+          if (all.indexOf(v) < 0) return;   // nowhere about this client: not looked at field by field
+          low.forEach(function (f, ri) {
+            W.forEach(function (w, wi) {
+              const s = f[wi], at = s.indexOf(v);
+              if (at < 0) return;
+              let sc = w[1] * (edge(s, at) ? 1.5 : 1) * (vi ? 0.6 : 1);
+              if (edge(s, at) && ends(s, at + v.length)) sc *= 1.2;
+              if (sc > best || (sc === best && bm && wi > bm.wi)) { best = sc; bm = { f: w[2], wi: wi, at: at, len: v.length, ri: ri }; }
+            });
+          });
+        });
+        if (!best) { score = 0; why.length = 0; return; }   // a word found nowhere about this client
+        score += best;
+        if (!(bm.f === "name" && recs[bm.ri][1] === "c")) { const sn = snip(recs[bm.ri], bm); if (!why.some(function (x) { return x.t === sn.t; })) why.push(sn); }
+      }
+    }
+    by[ck] = { score: score, why: why.sort(function (a, b) { return (b.f === "notes") - (a.f === "notes"); }).slice(0, 3) };
+  });
+  const list = Object.keys(by).sort(function (a, b) { return by[b].score - by[a].score; }).slice(0, 40).map(function (ck) {
+    const c = idx.r[ck] || [], p = ck.split(":"), ad = String(c[FX_I.addr] || "").split(" · ")[0];
+    return { sys: p[0], id: p[2], name: String(c[FX_I.name] || "(no name)").split(" · ")[0], person: String(c[FX_I.name] || "").split(" · ")[1] || "",
+      street: ad, city: "", state: "", phone: String(c[FX_I.ph] || "").split(" · ")[0], email: String(c[FX_I.em] || "").split(" · ")[0], why: by[ck].why, score: Math.round(by[ck].score * 10) / 10 };
+  });
+  return { ok: true, q: q, list: list, errs: [], loose: [], fuzzy: variants.some(function (v) { return v.length > 1; }) };
 }
 /* ---------- ServiceTitan: a period's estimates (the ServiceTitan tab › Estimates, Admins) ----------
    Every estimate made in the period (by the day it was made): sold, open or dismissed (declined), what it comes to (its
