@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 239;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 240;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -480,6 +480,12 @@ function doPost(e) {
       case "finderClient":   // ServiceTitan › Clients: a client's invoices and estimates, in both systems
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderClient_(req));
+      case "finderFiles":    // ServiceTitan › Clients: a client's photos, videos and files, in both systems
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(finderFiles_(req));
+      case "finderFile":     // ServiceTitan › Clients: one of ServiceTitan's files, to see in the app
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(finderFile_(req));
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
@@ -6482,6 +6488,89 @@ function finderStInvoice_(id, tz) {
     client: stText_(cu.name).slice(0, 120), custId: cu.id != null ? String(cu.id) : "", address: fxAddr_(loc), phone: "", email: "",
     type: type, summary: summary, status: String((v.status && (v.status.name || v.status)) || v.syncStatus || ""), cents: Math.round((Number(v.total) || 0) * 100),
     due: Math.max(0, Math.round((Number(v.balance) || 0) * 100)), terms: String((v.paymentTerm && v.paymentTerm.name) || ""), visits: visits, lines: lines, linesErr: "" };
+}
+/* ---------- ServiceTitan › Clients › Photos & files: every photo, video and file on a client's jobs, estimates and
+   client page, in both systems, to see in the app. Housecall Pro's come with their own link (the app shows them from
+   there); ServiceTitan's are read through here, one at a time, and not kept. ---------- */
+const FILE_MAX = 25 * 1024 * 1024;   // a ServiceTitan file sent to the app at most this big (a bigger one: opened in ServiceTitan)
+const FILE_KINDS = [["img", /\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)$/i, /^image\//], ["vid", /\.(mp4|mov|m4v|webm|avi|3gp|mkv)$/i, /^video\//], ["pdf", /\.pdf$/i, /pdf/]];
+const fileKind_ = (name, type) => { for (let i = 0; i < FILE_KINDS.length; i++) { if (FILE_KINDS[i][1].test(String(name || "")) || FILE_KINDS[i][2].test(String(type || ""))) return FILE_KINDS[i][0]; } return "file"; };
+/** { hc, st } → { files: [[sys, id, name, kind (img/vid/pdf/file), url (Housecall Pro's) or "", day, where ("invoice #26482",
+ *  "job #148…", "estimate #7001", "client"), job id]] the newest first, errs }. Kept 5 minutes. */
+function finderFiles_(req) {
+  const hc = /^[A-Za-z0-9_-]{1,80}$/.test(String(req.hc || "")) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
+  if (!hc && !st) return { ok: false, error: "bad_request" };
+  const cache = CacheService.getScriptCache(), ck = "ffiles_" + hc + "_" + st;
+  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  PRE_ = {};
+  const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), files: [], errs: [], more: 0 };
+  const k = st ? titanKeys_() : null, ex = { "expand[]": "attachments" };
+  const w = [];
+  if (hc) w.push({ sys: "hc", path: "/customers/" + encodeURIComponent(hc), query: ex },
+    { sys: "hc", path: "/jobs", query: Object.assign({ customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" }, ex) },
+    { sys: "hc", path: "/estimates", query: Object.assign({ customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" }, ex) });
+  if (st) w.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1 } });
+  const got = fetchMix_(w, k);
+  const add = function (sys, a, where, job, day0) {
+    if (!a || a.id == null) return;
+    const name = String(a.file_name || a.fileName || a.name || "file").slice(0, 160);
+    out.files.push([sys, String(a.id), name, fileKind_(name, a.file_type || a.contentType || a.type), sys === "hc" ? String(a.url || "") : "", findDay_(a.created_at || a.createdOn, tz) || day0 || "", where, job || ""]);
+  };
+  if (hc) {
+    if (got[0].error && got[1].error) out.errs.push("hc");
+    const c = got[0].data || {};
+    (Array.isArray(c.attachments) ? c.attachments : []).forEach(function (a) { add("hc", a, "client", ""); });
+    ((got[1].data && got[1].data.jobs) || []).forEach(function (j) { (Array.isArray(j.attachments) ? j.attachments : []).forEach(function (a) { add("hc", a, "invoice #" + (j.invoice_number || ""), j.id, findDay_(j.schedule && j.schedule.scheduled_start, tz)); }); });
+    ((got[2].data && got[2].data.estimates) || []).forEach(function (e) { (Array.isArray(e.attachments) ? e.attachments : []).forEach(function (a) { add("hc", a, "estimate #" + (e.estimate_number || ""), e.id, ""); }); });
+  }
+  if (st) {
+    const jr = got[hc ? 3 : 0];
+    if (jr.error) out.errs.push("st");
+    else {
+      const jobs = ((jr.data && jr.data.data) || []).filter(function (j) { return j && j.id != null && (j.customerId == null || String(j.customerId) === st); })
+        .sort(function (x, y) { return String(y.createdOn || "").localeCompare(String(x.createdOn || "")); });
+      if (jobs.length > FIND_ST_JOBS) out.more = jobs.length;
+      const use = jobs.slice(0, FIND_ST_JOBS);
+      const ar = fetchMix_(use.map(function (j) { return { sys: "st", path: "/forms/v2/tenant/{tenant}/jobs/" + j.id + "/attachments", query: { pageSize: 200, page: 1 } }; }), k);
+      ar.forEach(function (r, i) {
+        if (r.error) { if (out.errs.indexOf(r.error === "st_forbidden" ? "st_forms" : "st") === -1) out.errs.push(r.error === "st_forbidden" ? "st_forms" : "st"); return; }
+        ((r.data && r.data.data) || []).forEach(function (a) { add("st", a, "job #" + (use[i].jobNumber || use[i].id), String(use[i].id), findDay_(use[i].createdOn, tz)); });
+      });
+    }
+  }
+  out.files.sort(function (a, b) { return String(b[5]).localeCompare(String(a[5])); });
+  try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* only a speed-up */ }
+  return out;
+}
+/** { id } (ServiceTitan's job attachment) → { mime, name, size, data (base64) } or { big: true, size } (opened in
+ *  ServiceTitan). Nothing is kept. */
+function finderFile_(req) {
+  const id = String(req.id || "");
+  if (!/^\d{1,15}$/.test(id)) return { ok: false, error: "bad_request" };
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys" };
+  let tok = titanToken_(k, false);
+  if (tok.error) return Object.assign({ ok: false }, tok);
+  let res = null;
+  for (let tries = 0; tries < 3; tries++) {
+    const t0 = Date.now();
+    try {
+      res = UrlFetchApp.fetch(titanUrl_("/forms/v2/tenant/{tenant}/jobs/attachment/" + id, {}, k.tenant),
+        { method: "get", muteHttpExceptions: true, followRedirects: true, headers: { Authorization: "Bearer " + tok.token, "ST-App-Key": k.app } });
+    } catch (e) { return { ok: false, error: /exceed|too large|limit/i.test(String(e && e.message || e)) ? "too_big" : titanThrown_(e) }; }
+    finally { REQ_ST_MS_ += Date.now() - t0; }
+    const code = res.getResponseCode();
+    if (code === 401 && !tries) { tok = titanToken_(k, true); if (tok.error) return Object.assign({ ok: false }, tok); continue; }
+    if (code === 429) { Utilities.sleep(1200); continue; }
+    if (code >= 300) return { ok: false, error: code === 403 ? "st_forbidden" : code === 404 ? "st_not_found" : "st_unreachable", status: code };
+    break;
+  }
+  const blob = res.getBlob(), bytes = blob.getBytes(), name = String(req.name || blob.getName() || "file").slice(0, 160);
+  if (bytes.length > FILE_MAX) return { ok: true, big: true, size: bytes.length };
+  let mime = String(blob.getContentType() || "").split(";")[0];
+  if (!mime || /octet-stream/.test(mime)) { const kd = fileKind_(name, ""), ext = (/\.([a-z0-9]+)$/i.exec(name) || ["", ""])[1].toLowerCase();
+    mime = kd === "img" ? "image/" + (ext === "jpg" ? "jpeg" : ext || "jpeg") : kd === "vid" ? (ext === "mov" ? "video/quicktime" : "video/" + (ext || "mp4")) : kd === "pdf" ? "application/pdf" : "application/octet-stream"; }
+  return { ok: true, mime: mime, name: name, size: bytes.length, data: Utilities.base64Encode(bytes) };
 }
 /* ---------- Client search index: everything searchable about a client, from both systems, in one private file in
    the app's Drive folder (gzip): names, companies, every address and location, phones, emails (and contacts' memos),
