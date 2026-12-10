@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 241;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 242;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6390,23 +6390,36 @@ function finderStClient_(id, tz, hasHc, top) {
   });
   const names = titanNames_(k, false), bu = names.error ? {} : names.bu;
   const imported = function (x) { return hasHc && /imported default/i.test(String(bu[String(x.businessUnitId || (x.businessUnit && x.businessUnit.id) || "")] || (x.businessUnit && x.businessUnit.name) || x.businessUnitName || "")); };
+  // their jobs first: a job's first visit (the day it was set with a technician) is the day its invoice and estimates show
+  const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { customerId: id, pageSize: 100 }, k, 2);
+  if (jr.error) out.warn = jr.error;
+  const all = jr.error ? [] : jr.list.filter(function (j) { return j && j.id != null && (j.customerId == null || String(j.customerId) === id); });
+  const jobs = all.slice().sort(function (x, y) { return String(y.createdOn || "").localeCompare(String(x.createdOn || "")); }).slice(0, FIND_ST_JOBS);
+  const first = all.map(function (j) { return String(j.firstAppointmentId || ""); }).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; });
+  const pre = jobs.map(function (j) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: j.id, pageSize: 50, active: "Any", page: 1 } }; });
+  for (let i = 0; i < first.length; i += 50) pre.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { pageSize: 200, ids: first.slice(i, i + 50).join(","), page: 1 } });
+  fetchMix_(pre, k);   // the estimates and the first visits, asked for together
+  const visit = {};
+  if (first.length) {
+    const ap = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", first, k);
+    if (!ap.error) {
+      const jobOf = {}; all.forEach(function (j) { if (j.firstAppointmentId) jobOf[String(j.firstAppointmentId)] = String(j.id); });
+      ap.list.forEach(function (a) { const j = a && (a.jobId != null ? String(a.jobId) : jobOf[String(a.id)]), d = a && findDay_(a.start, tz); if (j && d) visit[j] = d; });
+    }
+  }
   // invoices
   const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { customerId: id, pageSize: 100 }, k, 3);
-  if (ir.error) out.warn = ir.error;
+  if (ir.error) out.warn = out.warn || ir.error;
   else ir.list.forEach(function (v) {
     if (!v || v.id == null || (v.customer && v.customer.id != null && String(v.customer.id) !== id)) return;
     if (imported(v)) { top.imported++; return; }
-    out.inv.push(["st", String(v.id), String(v.referenceNumber || (v.job && v.job.number) || v.id), findDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)),
-      "", stText_(v.summary).slice(0, 120), v.job && v.job.id != null ? String(v.job.id) : ""]);
+    const jid = v.job && v.job.id != null ? String(v.job.id) : "";
+    out.inv.push(["st", String(v.id), String(v.referenceNumber || (v.job && v.job.number) || v.id), visit[jid] || findDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)),
+      "", stText_(v.summary).slice(0, 120), jid]);
   });
   // estimates: on each of their jobs (the newest FIND_ST_JOBS)
-  const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { customerId: id, pageSize: 100 }, k, 2);
-  if (jr.error) out.warn = out.warn || jr.error;
-  else {
-    const jobs = jr.list.filter(function (j) { return j && j.id != null && (j.customerId == null || String(j.customerId) === id); })
-      .sort(function (x, y) { return String(y.createdOn || "").localeCompare(String(x.createdOn || "")); }).slice(0, FIND_ST_JOBS);
+  if (!jr.error) {
     const num = {}; jobs.forEach(function (j) { num[String(j.id)] = String(j.jobNumber || j.id); });
-    fetchMix_(jobs.map(function (j) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: j.id, pageSize: 50, active: "Any", page: 1 } }; }), k);
     jobs.forEach(function (j) {
       const r = titanAll_("/sales/v2/tenant/{tenant}/estimates", { jobId: j.id, pageSize: 50, active: "Any" }, k, 1);
       if (r.error) { out.warn = out.warn || r.error; return; }
@@ -6414,11 +6427,11 @@ function finderStClient_(id, tz, hasHc, top) {
         if (!e || e.id == null || (e.jobId != null && String(e.jobId) !== String(j.id))) return;
         if (imported(e) || imported(j)) { top.imported++; return; }
         const st = e.active === false ? "x" : titanEstSt_(e);
-        out.est.push(["st", String(e.id), num[String(j.id)] || "", findDay_(e.createdOn, tz), Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100),
+        out.est.push(["st", String(e.id), num[String(j.id)] || "", visit[String(j.id)] || findDay_(e.createdOn, tz), Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100),
           st, stText_(e.name || e.summary).slice(0, 120), String(j.id), findDay_(e.soldOn, tz)]);
       });
     });
-    if (jr.list.length > FIND_ST_JOBS) out.more = jr.list.length;
+    if (all.length > FIND_ST_JOBS) out.more = all.length;
   }
   return out;
 }
@@ -6475,16 +6488,16 @@ function finderStInvoice_(id, tz) {
     const code = String(it.skuName || ""), name = stText_(it.displayName || "") || code;
     return [(code && name !== code ? code + " - " : "") + name, findDesc_(it.description), q, unit, Math.round(amt) || 0, findDay_(it.serviceDate, tz)];
   });
-  let visits = [], type = "", summary = stText_(v.summary).slice(0, 600);
+  let visits = [], type = "", project = "", summary = stText_(v.summary).slice(0, 600);
   if (job.id != null) {
     fetchMix_([{ sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: job.id, pageSize: 100, page: 1 } }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + job.id, query: {} }], k);
     const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: job.id, pageSize: 100 }, k, 1);
     if (!ap.error) visits = ap.list.filter(function (x) { return x && String(x.jobId) === String(job.id) && !/cancel/i.test(String(x.status || "")); })
       .map(function (x) { return findDay_(x.start, tz); }).filter(function (d, i, all) { return d && all.indexOf(d) === i; }).sort();
     const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + job.id, {}, k);
-    if (!jr.error && jr.data) { const nm = titanNames_(k, false); type = nm.error ? "" : String(nm.jt[String(jr.data.jobTypeId || "")] || ""); if (!summary) summary = stText_(jr.data.summary).slice(0, 600); }
+    if (!jr.error && jr.data) { if (jr.data.projectId != null) project = String(jr.data.projectId); const nm = titanNames_(k, false); type = nm.error ? "" : String(nm.jt[String(jr.data.jobTypeId || "")] || ""); if (!summary) summary = stText_(jr.data.summary).slice(0, 600); }
   }
-  return { ok: true, sys: "st", id: id, job: job.id != null ? String(job.id) : "", num: String(v.referenceNumber || job.number || id), day: findDay_(v.invoiceDate || v.createdOn, tz),
+  return { ok: true, sys: "st", id: id, job: job.id != null ? String(job.id) : "", project: project, num: String(v.referenceNumber || job.number || id), day: findDay_(v.invoiceDate || v.createdOn, tz),
     client: stText_(cu.name).slice(0, 120), custId: cu.id != null ? String(cu.id) : "", address: fxAddr_(loc), phone: "", email: "",
     type: type, summary: summary, status: String((v.status && (v.status.name || v.status)) || v.syncStatus || ""), cents: Math.round((Number(v.total) || 0) * 100),
     due: Math.max(0, Math.round((Number(v.balance) || 0) * 100)), terms: String((v.paymentTerm && v.paymentTerm.name) || ""), visits: visits, lines: lines, linesErr: "" };
@@ -6496,7 +6509,7 @@ const FILE_MAX = 25 * 1024 * 1024;   // a ServiceTitan file sent to the app at m
 const FILE_KINDS = [["img", /\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)$/i, /^image\//], ["vid", /\.(mp4|mov|m4v|webm|avi|3gp|mkv)$/i, /^video\//], ["pdf", /\.pdf$/i, /pdf/]];
 const fileKind_ = (name, type) => { for (let i = 0; i < FILE_KINDS.length; i++) { if (FILE_KINDS[i][1].test(String(name || "")) || FILE_KINDS[i][2].test(String(type || ""))) return FILE_KINDS[i][0]; } return "file"; };
 /** { hc, st } → { files: [[sys, id, name, kind (img/vid/pdf/file), url (Housecall Pro's) or "", day, where ("invoice #26482",
- *  "job #148…", "estimate #7001", "client"), job id]] the newest first, errs }. Kept 5 minutes. */
+ *  "job #148…", "estimate #7001", "client"), job id, ServiceTitan's project id]] the newest first, errs }. Kept 5 minutes. */
 function finderFiles_(req) {
   const hc = /^[A-Za-z0-9_-]{1,80}$/.test(String(req.hc || "")) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
   if (!hc && !st) return { ok: false, error: "bad_request" };
@@ -6511,10 +6524,10 @@ function finderFiles_(req) {
     { sys: "hc", path: "/estimates", query: Object.assign({ customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" }, ex) });
   if (st) w.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1 } });
   const got = fetchMix_(w, k);
-  const add = function (sys, a, where, job, day0) {
+  const add = function (sys, a, where, job, day0, proj) {
     if (!a || a.id == null) return;
     const name = String(a.file_name || a.fileName || a.name || "file").slice(0, 160);
-    out.files.push([sys, String(a.id), name, fileKind_(name, a.file_type || a.contentType || a.type), sys === "hc" ? String(a.url || "") : "", findDay_(a.created_at || a.createdOn, tz) || day0 || "", where, job || ""]);
+    out.files.push([sys, String(a.id), name, fileKind_(name, a.file_type || a.contentType || a.type), sys === "hc" ? String(a.url || "") : "", findDay_(a.created_at || a.createdOn, tz) || day0 || "", where, job ? String(job) : "", proj != null && proj !== "" ? String(proj) : ""]);
   };
   if (hc) {
     if (got[0].error && got[1].error) out.errs.push("hc");
@@ -6534,7 +6547,7 @@ function finderFiles_(req) {
       const ar = fetchMix_(use.map(function (j) { return { sys: "st", path: "/forms/v2/tenant/{tenant}/jobs/" + j.id + "/attachments", query: { pageSize: 200, page: 1 } }; }), k);
       ar.forEach(function (r, i) {
         if (r.error) { if (out.errs.indexOf(r.error === "st_forbidden" ? "st_forms" : "st") === -1) out.errs.push(r.error === "st_forbidden" ? "st_forms" : "st"); return; }
-        ((r.data && r.data.data) || []).forEach(function (a) { add("st", a, "job #" + (use[i].jobNumber || use[i].id), String(use[i].id), findDay_(use[i].createdOn, tz)); });
+        ((r.data && r.data.data) || []).forEach(function (a) { add("st", a, "job #" + (use[i].jobNumber || use[i].id), String(use[i].id), findDay_(use[i].createdOn, tz), use[i].projectId); });
       });
     }
   }
@@ -6844,6 +6857,15 @@ function fxSearch_(idx, q) {
   });
   const W = [[FX_I.name, 6, "name"], [FX_I.nums, 6, "number"], [FX_I.ph, 6, "phone"], [FX_I.em, 4, "email"], [FX_I.addr, 3, "address"], [FX_I.text, 1.5, "notes"]];
   const edge = (s, at) => at === 0 || !/[a-z0-9]/.test(s[at - 1]), ends = (s, e) => e >= s.length || !/[a-z0-9]/.test(s[e]);
+  // where a word is in a field: letters only at the start of a word ("ian" isn't in "Tianna" or "Brian"); a long word
+  // (5 letters or more) inside one as a last try; numbers anywhere (a claim # inside a longer one)
+  const findAt = (s, v) => {
+    if (!/^[a-z]/.test(v)) { const at = s.indexOf(v); return at < 0 ? null : { at: at, mid: false }; }
+    let mid = -1;
+    for (let at = s.indexOf(v); at > -1; at = s.indexOf(v, at + 1)) { if (edge(s, at)) return { at: at, mid: false }; if (mid < 0) mid = at; }
+    return mid > -1 && v.length >= 5 ? { at: mid, mid: true } : null;
+  };
+  const phrase = toks.length > 1 ? toks.join(" ") : "";
   // each client with all of their records: a word may be in the name, another in a job's notes
   if (!idx.g || !idx.s) fxGroups_(idx);
   const ref = r => (r[1] === "c" ? "" : (r[1] === "j" ? (r[0] === "hc" ? "invoice #" : "job #") : r[1] === "p" ? "project #" : r[1] === "e" ? "estimate #" : "location ") + (r[FX_I.nums] || r[FX_I.name] || r[2]));
@@ -6855,7 +6877,7 @@ function fxSearch_(idx, q) {
     const words = !variants.some(function (vs) { return !vs.some(function (v) { return all.indexOf(v) > -1; }); });
     if (!words && !(phone && all.indexOf(digits.slice(-10)) > -1)) return;   // not about this client: its records aren't opened
     const recs = idx.g[ck].map(function (key) { return idx.r[key]; }).filter(Boolean), low = recs.map(function (r) { return W.map(function (w) { return String(r[w[0]] || "").toLowerCase(); }); });
-    let score = 0;
+    let score = 0, inName = 0;
     const why = [];
     if (phone) recs.forEach(function (r, ri) {   // only digits typed: a phone number (or part of one) first
       if (low[ri][2].indexOf(digits.slice(-10)) > -1) { score = Math.max(score, 12); if (why.length < 3) why.push({ f: "phone", t: r[FX_I.ph], ref: ref(r) }); }
@@ -6867,25 +6889,31 @@ function fxSearch_(idx, q) {
           if (all.indexOf(v) < 0) return;   // nowhere about this client: not looked at field by field
           low.forEach(function (f, ri) {
             W.forEach(function (w, wi) {
-              const s = f[wi], at = s.indexOf(v);
-              if (at < 0) return;
-              let sc = w[1] * (edge(s, at) ? 1.5 : 1) * (vi ? 0.6 : 1);
-              if (edge(s, at) && ends(s, at + v.length)) sc *= 1.2;
+              const s = f[wi], m = findAt(s, v);
+              if (!m) return;
+              const at = m.at;
+              let sc = w[1] * (m.mid ? 0.5 : 1.5) * (vi ? 0.6 : 1);
+              if (!m.mid && ends(s, at + v.length)) sc *= 1.2;
               if (sc > best || (sc === best && bm && wi > bm.wi)) { best = sc; bm = { f: w[2], wi: wi, at: at, len: v.length, ri: ri }; }
             });
           });
         });
         if (!best) { score = 0; why.length = 0; return; }   // a word found nowhere about this client
         score += best;
+        if (bm.f === "name") inName++;
         if (!(bm.f === "name" && recs[bm.ri][1] === "c")) { const sn = snip(recs[bm.ri], bm); if (!why.some(function (x) { return x.t === sn.t; })) why.push(sn); }
       }
     }
-    by[ck] = { score: score, why: why.sort(function (a, b) { return (b.f === "notes") - (a.f === "notes"); }).slice(0, 3) };
+    // the words together as typed, in a name ("ian woods"): that client first
+    if (score && phrase && low.some(function (f) { const at = f[0].indexOf(phrase); return at > -1 && edge(f[0], at); })) score += 8;
+    by[ck] = { score: score, full: !phone && inName === toks.length, why: why.sort(function (a, b) { return (b.f === "notes") - (a.f === "notes"); }).slice(0, 3) };
   });
-  const list = Object.keys(by).sort(function (a, b) { return by[b].score - by[a].score; }).slice(0, 40).map(function (ck) {
+  // some clients have every word in their name: the rest (a word in an address or notes) are shown after them as weaker
+  const anyFull = Object.keys(by).some(function (ck) { return by[ck].full; });
+  const list = Object.keys(by).sort(function (a, b) { return (anyFull ? by[b].full - by[a].full : 0) || by[b].score - by[a].score; }).slice(0, 40).map(function (ck) {
     const c = idx.r[ck] || [], p = ck.split(":"), ad = String(c[FX_I.addr] || "").split(" · ")[0];
     return { sys: p[0], id: p[2], name: String(c[FX_I.name] || "(no name)").split(" · ")[0], person: String(c[FX_I.name] || "").split(" · ")[1] || "",
-      street: ad, city: "", state: "", phone: String(c[FX_I.ph] || "").split(" · ")[0], email: String(c[FX_I.em] || "").split(" · ")[0], why: by[ck].why, score: Math.round(by[ck].score * 10) / 10 };
+      street: ad, city: "", state: "", phone: String(c[FX_I.ph] || "").split(" · ")[0], email: String(c[FX_I.em] || "").split(" · ")[0], why: by[ck].why, score: Math.round(by[ck].score * 10) / 10, weak: anyFull && !by[ck].full ? 1 : 0 };
   });
   return { ok: true, q: q, list: list, errs: [], loose: [], fuzzy: variants.some(function (v) { return v.length > 1; }) };
 }
