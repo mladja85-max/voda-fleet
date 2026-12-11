@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 263;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 264;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -347,6 +347,9 @@ function doPost(e) {
       case "gpsStops":     // a truck's stops vs the schedule: admins, and whoever has Truck stops
         if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
         return json_(gpsStops_(req));
+      case "gpsFind":      // Address history: which truck was at an address, when (every truck, every day One Step keeps)
+        if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
+        return json_(gpsFind_(req));
       case "gpsStopsSet":
         if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return gpsStopsSet_(req); }));
@@ -2900,6 +2903,7 @@ function gpsTextCols_(sheet, n) {
 function gpsSync() {
   const sheet = SpreadsheetApp.getActive().getSheetByName("GPS");
   if (!sheet || sheet.getLastRow() < 2) return;
+  ghEnsureTimer_();   // Address history: its own timer reads every truck's stops, back 3 years
   const props = PropertiesService.getScriptProperties();
   const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "MMM d, yyyy h:mm a");
   let devices;
@@ -4111,6 +4115,175 @@ function stopPast_(days, note, estAll) {
         jobs: list.filter(function (x) { return x.kind === "job"; }).length, ests: list.filter(function (x) { return x.kind === "est"; }).length };
     });
   });
+}
+
+/* ---------------- Address history (Trucks › Address history, Admins and Truck stops) ----------------
+ * Every stop of every truck, ever (One Step keeps 3 years), in the "GPS history" tab: a row per stop (truck, device,
+ * from, to, where). A timer (gpsHistTick, every 10 minutes) reads One Step a month at a time: first the newest days
+ * (up to ~3 hours ago), then back in time until 3 years ago. A search reads only this tab: an address (pasted) is found
+ * on the map (Google), then every stop within the distance asked, or at the same house number and street. */
+const GH_SHEET = "GPS history";
+const GH_COLS = ["Truck id", "GPS device", "From", "To", "Lat", "Lng", "Address"];
+const GH_YEARS = 3;                  // One Step keeps 3 years
+const GH_STEP = 31 * 864e5;          // a month per read
+const GH_EDGE = 12 * 3600000;        // read 12 hours more on each side: a stop cut at the edge still has its own times
+const GH_LAG = 3 * 3600000;          // the newest days: up to 3 hours ago (One Step can report a little late)
+const GH_TICK_MS = 240e3;            // one timer run's time to read
+const GH_RADII = [60, 150, 400];     // Exact, Close, Nearby (meters)
+const GH_MAX = 600;                  // visits sent back at most (the newest)
+
+function ghSheet_(create) {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(GH_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(GH_SHEET);
+    sh.getRange(1, 1, 1, GH_COLS.length).setValues([GH_COLS]).setFontWeight("bold");
+    sh.setFrozenRows(1);
+    sh.getRange("A:B").setNumberFormat("@");
+  }
+  return sh;
+}
+/** The GPS devices on a truck: [{ device, truck }] (the GPS tab: Device ID with a Truck). */
+function ghDevices_() {
+  const gs = SpreadsheetApp.getActive().getSheetByName("GPS");
+  if (!gs || gs.getLastRow() < 2) return [];
+  const byUnit = {};
+  readTrucks_().forEach(function (x) { if (x.truck.unit) byUnit[String(x.truck.unit)] = String(x.truck.id); });
+  const out = [], seen = {};
+  gs.getRange(2, 1, gs.getLastRow() - 1, 3).getValues().forEach(function (r) {
+    const dev = String(r[1] || "").trim(), truck = byUnit[String(r[2] || "")];
+    if (dev && truck && !seen[dev]) { seen[dev] = 1; out.push({ device: dev, truck: truck }); }
+  });
+  return out;
+}
+function ghMark_() { try { const v = JSON.parse(PropertiesService.getScriptProperties().getProperty("GH_MARK") || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; } }
+function ghMarkSave_(m) { PropertiesService.getScriptProperties().setProperty("GH_MARK", JSON.stringify(m)); }
+/** The timer reading One Step (made once, the first time it's needed). */
+function ghEnsureTimer_() {
+  try {
+    if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "gpsHistTick"; }))
+      ScriptApp.newTrigger("gpsHistTick").timeBased().everyMinutes(10).create();
+  } catch (e) { /* made the next time */ }
+}
+/** One month of a device's stops, a..b (ms): the rows to keep (stops that start in a..b) and, reading forward,
+ *  where to start the next time (a stop still going isn't kept yet). */
+function ghRead_(dev, a, b, forward) {
+  const now = tmNow_().getTime(), qt = Math.min(b + GH_EDGE, now);
+  const got = stopFetch_(dev.device, new Date(a - GH_EDGE), new Date(qt));
+  const rows = [];
+  let next = b;
+  got.stops.forEach(function (x) {
+    if (!(x.f >= a && x.f < b)) return;
+    const still = (x.open || x.made) && x.t >= qt - 60000;
+    if (still && forward) { next = Math.min(next, x.f); return; }   // not over yet: read again next time
+    if (x.made && !forward) return;
+    rows.push([dev.truck, dev.device, x.f, x.t, isFinite(x.lat) ? Math.round(x.lat * 1e5) / 1e5 : "", isFinite(x.lng) ? Math.round(x.lng * 1e5) / 1e5 : "", x.a || ""]);
+  });
+  return { rows: rows, next: next };
+}
+/** The timer: reads One Step for a few minutes (the newest days first, then back a month at a time). */
+function gpsHistTick() {
+  const P = PropertiesService.getScriptProperties();
+  const was = Number(P.getProperty("GH_RUN") || 0);
+  if (was && Date.now() - was < GH_TICK_MS + 90e3) return;   // one already running
+  P.setProperty("GH_RUN", String(Date.now()));
+  try { ghTick_(Date.now() + GH_TICK_MS); } finally { P.deleteProperty("GH_RUN"); }
+}
+function ghTick_(until) {
+  const devs = ghDevices_();
+  if (!devs.length) return 0;
+  const sh = ghSheet_(true), mark = ghMark_();
+  const now = tmNow_().getTime(), cut = now - GH_LAG, limit = now - GH_YEARS * 365 * 864e5;
+  devs.forEach(function (d) { if (!mark[d.device]) mark[d.device] = { up: cut, back: cut }; mark[d.device].truck = d.truck; });
+  let reads = 0;
+  while (Date.now() < until) {
+    // the newest days first (any device more than 6 hours behind), then the one furthest from 3 years ago
+    let job = null;
+    devs.forEach(function (d) { const m = mark[d.device]; if (!job && !m.stop && cut - m.up > 6 * 3600000) job = { d: d, fw: true, a: m.up, b: Math.min(m.up + GH_STEP, cut) }; });
+    if (!job) devs.filter(function (d) { const m = mark[d.device]; return !m.done && !m.stop && m.back > limit; })
+      .sort(function (x, y) { return mark[y.device].back - mark[x.device].back; })
+      .slice(0, 1).forEach(function (d) { const m = mark[d.device]; job = { d: d, fw: false, a: Math.max(m.back - GH_STEP, limit), b: m.back }; });
+    if (!job) break;
+    const m = mark[job.d.device];
+    let got;
+    try { got = ghRead_(job.d, job.a, job.b, job.fw); }
+    catch (e) {
+      const msg = String(e && e.message || e);
+      m.err = msg.slice(0, 160);
+      if (/too many requests/i.test(msg)) { ghMarkSave_(mark); break; }   // One Step asks to wait: the next run
+      m.fails = (m.fails || 0) + 1;
+      if (m.fails >= 3) { if (job.fw) m.up = job.b; else m.back = job.a; m.fails = 0; }   // the same month fails 3 times: past it
+      ghMarkSave_(mark);
+      continue;
+    }
+    if (got.rows.length) sh.getRange(sh.getLastRow() + 1, 1, got.rows.length, GH_COLS.length).setValues(got.rows);
+    if (job.fw) m.up = Math.max(m.up, got.next); else { m.back = job.a; if (m.back <= limit) m.done = true; }
+    m.fails = 0; delete m.err;
+    reads++;
+    ghMarkSave_(mark);
+  }
+  return reads;
+}
+/** How far the history has been read: { from (the oldest day read, ms), to, trucks, done (of them all the way back) }. */
+function ghCover_() {
+  const mark = ghMark_(), devs = ghDevices_();
+  if (!devs.length) return { trucks: 0, done: 0, from: 0, to: 0 };
+  let from = 0, to = 0, done = 0;
+  devs.forEach(function (d) {
+    const m = mark[d.device];
+    if (!m) return;
+    if (m.done) done++;
+    from = Math.max(from, m.back);          // every truck read back at least to here
+    to = to ? Math.min(to, m.up) : m.up;
+  });
+  return { trucks: devs.length, done: done, from: from, to: to, started: Object.keys(mark).length > 0 };
+}
+/** An address pasted, as Google finds it: { lat, lng, a (Google's way of writing it), exact } (kept 6 hours). */
+function ghPlace_(q) {
+  const key = "ghq:" + String(q).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 200), cache = CacheService.getScriptCache();
+  const hit = cache.get(key);
+  if (hit) { try { return JSON.parse(hit); } catch (e) { /* look it up again */ } }
+  const r = Maps.newGeocoder().setRegion("us").geocode(q);
+  const best = r && r.results && r.results[0];
+  const g = best && best.geometry && best.geometry.location;
+  if (!g) return null;
+  const out = { lat: Number(g.lat), lng: Number(g.lng), a: String(best.formatted_address || "").replace(/, USA$/, "").slice(0, 160),
+    exact: (best.types || []).some(function (t) { return t === "street_address" || t === "premise" || t === "subpremise"; }) };
+  try { cache.put(key, JSON.stringify(out), 21600); } catch (e) { /* ignore */ }
+  return out;
+}
+/** Which trucks were at an address, when: { place, r, hits: [[truck id, from ms, to ms, meters away, the address One Step
+ *  wrote]], more, cover }. r: 60 (Exact), 150 (Close) or 400 (Nearby) meters; the same house number and street counts too. */
+function gpsFind_(req) {
+  const q = String(req.q || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (q.length < 4) return { ok: false, error: "bad_request" };
+  const r = GH_RADII.indexOf(Number(req.r)) !== -1 ? Number(req.r) : 150;
+  ghEnsureTimer_();
+  let place;
+  try { place = ghPlace_(q); } catch (e) { return { ok: false, error: "geo", message: String(e && e.message || e).slice(0, 200) }; }
+  if (!place) return { ok: false, error: "no_place" };
+  const keys = [stopExactKey_(place.a), stopExactKey_(q)].filter(Boolean);
+  const sameHouse = function (a) {
+    if (!a || !keys.length) return false;
+    const k = stopExactKey_(a);
+    if (!k) return false;
+    const p = k.split("|");
+    return keys.some(function (x) { const y = x.split("|"); return y[0] === p[0] && y[1] === p[1] && (!y[2] || !p[2] || y[2] === p[2]); });
+  };
+  const sh = ghSheet_(false), hits = [];
+  if (sh && sh.getLastRow() > 1) {
+    const dLat = (r + 50) / 111000, dLng = dLat / Math.max(0.2, Math.cos(place.lat * Math.PI / 180));
+    sh.getRange(2, 1, sh.getLastRow() - 1, GH_COLS.length).getValues().forEach(function (x) {
+      const lat = Number(x[4]), lng = Number(x[5]), has = x[4] !== "" && isFinite(lat) && isFinite(lng);
+      let m = NaN;
+      if (has && Math.abs(lat - place.lat) <= dLat && Math.abs(lng - place.lng) <= dLng) m = gpsDistM_(lat, lng, place.lat, place.lng);
+      const near = isFinite(m) && m <= r;
+      if (!near && !(x[6] && sameHouse(String(x[6])))) return;
+      hits.push([String(x[0]), Number(x[2]), Number(x[3]), isFinite(m) ? Math.round(m) : has ? Math.round(gpsDistM_(lat, lng, place.lat, place.lng)) : -1, String(x[6] || "").slice(0, 120)]);
+    });
+  }
+  hits.sort(function (a, b) { return b[1] - a[1]; });
+  return { ok: true, place: place, r: r, hits: hits.slice(0, GH_MAX), more: Math.max(0, hits.length - GH_MAX), cover: ghCover_() };
 }
 
 /** Admin: a truck's stops on day..to (≤ 14 days), each laid next to the schedule of the person driving it.
