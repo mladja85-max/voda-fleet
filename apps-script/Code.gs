@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 264;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 265;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7888,8 +7888,8 @@ function titanLocal_(v, tz) {
   return { day: t.slice(0, 10), min: Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)) };
 }
 /** { ok, from, to, today, at, ts: [[technician, day, job id, job #, business unit, dept, dispatched, arrived, done,
- *  canceled]] (minutes; null when not tapped), nj: [[person, day, event, start, end]], warn: { jobs, nonjob: error },
- *  more, ms }. */
+ *  canceled]] (minutes; null when not tapped), nj: [[person, day, event, start, end]], paid: [[person, day, paid minutes]]
+ *  (null when not read: paidErr), warn: { jobs, nonjob: error }, more, ms }. */
 function titanTime_(req) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
   const ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) && !isNaN(Date.parse(d + "T12:00:00Z")); };
@@ -7897,7 +7897,7 @@ function titanTime_(req) {
   if (!ok(from) || !ok(to) || from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > TITAN_TIME_DAYS) return { ok: false, error: "bad_request" };
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
-  const cache = CacheService.getScriptCache(), ck = "st_time_" + k.tenant + "_" + from + "_" + to;
+  const cache = CacheService.getScriptCache(), ck = "st_time2_" + k.tenant + "_" + from + "_" + to;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
   const dayAdd = function (d, n) { return new Date(Date.parse(d + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10); };
@@ -7940,7 +7940,24 @@ function titanTime_(req) {
     });
     nj.sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[3] - b[3]; });
   }
-  const out = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), ts: rows, nj: nj, warn: Object.keys(warn).length ? warn : null, more: !!ts.more, ms: REQ_ST_MS_ };
+  // paid hours: ServiceTitan's own (its payroll's gross pay items: each paid activity's paid duration, what its Payroll
+  // screen adds up as Total Paid Hours), by person and day. Not read: paidErr (the rest still shown, still kept)
+  const paidBy = {};
+  let paidErr = "";
+  const pr = titanAll_("/payroll/v2/tenant/{tenant}/gross-pay-items", { dateOnOrAfter: from + "T00:00:00Z", dateOnOrBefore: to + "T23:59:59Z", pageSize: 500 }, k, 30);
+  if (pr.error) paidErr = pr.error;
+  else pr.list.forEach(function (g) {
+    if (!g) return;
+    const hrs = Number(g.paidDurationHours != null ? g.paidDurationHours : g.paidDuration);
+    if (!isFinite(hrs) || hrs <= 0) return;
+    const day = String(g.date || g.startedOn || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < from || day > to) return;
+    const key = who(g.employeeId || g.technicianId) + "|" + day;
+    paidBy[key] = (paidBy[key] || 0) + hrs * 60;
+  });
+  const paid = Object.keys(paidBy).map(function (key) { const i = key.lastIndexOf("|"); return [key.slice(0, i), key.slice(i + 1), Math.round(paidBy[key])]; });
+  const out = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), ts: rows, nj: nj, paid: paidErr ? null : paid, paidErr: paidErr || undefined,
+    warn: Object.keys(warn).length ? warn : null, more: !!ts.more, ms: REQ_ST_MS_ };
   // kept a while (not when part couldn't be read)
   try { const t = JSON.stringify(out); if (t.length < 95000 && !out.warn) cache.put(ck, t, to >= today ? 5 * 60 : 30 * 60); } catch (e) { /* too big to keep */ }
   return out;
