@@ -10057,7 +10057,10 @@ const CAL_VIEWS = [["day", "Day"], ["week", "Week"], ["mf", "Monday–Friday"], 
 const titanCal = Object.assign({ view: "week", by: "emp", breaks: false }, store.get(K_TITAN_CAL) || {}, { day: "", data: {}, busy: "", err: "", tech: "", bulk: false, pick: new Set(), plan: new Map() });
 const calKey = ev => `${ev[0]}|${ev[1]}`;
 /** Who's on it: as planned here (Edit assignment, not saved yet), else as it is in its CRM. */
-const calTechs = ev => titanCal.plan.get(calKey(ev)) || ev[8] || [];
+/** Who's on a visit, the highest ranked first (their role in Employees: Supervisor, Estimator, tech 3, 2, 1, Assistant):
+ *  he gives the visit its colour and comes first in its initials and lists. The same rank: as the CRM lists them. */
+let calRankNow = {};
+const calTechs = ev => { const l = titanCal.plan.get(calKey(ev)) || ev[8] || []; return l.length < 2 ? l : l.map((t, i) => [t, i]).sort((a, b) => (calRankNow[b[0]] || 0) - (calRankNow[a[0]] || 0) || a[1] - b[1]).map(x => x[0]); };
 function calRange() {
   const today = lbToday();
   if (!titanCal.day) titanCal.day = today;
@@ -10420,6 +10423,7 @@ function calLabel(r) {
 }
 function renderTitanCal(box) {
   calHoverOff(true);
+  { const d0 = titanCal.data[calRange().key]; calRankNow = (d0 && d0.rank) || {}; }
   if ($("jobPg")) setTimeout(calJobDraw, 0);   // (its photos read since: drawn again)
   const r = calRange(), d = titanCal.data[r.key], busy = titanCal.busy === r.key, today = lbToday(), phone = window.matchMedia("(max-width: 760px)").matches;
   if (apiLevel && !busy && !titanCal.busy && !titanCal.err && (!d || (r.to >= today && r.from <= today && Date.now() - (d.got || 0) > CAL_STALE))) setTimeout(() => titanCalLoad(r), 0);
@@ -30182,7 +30186,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 458;                   // the same number as sw.js's CACHE ("voda-fleet-v458"): both go up with every change
+const APP_BUILD = 459;                   // the same number as sw.js's CACHE ("voda-fleet-v459"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

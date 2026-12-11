@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 253;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 254;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6920,8 +6920,8 @@ function calPhones_(out) {
 function calHubColors_(out) {
   let roster = [];
   try { roster = estRoster_().filter(function (p) { return p && p.name; }); } catch (e) { return; }
-  out.src.hub = 0;
-  if (!roster.some(function (p) { return p.color; })) return;
+  out.src.hub = 0; out.rank = {};
+  if (!roster.some(function (p) { return p.color || p.role; })) return;
   const names = {};
   Object.keys(out.colors).concat(out.people || []).forEach(function (n) { names[n] = 1; });
   out.ev.forEach(function (e) { (e[8] || []).forEach(function (n) { names[n] = 1; }); });
@@ -6931,8 +6931,11 @@ function calHubColors_(out) {
     let p = roster.filter(function (x) { return [x.name].concat(x.aka || []).map(low).indexOf(l) !== -1; })[0];
     if (!p) { const f = roster.filter(function (x) { return [x.name].concat(x.aka || []).some(function (y) { return low(y).split(" ")[0] === first; }); }); if (f.length === 1) p = f[0]; }
     if (p && p.color) { out.colors[n] = p.color; out.src.hub++; }
+    if (p && CAL_RANK[p.role]) out.rank[n] = CAL_RANK[p.role];   // (the highest ranked on a visit: its colour)
   });
 }
+/** How high each role (Employees) ranks: the highest ranked technician on a visit gives it his colour. */
+const CAL_RANK = { supervisor: 6, estimator: 5, rest3: 4, clean3: 4, rest2: 3, clean2: 3, rest1: 2, clean1: 2, assistant: 1 };
 /* ---------- ServiceTitan › Clients › Photos & files: every photo, video and file on a client's jobs, estimates and
    client page, in both systems, to see in the app. Housecall Pro's come with their own link (the app shows them from
    there); ServiceTitan's are read through here, one at a time, and not kept. ---------- */
