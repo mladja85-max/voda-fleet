@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 244;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 245;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -489,6 +489,9 @@ function doPost(e) {
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
+      case "titanCal":    // the ServiceTitan tab › Calendar (Admins): a week's visits from both CRMs, in their technicians' colours
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(titanCal_(req));
       case "titanProd":   // the ServiceTitan tab › Production (Admins, a test): each technician's days, jobs and revenue
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanDay_(Object.assign({}, req, { prod: true })));
@@ -6607,6 +6610,125 @@ function finderHcProject_(cur, tz) {
       cents: Math.round(Number(x.total_amount) || 0), due: Math.max(0, Math.round(Number(x.outstanding_balance) || 0)), lines: lines, cur: id === cur.id };
   });
   return { visits: visits, cents: visits.reduce(function (s, v) { return s + v.cents; }, 0), due: visits.reduce(function (s, v) { return s + v.due; }, 0), n: visits.length };
+}
+/* ---------- ServiceTitan › Calendar (Admins): the visits of a week (or a day) from both CRMs on one calendar —
+   ServiceTitan's appointments (its imported copies of Housecall Pro's history left out) and its non-job events, and
+   Housecall Pro's scheduled jobs and estimates. Each in its first technician's colour, as ServiceTitan's Schedule Board
+   does: the colour set in ServiceTitan (Settings › People › Technicians) when its API gives it, else the same person's
+   colour in Housecall Pro, else none (the app gives them one of its own, the same each time). Read only. ---------- */
+const CAL_MAX_DAYS = 14, CAL_KEEP_S = 120;
+const calHex_ = function (v) { const t = String(v || "").trim(); return /^#?[0-9a-f]{6}$/i.test(t) ? (t[0] === "#" ? t : "#" + t).toLowerCase() : ""; };
+const calColorOf_ = function (x) { return x ? calHex_(x.color) || calHex_(x.colorCode) || calHex_(x.hexColor) || calHex_(x.tagColor) || calHex_(x.badgeColor) || calHex_(x.dispatchColor) : ""; };
+/** { tech: { name: "#rrggbb" }, bu: { business unit id: "#rrggbb" } }: the colours set in ServiceTitan on its technicians
+ *  and its business units (any of the fields a colour could come in). */
+function calStColors_(k, fresh) {
+  const C = CacheService.getScriptCache(), ck = "cal_stc3_" + k.tenant;
+  if (!fresh) { const c = C.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const out = { tech: {}, bu: {}, names: [] };
+  const r = titanAll_("/settings/v2/tenant/{tenant}/technicians", { pageSize: 200, active: "Any" }, k, 5);
+  if (!r.error) r.list.forEach(function (x) {
+    if (!x || !x.name) return;
+    const n = String(x.name).replace(/\s+/g, " ").trim(), c = calColorOf_(x);
+    if (c) out.tech[n] = c;
+    if (x.active !== false) out.names.push(n);   // (who can be assigned)
+  });
+  const b = titanAll_("/settings/v2/tenant/{tenant}/business-units", { pageSize: 200, active: "Any" }, k, 5);
+  if (!b.error) b.list.forEach(function (x) { const c = calColorOf_(x); if (x && x.id != null && c) out.bu[String(x.id)] = c; });
+  try { C.put(ck, JSON.stringify(out), 21600); } catch (e) { /* read each time */ }
+  return out;
+}
+/** { c: { name: "#rrggbb" }, n: [names] }: Housecall Pro's employees and their colours. */
+function calHcColors_(fresh) {
+  const C = CacheService.getScriptCache(), ck = "cal_hcc2";
+  if (!fresh) { const c = C.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const out = { c: {}, n: [] }, r = hcpPages_("/employees", { page_size: 100 }, function (d) { return Array.isArray(d && d.employees) ? d.employees : []; }, 5);
+  if (!r.error) r.items.forEach(function (e) { const n = [e && e.first_name, e && e.last_name].filter(Boolean).join(" ").replace(/\s+/g, " ").trim(), c = calHex_(e && e.color_hex); if (n) { out.n.push(n); if (c) out.c[n] = c; } });
+  try { C.put(ck, JSON.stringify(out), 21600); } catch (e) { /* read each time */ }
+  return out;
+}
+/** { ok, from, to, at, ev: [[sys, id, job id, customer id, start, end (ISO), client, what, [technicians], status (s
+ *  scheduled, d dispatched, w working, c done), flags ("p" a project's, "n" not a job, "e" an estimate), address,
+ *  job / invoice #, its business unit's colour]], colors: { technician: "#rrggbb" }, src: { st, hc, bu } (how many
+ *  colours came from where), people: [who can be assigned], warn }. An event's colour: its first technician's, else its
+ *  business unit's. */
+function titanCal_(req) {
+  const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
+  if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
+  const C = CacheService.getScriptCache(), ck = "cal_" + from + "_" + to;
+  if (!req.fresh) { const c = C.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
+  const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
+  // ---- ServiceTitan
+  const k = titanKeys_();
+  if (!k.missing.length) {
+    const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(from), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 10);
+    if (ap.error) out.warn.st = ap.error;
+    else {
+      const live = ap.list.filter(function (a) { return a && a.id != null && !/cancel/i.test(String(a.status || "")); });
+      const ids = live.map(function (a) { return String(a.id); });
+      const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", live.map(function (a) { return String(a.jobId || ""); }).filter(Boolean), k);
+      const asg = ids.length ? titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", ids, k) : { list: [] };
+      const jobs = {}, techs = {};
+      if (!jr.error) jr.list.forEach(function (j) { jobs[String(j.id)] = j; });
+      if (!asg.error) asg.list.forEach(function (a) { const id = String(a && a.appointmentId), n = name(a && a.technicianName); if (n && a.active !== false) { const l = techs[id] || (techs[id] = []); if (l.indexOf(n) < 0) l.push(n); } });
+      else out.warn.techs = asg.error;
+      const custIds = [], locIds = [];
+      Object.keys(jobs).forEach(function (id) { const j = jobs[id]; if (j.customerId) custIds.push(String(j.customerId)); if (j.locationId) locIds.push(String(j.locationId)); });
+      const cr = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", custIds.filter(function (x, i, a) { return a.indexOf(x) === i; }), k);
+      const lr = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", locIds.filter(function (x, i, a) { return a.indexOf(x) === i; }), k);
+      const cust = {}, loc = {};
+      if (!cr.error) cr.list.forEach(function (c) { cust[String(c.id)] = name(c.name); });
+      if (!lr.error) lr.list.forEach(function (l) { const a = l.address || {}; loc[String(l.id)] = [a.street, a.city].filter(Boolean).join(", "); });
+      const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {}, hasHc = !!PropertiesService.getScriptProperties().getProperty("HCP_API_KEY");
+      const sc = calStColors_(k, !!req.fresh);
+      live.forEach(function (a) {
+        const j = jobs[String(a.jobId || "")] || {};
+        if (hasHc && /imported default/i.test(String(bu[String(j.businessUnitId || "")] || ""))) return;   // its copy of Housecall Pro's history: shown from Housecall Pro
+        const st = String(a.status || "").toLowerCase();
+        out.ev.push(["st", String(a.id), String(a.jobId || ""), String(j.customerId || ""), String(a.start || ""), String(a.end || a.arrivalWindowEnd || ""),
+          cust[String(j.customerId || "")] || "", jt[String(j.jobTypeId || "")] || stText_(j.summary || "").slice(0, 60), techs[String(a.id)] || [],
+          /done|complete/.test(st) ? "c" : /working|arriv/.test(st) ? "w" : /dispatch/.test(st) ? "d" : "s", j.projectId ? "p" : "", loc[String(j.locationId || "")] || "", String(j.jobNumber || ""),
+          sc.bu[String(j.businessUnitId || "")] || ""]);   // its business unit's colour (no technician's)
+      });
+      // what isn't a job (a meeting, time off, a meal): grey
+      const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", { startsOnOrAfter: titanUtc_(from), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 5);
+      if (!nj.error) {
+        const people = titanPeople_(k, false);
+        nj.list.forEach(function (x) {
+          if (!x || x.id == null || x.active === false || !x.start) return;
+          const p = String(x.duration || "").split(":").map(Number), mins = (p[0] || 0) * 60 + (p[1] || 0), end = mins ? new Date(Date.parse(x.start) + mins * 60000).toISOString() : "";
+          out.ev.push(["st", "n" + x.id, "", "", String(x.start), end, name(x.name) || "Event", stText_(x.summary || "").slice(0, 60), x.technicianId != null && people[String(x.technicianId)] ? [people[String(x.technicianId)]] : [], "s", "n", "", ""]);
+        });
+      }
+      Object.keys(sc.tech).forEach(function (n) { out.colors[n] = sc.tech[n]; out.src.st++; });
+      out.people = (sc.names || []).slice();
+      out.src.bu = Object.keys(sc.bu).length;
+    }
+  }
+  // ---- Housecall Pro
+  if (PropertiesService.getScriptProperties().getProperty("HCP_API_KEY")) {
+    const q = { scheduled_start_min: hcpDayStart_(from), scheduled_start_max: hcpDayStart_(tmAddDays_(to, 1)), page_size: 100 };
+    const add = function (x, kind) {
+      const sc = x && x.schedule || {}, ws = String(x.work_status || x.status || "").toLowerCase();
+      if (!x || !x.id || !sc.scheduled_start || /cancel/.test(ws)) return;
+      const c = x.customer || {}, a = x.address || {};
+      const client = name(c.company && !c.first_name ? c.company : [c.first_name, c.last_name].filter(Boolean).join(" ")) || name(c.company);
+      const what = kind === "e" ? "Estimate" : (hcpJobType_(x) || name(x.description).slice(0, 60));
+      out.ev.push(["hc", String(x.id), String(x.id), String(c.id || ""), String(sc.scheduled_start), String(sc.scheduled_end || ""), client, what,
+        (Array.isArray(x.assigned_employees) ? x.assigned_employees : []).map(function (e) { return name([e.first_name, e.last_name].filter(Boolean).join(" ")); }).filter(Boolean),
+        /complete/.test(ws) ? "c" : /progress/.test(ws) ? "w" : "s", kind, [a.street, a.city].filter(Boolean).join(", "), String(x.invoice_number || x.estimate_number || "")]);
+    };
+    const hj = hcpPages_("/jobs", q, function (d) { return Array.isArray(d && d.jobs) ? d.jobs : []; }, 5);
+    if (hj.error) out.warn.hc = hj.error; else hj.items.forEach(function (x) { add(x, ""); });
+    const he = hcpPages_("/estimates", q, function (d) { return Array.isArray(d && d.estimates) ? d.estimates : []; }, 3);
+    if (!he.error) he.items.forEach(function (x) { add(x, "e"); });
+    const hc = calHcColors_(!!req.fresh); Object.keys(hc.c).forEach(function (n) { if (!out.colors[n]) { out.colors[n] = hc.c[n]; out.src.hc++; } });
+    if (!out.people || !out.people.length) out.people = hc.n.slice();   // (who can be assigned: ServiceTitan's, else Housecall Pro's)
+  }
+  out.ev.sort(function (a, b) { return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0; });
+  out.at = new Date().toISOString(); out.ms = Date.now() - t0;
+  try { C.put(ck, JSON.stringify(out), CAL_KEEP_S); } catch (e) { /* too big to keep */ }
+  return out;
 }
 /* ---------- ServiceTitan › Clients › Photos & files: every photo, video and file on a client's jobs, estimates and
    client page, in both systems, to see in the app. Housecall Pro's come with their own link (the app shows them from
