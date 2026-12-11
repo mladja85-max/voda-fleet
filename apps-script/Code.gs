@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 265;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 266;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -473,7 +473,10 @@ function doPost(e) {
         return json_(titanCalls_(req));
       case "titanTime":   // the ServiceTitan tab › Timesheets (Admins): a period's job and non-job timesheets
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
-        return json_(titanTime_(req));
+        { const tr = titanTime_(req); if (tr && tr.ok) tr.skip = tsSkip_(); return json_(tr); }
+      case "titanTimeSkip":   // Timesheets: the people not counted (office staff, supervisors, a placeholder), the same for every Admin
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(tsSkipSet_(req));
       case "titanDay":    // the ServiceTitan tab (Admins): a day's jobs, straight from ServiceTitan
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanDay_(req));
@@ -7945,8 +7948,10 @@ function titanTime_(req) {
   const paidBy = {};
   let paidErr = "";
   const pr = titanAll_("/payroll/v2/tenant/{tenant}/gross-pay-items", { dateOnOrAfter: from + "T00:00:00Z", dateOnOrBefore: to + "T23:59:59Z", pageSize: 500 }, k, 30);
+  const paidSeen = { items: 0, hours: 0, keys: [] };
   if (pr.error) paidErr = pr.error;
   else pr.list.forEach(function (g) {
+    if (g && typeof g === "object") { paidSeen.items++; if (!paidSeen.keys.length) paidSeen.keys = Object.keys(g).slice(0, 40); }
     if (!g) return;
     const hrs = Number(g.paidDurationHours != null ? g.paidDurationHours : g.paidDuration);
     if (!isFinite(hrs) || hrs <= 0) return;
@@ -7954,13 +7959,27 @@ function titanTime_(req) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < from || day > to) return;
     const key = who(g.employeeId || g.technicianId) + "|" + day;
     paidBy[key] = (paidBy[key] || 0) + hrs * 60;
+    paidSeen.hours++;
   });
   const paid = Object.keys(paidBy).map(function (key) { const i = key.lastIndexOf("|"); return [key.slice(0, i), key.slice(i + 1), Math.round(paidBy[key])]; });
-  const out = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), ts: rows, nj: nj, paid: paidErr ? null : paid, paidErr: paidErr || undefined,
+  const out = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), ts: rows, nj: nj, paid: paidErr ? null : paid, paidErr: paidErr || undefined, paidSeen: paidErr ? undefined : paidSeen,
     warn: Object.keys(warn).length ? warn : null, more: !!ts.more, ms: REQ_ST_MS_ };
   // kept a while (not when part couldn't be read)
   try { const t = JSON.stringify(out); if (t.length < 95000 && !out.warn) cache.put(ck, t, to >= today ? 5 * 60 : 30 * 60); } catch (e) { /* too big to keep */ }
   return out;
+}
+
+/** Timesheets: the people an Admin took off (not counted anywhere on the page): their names, as ServiceTitan writes them. */
+function tsSkip_() {
+  try { const v = JSON.parse(PropertiesService.getScriptProperties().getProperty("TS_SKIP") || "[]"); return Array.isArray(v) ? v.map(String) : []; } catch (e) { return []; }
+}
+function tsSkipSet_(req) {
+  if (!Array.isArray(req.names)) return { ok: false, error: "bad_request" };
+  const names = req.names.map(function (x) { return String(x || "").replace(/\s+/g, " ").trim().slice(0, 60); })
+    .filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, 200);
+  const P = PropertiesService.getScriptProperties();
+  if (names.length) P.setProperty("TS_SKIP", JSON.stringify(names)); else P.deleteProperty("TS_SKIP");
+  return { ok: true, skip: names };
 }
 
 /* ---------- ServiceTitan › Calls (Admins): the calls on numbers connected to ServiceTitan ----------

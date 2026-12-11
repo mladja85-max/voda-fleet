@@ -3138,6 +3138,9 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .titan-note b { color: #c2410c; }
 .titan-when { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .titan-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; } .titan-tiles.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.ts-who { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0 12px; }
+.ts-who-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 14px; margin: 8px 0; } .ts-who-i { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.ts-who-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .titan-stv { display: block; font-size: .72rem; color: var(--muted); font-weight: 400; white-space: nowrap; }
 .titan-tile .dash-k { display: flex; align-items: center; }
 .titan-sub-l { margin: -4px 0 0; color: var(--muted); font-size: .9rem; } .titan-sub-l b { color: var(--ink); }
@@ -12177,7 +12180,16 @@ function renderTitanEst(box) {
 const TITAN_TIME_API = 182;                               // the Google script version that reads timesheets
 const K_TITAN_TIME = "voda.titanTime";
 const TITAN_T_PER = { day: "Day", week: "Week", two: "2 weeks", month: "Month", year: "Year", dates: "Dates" };
-const titanT = Object.assign({ per: "week", off: 0, from: "", to: "", who: "", grp: "all" }, store.get(K_TITAN_TIME) || {}, { data: {}, busy: "", err: "", more: 0 });
+const titanT = Object.assign({ per: "week", off: 0, from: "", to: "", who: "", grp: "all" }, store.get(K_TITAN_TIME) || {}, { data: {}, busy: "", err: "", more: 0, skip: null, pick: null, saving: false, skipErr: "" });
+const TS_SKIP_API = 266;   // the Google script that keeps who isn't counted on Timesheets
+/** Timesheets › Who's counted: save the people not counted (the same for every Admin). */
+async function titanTSkipSave(names) {
+  titanT.saving = true; titanT.skipErr = ""; renderTitan();
+  try { const r = await api("titanTimeSkip", { names }); titanT.skip = r.skip || []; titanT.pick = null; }
+  catch (e) { titanT.skipErr = e && e.error === "offline" ? "You're offline: not saved." : "Couldn't save. Try again."; }
+  titanT.saving = false;
+  if (titanOn()) renderTitan();
+}
 const titanTSave = () => store.set(K_TITAN_TIME, { per: titanT.per, off: titanT.off, from: titanT.from, to: titanT.to, who: titanT.who, grp: titanT.grp });
 /** Minutes as "7h 25m"; "–" for none. */
 const titanDur = m => { m = Math.round(m || 0); return m <= 0 ? "–" : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`; };
@@ -12337,7 +12349,10 @@ function renderTitanTime(box) {
   if (!d) return wait(...(titanT.err
     ? [h("p", { class: "dlg-err", id: "titanErr", text: titanT.err }), h("button", { class: "btn small", type: "button", onclick: () => { titanT.err = ""; titanTimeLoad(r.from, r.end, true); } }, "Try again")]
     : [h("p", { class: "loading", text: "Reading ServiceTitan's timesheets… (a year takes up to a few minutes)" })]));
-  const days = titanTDays(d, today);
+  // who isn't counted (office staff, supervisors, a placeholder): off every number and list here
+  const skip = new Set(titanT.skip || d.skip || []);
+  const allDays = titanTDays(d, today), days = allDays.filter(o => !skip.has(o.who));
+  const everyone = [...new Set(allDays.map(o => o.who))].sort((a, b) => a.localeCompare(b));
   // people: each one's days added up; his department: where most of his visits were
   const byWho = new Map();
   for (const o of days) { if (!byWho.has(o.who)) byWho.set(o.who, []); byWho.get(o.who).push(o); }
@@ -12357,7 +12372,12 @@ function renderTitanTime(box) {
   const shown = people.filter(x => grp === "all" || x.dept === grp).sort((a, b) => b.span - a.span || a.who.localeCompare(b.who));
   const who = titanT.who && shown.some(x => x.who === titanT.who) ? titanT.who : "";
   const tot = k => shown.reduce((n, x) => n + (x[k] || 0), 0), hours = tot("span"), nDays = tot("days");
-  const hasPaid = Array.isArray(d.paid);   // ServiceTitan's paid hours read (the Google script 265 and later, with Payroll read)
+  // ServiceTitan's paid hours read (the Google script 265 and later, with Payroll read) and some came: a Paid tile and column
+  const paidNone = Array.isArray(d.paid) && !d.paid.length, hasPaid = Array.isArray(d.paid) && !paidNone;
+  const ps = d.paidSeen || {};
+  const paidNote = paidNone ? h("p", { class: "meta titan-warn", id: "titanTPaidNone", text: ps.items
+    ? `Paid hours: ServiceTitan sent ${fmt(ps.items)} pay item${ps.items === 1 ? "" : "s"} for these days, none with paid hours${ps.keys && ps.keys.length ? ` (what it sends: ${ps.keys.join(", ")})` : ""}. Send this to have it read right.`
+    : "Paid hours: ServiceTitan sent no pay items for these days (its payroll's gross pay). Hourly pay may not be set up there, or its $0 items hidden." }) : null;
   const pctOf = m => (hours ? `${Math.round(m / hours * 100)}% of the hours` : "");
   const tile = (id, name, big, line, sub) => h("div", { class: "dash-card titan-tile", id },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: name }), sub ? h("small", { class: "meta", text: sub }) : null),
@@ -12372,8 +12392,22 @@ function renderTitanTime(box) {
     GRPS.map(([k, t]) => h("button", { type: "button", class: "rps-chip" + (k === grp ? " on" : ""), "data-k": k, "aria-pressed": String(k === grp), onclick: () => { titanT.grp = k; titanT.who = ""; go(); } },
       k !== "all" ? h("i", { class: "rev-dot " + k }) : null, t))) : null;
   const warnEl = (id, w, what, fix) => (w ? h("p", { class: "dlg-err titan-warn", id, text: w === "st_forbidden" ? `${what} couldn't be read: ${fix}` : `${what} couldn't be read: ${titanErr({ error: w })}` }) : null);
+  const canSkip = !apiLevel || apiLevel >= TS_SKIP_API;
+  const pick = titanT.pick;   // the checklist open: the names ticked (counted)
+  const whoPanel = !pick ? null : h("div", { class: "ts-who", id: "titanTWho" },
+    h("p", { class: "meta", text: "Untick whoever shouldn't be on Timesheets (office staff, supervisors, a placeholder). Saved for every Admin." }),
+    h("div", { class: "ts-who-list" }, [...new Set([...everyone, ...skip])].sort((a, b) => a.localeCompare(b)).map(n => h("label", { class: "ts-who-i" },
+      h("input", { type: "checkbox", checked: pick.has(n), onchange: e => { if (e.target.checked) pick.add(n); else pick.delete(n); } }), h("span", { text: n })))),
+    h("div", { class: "ts-who-acts" },
+      h("button", { class: "btn small primary", type: "button", id: "titanTWhoSave", disabled: titanT.saving, onclick: () => titanTSkipSave([...new Set([...everyone, ...skip])].filter(n => !pick.has(n))) }, titanT.saving ? "Saving…" : "Save"),
+      h("button", { class: "btn small", type: "button", onclick: () => { titanT.pick = null; titanT.skipErr = ""; renderTitan(); } }, "Cancel"),
+      titanT.skipErr ? h("span", { class: "dlg-err", text: titanT.skipErr }) : null));
+  const skipped = [...skip].filter(n => everyone.includes(n));
   const peopleCard = h("section", { class: "dash-card titan-card" },
-    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "People" }), h("small", { class: "meta", text: "tap one for their days" })),
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "People" }), h("small", { class: "meta", text: "tap one for their days" }),
+      canSkip ? h("button", { class: "btn small", type: "button", id: "titanTWhoBtn", "aria-expanded": String(!!pick), onclick: () => { titanT.pick = pick ? null : new Set(everyone.filter(n => !skip.has(n))); renderTitan(); } }, "Who's counted") : null),
+    whoPanel,
+    skipped.length && !pick ? h("p", { class: "meta", id: "titanTSkipped", text: `Not counted: ${skipped.join(", ")}` }) : null,
     grpChips,
     shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanTPeople" },
       h("thead", null, h("tr", null, h("th", { text: "Technician" }), h("th", { class: "n", text: "Days" }), h("th", { class: "n", text: "Hours" }), hasPaid ? h("th", { class: "n", text: "Paid" }) : null, h("th", { class: "n ph-no", text: "On jobs" }),
@@ -12422,6 +12456,7 @@ function renderTitanTime(box) {
     warnEl("titanTJobsWarn", d.warn && d.warn.jobs, "Job numbers and departments", "tick Read for Job Planning (jobs) in VODA Hub's API scopes, then approve it again in ServiceTitan."),
     warnEl("titanTNjWarn", d.warn && d.warn.nonjob, "Non-job time", "tick Read for Payroll in VODA Hub's API scopes, then approve it again in ServiceTitan."),
     warnEl("titanTPaidWarn", d.paidErr, "Paid hours", "tick Read for Payroll in VODA Hub's API scopes, then approve it again in ServiceTitan."),
+    paidNote,
     tiles, h("div", { class: "titan-two titan-tt" }, peopleCard, daysCard), how].filter(Boolean));
 }
 /* ---------- ServiceTitan › Calls (Admins): the calls on phone numbers connected to ServiceTitan ----------
@@ -30584,7 +30619,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 478;                   // the same number as sw.js's CACHE ("voda-fleet-v478"): both go up with every change
+const APP_BUILD = 479;                   // the same number as sw.js's CACHE ("voda-fleet-v479"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
