@@ -10125,7 +10125,7 @@ const CAL_SVG = {
 const calIco = k => { const x = h("span", { class: "ce-ico", "aria-hidden": "true" }); x.innerHTML = `<svg viewBox="0 0 24 24" fill="${k === "n" ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${CAL_SVG[k]}</svg>`; return x; };
 const calHr = hh => `${hh % 12 || 12}${hh % 24 < 12 ? "am" : "pm"}`;
 const CAL_VIEWS = [["day", "Day"], ["week", "Week"], ["mf", "Monday–Friday"], ["month", "Month"]];
-const titanCal = Object.assign({ view: "week", breaks: false, dept: "" }, store.get(K_TITAN_CAL) || {}, { by: "emp", day: "", data: {}, busy: "", err: "", who: new Set(), whoOpen: false, bulk: false, pick: new Set(), plan: new Map() });
+const titanCal = Object.assign({ view: "week", breaks: false, dept: "" }, store.get(K_TITAN_CAL) || {}, { by: "emp", day: "", data: {}, busy: "", err: "", who: new Set(), whoOpen: false, ns: "", bulk: false, pick: new Set(), plan: new Map() });
 const calKey = ev => `${ev[0]}|${ev[1]}`;
 /** Who's on it: as planned here (Edit assignment, not saved yet), else as it is in its CRM. */
 /** Who's on a visit, the highest ranked first (their role in Employees: Supervisor, Estimator, tech 3, 2, 1, Assistant):
@@ -10595,7 +10595,12 @@ function renderTitanCal(box) {
   const inView = ev => (titanCal.view === "month" ? calDayOf(ev[4]).slice(0, 7) === (r.month || "").slice(0, 7) : calDayOf(ev[4]) >= r.from && calDayOf(ev[4]) <= r.to);
   const nOpen = all.filter(ev => isOpen(ev) && inView(ev)).length;
   if (titanCal.open && !nOpen) titanCal.open = false;
-  const list = titanCal.open ? all.filter(isOpen) : who.size ? all.filter(ev => calTechs(ev).some(t => who.has(t))) : all;
+  // Estimates not sent / Invoices not sent (what the script found: ev[22], ev[23])
+  const notSent = { e: ev => ev[22] === "n", i: ev => ev[23] === "n" };
+  const nNs = { e: all.filter(ev => notSent.e(ev) && inView(ev)).length, i: all.filter(ev => notSent.i(ev) && inView(ev)).length };
+  if (titanCal.ns && !nNs[titanCal.ns]) titanCal.ns = "";
+  const list0 = titanCal.open ? all.filter(isOpen) : who.size ? all.filter(ev => calTechs(ev).some(t => who.has(t))) : all;
+  const list = titanCal.ns ? list0.filter(notSent[titanCal.ns]) : list0;
   const tcol = t => (d && d.colors && d.colors[t]) || CAL_BLUE;
   const pickDay = h("input", { type: "date", class: "cal-dpick", id: "calDay", value: titanCal.day || today, tabindex: "-1", "aria-hidden": "true",
     onchange: e => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) { titanCal.day = e.target.value; titanCal.err = ""; renderTitan(); } } });
@@ -10607,12 +10612,18 @@ function renderTitanCal(box) {
       h("button", { class: "cal-arrow", type: "button", id: "calPrev", "aria-label": "Earlier", onclick: () => go(-1) }, "‹"),
       h("button", { class: "cal-arrow", type: "button", id: "calNext", "aria-label": "Later", onclick: () => go(1) }, "›"),
       h("span", { class: "cal-lwrap" }, h("button", { class: "cal-label", type: "button", id: "calLabel", title: "Pick a day", onclick: () => { try { pickDay.showPicker(); } catch (e) { pickDay.focus(); pickDay.click(); } } }, calLabel(r), h("i", { class: "cal-caret", text: "▾" })), pickDay),
+      d ? h("span", { class: "cal-depts cal-ns", role: "group", "aria-label": "Not sent" }, [["e", "Estimates not sent"], ["i", "Invoices not sent"]].map(([k, t]) => {
+        const unknown = k === "e" && d.estSent && !d.estSent.known && !nNs.e;   // (ServiceTitan says nothing about sending them)
+        return h("button", { class: "cal-open" + (titanCal.ns === k ? " on" : ""), type: "button", id: `calNs${k.toUpperCase()}`, "aria-pressed": String(titanCal.ns === k), disabled: !nNs[k] && titanCal.ns !== k,
+          title: unknown ? "ServiceTitan doesn't say which of this week's estimates were sent" : nNs[k] ? `Only the visits whose ${k === "e" ? "estimate" : "invoice"} wasn't sent` : `Every ${k === "e" ? "estimate" : "invoice"} here was sent`,
+          onclick: () => { titanCal.ns = titanCal.ns === k ? "" : k; if (titanCal.ns) titanCal.open = false; titanCal.err = ""; renderTitan(); } }, t, h("i", { class: "cal-opn", text: unknown ? "?" : String(nNs[k]) }));
+      })) : null,
       h("span", { class: "cal-right" },
         d ? h("span", { class: "cal-depts", role: "group", "aria-label": "Department" }, [["c", "Cleaning"], ["r", "Restoration"]].map(([k, t]) => h("button", { class: "cal-open cal-dept" + (dept === k ? " on" : ""), type: "button", id: `calDept${k.toUpperCase()}`, "data-k": k, "aria-pressed": String(dept === k),
           title: dept === k ? "Everyone again" : `Only ${t}'s technicians and their visits`, onclick: () => { titanCal.dept = dept === k ? "" : k; titanCal.who.clear(); save(); renderTitan(); } }, t))) : null,
         d ? h("button", { class: "cal-open" + (titanCal.open ? " on" : ""), type: "button", id: "calOpen", "aria-pressed": String(!!titanCal.open), disabled: !nOpen && !titanCal.open,
           title: nOpen ? "Only the visits with no technician" : "Every visit has a technician",
-          onclick: () => { titanCal.open = !titanCal.open; if (titanCal.open) titanCal.who.clear(); titanCal.err = ""; renderTitan(); } }, "Unassigned", h("i", { class: "cal-opn", text: String(nOpen) })) : null,
+          onclick: () => { titanCal.open = !titanCal.open; if (titanCal.open) { titanCal.who.clear(); titanCal.ns = ""; } titanCal.err = ""; renderTitan(); } }, "Unassigned", h("i", { class: "cal-opn", text: String(nOpen) })) : null,
         techs.length ? calWhoEl(d, techs, tcol) : null,
         sel("calView", "", CAL_VIEWS, titanCal.view, v => { titanCal.view = v; save(); titanCal.err = ""; renderTitan(); }),
         h("button", { class: "cal-icon", type: "button", id: "calFresh", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: () => titanCalLoad(r, true) }, busy ? "…" : "↻"),
@@ -30359,7 +30370,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 468;                   // the same number as sw.js's CACHE ("voda-fleet-v468"): both go up with every change
+const APP_BUILD = 469;                   // the same number as sw.js's CACHE ("voda-fleet-v469"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

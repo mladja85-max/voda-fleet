@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 258;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 259;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6856,6 +6856,7 @@ function titanCal_(req) {
   }
   calHubColors_(out);
   calGroups_(out, sc);
+  try { calInvSent_(out, k); } catch (e) { out.warn.sent = "read"; }
   calPhones_(out);
   out.ev.sort(function (a, b) { return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0; });
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
@@ -6979,7 +6980,7 @@ function calStEstAmts_(out, jobs, k) {
   const ids = Object.keys(jobs).filter(function (id) { return !(Math.round((Number(jobs[id].total) || 0) * 100)); }).slice(0, CAL_EST_MAX);
   if (!ids.length) return;
   const got = fetchMix_(ids.map(function (id) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "True", page: 1 } }; }), k);
-  const amt = {};
+  const amt = {}, sent = {};
   ids.forEach(function (id, i) {
     const r = got[i], list = r && !r.error && r.data && Array.isArray(r.data.data) ? r.data.data : [];
     const mine = list.filter(function (e) { return e && e.active !== false && (e.jobId == null || String(e.jobId) === id) && titanEstSt_(e) !== "d"; });
@@ -6987,12 +6988,50 @@ function calStEstAmts_(out, jobs, k) {
     const c = function (e) { return Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100); };
     const sold = mine.filter(function (e) { return titanEstSt_(e) === "s"; });
     amt[id] = Math.max.apply(null, (sold.length ? sold : mine).map(c));
+    // sent? sold: yes; else any open one ServiceTitan marks sent (a sent date / Sent status): yes; one still a Draft: no;
+    // nothing said either way: not known
+    const says = function (e) { const t = String((e.status && (e.status.name || e.status.value)) || e.status || "") + " " + String(e.reviewStatus || "");
+      return e.sentOn || e.sentDate || e.lastSentOn || e.emailedOn || /\bsent\b|present|emailed/i.test(t) ? "y" : e.isDraft === true || e.draft === true || /draft/i.test(t) ? "n" : ""; };
+    const s = sold.length ? "y" : mine.map(says).reduce(function (a, b) { return a === "y" || b === "y" ? "y" : a === "n" || b === "n" ? "n" : ""; }, "");
+    sent[id] = s;
   });
+  out.estSent = { known: 0 };
   out.ev.forEach(function (e) {
     if (e[0] !== "st" || !amt.hasOwnProperty(e[2])) return;
     if (!e[14]) e[14] = amt[e[2]];
     e[21] = "e";
+    if (sent[e[2]]) out.estSent.known++;
+    if (sent[e[2]] === "n") e[22] = "n";   // (Estimates not sent)
   });
+}
+/** Invoices not sent: a finished visit (not an estimate) whose job's invoice has an amount and wasn't sent (Housecall Pro:
+ *  its sent date; ServiceTitan: its Sent Status; or marked sent in the Hub, as on Invoices not sent) — ev[23] = "n".
+ *  Each such job's invoices asked for together. */
+function calInvSent_(out, k) {
+  let kept = {};
+  try { kept = invSentKept_(); } catch (e) { kept = {}; }
+  const done = out.ev.filter(function (e) { return e[9] === "c" && e[10] !== "n" && e[10] !== "e" && e[21] !== "e" && e[2]; });
+  const st = [], hc = [];
+  done.forEach(function (e) { const l = e[0] === "st" ? st : hc; if (l.indexOf(e[2]) < 0) l.push(e[2]); });
+  const not = {};
+  if (st.length && k && !k.missing.length) {
+    const got = fetchMix_(st.slice(0, CAL_EST_MAX).map(function (id) { return { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: id, pageSize: 10, page: 1 } }; }), k);
+    st.slice(0, CAL_EST_MAX).forEach(function (id, i) {
+      const r = got[i], list = r && !r.error && r.data && Array.isArray(r.data.data) ? r.data.data : null;
+      if (!list) return;
+      const billed = list.filter(function (v) { return v && v.active !== false && (!v.job || String(v.job.id) === id) && Math.round((Number(v.total) || 0) * 100) > 0; });
+      if (billed.length && !billed.some(function (v) { return invSentStOk_(v) || kept[invSentSt_(v.id)]; })) not["st" + id] = true;
+    });
+  }
+  if (hc.length && hcpKey_()) {
+    hcpGetAll_(hc.slice(0, CAL_EST_MAX).map(function (id) { return { path: "/jobs/" + encodeURIComponent(id) + "/invoices" }; })).forEach(function (r, i) {
+      if (!r || r.error) return;
+      const d = r.data || {}, list = Array.isArray(d) ? d : Array.isArray(d.invoices) ? d.invoices : Array.isArray(d.data) ? d.data : [];
+      const billed = list.filter(function (v) { return v && Math.round(Number(v.amount) || 0) > 0 && !/void|cancel/i.test(String(v.status || "")); });
+      if (billed.length && !billed.some(function (v) { return v.sent_at || kept[invSentHc_(v)]; })) not["hc" + hc[i]] = true;
+    });
+  }
+  done.forEach(function (e) { if (not[e[0] + e[2]]) e[23] = "n"; });
 }
 const CAL_EST_MAX = 150;   // jobs with nothing billed read for their estimates (a week)
 /** Names on the calendar without a colour: the same person's in `map` (the whole name; else a first name only one has). */
