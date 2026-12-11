@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 246;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 247;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6997,8 +6997,15 @@ function fxPut_(idx, rec, base) {
 }
 /** The timer: reads what changed (ServiceTitan) and the next pages (Housecall Pro), then saves. */
 function clientIndexTick() {
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(1000)) return;
+  // Its own "running" mark, not the script's lock: a run takes up to 4½ minutes, and saves (Employees, the leaderboard,
+  // Payroll…) wait on the script's lock, so holding it made a save take 30 seconds and more. The lock only guards the mark.
+  const P = PropertiesService.getScriptProperties(), lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    const was = Number(P.getProperty("FX_RUN") || 0);
+    if (was && Date.now() - was < FX_RUN_MS + 90e3) return;   // one already running (a stale mark: it stopped part way)
+    P.setProperty("FX_RUN", String(Date.now()));
+  } finally { lock.releaseLock(); }
   try {
     const t0 = Date.now(), idx = fxLoad_() || fxNew_();
     fxReadSt_(idx, t0);
@@ -7008,7 +7015,7 @@ function clientIndexTick() {
     fxGroups_(idx);
     fxSave_(idx);
     fxPacksSave_(idx);
-  } finally { lock.releaseLock(); }
+  } finally { P.deleteProperty("FX_RUN"); }
 }
 /** ServiceTitan's export feeds: each from where it stopped (the first time: from the start). */
 function fxReadSt_(idx, t0) {
