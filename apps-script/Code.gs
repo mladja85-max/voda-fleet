@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 250;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 251;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -489,6 +489,9 @@ function doPost(e) {
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
+      case "calJob":      // Calendar: one job or estimate as a page in the app (as Housecall Pro's job page)
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(calJob_(req));
       case "titanCal":    // the ServiceTitan tab › Calendar (Admins): a week's visits from both CRMs, in their technicians' colours
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanCal_(req));
@@ -6512,7 +6515,8 @@ function finderHcInvoice_(id, tz) {
     client: String(cu.company || [cu.first_name, cu.last_name].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim().slice(0, 120), custId: String(cu.id || ""),
     address: fxAddr_(a), phone: String(cu.mobile_number || cu.home_number || cu.work_number || ""), email: String(cu.email || ""),
     type: hcpJobType_(j), summary: stText_(j.description).slice(0, 600), status: String(j.work_status || "").replace(/_/g, " "),
-    cents: total, due: due, terms: "", visits: visits, lines: lines, linesErr: got[1] && got[1].error ? got[1].error : "", _j: j };
+    cents: total, due: due, terms: "", visits: visits, lines: lines, linesErr: got[1] && got[1].error ? got[1].error : "", _j: j,
+    tags: calHcTags_(j.tags), notes: calHcNotes_(j.notes) };
 }
 function finderStInvoice_(id, tz) {
   const k = titanKeys_();
@@ -6767,6 +6771,94 @@ function titanCal_(req) {
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
   try { C.put(ck, JSON.stringify(out), CAL_KEEP_S); } catch (e) { /* too big to keep */ }
   return out;
+}
+/** Housecall Pro's tags (names) and notes ([who, when, text]) on a job or estimate. */
+function calHcTags_(t) { return (Array.isArray(t) ? t : []).map(function (x) { return String(typeof x === "string" ? x : (x && x.name) || "").replace(/\s+/g, " ").trim().slice(0, 40); }).filter(Boolean).slice(0, 12); }
+function calHcNotes_(n) {
+  return (Array.isArray(n) ? n : []).map(function (x) {
+    const t = findDesc_(x && (x.content || x.text || x.body)).slice(0, 2000);
+    return t ? [String((x.created_by && (x.created_by.name || [x.created_by.first_name, x.created_by.last_name].filter(Boolean).join(" "))) || x.author || "").slice(0, 60), String(x.created_at || "").slice(0, 25), t] : null;
+  }).filter(Boolean).slice(0, 20);
+}
+/* ---------- Calendar › a job or an estimate as a page in the app (Housecall Pro's job page): the client, its visits
+   (each with when it was scheduled, on the way, started, finished, who and how long), its invoice and every line item
+   with its description, the totals, the fields, tags and notes. A Housecall Pro job: by its id; a ServiceTitan job: its
+   invoice when it has one (else the job alone); a Housecall Pro estimate: its options and their line items. ---------- */
+function calJob_(req) {
+  const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "", kind = req.kind === "e" ? "e" : "j", id = String(req.id || "");
+  if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
+  const cache = CacheService.getScriptCache(), ck = "cjob_" + sys + kind + "_" + id;
+  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const tz = Session.getScriptTimeZone();
+  let out;
+  if (sys === "hc" && kind === "e") out = calHcEstimate_(id, tz);
+  else if (sys === "hc") out = finderInvoice_({ sys: "hc", id: id, fresh: !!req.fresh });
+  else out = calStJob_(id, tz, !!req.fresh);
+  if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* only a speed-up */ } }
+  return out;
+}
+function calStJob_(id, tz, fresh) {
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys" };
+  PRE_ = {};
+  const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + id, {}, k);
+  if (jr.error) return { ok: false, error: jr.error };
+  const j = jr.data || {};
+  fetchMix_([{ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", query: { pageSize: 50, page: 1 } },{ sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: id, pageSize: 20, page: 1 } },
+    { sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", query: { pageSize: 50, page: 1 } }], k);
+  const iv = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { jobId: id, pageSize: 20 }, k, 1);
+  const inv = iv.error ? null : iv.list.filter(function (v) { return v && v.job && String(v.job.id) === id && v.active !== false; })[0];
+  let out;
+  if (inv) out = finderInvoice_({ sys: "st", id: String(inv.id), fresh: fresh });
+  else {   // no invoice yet: the job by itself, and its project's visits
+    const cr = j.customerId != null ? titanGet_("/crm/v2/tenant/{tenant}/customers/" + j.customerId, {}, k) : { error: "none" };
+    const lr = j.locationId != null ? titanGet_("/crm/v2/tenant/{tenant}/locations/" + j.locationId, {}, k) : { error: "none" };
+    const nm = titanNames_(k, false);
+    out = { ok: true, sys: "st", id: "", job: id, project: j.projectId != null ? String(j.projectId) : "", num: String(j.jobNumber || id), day: findDay_(j.createdOn, tz),
+      client: cr.error ? "" : stText_(cr.data && cr.data.name).slice(0, 120), custId: j.customerId != null ? String(j.customerId) : "",
+      address: lr.error ? "" : fxAddr_(lr.data && lr.data.address), phone: "", email: "", type: nm.error ? "" : String(nm.jt[String(j.jobTypeId || "")] || ""),
+      summary: stText_(j.summary).slice(0, 600), status: String(j.jobStatus || ""), cents: Math.round((Number(j.total) || 0) * 100), due: 0, terms: "", visits: [], lines: [], linesErr: "" };
+    PRE_["stjob"] = j;
+    try { out.proj = finderStProject_(out, tz); } catch (e) { out.proj = null; }
+  }
+  if (!out || !out.ok) return out;
+  const nm = titanNames_(k, false), tags = calStTags_(k, false);
+  out.bu = nm.error ? "" : String((nm.bu || {})[String(j.businessUnitId || "")] || "");
+  out.tags = (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean);
+  const nr = titanAll_("/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", { pageSize: 50 }, k, 1);   // (the Job Notes scope)
+  out.notes = nr.error ? [] : nr.list.filter(function (n) { return n && n.text; }).map(function (n) { return ["", String(n.createdOn || "").slice(0, 25), findDesc_(n.text).slice(0, 2000)]; }).slice(0, 20);
+  out.jobNum = String(j.jobNumber || id);
+  if (!out.phone || !out.email) {
+    const ct = j.customerId != null ? titanAll_("/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", { pageSize: 50 }, k, 1) : { error: "none" };
+    if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
+  }
+  return out;
+}
+/** A Housecall Pro estimate: its options (name, total, approved/declined, line items), the visit, the client. */
+function calHcEstimate_(id, tz) {
+  if (!hcpKey_()) return { ok: false, error: "no_key" };
+  const r = hcpGet_("/estimates/" + encodeURIComponent(id), {});
+  if (r.error) return { ok: false, error: r.error };
+  const e = r.data || {}, cu = e.customer || {}, a = e.address || {}, sc = e.schedule || {}, wt = e.work_timestamps || {};
+  const opts = Array.isArray(e.options) ? e.options.filter(Boolean) : [];
+  const need = opts.filter(function (o) { return !Array.isArray(o.line_items) && o.id; });
+  const got = need.length ? hcpGetAll_(need.map(function (o) { return { path: "/estimates/" + encodeURIComponent(id) + "/options/" + encodeURIComponent(o.id) + "/line_items", query: {} }; })) : [];
+  const options = opts.map(function (o) {
+    const i = need.indexOf(o), lines = Array.isArray(o.line_items) ? findHcLines_(o.line_items) : i > -1 && got[i] && !got[i].error ? findHcLines_(got[i].data) : [];
+    const st = String(o.approval_status || "").toLowerCase();
+    return { name: stText_(o.name).slice(0, 120) || "Option", num: String(o.option_number || ""), cents: Math.round(Number(o.total_amount) || 0),
+      st: /approved/.test(st) && !/not|un/.test(st) ? "s" : /declin/.test(st) ? "d" : "o", lines: lines, msg: findDesc_(o.message || o.notes).slice(0, 2000) };
+  });
+  const techs = (Array.isArray(e.assigned_employees) ? e.assigned_employees : []).map(function (x) { return [[x.first_name, x.last_name].filter(Boolean).join(" "), null]; }).filter(function (t) { return t[0]; });
+  const visit = { sys: "hc", job: id, num: String(e.estimate_number || ""), inv: "", invNum: "", day: findDay_(sc.scheduled_start || e.created_at, tz), days: [],
+    st: String(e.work_status || "").replace(/_/g, " "), win: sc.scheduled_start ? findTime_(sc.scheduled_start, tz) + (sc.scheduled_end ? " – " + findTime_(sc.scheduled_end, tz) : "") : "",
+    omw: findTime_(wt.on_my_way_at, tz), arr: findTime_(wt.started_at, tz), done: findTime_(wt.completed_at, tz), on: findMins_(wt.started_at, wt.completed_at),
+    techs: techs, cents: 0, due: 0, lines: [], cur: true };
+  return { ok: true, sys: "hc", id: id, job: "", num: String(e.estimate_number || ""), day: visit.day,
+    client: String(cu.company || [cu.first_name, cu.last_name].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim().slice(0, 120), custId: String(cu.id || ""),
+    address: fxAddr_(a), phone: String(cu.mobile_number || cu.home_number || cu.work_number || ""), email: String(cu.email || ""), type: "Estimate", summary: "",
+    status: visit.st, cents: Math.max.apply(null, [0].concat(options.map(function (o) { return o.cents; }))), due: 0, terms: "", visits: [visit.day].filter(Boolean),
+    lines: [], linesErr: "", options: options, tags: calHcTags_(e.tags), notes: calHcNotes_(e.notes), proj: { visits: [visit], cents: 0, due: 0, n: 1 } };
 }
 /** "1503 Harvard St NW, Apt 2, Washington DC 20009" */
 function calAddr_(street, unit, city, state, zip) {
