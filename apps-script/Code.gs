@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 266;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 267;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -473,7 +473,7 @@ function doPost(e) {
         return json_(titanCalls_(req));
       case "titanTime":   // the ServiceTitan tab › Timesheets (Admins): a period's job and non-job timesheets
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
-        { const tr = titanTime_(req); if (tr && tr.ok) tr.skip = tsSkip_(); return json_(tr); }
+        { const tr = titanTime_(req); if (tr && tr.ok) { tr.skip = tsSkip_(); tr.everyone = tsEveryone_(); } return json_(tr); }
       case "titanTimeSkip":   // Timesheets: the people not counted (office staff, supervisors, a placeholder), the same for every Admin
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(tsSkipSet_(req));
@@ -7972,6 +7972,24 @@ function titanTime_(req) {
 /** Timesheets: the people an Admin took off (not counted anywhere on the page): their names, as ServiceTitan writes them. */
 function tsSkip_() {
   try { const v = JSON.parse(PropertiesService.getScriptProperties().getProperty("TS_SKIP") || "[]"); return Array.isArray(v) ? v.map(String) : []; } catch (e) { return []; }
+}
+/** Everyone in the company as ServiceTitan has them (its active technicians and office employees), for Who's counted:
+ *  names, kept 6 hours. Not read: [] (the page lists whoever is in the period). */
+function tsEveryone_() {
+  try {
+    const k = titanKeys_();
+    if (k.missing.length) return [];
+    const cache = CacheService.getScriptCache(), ck = "st_active_" + k.tenant, c = cache.get(ck);
+    if (c) return JSON.parse(c);
+    const out = [];
+    ["technicians", "employees"].forEach(function (w) {
+      const r = titanAll_("/settings/v2/tenant/{tenant}/" + w, { pageSize: 200, active: "True" }, k, 5);
+      if (!r.error) r.list.forEach(function (x) { const nm = x && x.active !== false && String(x.name || "").replace(/\s+/g, " ").trim().slice(0, 60); if (nm && out.indexOf(nm) < 0) out.push(nm); });
+    });
+    out.sort();
+    try { cache.put(ck, JSON.stringify(out), TITAN_NAMES_S); } catch (e) { /* read each time */ }
+    return out;
+  } catch (e) { return []; }
 }
 function tsSkipSet_(req) {
   if (!Array.isArray(req.names)) return { ok: false, error: "bad_request" };
