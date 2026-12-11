@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 259;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 260;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -5924,10 +5924,21 @@ function titanTest_() {
     row.n = typeof d.totalCount === "number" ? d.totalCount : list.length;
     row.more = !!d.hasMore && typeof d.totalCount !== "number";
     if (c.names) row.names = list.map(function (x) { return String((x && x.name) || "").slice(0, 60); }).filter(Boolean).slice(0, 100);
+    if (c.key === "est" && list[0]) row.names = titanFieldsSeen_(list[0]);   // (which field says an estimate is a Draft / was sent)
     return row;
   });
   out.push(titanReportTest_(k));
   return { ok: true, keys: keys, checks: out, ms: REQ_ST_MS_ };
+}
+/** An estimate's field names as ServiceTitan sends them, and the values of those that could say Draft / sent / status
+ *  (yes/no, a date, a short word) — no client's name, summary or items. */
+function titanFieldsSeen_(x) {
+  const keys = Object.keys(x || {}).sort();
+  const said = keys.filter(function (k) { return /draft|sent|status|review|present|email|signed|view/i.test(k); }).map(function (k) {
+    const v = x[k], t = v && typeof v === "object" ? (v.name || v.value || JSON.stringify(v)) : v;
+    return k + ": " + String(t == null ? "(empty)" : t).slice(0, 30);
+  });
+  return ["Fields: " + keys.join(", ")].concat(said.length ? said : ["No field about Draft / sent"]);
 }
 /** Test connection's last check: the report the Estimates read who made each estimate from ("VODA Hub estimates"): found
  *  (looked for again), where, its columns the app reads (when ServiceTitan's description lists them) and whether its Date
