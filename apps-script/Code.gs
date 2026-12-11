@@ -6612,11 +6612,12 @@ function finderHcProject_(cur, tz) {
   return { visits: visits, cents: visits.reduce(function (s, v) { return s + v.cents; }, 0), due: visits.reduce(function (s, v) { return s + v.due; }, 0), n: visits.length };
 }
 /* ---------- ServiceTitan › Calendar (Admins): the visits of a week (or a day) from both CRMs on one calendar —
-   ServiceTitan's appointments (its imported copies of Housecall Pro's history left out) and its non-job events, and
-   Housecall Pro's scheduled jobs and estimates. Each in its first technician's colour, as ServiceTitan's Schedule Board
+   before December 1, 2026 Housecall Pro's scheduled jobs and estimates only; from then on ServiceTitan's appointments
+   and its non-job events only (so nothing twice). Each in its first technician's colour, as ServiceTitan's Schedule Board
    does: the colour set in ServiceTitan (Settings › People › Technicians) when its API gives it, else the same person's
    colour in Housecall Pro, else none (the app gives them one of its own, the same each time). Read only. ---------- */
-const CAL_MAX_DAYS = 14, CAL_KEEP_S = 120;
+const CAL_MAX_DAYS = 42, CAL_KEEP_S = 120;
+const CAL_ST_FROM = "2026-12-01";   // the days from it: ServiceTitan only; before it: Housecall Pro only
 const calHex_ = function (v) { const t = String(v || "").trim(); return /^#?[0-9a-f]{6}$/i.test(t) ? (t[0] === "#" ? t : "#" + t).toLowerCase() : ""; };
 const calColorOf_ = function (x) { return x ? calHex_(x.color) || calHex_(x.colorCode) || calHex_(x.hexColor) || calHex_(x.tagColor) || calHex_(x.badgeColor) || calHex_(x.dispatchColor) : ""; };
 /** { tech: { name: "#rrggbb" }, bu: { business unit id: "#rrggbb" } }: the colours set in ServiceTitan on its technicians
@@ -6648,7 +6649,8 @@ function calHcColors_(fresh) {
 }
 /** { ok, from, to, at, ev: [[sys, id, job id, customer id, start, end (ISO), client, what, [technicians], status (s
  *  scheduled, d dispatched, w working, c done), flags ("p" a project's, "n" not a job, "e" an estimate), address,
- *  job / invoice #, its business unit's colour]], colors: { technician: "#rrggbb" }, src: { st, hc, bu } (how many
+ *  job / invoice #, its business unit's colour, ¢ (the job's, the estimate's), its business unit (Housecall Pro: its job
+ *  type)]], colors: { technician: "#rrggbb" }, src: { st, hc, bu } (how many
  *  colours came from where), people: [who can be assigned], warn }. An event's colour: its first technician's, else its
  *  business unit's. */
 function titanCal_(req) {
@@ -6659,9 +6661,13 @@ function titanCal_(req) {
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
   // ---- ServiceTitan
-  const k = titanKeys_();
-  if (!k.missing.length) {
-    const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(from), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 10);
+  const k = titanKeys_(), stFrom = from < CAL_ST_FROM ? CAL_ST_FROM : from, hcTo = to < CAL_ST_FROM ? to : tmAddDays_(CAL_ST_FROM, -1);
+  const sc = k.missing.length ? { tech: {}, bu: {}, names: [] } : calStColors_(k, !!req.fresh);   // ServiceTitan's colours: every week (Housecall Pro's days too)
+  Object.keys(sc.tech).forEach(function (n) { out.colors[n] = sc.tech[n]; out.src.st++; });
+  out.src.bu = Object.keys(sc.bu).length;
+  out.people = (sc.names || []).slice();
+  if (!k.missing.length && stFrom <= to) {
+    const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 10);
     if (ap.error) out.warn.st = ap.error;
     else {
       const live = ap.list.filter(function (a) { return a && a.id != null && !/cancel/i.test(String(a.status || "")); });
@@ -6679,44 +6685,42 @@ function titanCal_(req) {
       const cust = {}, loc = {};
       if (!cr.error) cr.list.forEach(function (c) { cust[String(c.id)] = name(c.name); });
       if (!lr.error) lr.list.forEach(function (l) { const a = l.address || {}; loc[String(l.id)] = [a.street, a.city].filter(Boolean).join(", "); });
-      const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {}, hasHc = !!PropertiesService.getScriptProperties().getProperty("HCP_API_KEY");
-      const sc = calStColors_(k, !!req.fresh);
+      const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {};
       live.forEach(function (a) {
         const j = jobs[String(a.jobId || "")] || {};
-        if (hasHc && /imported default/i.test(String(bu[String(j.businessUnitId || "")] || ""))) return;   // its copy of Housecall Pro's history: shown from Housecall Pro
         const st = String(a.status || "").toLowerCase();
         out.ev.push(["st", String(a.id), String(a.jobId || ""), String(j.customerId || ""), String(a.start || ""), String(a.end || a.arrivalWindowEnd || ""),
           cust[String(j.customerId || "")] || "", jt[String(j.jobTypeId || "")] || stText_(j.summary || "").slice(0, 60), techs[String(a.id)] || [],
           /done|complete/.test(st) ? "c" : /working|arriv/.test(st) ? "w" : /dispatch/.test(st) ? "d" : "s", j.projectId ? "p" : "", loc[String(j.locationId || "")] || "", String(j.jobNumber || ""),
-          sc.bu[String(j.businessUnitId || "")] || ""]);   // its business unit's colour (no technician's)
+          sc.bu[String(j.businessUnitId || "")] || "",   // its business unit's colour (no technician's)
+          Math.round((Number(j.total) || 0) * 100), bu[String(j.businessUnitId || "")] || ""]);
       });
       // what isn't a job (a meeting, time off, a meal): grey
-      const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", { startsOnOrAfter: titanUtc_(from), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 5);
+      const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 5);
       if (!nj.error) {
         const people = titanPeople_(k, false);
         nj.list.forEach(function (x) {
           if (!x || x.id == null || x.active === false || !x.start) return;
           const p = String(x.duration || "").split(":").map(Number), mins = (p[0] || 0) * 60 + (p[1] || 0), end = mins ? new Date(Date.parse(x.start) + mins * 60000).toISOString() : "";
-          out.ev.push(["st", "n" + x.id, "", "", String(x.start), end, name(x.name) || "Event", stText_(x.summary || "").slice(0, 60), x.technicianId != null && people[String(x.technicianId)] ? [people[String(x.technicianId)]] : [], "s", "n", "", ""]);
+          out.ev.push(["st", "n" + x.id, "", "", String(x.start), end, name(x.name) || "Event", stText_(x.summary || "").slice(0, 60), x.technicianId != null && people[String(x.technicianId)] ? [people[String(x.technicianId)]] : [], "s", "n", "", "", "", 0, ""]);
         });
       }
-      Object.keys(sc.tech).forEach(function (n) { out.colors[n] = sc.tech[n]; out.src.st++; });
-      out.people = (sc.names || []).slice();
-      out.src.bu = Object.keys(sc.bu).length;
     }
   }
   // ---- Housecall Pro
-  if (PropertiesService.getScriptProperties().getProperty("HCP_API_KEY")) {
-    const q = { scheduled_start_min: hcpDayStart_(from), scheduled_start_max: hcpDayStart_(tmAddDays_(to, 1)), page_size: 100 };
+  if (PropertiesService.getScriptProperties().getProperty("HCP_API_KEY") && from <= hcTo) {
+    const q = { scheduled_start_min: hcpDayStart_(from), scheduled_start_max: hcpDayStart_(tmAddDays_(hcTo, 1)), page_size: 100 };
     const add = function (x, kind) {
       const sc = x && x.schedule || {}, ws = String(x.work_status || x.status || "").toLowerCase();
       if (!x || !x.id || !sc.scheduled_start || /cancel/.test(ws)) return;
       const c = x.customer || {}, a = x.address || {};
       const client = name(c.company && !c.first_name ? c.company : [c.first_name, c.last_name].filter(Boolean).join(" ")) || name(c.company);
       const what = kind === "e" ? "Estimate" : (hcpJobType_(x) || name(x.description).slice(0, 60));
+      const cents = kind === "e" ? Math.max(0, ...(Array.isArray(x.options) ? x.options : []).map(function (o) { return Math.round(Number(o && o.total_amount) || 0); })) : Math.round(Number(x.total_amount) || 0);
+      if (new Date(sc.scheduled_start) >= new Date(hcpDayStart_(CAL_ST_FROM))) return;   // (from December 1: ServiceTitan's)
       out.ev.push(["hc", String(x.id), String(x.id), String(c.id || ""), String(sc.scheduled_start), String(sc.scheduled_end || ""), client, what,
         (Array.isArray(x.assigned_employees) ? x.assigned_employees : []).map(function (e) { return name([e.first_name, e.last_name].filter(Boolean).join(" ")); }).filter(Boolean),
-        /complete/.test(ws) ? "c" : /progress/.test(ws) ? "w" : "s", kind, [a.street, a.city].filter(Boolean).join(", "), String(x.invoice_number || x.estimate_number || "")]);
+        /complete/.test(ws) ? "c" : /progress/.test(ws) ? "w" : "s", kind, [a.street, a.city].filter(Boolean).join(", "), String(x.invoice_number || x.estimate_number || ""), "", cents, kind === "e" ? "Estimates" : hcpJobType_(x)]);
     };
     const hj = hcpPages_("/jobs", q, function (d) { return Array.isArray(d && d.jobs) ? d.jobs : []; }, 5);
     if (hj.error) out.warn.hc = hj.error; else hj.items.forEach(function (x) { add(x, ""); });
