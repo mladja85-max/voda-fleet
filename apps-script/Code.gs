@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 261;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 262;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -481,19 +481,19 @@ function doPost(e) {
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderClient_(req));
       case "finderFiles":    // ServiceTitan › Clients: a client's photos, videos and files, in both systems
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(finderFiles_(req));
       case "finderFile":     // ServiceTitan › Clients: one of ServiceTitan's files, to see in the app
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(finderFile_(req));
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
       case "calJob":      // Calendar: one job or estimate as a page in the app (as Housecall Pro's job page)
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(calJob_(req));
       case "titanCal":    // the ServiceTitan tab › Calendar (Admins): a week's visits from both CRMs, in their technicians' colours
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(titanCal_(req));
       case "titanProd":   // the ServiceTitan tab › Production (Admins, a test): each technician's days, jobs and revenue
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
@@ -5084,12 +5084,15 @@ function parseAccess_(s) {
   return s.split(",").map(function (x) { return x.trim(); }).filter(function (x, i, a) { return /^[A-Za-z0-9-]{1,40}$/.test(x) && a.indexOf(x) === i; });
 }
 function accessText_(arr) { return arr && arr.length ? arr.join(",") : "-"; }
+/** The Calendar (its own tab in the app): Admins, and whoever has Calendar ticked in Users. Read only, the same calendar. */
+const CAL_ACC = "calendar";
+function canCal_(user) { return !!user && (user.role === "admin" || parseAccess_(user.access).indexOf(CAL_ACC) !== -1); }
 function canSee_(user, section) { return !!user && (user.role === "admin" || parseAccess_(user.access).indexOf(section) !== -1); }
 /** Only "trucks", the leaderboard and checklists that exist. */
 function cleanAccess_(raw) {
   if (!Array.isArray(raw)) return null;
   const lists = supLists_(supSheets_().l).map(function (l) { return l.id; });
-  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
+  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
 }
 
 /* ---------------- leaderboard ---------------- */
@@ -6991,7 +6994,7 @@ function calStEstAmts_(out, jobs, k) {
   const ids = Object.keys(jobs).filter(function (id) { return !(Math.round((Number(jobs[id].total) || 0) * 100)); }).slice(0, CAL_EST_MAX);
   if (!ids.length) return;
   const got = fetchMix_(ids.map(function (id) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "True", page: 1 } }; }), k);
-  const amt = {}, sent = {};
+  const amt = {}, sent = {}, nm = {};
   let who = {}, kept = {};
   try { who = estWhoMap_(); } catch (e) { who = {}; }
   try { kept = estSentMap_(); } catch (e) { kept = {}; }
@@ -7002,6 +7005,10 @@ function calStEstAmts_(out, jobs, k) {
     const c = function (e) { return Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100); };
     const sold = mine.filter(function (e) { return titanEstSt_(e) === "s"; });
     amt[id] = Math.max.apply(null, (sold.length ? sold : mine).map(c));
+    // what kind of estimate: its own name in ServiceTitan ("Water damage estimate"), the sold one's first; none named: none
+    const names = (sold.length ? sold : []).concat(mine).map(function (e) { return String(e.name || "").replace(/\s+/g, " ").trim(); })
+      .filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+    if (names.length) nm[id] = names.slice(0, 3).join(" · ").slice(0, 90);
     // sent? ServiceTitan's API doesn't say (no Draft or Sent field), its report does ("VODA Hub estimates": Email Sent,
     // Estimate Viewed Online — read every 5 minutes for the Estimates tab): sold, kept as sent before (the Estimates
     // tab's "Estimate sent"), emailed or viewed online: sent; every open one in the report and none emailed: not sent;
@@ -7015,6 +7022,7 @@ function calStEstAmts_(out, jobs, k) {
     if (e[0] !== "st" || !amt.hasOwnProperty(e[2])) return;
     if (!e[14]) e[14] = amt[e[2]];
     e[21] = "e";
+    if (nm[e[2]]) e[24] = nm[e[2]];   // (the estimate's type, on the hover card)
     if (sent[e[2]]) out.estSent.known++;
     if (sent[e[2]] === "n") e[22] = "n";   // (Estimates not sent)
   });
