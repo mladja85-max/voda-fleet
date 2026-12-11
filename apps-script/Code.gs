@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 249;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 250;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6220,7 +6220,8 @@ function fetchMix_(list, k) {
 /* ---------- ServiceTitan › Clients (Admins): find a client in Housecall Pro and ServiceTitan; their invoices and
    estimates in both, each opening where it lives. Read only. ---------- */
 const FIND_N = 25;         // clients found at most, in each system
-const FIND_ST_JOBS = 40;   // a ServiceTitan client's jobs whose estimates are read (the newest)
+const FIND_ST_JOBS = 40;
+const FIND_HC_PAGES = 20;   // a Housecall Pro client's jobs read for what they owe: up to 2,000   // a ServiceTitan client's jobs whose estimates are read (the newest)
 const FIND_KEEP_S = 300;   // a client's lists kept 5 minutes (Read again: read now)
 const findDay_ = (v, tz) => { const t = v ? new Date(v) : null; return t && !isNaN(t) ? Utilities.formatDate(t, tz, "yyyy-MM-dd") : ""; };
 const findCents_ = v => { const n = Number(v); return isFinite(n) ? Math.round(n * 100) : 0; };
@@ -6355,12 +6356,21 @@ function finderClient_(req) {
     { sys: "hc", path: "/jobs", query: { customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" } },
     { sys: "hc", path: "/estimates", query: { customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" } });
   if (st) w.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + st, query: {} }, { sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + st + "/contacts", query: { pageSize: 50, page: 1 } },
-    { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { customerId: st, pageSize: 100, page: 1 } }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1 } });
+    { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: findStInvQ_(st, !!hc, 1) }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1 } });
   fetchMix_(w);
   if (hc) out.hc = finderHcClient_(hc, tz);
   if (st) out.st = finderStClient_(st, tz, !!hc, out);
   try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* the cache is only a speed-up */ }
   return out;
+}
+/** A ServiceTitan client's invoices. With their Housecall Pro side shown too: only those invoiced from Dec 1 (ServiceTitan's
+ *  own), not its copies of the Housecall Pro history (those are shown from Housecall Pro; read, they filled the pages and
+ *  ServiceTitan's newer invoices weren't reached). */
+function findStInvQ_(id, hasHc, page) {
+  const q = { customerId: id, pageSize: 100 };
+  if (hasHc) q.invoicedOnOrAfter = titanUtc_(tmAddDays_(CAL_ST_FROM, -7));   // (a week early: an invoice dated before its first visit)
+  if (page) q.page = page;
+  return q;
 }
 function finderHcClient_(id, tz) {
   if (!hcpKey_()) return { error: "no_key" };
@@ -6372,7 +6382,19 @@ function finderHcClient_(id, tz) {
   const mine = function (x) { const c = (x && x.customer && x.customer.id) || (x && x.customer_id) || ""; return !c || String(c) === id; };
   const c = got[0] && !got[0].error ? got[0].data || {} : {};
   const out = { contact: c.id ? findHc_(c) : null, inv: [], est: [], warn: bad ? bad.error : "" };
-  ((got[1] && !got[1].error && got[1].data && got[1].data.jobs) || []).forEach(function (j) {
+  // the newest 100 jobs, and every older one that still owes (all their pages, asked for together): what they owe is all of it
+  let jobs = (got[1] && !got[1].error && got[1].data && got[1].data.jobs) || [];
+  const pages = Math.min(FIND_HC_PAGES, Number(got[1] && got[1].data && got[1].data.total_pages) || 1);
+  if (pages > 1) {
+    const more = [];
+    for (let p = 2; p <= pages; p++) more.push({ path: "/jobs", query: { customer_id: id, page_size: 100, sort_by: "created_at", sort_direction: "desc", page: p } });
+    const rest = [];
+    hcpGetAll_(more).forEach(function (r) { if (r && r.error) out.warn = out.warn || r.error; else Array.prototype.push.apply(rest, (r && r.data && r.data.jobs) || []); });
+    const older = rest.filter(function (j) { return j && Math.round(Number(j.outstanding_balance) || 0) > 0 && !/cancel/i.test(String(j.work_status || "")); });
+    out.older = { jobs: jobs.length + rest.length, owing: older.length, all: pages >= (Number(got[1].data.total_pages) || 1) };
+    jobs = jobs.concat(older);
+  }
+  jobs.forEach(function (j) {
     if (!j || !j.id || !mine(j)) return;
     const day = findDay_((j.schedule && j.schedule.scheduled_start) || j.created_at, tz);
     out.inv.push(["hc", String(j.id), String(j.invoice_number || ""), day, Math.round(Number(j.total_amount) || 0), Math.max(0, Math.round(Number(j.outstanding_balance) || 0)),
@@ -6424,7 +6446,8 @@ function finderStClient_(id, tz, hasHc, top) {
     }
   }
   // invoices
-  const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { customerId: id, pageSize: 100 }, k, 3);
+  const iq = findStInvQ_(id, hasHc); delete iq.page;
+  const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", iq, k, hasHc ? 5 : 10);
   if (ir.error) out.warn = out.warn || ir.error;
   else ir.list.forEach(function (v) {
     if (!v || v.id == null || (v.customer && v.customer.id != null && String(v.customer.id) !== id)) return;
