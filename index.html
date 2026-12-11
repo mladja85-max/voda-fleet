@@ -10172,6 +10172,8 @@ const calDayOf = iso => { const t = new Date(iso); return `${t.getFullYear()}-${
 const calT = m => { const h = Math.floor(m / 60) % 24, mm = m % 60, ap = h < 12 ? "a" : "p", h12 = h % 12 || 12; return `${h12}${mm ? `:${String(mm).padStart(2, "0")}` : ""}${ap}`; };
 /** Housecall Pro's way: "11:00-1:00pm", "8:30-9:30am", "11:30am-1:00pm". */
 const calSpan = (s, e) => { const f = m => { const h = Math.floor(m / 60) % 24; return `${h % 12 || 12}:${String(m % 60).padStart(2, "0")}`; }, ap = m => (Math.floor(m / 60) % 24 < 12 ? "am" : "pm"); return `${f(s)}${ap(s) === ap(e) ? "" : ap(s)}-${f(e)}${ap(e)}`; };
+/** An estimate: Housecall Pro's, or a ServiceTitan job with an estimate built inside it and nothing billed (ev[21]). */
+const calIsEst = ev => ev[10] === "e" || ev[21] === "e";
 const calInit = n => String(n || "").split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join("").toUpperCase();
 const calMoney = c => (c ? lbCash(c / 100) : "");
 const calEnd = ev => { const s = calMin(ev[4]), e = ev[5] ? calMin(ev[5]) : s + 60; return e > s ? e : s + 60; };
@@ -10202,7 +10204,7 @@ function calBlock(d, x, hStart) {
       "data-k": k, "aria-label": [ev[6], calSpan(x.s, x.e), ev[7], techs.join(", "), calMoney(ev[14])].filter(Boolean).join(" · "),
       style: `top:${(x.s - hStart * 60) / 60 * CAL_HPX}px;height:${Math.max(18, (x.e - x.s) / 60 * CAL_HPX - 1)}px;left:calc(${x.c / x.n * 100}% + 1px);width:calc(${x.w / x.n * 100}% - 2px);background:${col};color:${fg}`,
       onclick: () => { calHoverOff(true); calTap(d, ev); }, onmouseenter: e => calHoverOn(d, ev, e.currentTarget), onmouseleave: () => calHoverOff() },
-    h("span", { class: "ce-1" }, calIco(nj ? "n" : ev[10] === "e" ? "e" : "j"), h("b", { text: ev[6] || (ev[10] === "e" ? "Estimate" : "–") }), nj ? null : h("span", { class: "ce-avs" }, av)),
+    h("span", { class: "ce-1" }, calIco(nj ? "n" : calIsEst(ev) ? "e" : "j"), h("b", { text: ev[6] || (ev[10] === "e" ? "Estimate" : "–") }), nj ? null : h("span", { class: "ce-avs" }, av)),
     nj ? null : h("span", { class: "ce-2" }, calIco("t"), h("em", { text: calSpan(x.s, x.e) })),
     ev[7] && !nj ? h("span", { class: "ce-3", text: ev[7] }) : null,
     ev[14] ? h("span", { class: "ce-4", text: calMoney(ev[14]) }) : null);
@@ -10413,10 +10415,10 @@ function calHoverOn(d, ev, el) {
     const T = m => { const hh = Math.floor(m / 60) % 24; return `${hh % 12 || 12}:${String(m % 60).padStart(2, "0")}${hh < 12 ? "AM" : "PM"}`; };
     const day = new Date(`${calDayOf(ev[4])}T12:00:00`), when = `${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${day.getFullYear()} ${T(s)} - ${T(e)}`;
     const row = (ico, ...kids) => h("div", { class: "ch-row" }, calIco(ico), h("div", { class: "ch-v" }, ...kids));
-    const what = ev[16] || ev[7], kind = nj ? "" : ev[10] === "e" ? "Estimate" : "Job";
+    const what = ev[16] || ev[7], kind = nj ? "" : calIsEst(ev) ? "Estimate" : "Job";
     const card = h("div", { class: "cal-hov" + (nj ? "" : " go"), id: "calHov", role: "tooltip", onmouseenter: () => clearTimeout(calHovOff), onmouseleave: () => calHoverOff(),
-      title: nj ? null : `Open the whole ${ev[10] === "e" ? "estimate" : "job"} here`, onclick: e => { if (nj || e.target.closest("a, button")) return; calJobOpen(ev); } },
-      h("div", { class: "ch-row ch-top" }, calIco(nj ? "n" : ev[10] === "e" ? "e" : "j"),
+      title: nj ? null : `Open the whole ${calIsEst(ev) ? "estimate" : "job"} here`, onclick: e => { if (nj || e.target.closest("a, button")) return; calJobOpen(ev); } },
+      h("div", { class: "ch-row ch-top" }, calIco(nj ? "n" : calIsEst(ev) ? "e" : "j"),
         h("div", { class: "ch-v" }, nj || !calCrmUrl(ev) ? h("b", { text: nj ? (ev[6] || "Event") : `${kind} #${ev[12] || "–"}` })
           : h("a", { class: "ch-link ch-num", href: calCrmUrl(ev), target: ev[0] === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", title: `Open in ${ev[0] === "hc" ? "Housecall Pro" : "ServiceTitan"}`, text: `${kind} #${ev[12] || "–"}` }),
           h("small", { text: when }))),
@@ -30357,7 +30359,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 467;                   // the same number as sw.js's CACHE ("voda-fleet-v467"): both go up with every change
+const APP_BUILD = 468;                   // the same number as sw.js's CACHE ("voda-fleet-v468"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
