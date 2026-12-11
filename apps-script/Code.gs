@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 254;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 256;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6567,6 +6567,70 @@ function findStLines_(v, tz) {
     return [(code && name !== code ? code + " - " : "") + name, findDesc_(it.description), q, unit, Math.round(amt) || 0, findDay_(it.serviceDate, tz)];
   });
 }
+/** How each invoice of the job (and its project's visits) was paid: out.pays = { invoice id: [[how, ¢, day, ref, memo]] }.
+ *  How: Zelle, Credit Card, Check, Cash… as the CRM names it; ref: a check # or the payment's reference. Never a card or
+ *  account number (none is read; a long run of digits in a memo is taken out). ServiceTitan: its Payments (applied to
+ *  these invoices); Housecall Pro: each job's invoices and their payments. */
+function calPays_(out, tz) {
+  const visits = (out.proj && out.proj.visits) || [], inv = {};
+  visits.forEach(function (v) { if (v && v.inv) inv[String(v.inv)] = String(v.job || ""); });
+  if (out.id && out.sys === "st") inv[String(out.id)] = String(out.job || "");
+  if (out.sys === "hc" && out.id) inv[String(out.id)] = String(out.id);
+  const ids = Object.keys(inv);
+  out.pays = {}; out.sent = {};   // (sent: { invoice id: true } — the Invoice step lit only when it was sent)
+  if (!ids.length) return;
+  let kept = {};
+  try { kept = invSentKept_(); } catch (e) { kept = {}; }
+  const clean = function (t) { return String(t == null ? "" : t).replace(/\b\d[\d -]{10,}\d\b/g, "…").replace(/\s+/g, " ").trim().slice(0, 140); };
+  const how = function (t) { t = String(t || "").replace(/_/g, " ").trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : "Payment"; };
+  if (out.sys === "st") {
+    const k = titanKeys_();
+    const iv = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { ids: ids.join(","), pageSize: 50 }, k, 1);
+    if (!iv.error) iv.list.forEach(function (x) { if (x && x.id != null && (invSentStOk_(x) || kept[invSentSt_(x.id)])) out.sent[String(x.id)] = true; });
+    ids.forEach(function (i) { if (kept[invSentSt_(i)]) out.sent[i] = true; });
+    const r = titanAll_("/accounting/v2/tenant/{tenant}/payments", { appliedToInvoiceIds: ids.join(","), pageSize: 100, active: "Any" }, k, 2);
+    if (r.error) { out.paysErr = r.error; return; }
+    r.list.forEach(function (p) {
+      if (!p || p.active === false || /void|fail|declin|cancel/i.test(String(p.status || p.transactionStatus || ""))) return;
+      const type = how(p.type || (p.paymentType && p.paymentType.name)), day = findDay_(p.paidOn || p.date || p.createdOn, tz);
+      const ref = p.checkNumber ? "Check #" + clean(p.checkNumber) : "";
+      (Array.isArray(p.appliedTo) ? p.appliedTo : []).forEach(function (a) {
+        const to = String((a && (a.appliedTo != null ? a.appliedTo : a.invoiceId)) || "");
+        if (!inv.hasOwnProperty(to)) return;
+        const cents = Math.round((Number(a.appliedAmount != null ? a.appliedAmount : a.amount) || 0) * 100);
+        (out.pays[to] = out.pays[to] || []).push([type, /refund/i.test(type) ? -Math.abs(cents) : cents, day, ref, clean(p.memo)]);
+      });
+    });
+  } else {
+    const jobs = ids.map(function (i) { return inv[i] || i; });
+    hcpGetAll_(jobs.map(function (j) { return { path: "/jobs/" + encodeURIComponent(j) + "/invoices" }; })).forEach(function (r, n) {
+      if (!r || r.error) { if (r && r.error) out.paysErr = r.error; return; }
+      const d = r.data || {}, list = Array.isArray(d) ? d : Array.isArray(d.invoices) ? d.invoices : Array.isArray(d.data) ? d.data : [];
+      const to = ids[n], rows = [];
+      list.forEach(function (iv) {
+        if (iv && (iv.sent_at || kept[invSentHc_(iv)])) out.sent[to] = true;
+        const ps = Array.isArray(iv && iv.payments) ? iv.payments : [];
+        ps.forEach(function (p) {
+          if (!p || /void|fail|declin|cancel|refunded/i.test(String(p.status || ""))) return;
+          const type = how(p.payment_method || p.method || p.payment_type || p.type);
+          rows.push([type, Math.round(Number(p.amount) || 0), findDay_(p.paid_at || p.created_at || p.date, tz), p.check_number ? "Check #" + clean(p.check_number) : "", clean(p.memo || p.note || p.notes)]);
+        });
+        if (!ps.length && iv && iv.paid_at && Math.round(Number(iv.due_amount) || 0) <= 0 && Number(iv.amount) > 0)   // paid, its payments not listed
+          rows.push(["Paid", Math.round(Number(iv.amount) || 0), findDay_(iv.paid_at, tz), "", ""]);
+      });
+      if (rows.length) out.pays[to] = rows;
+    });
+  }
+}
+/** ServiceTitan's estimate items: [name (code - name), description, qty, unit ¢, ¢, day] — the same as an invoice's. */
+function findStEstLines_(e, tz) {
+  return (Array.isArray(e && e.items) ? e.items : []).filter(Boolean).map(function (it) {
+    const sku = it.sku || {}, q = it.qty !== undefined && it.qty !== null ? Number(it.qty) || 0 : it.quantity != null ? Number(it.quantity) || 0 : 1;
+    const unit = Math.round((Number(it.unitRate != null ? it.unitRate : it.price) || 0) * 100), amt = it.total != null ? Number(it.total) * 100 : unit * q;
+    const code = String(sku.name || it.skuName || ""), name = stText_(sku.displayName || it.displayName || "") || code;
+    return [(code && name !== code ? code + " - " : "") + name, findDesc_(it.description), q, unit, Math.round(amt) || 0, ""];
+  });
+}
 /** Housecall Pro's line items of a job (its /line_items answer). */
 function findHcLines_(ld) {
   const list = Array.isArray(ld) ? ld : Array.isArray(ld && ld.data) ? ld.data : Array.isArray(ld && ld.line_items) ? ld.line_items : [];
@@ -6811,6 +6875,7 @@ function calJob_(req) {
   if (sys === "hc" && kind === "e") out = calHcEstimate_(id, tz);
   else if (sys === "hc") out = finderInvoice_({ sys: "hc", id: id, fresh: !!req.fresh });
   else out = calStJob_(id, tz, !!req.fresh);
+  if (out && out.ok && !(sys === "hc" && kind === "e")) { try { calPays_(out, tz); } catch (e) { out.paysErr = "read"; } }
   if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* only a speed-up */ } }
   return out;
 }
@@ -6839,6 +6904,22 @@ function calStJob_(id, tz, fresh) {
     try { out.proj = finderStProject_(out, tz); } catch (e) { out.proj = null; }
   }
   if (!out || !out.ok) return out;
+  // an estimate built inside the job (the job made to send a technician out to estimate): shown as the estimate it is,
+  // its options and their line items, not as the job with an empty invoice
+  const er = titanAll_("/sales/v2/tenant/{tenant}/estimates", { jobId: id, pageSize: 50, active: "Any" }, k, 1);
+  const ests = er.error ? [] : er.list.filter(function (e) { return e && e.id != null && (e.jobId == null || String(e.jobId) === id); });
+  const billed = (out.lines || []).some(function (l) { return l[4]; }) || out.cents > 0;
+  if (ests.length && !billed) {
+    out.asEst = true; out.estJob = true;
+    out.options = ests.map(function (e) {
+      const st = e.active === false ? "d" : titanEstSt_(e), lines = findStEstLines_(e, tz);
+      const cents = Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100) || lines.reduce(function (a, l) { return a + (l[4] || 0); }, 0);
+      return { name: stText_(e.name).slice(0, 120) || "Estimate", num: "", id: String(e.id), cents: cents, st: st, lines: lines, msg: findDesc_(e.summary).slice(0, 2000),
+        day: findDay_(e.createdOn, tz), sold: findDay_(e.soldOn, tz), draft: e.isDraft === true || /draft/i.test(String((e.status && (e.status.name || e.status.value)) || e.status || "")) };
+    });
+    out.cents = Math.max.apply(null, [0].concat(out.options.map(function (o) { return o.cents; })));
+    out.type = out.type || "Estimate";
+  }
   const nm = titanNames_(k, false), tags = calStTags_(k, false);
   out.bu = nm.error ? "" : String((nm.bu || {})[String(j.businessUnitId || "")] || "");
   out.tags = (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean);
@@ -6920,8 +7001,8 @@ function calPhones_(out) {
 function calHubColors_(out) {
   let roster = [];
   try { roster = estRoster_().filter(function (p) { return p && p.name; }); } catch (e) { return; }
-  out.src.hub = 0; out.rank = {};
-  if (!roster.some(function (p) { return p.color || p.role; })) return;
+  out.src.hub = 0; out.rank = {}; out.unit = {}; out.grp = {};
+  if (!roster.some(function (p) { return p.color || p.role || p.unit; })) return;
   const names = {};
   Object.keys(out.colors).concat(out.people || []).forEach(function (n) { names[n] = 1; });
   out.ev.forEach(function (e) { (e[8] || []).forEach(function (n) { names[n] = 1; }); });
@@ -6932,6 +7013,9 @@ function calHubColors_(out) {
     if (!p) { const f = roster.filter(function (x) { return [x.name].concat(x.aka || []).some(function (y) { return low(y).split(" ")[0] === first; }); }); if (f.length === 1) p = f[0]; }
     if (p && p.color) { out.colors[n] = p.color; out.src.hub++; }
     if (p && CAL_RANK[p.role]) out.rank[n] = CAL_RANK[p.role];   // (the highest ranked on a visit: its colour)
+    if (p && p.role) out.grp[n] = p.role === "supervisor" ? "s" : p.role === "assistant" ? "a" : "t";   // (Technicians / Assistants / Supervisors)
+    const u = p ? String(p.unit || "").toLowerCase() : "";      // (their department: the Cleaning / Restoration buttons)
+    if (/^clean/.test(u)) out.unit[n] = "c"; else if (/^resto/.test(u)) out.unit[n] = "r"; else if (/^repair|^recon/.test(u)) out.unit[n] = "p";
   });
 }
 /** How high each role (Employees) ranks: the highest ranked technician on a visit gives it his colour. */
