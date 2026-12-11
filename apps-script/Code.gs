@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 251;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 252;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6224,7 +6224,8 @@ function fetchMix_(list, k) {
    estimates in both, each opening where it lives. Read only. ---------- */
 const FIND_N = 25;         // clients found at most, in each system
 const FIND_ST_JOBS = 40;
-const FIND_HC_PAGES = 20;   // a Housecall Pro client's jobs read for what they owe: up to 2,000   // a ServiceTitan client's jobs whose estimates are read (the newest)
+const FIND_HC_PAGES = 20;
+const FIND_HC_NUM = /^\d{1,6}(-\d{1,3})?$/;   // a Housecall Pro invoice # (26314, 25834-2); ServiceTitan's are its 9-digit job numbers   // a Housecall Pro client's jobs read for what they owe: up to 2,000   // a ServiceTitan client's jobs whose estimates are read (the newest)
 const FIND_KEEP_S = 300;   // a client's lists kept 5 minutes (Read again: read now)
 const findDay_ = (v, tz) => { const t = v ? new Date(v) : null; return t && !isNaN(t) ? Utilities.formatDate(t, tz, "yyyy-MM-dd") : ""; };
 const findCents_ = v => { const n = Number(v); return isFinite(n) ? Math.round(n * 100) : 0; };
@@ -6363,6 +6364,13 @@ function finderClient_(req) {
   fetchMix_(w);
   if (hc) out.hc = finderHcClient_(hc, tz);
   if (st) out.st = finderStClient_(st, tz, !!hc, out);
+  // with the Housecall Pro side shown: ServiceTitan's copies of its invoices left out even when not in "Imported Default"
+  // (a copy keeps Housecall Pro's number, 26314 or 25834-2; ServiceTitan's own are its job numbers, 148…); else counted twice
+  if (hc && out.st && Array.isArray(out.st.inv)) {
+    const before = out.st.inv.length;
+    out.st.inv = out.st.inv.filter(function (x) { return !FIND_HC_NUM.test(String(x[2] || "")); });
+    out.imported += before - out.st.inv.length;
+  }
   try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* the cache is only a speed-up */ }
   return out;
 }
