@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 247;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 248;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6686,7 +6686,7 @@ function titanCal_(req) {
       const cust = {}, loc = {};
       if (!cr.error) cr.list.forEach(function (c) { cust[String(c.id)] = name(c.name); });
       if (!lr.error) lr.list.forEach(function (l) { const a = l.address || {}; loc[String(l.id)] = [a.street, a.city].filter(Boolean).join(", "); });
-      const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {};
+      const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {}, tags = calStTags_(k, !!req.fresh);
       live.forEach(function (a) {
         const j = jobs[String(a.jobId || "")] || {};
         const st = String(a.status || "").toLowerCase();
@@ -6694,7 +6694,8 @@ function titanCal_(req) {
           cust[String(j.customerId || "")] || "", jt[String(j.jobTypeId || "")] || stText_(j.summary || "").slice(0, 60), techs[String(a.id)] || [],
           /done|complete/.test(st) ? "c" : /working|arriv/.test(st) ? "w" : /dispatch/.test(st) ? "d" : "s", j.projectId ? "p" : "", loc[String(j.locationId || "")] || "", String(j.jobNumber || ""),
           sc.bu[String(j.businessUnitId || "")] || "",   // its business unit's colour (no technician's)
-          Math.round((Number(j.total) || 0) * 100), bu[String(j.businessUnitId || "")] || ""]);
+          Math.round((Number(j.total) || 0) * 100), bu[String(j.businessUnitId || "")] || "",
+          stText_(j.summary || "").slice(0, 400), (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean), "", ""]);   // (the hover card: what, tags; the phone below)
       });
       // what isn't a job (a meeting, time off, a meal): grey
       const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 5);
@@ -6703,7 +6704,7 @@ function titanCal_(req) {
         nj.list.forEach(function (x) {
           if (!x || x.id == null || x.active === false || !x.start) return;
           const p = String(x.duration || "").split(":").map(Number), mins = (p[0] || 0) * 60 + (p[1] || 0), end = mins ? new Date(Date.parse(x.start) + mins * 60000).toISOString() : "";
-          out.ev.push(["st", "n" + x.id, "", "", String(x.start), end, name(x.name) || "Event", stText_(x.summary || "").slice(0, 60), x.technicianId != null && people[String(x.technicianId)] ? [people[String(x.technicianId)]] : [], "s", "n", "", "", "", 0, ""]);
+          out.ev.push(["st", "n" + x.id, "", "", String(x.start), end, name(x.name) || "Event", stText_(x.summary || "").slice(0, 60), x.technicianId != null && people[String(x.technicianId)] ? [people[String(x.technicianId)]] : [], "s", "n", "", "", "", 0, "", stText_(x.summary || "").slice(0, 400), [], "", ""]);
         });
       }
     }
@@ -6721,20 +6722,59 @@ function titanCal_(req) {
       if (new Date(sc.scheduled_start) >= new Date(hcpDayStart_(CAL_ST_FROM))) return;   // (from December 1: ServiceTitan's)
       out.ev.push(["hc", String(x.id), String(x.id), String(c.id || ""), String(sc.scheduled_start), String(sc.scheduled_end || ""), client, what,
         (Array.isArray(x.assigned_employees) ? x.assigned_employees : []).map(function (e) { return name([e.first_name, e.last_name].filter(Boolean).join(" ")); }).filter(Boolean),
-        /complete/.test(ws) ? "c" : /progress/.test(ws) ? "w" : "s", kind, [a.street, a.city].filter(Boolean).join(", "), String(x.invoice_number || x.estimate_number || ""), "", cents, kind === "e" ? "Estimates" : hcpJobType_(x)]);
+        /complete/.test(ws) ? "c" : /progress/.test(ws) ? "w" : "s", kind, [a.street, a.city].filter(Boolean).join(", "), String(x.invoice_number || x.estimate_number || ""), "", cents, kind === "e" ? "Estimates" : hcpJobType_(x),
+        name(x.description).slice(0, 400), (Array.isArray(x.tags) ? x.tags : []).map(function (t) { return name(typeof t === "string" ? t : t && t.name); }).filter(Boolean).slice(0, 8),
+        String(c.mobile_number || c.home_number || c.work_number || ""), (Array.isArray(x.notes) ? x.notes : []).map(function (n) { return name(n && (n.content || n.text)); }).filter(Boolean).join(" · ").slice(0, 300)]);
     };
     const hj = hcpPages_("/jobs", q, function (d) { return Array.isArray(d && d.jobs) ? d.jobs : []; }, 5);
     if (hj.error) out.warn.hc = hj.error; else hj.items.forEach(function (x) { add(x, ""); });
     const he = hcpPages_("/estimates", q, function (d) { return Array.isArray(d && d.estimates) ? d.estimates : []; }, 3);
     if (!he.error) he.items.forEach(function (x) { add(x, "e"); });
-    const hc = calHcColors_(!!req.fresh); Object.keys(hc.c).forEach(function (n) { if (!out.colors[n]) { out.colors[n] = hc.c[n]; out.src.hc++; } });
+  }
+  if (PropertiesService.getScriptProperties().getProperty("HCP_API_KEY")) {   // Housecall Pro's colours: every week (the same people in ServiceTitan)
+    const hc = calHcColors_(!!req.fresh);
+    calNameFill_(out, hc.c, "hc");
     if (!out.people || !out.people.length) out.people = hc.n.slice();   // (who can be assigned: ServiceTitan's, else Housecall Pro's)
   }
   calHubColors_(out);
+  calPhones_(out);
   out.ev.sort(function (a, b) { return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0; });
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
   try { C.put(ck, JSON.stringify(out), CAL_KEEP_S); } catch (e) { /* too big to keep */ }
   return out;
+}
+/** Names on the calendar without a colour: the same person's in `map` (the whole name; else a first name only one has). */
+function calNameFill_(out, map, src) {
+  const low = function (x) { return String(x || "").replace(/\s+/g, " ").trim().toLowerCase(); }, keys = Object.keys(map || {}), names = {};
+  out.ev.forEach(function (e) { (e[8] || []).forEach(function (n) { names[n] = 1; }); });
+  (out.people || []).forEach(function (n) { names[n] = 1; });
+  Object.keys(names).forEach(function (n) {
+    if (out.colors[n]) return;
+    let m = keys.filter(function (x) { return low(x) === low(n); })[0];
+    if (!m) { const f = keys.filter(function (x) { return low(x).split(" ")[0] === low(n).split(" ")[0]; }); if (f.length === 1) m = f[0]; }
+    if (m) { out.colors[n] = map[m]; out.src[src] = (out.src[src] || 0) + 1; }
+  });
+}
+/** ServiceTitan's tag names by id (kept 6 hours); none when the Tag Types scope isn't ticked. */
+function calStTags_(k, fresh) {
+  const C = CacheService.getScriptCache(), ck = "cal_tags_" + k.tenant;
+  if (!fresh) { const c = C.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const out = {}, r = titanAll_("/settings/v2/tenant/{tenant}/tag-types", { pageSize: 500 }, k, 3);
+  if (!r.error) r.list.forEach(function (t) { if (t && t.id != null && t.name) out[String(t.id)] = String(t.name).slice(0, 40); });
+  try { C.put(ck, JSON.stringify(out), 21600); } catch (e) { /* too big */ }
+  return out;
+}
+/** Each client's phone for the hover card, from the client search's file (ServiceTitan's contacts are read there). */
+function calPhones_(out) {
+  if (!out.ev.some(function (e) { return e[3] && !e[18]; })) return;
+  let pack = null;
+  try { pack = fxPackLoad_("a"); } catch (e) { return; }
+  if (!pack || !pack.r) return;
+  out.ev.forEach(function (e) {
+    if (!e[3] || e[18]) return;
+    const r = pack.r[e[0] + ":c:" + e[3]];
+    if (r && r[7]) e[18] = String(r[7]).split(" · ")[0];
+  });
 }
 /** The colours picked in Employees come first: each calendar name matched to its person (the whole name or a former
  *  one; else a first name only one person has). */
