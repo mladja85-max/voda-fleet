@@ -3251,8 +3251,14 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .fv-line { flex: 0 0 34px; height: 2px; background: #cbd5e1; margin-top: 12px; } .fv-line.on { background: #1d4ed8; }
 .fv-blk small { display: block; font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); } .fv-blk > div { font-size: .84rem; }
 @media (max-width: 560px) { .fv-step { min-width: 62px; } .fv-line { flex-basis: 10px; } }
-.inv-tbl tr.fv-hid { display: none; } .fv-sec { cursor: pointer; } .fv-fold { margin-left: auto; font-size: .72rem; color: var(--muted); font-weight: 700; }
+.inv-tbl tr.fv-hid { display: none; } .fv-sec { cursor: pointer; } .fv-fold { color: var(--muted); }
 .fv-fold::after { content: " ▾"; } .fv-sec.folded .fv-fold::after { content: " ▸"; } .fv-sec.folded .fv-row { display: none; }
+.fv-top { flex-wrap: nowrap !important; gap: 12px !important; } .fv-cal { flex: 0 0 48px; width: 48px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; text-align: center; background: var(--surface, #fff); }
+.fv-mo { background: #16a34a; color: #fff; font-size: .62rem; font-weight: 800; letter-spacing: .06em; padding: 1px 0; } .fv-cal.sch .fv-mo { background: #1d4ed8; } .fv-cal.hold .fv-mo { background: #c2410c; } .fv-cal.x .fv-mo { background: #94a3b8; }
+.fv-dd { font-size: 1.12rem; font-weight: 800; line-height: 1.1; padding-top: 2px; color: var(--ink); } .fv-wd { font-size: .62rem; color: var(--muted); padding-bottom: 2px; }
+.fv-who { min-width: 0; } .fv-names { font-weight: 600; font-size: .86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .fv-sub { font-size: .76rem; color: var(--muted); }
+.fv-sub .fv-this { font-size: .7rem; } .fv-sec > td.inv-a > div:first-child { font-weight: 800; }
+.inv-tbl tr.fv-sec.folded:not(.cur) td { background: var(--surface, #fff); } .fv-stt { font-size: .7rem; font-weight: 700; margin-top: 2px; } .fv-stt.ok { color: #16a34a; } .fv-stt.sch { color: #1d4ed8; } .fv-stt.hold { color: #c2410c; } .fv-stt.x { color: var(--muted); }
 .fv-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: #1d4ed8; } .fv-dot.ok { background: #16a34a; } .fv-dot.x { background: #94a3b8; } .fv-dot.hold { background: #c2410c; }
 .fv-chips:not(.many) .fv-dot, .fv-chips.many .fv-chip-st, .fv-chips.many .fv-chip-who { display: none; }
 @media (max-width: 560px) {
@@ -10576,7 +10582,8 @@ function findInvEl(ref) {
     rows.forEach(r => { r.dataset.v = i; r.classList.toggle("fv-hid", folded); });
     body.push(h("tr", { class: "inv-day fv-sec" + (z.cur ? " cur" : "") + (folded ? " folded" : ""), id: `fv${i}`, "data-v": i,
         onclick: e => { if (e.target.closest("a, button")) return; findFoldSet(ref.key, i, !e.currentTarget.classList.contains("folded")); } },
-      h("td", { colspan: "3" }, findVisitHead(z, ls.length)), h("td", { class: "n inv-a", text: money(z.cents) }), fill()), ...rows);
+      h("td", { colspan: "3" }, findVisitHead(z, ls.length)),
+      h("td", { class: "n inv-a" }, h("div", { class: z.cents ? "" : "meta", text: money(z.cents) }), h("div", { class: `fv-stt ${findVisitCls(z.st)}`, text: findVisitWord(z.st) })), fill()), ...rows);
   });
   else if (days.length > 1) for (const day of days.concat(lines.some(l => !l.day) ? [""] : [])) {
     const ls = lines.filter(l => l.day === day);
@@ -10610,6 +10617,15 @@ function findFoldSet(key, i, folded) {
   head.classList.toggle("folded", folded);
   head.parentNode.querySelectorAll(`tr[data-v="${i}"]:not(.fv-sec)`).forEach(r => r.classList.toggle("fv-hid", folded));
 }
+/** A visit's day as a calendar page: the month (green done, blue to come, orange on hold, grey canceled), the day, the weekday. */
+function findVisitCal(z) {
+  const d = z.day ? new Date(`${z.day}T12:00:00`) : null, ok = d && !isNaN(d);
+  return h("div", { class: `fv-cal ${findVisitCls(z.st)}`, title: z.st || "" },
+    h("div", { class: "fv-mo", text: ok ? d.toLocaleDateString("en-US", { month: "short" }).toUpperCase() : "–" }),
+    h("div", { class: "fv-dd", text: ok ? String(d.getDate()) : "?" }),
+    h("div", { class: "fv-wd", text: ok ? d.toLocaleDateString("en-US", { weekday: "short" }) : "" }));
+}
+function findVisitWord(st) { const c = findVisitCls(st); return c === "ok" ? "✓ Done" : c === "x" ? "Canceled" : c === "hold" ? "On hold" : String(st || "Scheduled").replace(/\b\w/g, x => x.toUpperCase()); }
 function findVisitCls(st) { const t = String(st || "").toLowerCase(); return /cancel/.test(t) ? "x" : /hold/.test(t) ? "hold" : /complete|done|paid|finish/.test(t) ? "ok" : "sch"; }
 /** A visit's status as a small tag: done, still to come, canceled, on hold. */
 function findVisitSt(st) {
@@ -10626,9 +10642,12 @@ function findVisitHead(z, nItems) {
   const day = z.day ? lbDayText(z.day).replace(/^\w+, /, "") : "";
   const inv = z.inv ? h("a", { href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", text: `#${z.invNum || z.num} ↗` }) : null;
   return h("div", { class: "fv-head" },
-    h("div", { class: "fv-top" }, h("b", { text: [z.day ? lbDayText(z.day) : "", ...(z.days || []).slice(1).map(lbDayText)].filter(Boolean).join(" · ") || "–" }),
-      findVisitSt(z.st), z.cur ? h("span", { class: "fv-this", text: "this invoice" }) : null,
-      nItems ? h("span", { class: "fv-fold", text: `${nItems} item${nItems === 1 ? "" : "s"}` }) : null),
+    h("div", { class: "fv-top" }, findVisitCal(z),
+      h("div", { class: "fv-who" },
+        h("div", { class: "fv-names", text: (z.techs || []).map(t => t[0]).join(", ") || "No one assigned" }),
+        h("div", { class: "fv-sub" }, nItems ? `${nItems} item${nItems === 1 ? "" : "s"}` : "no items",
+          (z.days || []).length > 1 ? ` · ${z.days.length} days` : "", z.cur ? [" · ", h("b", { class: "fv-this", text: "this invoice" })] : null,
+          h("span", { class: "fv-fold" })))),
     h("div", { class: "fv-row" },
       h("div", { class: "fv-steps" },
         step("📅", "Scheduled", [day, z.win].filter(Boolean).join("\n"), true), line(!!z.omw),
@@ -29435,7 +29454,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 442;                   // the same number as sw.js's CACHE ("voda-fleet-v442"): both go up with every change
+const APP_BUILD = 443;                   // the same number as sw.js's CACHE ("voda-fleet-v443"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
