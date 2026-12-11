@@ -3140,6 +3140,7 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .titan-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; } .titan-tiles.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .ts-who { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 6px 0 12px; }
 .ts-who-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 4px 14px; margin: 8px 0; } .ts-who-i { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.ts-who-i.quiet span { color: var(--muted); }
 .ts-who-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .titan-stv { display: block; font-size: .72rem; color: var(--muted); font-weight: 400; white-space: nowrap; }
 .titan-tile .dash-k { display: flex; align-items: center; }
@@ -10120,7 +10121,7 @@ const TITAN_WEEK_API = 195;                              // the Google script ve
 // day: the day picked (Week: the week it's in, Sunday to Saturday); data: what came back, by titanRange's key; busy: the key being read
 // the Calendar was ServiceTitan's tab "Calendar": whoever was on it is on the Calendar tab now
 if (store.get(K_TITAN_SUB) === "cal") { store.set(K_TITAN_SUB, "rev"); if (view.tab === "titan") { view.tab = "calendar"; saveView(); } }
-const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["find", "prod", "pay", "est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };
+const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["find", "prod", "est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };
 function titanForget() { titanSt.data = {}; titanSt.err = ""; titanE.data = {}; titanE.err = ""; titanT.data = {}; titanT.err = ""; titanC.data = {}; titanC.err = ""; titanP.data = {}; titanP.err = ""; }
 const titanStateOf = bu => { const m = /(?:^|\s)([A-Z]{2})$/.exec(String(bu || "").trim()); return m ? m[1] : ""; };
 function titanDayErr(e) {
@@ -10842,7 +10843,7 @@ function renderTitanCal(box) {
 }
 /** The ServiceTitan tab's own tabs: Revenue & jobs, Estimates (then Timesheets and Calls, still to come). */
 function titanSubOn() {
-  const can = { find: !apiLevel || apiLevel >= FIND_API, cal: false, rev: true, prod: !apiLevel || apiLevel >= TITAN_PROD_API, pay: canSeePayroll() && (!apiLevel || apiLevel >= TITAN_TIME_API), est: !apiLevel || apiLevel >= TITAN_EST_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
+  const can = { find: !apiLevel || apiLevel >= FIND_API, cal: false, rev: true, prod: !apiLevel || apiLevel >= TITAN_PROD_API, est: !apiLevel || apiLevel >= TITAN_EST_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
   return can[titanSt.sub] ? titanSt.sub : "rev";
 }
 function titanSubEl() {
@@ -10861,7 +10862,6 @@ function titanSubEl() {
     h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "rev", "aria-selected": String(on === "rev"), onclick: () => go("rev") }, "Revenue & jobs"),
     h("button", { class: "seg-btn" + (prodOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "prod", "aria-selected": String(on === "prod"), disabled: !prodOk,
       title: prodOk ? null : "Update the Google script first", onclick: () => go("prod") }, "Production"),
-    canSeePayroll() ? h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "pay", "aria-selected": String(on === "pay"), onclick: () => go("pay") }, "Payroll") : null,
     h("button", { class: "seg-btn" + (estOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "est", "aria-selected": String(on === "est"), disabled: !estOk,
       title: estOk ? null : "Update the Google script first", onclick: () => go("est") }, "Estimates"),
     h("button", { class: "seg-btn" + (timeOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "time", "aria-selected": String(on === "time"), disabled: !timeOk,
@@ -10884,7 +10884,6 @@ function renderTitan() {
   if (view.tab === "calendar") return renderTitanCal(box);
   if (titanSubOn() === "find") return renderTitanFind(box);
   if (titanSubOn() === "prod") return renderTitanProd(box);
-  if (titanSubOn() === "pay") return renderTitanPay(box);
   if (titanSubOn() === "est") return renderTitanEst(box);
   if (titanSubOn() === "time") return renderTitanTime(box);
   if (titanSubOn() === "calls") return renderTitanCalls(box);
@@ -11915,128 +11914,6 @@ function renderTitanProd(box) {
     d.more ? h("p", { class: "dlg-err", id: "titanMore", text: "A very busy stretch: not every job could be read at once. Tell Claude." }) : null,
     h("div", { class: "titan-two titan-p2" }, techCard, sharedCard)].filter(Boolean));
 }
-/* ---------- ServiceTitan › Payroll (Payroll admins, a test before it goes on the stubs) ----------
-   The Payroll stubs worked out the same way (pay rates, sales typed on the Leaderboard, paid holidays, days marked and
-   numbers typed on the stubs), except: someone who clocks in through ServiceTitan works the days they clocked in, and an
-   hourly person is paid their hours that day (clock-in to clock-out). Production's or Attendance's work days beside it;
-   hours over 40 in a pay week shown as OT hours (the OT pay stays typed). Everyone else: as on the stubs. Read only. */
-const titanPay = { from: "", data: {}, busy: "", err: "", who: "", ready: false };
-/** ServiceTitan's clock-ins for the stubs: { payroll name (lowercase): { name, days: { day: { worked, mins } } } }, and
- *  the ServiceTitan names that match no one on payroll. */
-function titanPayDays(d, names) {
-  const roster = names.map(n => { const t = lbTeamOf(lbCfg(), n) || lbReviewerOf(lbCfg(), n); return { name: n, aka: (t && t.aka) || [] }; });
-  const st = {}, lost = new Set();
-  for (const o of titanTDays(d, lbToday())) {
-    if (!o.worked) continue;
-    const n = titanLbName(o.who, roster);
-    if (!n) { lost.add(o.who); continue; }
-    const x = st[n.toLowerCase()] || (st[n.toLowerCase()] = { name: n, who: o.who, days: {} });
-    x.days[o.day] = { worked: true, mins: Math.round(o.span || 0), forgot: !!o.forgot };
-  }
-  return { st, lost: [...lost].sort() };
-}
-async function titanPayLoad(r, fresh) {
-  if (titanPay.busy) return;
-  const key = `${r.from}_${r.end}`;
-  titanPay.busy = key; titanPay.err = "";
-  renderTitan();
-  try {
-    if (!titanPay.ready || fresh) {
-      const pr = await api("payRead"); lbRates = payDoc(pr.rates); stubClosed = pr.closed || {}; stubEdits = pr.edits || {};
-      await stFetch("users", () => api("users")).catch(() => null);
-      titanPay.ready = true;
-    }
-    const months = await stubMonths(r);
-    await stubAttLoad(r);
-    const d = await api("titanTime", { from: r.from, to: r.end, fresh: !!fresh }, 240000);
-    titanPay.data[key] = { d, months, at: d.at || new Date().toISOString() };
-  } catch (e) { titanPay.err = e && e.error === "not_allowed" ? "Only admins switched on for Payroll see payroll." : titanDayErr(e); }
-  titanPay.busy = "";
-  if (titanOn()) renderTitan();
-}
-function renderTitanPay(box) {
-  const today = lbToday();
-  if (!titanPay.from) titanPay.from = stubPeriod(lbAddDays(today, -1)).from;
-  const r = { from: titanPay.from, to: lbAddDays(titanPay.from, 13) }; r.end = r.to > today ? today : r.to;
-  const key = `${r.from}_${r.end}`, got = titanPay.data[key], busy = titanPay.busy === key;
-  if (!busy && !titanPay.busy && !titanPay.err && r.from <= today && (!got || (r.end >= today && Date.now() - (Date.parse(got.at) || 0) > 5 * 60e3))) setTimeout(() => titanPayLoad(r), 0);
-  const step = n => { titanPay.from = lbAddDays(r.from, 14 * n); titanPay.who = ""; titanPay.err = ""; renderTitan(); };
-  const bar = h("div", { class: "titan-bar" },
-    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "A test, straight from ServiceTitan" }), " · the Payroll stubs don't change · read only · Payroll admins"),
-    h("div", { class: "titan-when" },
-      h("div", { class: "of-step" },
-        h("button", { class: "btn small", type: "button", id: "titanPayPrev", "aria-label": "Earlier", onclick: () => step(-1) }, "‹"),
-        h("strong", { id: "titanPayLabel", text: `Pay period ${lbSpanText(r.from, r.to)}${r.to >= today && r.from <= today ? " (in progress)" : ""}` }),
-        h("button", { class: "btn small", type: "button", id: "titanPayNext", "aria-label": "Later", disabled: r.to >= today, onclick: () => step(1) }, "›")),
-      h("span", { class: "meta", id: "titanAt", text: busy ? "Reading ServiceTitan…" : got ? `Read ${fmtTime(new Date(got.at))}` : "" }),
-      h("button", { class: "btn small", type: "button", id: "titanAgain", disabled: !!titanPay.busy, onclick: () => titanPayLoad(r, true) }, "Read again")));
-  const head = [titanSubEl(), bar];
-  const wait = (...kids) => box.replaceChildren(...head, h("div", { class: "panel titan-wait" }, ...kids));
-  if (!canSeePayroll()) return wait(h("p", { class: "meta", text: "Only admins switched on for Payroll see payroll." }));
-  if (r.from > today) return wait(h("p", { class: "meta", text: "This pay period hasn't started yet." }));
-  if (!got) return wait(...(titanPay.err
-    ? [h("p", { class: "dlg-err", id: "titanErr", text: titanPay.err }), h("button", { class: "btn small", type: "button", onclick: () => { titanPay.err = ""; titanPayLoad(r, true); } }, "Try again")]
-    : [h("p", { class: "loading", text: "Working out payroll from ServiceTitan's timesheets…" })]));
-  const now = stubAll(r, got.months), names = now.map(x => x.name).concat((now.idle || []).map(x => x.name));
-  const { st, lost } = titanPayDays(got.d, names), all = stubAll(r, got.months, { st });
-  const nowOf = n => now.find(x => x.name === n), hrs = m => (m ? `${(Math.round(m / 6) / 10).toFixed(1)} h` : "–");
-  const money = v => (v ? lbCash(v) : "–");
-  const tot = all.reduce((a, x) => { const o = nowOf(x.name); return { st: a.st + x.total, now: a.now + (o ? o.total : 0) }; }, { st: 0, now: 0 });
-  const otOf = x => (x.st ? x.st.ot.reduce((a, v) => a + v, 0) : 0);
-  const row = x => {
-    const o = nowOf(x.name), on = titanPay.who === x.name, dif = lbRound2(x.total - (o ? o.total : 0)), ot = otOf(x);
-    return [h("tr", { class: "titan-etech" + (on ? " sel" : ""), "data-name": x.name, onclick: () => { titanPay.who = on ? "" : x.name; renderTitan(); } },
-      h("td", null, h("strong", { text: x.name }), x.unit ? h("small", { class: `lb-unit ${x.unit}`, text: ` ${x.unit}` }) : null,
-        x.st && x.st.who !== x.name ? h("small", { class: "meta ph-no", text: ` · ${x.st.who}` }) : null,
-        x.st && x.st.forgot ? h("small", { class: "titan-open-flag titan-forgot", title: TITAN_FORGOT_TIP, text: ` ⚠ ${x.st.forgot} forgot to clock out?` }) : null),
-      h("td", { class: "n" }, x.st ? fmt(x.work) : h("small", { class: "meta", text: x.basis === "att" ? "Attendance" : "Production" })),
-      h("td", { class: "n ph-no" }, x.st ? h("span", { class: x.st.was !== x.work ? "titan-diff" : null, text: fmt(x.st.was) }) : fmt(x.work)),
-      h("td", { class: "n ph-no", text: x.st ? hrs(x.st.mins) : "–" }),
-      h("td", { class: "n ph-no" }, ot > 0.04 ? h("b", { class: "titan-diff", title: x.st.forgot ? "Includes a day that may not have been clocked out" : null, text: `${x.st.forgot ? "⚠ " : ""}${ot.toFixed(1)} h` }) : "–"),
-      h("td", { class: "n ph-no", text: money(x.pay) }), h("td", { class: "n ph-no", text: money(x.comm) }),
-      h("td", { class: "n" }, h("b", { text: lbCash(x.total) })),
-      h("td", { class: "n" }, h("span", { class: Math.abs(dif) >= 0.01 ? "titan-diff" : "meta", text: o ? lbCash(o.total) : "–", title: Math.abs(dif) >= 0.01 ? `ServiceTitan ${dif > 0 ? "+" : "−"}${lbCash(Math.abs(dif))}` : "The same" }))),
-      on ? h("tr", { class: "titan-pmore" }, h("td", { colspan: "9" }, titanPayDetail(x, o))) : null];
-  };
-  const shown = all.filter(x => x.st || nowOf(x.name));
-  const card = h("section", { class: "dash-card titan-card", id: "titanPayCard" },
-    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Payroll" }), h("small", { class: "meta", text: "tap a name for their days" })),
-    got.d.more ? h("p", { class: "dlg-err", text: "Not every timesheet could be read at once. Tell Claude." }) : null,
-    shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanPayList" },
-      h("thead", null, h("tr", null, titanTh("", "Person", "", TITAN_TIPS.person),
-        titanTh("n", "Days ServiceTitan", "Days ST", TITAN_TIPS.stDays),
-        titanTh("n ph-no", "Days now", "", TITAN_TIPS.nowDays), titanTh("n ph-no", "Hours", "", TITAN_TIPS.hours), titanTh("n ph-no", "OT hours", "", TITAN_TIPS.ot),
-        titanTh("n ph-no", "Salary pay", "", TITAN_TIPS.salary), titanTh("n ph-no", "Commissions", "", TITAN_TIPS.comm),
-        titanTh("n", "Total ServiceTitan", "ST", TITAN_TIPS.stTotal),
-        titanTh("n", "Stub now", "Now", TITAN_TIPS.stubNow))),
-      h("tbody", null, shown.flatMap(row)),
-      h("tfoot", null, h("tr", null, h("td", { text: `${shown.length} people` }), h("td", { class: "n", text: fmt(shown.reduce((a, x) => a + (x.st ? x.work : 0), 0)) }), h("td", { class: "ph-no" }),
-        h("td", { class: "n ph-no", text: hrs(shown.reduce((a, x) => a + (x.st ? x.st.mins : 0), 0)) }), h("td", { class: "n ph-no", text: (() => { const t = shown.reduce((a, x) => a + otOf(x), 0); return t > 0.04 ? `${t.toFixed(1)} h` : "–"; })() }),
-        h("td", { class: "n ph-no", text: lbCash(shown.reduce((a, x) => a + x.pay, 0)) }), h("td", { class: "n ph-no", text: lbCash(shown.reduce((a, x) => a + x.comm, 0)) }),
-        h("td", { class: "n", text: lbCash(tot.st) }), h("td", { class: "n", text: lbCash(tot.now) })))))
-      : h("p", { class: "meta", id: "titanPayNone", text: "No one on payroll this pay period." }),
-    lost.length ? h("p", { class: "titan-bad", id: "titanPayLost", text: `⚠ Clocked in through ServiceTitan, not matched to anyone on payroll: ${lost.join(", ")}` }) : null,
-    h("p", { class: "meta titan-pfoot", text: "Days ServiceTitan: days they clocked in. Days now: as on the Payroll stubs (Production, or Attendance). OT hours: over 40 in a pay week; the OT pay stays typed on the stubs." }));
-  box.replaceChildren(...[...head,
-    titanPay.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanPay.err} Showing what was read ${fmtTime(new Date(got.at))}.` })) : null, card].filter(Boolean));
-}
-/** Someone's 14 days: ServiceTitan's clock hours beside the stub's work day now, and the pay worked out each way. */
-function titanPayDetail(x, o) {
-  const money = v => (v ? lbCash(v) : "–"), hrs = m => (m ? `${(Math.round(m / 6) / 10).toFixed(1)} h` : "–");
-  const tr = (d, i) => { const n = o && o.days[i], dt = lbDate(d.day), c = d.tech + d.wa + d.wt + d.swt;
-    return h("tr", { "data-day": d.day, class: d.work || d.holPaid ? "" : "off" }, h("td", { text: `${LB_WD[dt.getDay()]} ${dt.getMonth() + 1}/${dt.getDate()}` }),
-      h("td", { class: "n" }, x.st ? (d.work ? [d.forgot ? h("span", { class: "titan-forgot", title: TITAN_FORGOT_TIP, text: "⚠ " }) : null, hrs(d.mins)] : h("span", { class: "meta", text: "–" })) : h("span", { class: "meta", text: d.work ? "✓" : "–" })),
-      h("td", { class: "n" }, h("span", { class: n && x.st && !!n.work !== !!d.work ? "titan-diff" : "meta", text: n && n.work ? "✓" : "–" })),
-      h("td", { class: "n", text: money(d.pay) }), h("td", { class: "n", text: money(c) }), h("td", { class: "n" }, h("b", { text: money(lbRound2(d.pay + c + d.ot + d.bonus)) })),
-      h("td", null, d.hol ? h("small", { class: "meta", text: d.hol }) : null)); };
-  const wk = (list, i0, n) => [h("tr", { class: "titan-pwk" }, h("td", { colspan: "7" }, `Week ${n}` + (x.st && list.some(d => d.mins) ? ` · ${hrs(list.reduce((a, d) => a + (d.mins || 0), 0))}` + (x.st.ot[n - 1] > 0.04 ? ` · OT ${x.st.ot[n - 1].toFixed(1)} h` : "") : ""))),
-    ...list.map((d, i) => tr(d, i0 + i))];
-  return h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl titan-paydays" },
-    h("thead", null, h("tr", null, h("th", { text: "Day" }), x.st ? titanTh("n", "ServiceTitan", "", TITAN_TIPS.dST) : h("th", { class: "n", text: "Worked" }), titanTh("n", "Now", "", TITAN_TIPS.dNow),
-      titanTh("n", "Pay", "", TITAN_TIPS.dPay), titanTh("n", "Comm.", "", TITAN_TIPS.dComm), titanTh("n", "Total", "", TITAN_TIPS.dTotal), h("th"))),
-    h("tbody", null, ...wk(x.days.slice(0, 7), 0, 1), ...wk(x.days.slice(7), 7, 2))),
-    x.checks.length ? h("p", { class: "meta", text: `⚑ ${x.checks.join(" · ")}` }) : null);
-}
 /* ---------- ServiceTitan › Estimates (Admins): a period's estimates, straight from ServiceTitan ----------
    Each estimate by the day it was made: sold, open or dismissed (declined). The approval rates, as on Estimates: sold of
    every estimate (sold, open and dismissed), by how many and by dollars (its subtotal); an estimate on a canceled job is
@@ -12181,7 +12058,7 @@ const TITAN_TIME_API = 182;                               // the Google script v
 const K_TITAN_TIME = "voda.titanTime";
 const TITAN_T_PER = { day: "Day", week: "Week", two: "2 weeks", month: "Month", year: "Year", dates: "Dates" };
 const titanT = Object.assign({ per: "week", off: 0, from: "", to: "", who: "", grp: "all" }, store.get(K_TITAN_TIME) || {}, { data: {}, busy: "", err: "", more: 0, skip: null, pick: null, saving: false, skipErr: "" });
-const TS_SKIP_API = 266;   // the Google script that keeps who isn't counted on Timesheets
+const TS_SKIP_API = 266;   // (267: everyone in the company listed)   // the Google script that keeps who isn't counted on Timesheets
 /** Timesheets › Who's counted: save the people not counted (the same for every Admin). */
 async function titanTSkipSave(names) {
   titanT.saving = true; titanT.skipErr = ""; renderTitan();
@@ -12352,7 +12229,8 @@ function renderTitanTime(box) {
   // who isn't counted (office staff, supervisors, a placeholder): off every number and list here
   const skip = new Set(titanT.skip || d.skip || []);
   const allDays = titanTDays(d, today), days = allDays.filter(o => !skip.has(o.who));
-  const everyone = [...new Set(allDays.map(o => o.who))].sort((a, b) => a.localeCompare(b));
+  // everyone in the company (ServiceTitan's active technicians and office employees) and whoever is in these days
+  const everyone = [...new Set([...(d.everyone || []), ...allDays.map(o => o.who)])].sort((a, b) => a.localeCompare(b));
   // people: each one's days added up; his department: where most of his visits were
   const byWho = new Map();
   for (const o of days) { if (!byWho.has(o.who)) byWho.set(o.who, []); byWho.get(o.who).push(o); }
@@ -12395,14 +12273,16 @@ function renderTitanTime(box) {
   const canSkip = !apiLevel || apiLevel >= TS_SKIP_API;
   const pick = titanT.pick;   // the checklist open: the names ticked (counted)
   const whoPanel = !pick ? null : h("div", { class: "ts-who", id: "titanTWho" },
-    h("p", { class: "meta", text: "Untick whoever shouldn't be on Timesheets (office staff, supervisors, a placeholder). Saved for every Admin." }),
-    h("div", { class: "ts-who-list" }, [...new Set([...everyone, ...skip])].sort((a, b) => a.localeCompare(b)).map(n => h("label", { class: "ts-who-i" },
+    h("p", { class: "meta", text: "Everyone in the company. Untick whoever shouldn't count (office staff, supervisors, a placeholder): off Timesheets. Saved for every Admin." }),
+    h("div", { class: "ts-who-acts" }, h("button", { class: "link", type: "button", onclick: () => { [...new Set([...everyone, ...skip])].forEach(n => pick.add(n)); renderTitan(); } }, "Tick all"),
+      h("button", { class: "link", type: "button", onclick: () => { pick.clear(); renderTitan(); } }, "Untick all")),
+    h("div", { class: "ts-who-list" }, [...new Set([...everyone, ...skip])].sort((a, b) => a.localeCompare(b)).map(n => h("label", { class: "ts-who-i" + (allDays.some(o => o.who === n) ? "" : " quiet") },
       h("input", { type: "checkbox", checked: pick.has(n), onchange: e => { if (e.target.checked) pick.add(n); else pick.delete(n); } }), h("span", { text: n })))),
     h("div", { class: "ts-who-acts" },
       h("button", { class: "btn small primary", type: "button", id: "titanTWhoSave", disabled: titanT.saving, onclick: () => titanTSkipSave([...new Set([...everyone, ...skip])].filter(n => !pick.has(n))) }, titanT.saving ? "Saving…" : "Save"),
       h("button", { class: "btn small", type: "button", onclick: () => { titanT.pick = null; titanT.skipErr = ""; renderTitan(); } }, "Cancel"),
       titanT.skipErr ? h("span", { class: "dlg-err", text: titanT.skipErr }) : null));
-  const skipped = [...skip].filter(n => everyone.includes(n));
+  const skipped = [...skip].sort((a, b) => a.localeCompare(b));
   const peopleCard = h("section", { class: "dash-card titan-card" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "People" }), h("small", { class: "meta", text: "tap one for their days" }),
       canSkip ? h("button", { class: "btn small", type: "button", id: "titanTWhoBtn", "aria-expanded": String(!!pick), onclick: () => { titanT.pick = pick ? null : new Set(everyone.filter(n => !skip.has(n))); renderTitan(); } }, "Who's counted") : null),
@@ -30619,7 +30499,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 479;                   // the same number as sw.js's CACHE ("voda-fleet-v479"): both go up with every change
+const APP_BUILD = 480;                   // the same number as sw.js's CACHE ("voda-fleet-v480"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
