@@ -3245,7 +3245,9 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .inv-drow td { padding-top: 2px; }
 .inv-tbl details > summary { cursor: pointer; list-style: none; }
 .fv-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; } .fv-chip { border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; background: var(--surface); font: inherit; font-size: .82rem; cursor: pointer; color: var(--ink); }
-.fv-chip.cur { border-color: var(--accent, #1d4ed8); } .fv-st { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: .7rem; font-weight: 800; margin-left: 4px; }
+.fv-chip.cur { border-color: var(--accent, #1d4ed8); }
+.fv-chip.pick { background: #1d4ed8; border-color: #1d4ed8; color: #fff; } .fv-chip.pick .meta, .fv-chip.pick .fv-chip-st { color: #dbe6ff; } .fv-chip.pick .fv-dot { box-shadow: 0 0 0 2px #fff; }
+.fv-sec.pick td { background: #dbe6ff; } .fv-sec.pick td:first-child { box-shadow: inset 4px 0 0 #1d4ed8; } .fv-pickrow:not(.fv-sec) td:first-child { box-shadow: inset 4px 0 0 #93b4f5; } .fv-st { display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: .7rem; font-weight: 800; margin-left: 4px; }
 .fv-st.ok { background: #e7f6ec; color: #15803d; } .fv-st.sch { background: #e8f0fe; color: #1d4ed8; } .fv-st.x { background: #f1f5f9; color: #64748b; } .fv-st.hold { background: #fdeee6; color: #c2410c; }
 .fv-sec td { background: #f8fafc; } .fv-sec.cur td { background: #eef4ff; } .fv-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-weight: 400; font-size: .84rem; }
 .fv-head b { font-size: .9rem; } .fv-this { font-size: .7rem; font-weight: 800; color: #1d4ed8; text-transform: uppercase; letter-spacing: .04em; }
@@ -11229,9 +11231,9 @@ function findInvEl(ref) {
         : kv("Visits", `${v.length || 1} day${v.length === 1 || !v.length ? "" : "s"}`, span || (d.day ? lbDayText(d.day) : "")),
       kv("Total", money(tot), `${multi ? `${P.visits.filter(z => z.inv).length} invoices · ` : ""}Paid ${money(paid)}`),
       kv("Amount due", money(owe), d.terms || (d.day ? `Invoiced ${lbDayText(d.day)}` : ""), owe > 0 ? "inv-due" : "")),
-    multi ? h("div", { class: "fv-chips many", id: "findVisitChips" }, findFoldAllBtn(ref.key, P.visits.length), P.visits.map((z, i) => h("button", { type: "button", class: "fv-chip" + (z.cur ? " cur" : ""), "data-i": i,
+    multi ? h("div", { class: "fv-chips many", id: "findVisitChips" }, findFoldAllBtn(ref.key, P.visits.length), P.visits.map((z, i) => h("button", { type: "button", class: "fv-chip" + (z.cur ? " cur" : "") + (findPick.get(ref.key) === i ? " pick" : ""), "data-i": i, "aria-pressed": String(findPick.get(ref.key) === i),
         title: [z.st, (z.techs || []).map(t => t[0]).join(", ")].filter(Boolean).join(" · "),
-        onclick: () => { findFoldSet(ref.key, i, false); const r = $(`fv${i}`); if (r) r.scrollIntoView({ behavior: "smooth", block: "start" }); findFoldWord(P.visits.length); } },
+        onclick: () => { findPickDay(ref.key, i); findFoldSet(ref.key, i, false); const r = $(`fv${i}`); if (r) r.scrollIntoView({ behavior: "smooth", block: "start" }); findFoldWord(P.visits.length); } },
       h("span", { class: `fv-dot ${findVisitCls(z.st)}` }), h("b", { text: z.day ? lbDayText(z.day) : "–" }), " ", h("span", { class: "fv-chip-st" }, findVisitSt(z.st)),
       z.techs && z.techs.length ? h("span", { class: "meta fv-chip-who", text: ` ${z.techs.map(t => t[0]).join(", ")}` }) : null))) : null);
   const days = [...new Set(lines.map(l => l.day).filter(Boolean))].sort();
@@ -11255,8 +11257,8 @@ function findInvEl(ref) {
     // the columns' names right over its own line items (under its day, steps and invoice)
     const colHead = () => h("tr", { class: "inv-subhead" }, h("th", { text: "Item" }), h("th", { class: "n", text: "Qty" }), h("th", { class: "n", text: "Unit" }), h("th", { class: "n", text: "Amount" }), h("th", { class: "inv-fill" }));
     const rows = ls.length ? [colHead(), ...ls.flatMap((l, li) => lineRow(l, li, i))] : [h("tr", { class: "inv-zero" }, h("td", { colspan: "5", class: "meta", text: z.inv ? "No line items." : "No invoice yet." }))];
-    rows.forEach(r => { r.dataset.v = i; r.classList.toggle("fv-hid", folded); });
-    body.push(h("tr", { class: "inv-day fv-sec" + (z.cur ? " cur" : "") + (folded ? " folded" : ""), id: `fv${i}`, "data-v": i,
+    rows.forEach(r => { r.dataset.v = i; r.classList.toggle("fv-hid", folded); r.classList.toggle("fv-pickrow", findPick.get(ref.key) === i); });
+    body.push(h("tr", { class: "inv-day fv-sec" + (z.cur ? " cur" : "") + (findPick.get(ref.key) === i ? " pick" : "") + (folded ? " folded" : ""), id: `fv${i}`, "data-v": i,
         onclick: e => { if (e.target.closest("a, button")) return; findFoldSet(ref.key, i, !e.currentTarget.classList.contains("folded")); findFoldWord(P.visits.length); } },
       h("td", { colspan: "3" }, findVisitHead(z, ls.length)),
       h("td", { class: "n inv-a" }, h("div", { class: z.cents ? "" : "meta", text: money(z.cents) }), h("div", { class: `fv-stt ${findVisitCls(z.st)}`, text: findVisitWord(z.st) })), fill()), ...rows);
@@ -11278,6 +11280,14 @@ function findInvEl(ref) {
     !P && v.length > 1 ? h("p", { class: "meta titan-pfoot", text: `Visits: ${v.map(lbDayText).join(" · ")}` }) : null,
     sum && tot && Math.abs(sum - tot) > 1 ? h("p", { class: "meta titan-pfoot", text: `Line items add up to ${money(sum)}; the ${P ? "invoices'" : "invoice"} total (with tax or discounts) is ${money(tot)}.` }) : null);
   return h("div", { class: "find-wrap" }, head, table, findInvFilesEl(d, ref.sys));
+}
+/** The visit's day clicked up top: that day marked (its chip, and its visit below with its line items), until another is. */
+const findPick = new Map();
+function findPickDay(key, i) {
+  findPick.set(key, i);
+  document.querySelectorAll("#findVisitChips .fv-chip[data-i]").forEach(b => { const on = Number(b.dataset.i) === i; b.classList.toggle("pick", on); b.setAttribute("aria-pressed", String(on)); });
+  document.querySelectorAll("#findInvTbl tr[data-v]").forEach(r => r.classList.toggle("fv-pickrow", Number(r.dataset.v) === i));
+  document.querySelectorAll("#findInvTbl tr.fv-sec").forEach(r => r.classList.toggle("pick", Number(r.dataset.v) === i));
 }
 const findDescOpen = new Set();   // the line items whose description is open (kept while the page is redrawn)
 /** Which visits' line items are folded: what was tapped; else, on a phone with a long project, all but the invoice's own. */
@@ -30172,7 +30182,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 457;                   // the same number as sw.js's CACHE ("voda-fleet-v457"): both go up with every change
+const APP_BUILD = 458;                   // the same number as sw.js's CACHE ("voda-fleet-v458"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
