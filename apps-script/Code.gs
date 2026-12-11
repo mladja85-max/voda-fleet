@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 257;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 258;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6813,6 +6813,7 @@ function titanCal_(req) {
           Math.round((Number(j.total) || 0) * 100), bu[String(j.businessUnitId || "")] || "",
           stText_(j.summary || "").slice(0, 400), (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean), "", "", locFull[String(j.locationId || "")] || ""]);   // (the hover card: what, tags; the phone below)
       });
+      calStEstAmts_(out, jobs, k);
       // what isn't a job (a meeting, time off, a meal): grey
       const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 5);
       if (!nj.error) {
@@ -6971,6 +6972,29 @@ function calAddr_(street, unit, city, state, zip) {
   const t = function (x) { return String(x == null ? "" : x).replace(/\s+/g, " ").trim(); };
   return [t(street), t(unit), [t(city), [t(state), t(zip)].filter(Boolean).join(" ")].filter(Boolean).join(" ")].filter(Boolean).join(", ").slice(0, 200);
 }
+/** A job with nothing billed (total $0) that has an estimate built inside it: the estimate's amount on the calendar and
+ *  its hover card (ev[14]), and ev[21] = "e" (shown as an estimate). Its estimates are its options: a sold one's amount,
+ *  else the biggest still open; dismissed ones aren't counted. Each such job's estimates asked for together. */
+function calStEstAmts_(out, jobs, k) {
+  const ids = Object.keys(jobs).filter(function (id) { return !(Math.round((Number(jobs[id].total) || 0) * 100)); }).slice(0, CAL_EST_MAX);
+  if (!ids.length) return;
+  const got = fetchMix_(ids.map(function (id) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "True", page: 1 } }; }), k);
+  const amt = {};
+  ids.forEach(function (id, i) {
+    const r = got[i], list = r && !r.error && r.data && Array.isArray(r.data.data) ? r.data.data : [];
+    const mine = list.filter(function (e) { return e && e.active !== false && (e.jobId == null || String(e.jobId) === id) && titanEstSt_(e) !== "d"; });
+    if (!mine.length) return;
+    const c = function (e) { return Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100); };
+    const sold = mine.filter(function (e) { return titanEstSt_(e) === "s"; });
+    amt[id] = Math.max.apply(null, (sold.length ? sold : mine).map(c));
+  });
+  out.ev.forEach(function (e) {
+    if (e[0] !== "st" || !amt.hasOwnProperty(e[2])) return;
+    if (!e[14]) e[14] = amt[e[2]];
+    e[21] = "e";
+  });
+}
+const CAL_EST_MAX = 150;   // jobs with nothing billed read for their estimates (a week)
 /** Names on the calendar without a colour: the same person's in `map` (the whole name; else a first name only one has). */
 function calNameFill_(out, map, src) {
   const low = function (x) { return String(x || "").replace(/\s+/g, " ").trim().toLowerCase(); }, keys = Object.keys(map || {}), names = {};
