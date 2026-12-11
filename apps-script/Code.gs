@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 245;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 246;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -5268,6 +5268,7 @@ function lbPerson_(p, raw) {
   ["noRv", "noProd"].forEach(function (k) { if (raw && raw[k] === true) { p[k] = true; if (lbYm_(raw[k + "From"])) p[k + "From"] = lbYm_(raw[k + "From"]); } });
   if (lbEmail_(raw && raw.email)) p.email = lbEmail_(raw.email);
   if (lbPhone_(raw && raw.phone)) p.phone = lbPhone_(raw.phone);
+  if (calHex_(raw && raw.color)) p.color = calHex_(raw.color);   // their colour on the Calendar (Employees)
   const aka = [];
   ((raw && Array.isArray(raw.aka)) ? raw.aka : []).slice(0, 8).forEach(function (n) {
     const a = lbTeam_(n);
@@ -5492,7 +5493,7 @@ function lbKeepPeople_(doc, raw, before) {
   doc.teams.concat(doc.reviewers || []).forEach(function (p) {
     const s = sent[p.name.toLowerCase()] || {}, h = had[p.name.toLowerCase()];
     if (!h) return;
-    ["email", "phone", "aka"].forEach(function (f) { if (s[f] === undefined && h[f] !== undefined && p[f] === undefined) p[f] = h[f]; });
+    ["email", "phone", "aka", "color"].forEach(function (f) { if (s[f] === undefined && h[f] !== undefined && p[f] === undefined) p[f] = h[f]; });
   });
   return doc;
 }
@@ -6729,10 +6730,29 @@ function titanCal_(req) {
     const hc = calHcColors_(!!req.fresh); Object.keys(hc.c).forEach(function (n) { if (!out.colors[n]) { out.colors[n] = hc.c[n]; out.src.hc++; } });
     if (!out.people || !out.people.length) out.people = hc.n.slice();   // (who can be assigned: ServiceTitan's, else Housecall Pro's)
   }
+  calHubColors_(out);
   out.ev.sort(function (a, b) { return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0; });
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
   try { C.put(ck, JSON.stringify(out), CAL_KEEP_S); } catch (e) { /* too big to keep */ }
   return out;
+}
+/** The colours picked in Employees come first: each calendar name matched to its person (the whole name or a former
+ *  one; else a first name only one person has). */
+function calHubColors_(out) {
+  let roster = [];
+  try { roster = estRoster_().filter(function (p) { return p && p.name; }); } catch (e) { return; }
+  out.src.hub = 0;
+  if (!roster.some(function (p) { return p.color; })) return;
+  const names = {};
+  Object.keys(out.colors).concat(out.people || []).forEach(function (n) { names[n] = 1; });
+  out.ev.forEach(function (e) { (e[8] || []).forEach(function (n) { names[n] = 1; }); });
+  const low = function (x) { return String(x || "").replace(/\s+/g, " ").trim().toLowerCase(); };
+  Object.keys(names).forEach(function (n) {
+    const l = low(n), first = l.split(" ")[0];
+    let p = roster.filter(function (x) { return [x.name].concat(x.aka || []).map(low).indexOf(l) !== -1; })[0];
+    if (!p) { const f = roster.filter(function (x) { return [x.name].concat(x.aka || []).some(function (y) { return low(y).split(" ")[0] === first; }); }); if (f.length === 1) p = f[0]; }
+    if (p && p.color) { out.colors[n] = p.color; out.src.hub++; }
+  });
 }
 /* ---------- ServiceTitan › Clients › Photos & files: every photo, video and file on a client's jobs, estimates and
    client page, in both systems, to see in the app. Housecall Pro's come with their own link (the app shows them from

@@ -3530,6 +3530,15 @@ th.titan-tip { cursor: help; } th.titan-tip > span, th.titan-tip:not(:has(span))
 .lb-rvsec .hint { margin: 0; }
 .lb-rvlist { display: grid; gap: 6px; }
 .lb-rvrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }   /* the name never squeezes to a letter */
+.lb-color { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.lb-sw { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; display: grid; place-items: center; position: relative; }
+.lb-sw i { font-style: normal; font-size: .55rem; font-weight: 800; color: #fff; text-shadow: 0 0 2px rgba(0,0,0,.6); }
+.lb-sw[aria-pressed="true"], .lb-swown.on { border-color: var(--ink); box-shadow: inset 0 0 0 2px #fff; }
+.lb-swown { background: conic-gradient(#e03131, #f59f00, #2fbf71, #1098ad, #7048e8, #d6336c, #e03131); font-size: .8rem; overflow: hidden; }
+.lb-swin { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; border: 0; padding: 0; }
+.lb-swnone { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: .78rem; cursor: pointer; color: var(--muted); }
+.lb-swnone[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.lb-team .nums .lb-color-f, .lb-rvrow .lb-color-f { grid-column: 1 / -1; } .lb-rvrow .lb-color-f { flex-basis: 100%; }
 .lb-rvrow > strong, .lb-rvrow > .r-name { flex: 1 1 7em; min-width: 0; }
 .lb-rvrow > select { flex: 1 1 130px; max-width: 170px; }
 .lb-rvacts { flex: 0 0 auto; }
@@ -4635,6 +4644,11 @@ function lbDateInput(attrs, onpick, lo, hi) {
     onkeydown: e => { keyAt = performance.now(); if (e.key === "Enter") { e.preventDefault(); send(); } } }));
   return el;
 }
+/** A colour "#aa00bb", or "". */
+const lbHex = v => { const t = String(v == null ? "" : v).trim(); return /^#?[0-9a-f]{6}$/i.test(t) ? (t[0] === "#" ? t : "#" + t).toLowerCase() : ""; };
+const LB_COLOR_API = 246;                               // the Google script that keeps each person's Calendar colour
+// Housecall Pro's / ServiceTitan's kind of colours to pick from
+const LB_COLORS = ["#1f77b4", "#2fbf71", "#e8590c", "#d6336c", "#7048e8", "#0ca678", "#f59f00", "#c92a2a", "#1098ad", "#5c940d", "#862e9c", "#495057"];
 /** An email address, or "" when it isn't one. */
 const lbEmail = v => { const s = String(v == null ? "" : v).trim(); return s.length <= 100 && /^[^\s@<>"',;=]+@[^\s@<>"',;=]+\.[A-Za-z]{2,}$/.test(s) ? s : ""; };
 /** A phone number (digits with spaces, dots, dashes, brackets, a leading +; at least 7 digits), or "". */
@@ -4645,6 +4659,7 @@ function lbPersonMore(p, raw) {
   for (const k of ["noRv", "noProd"]) if (raw && raw[k] === true) { p[k] = true; if (lbYm(raw[k + "From"])) p[k + "From"] = lbYm(raw[k + "From"]); }
   if (lbEmail(raw && raw.email)) p.email = lbEmail(raw.email);
   if (lbPhone(raw && raw.phone)) p.phone = lbPhone(raw.phone);
+  if (lbHex(raw && raw.color)) p.color = lbHex(raw.color);   // their colour on the Calendar
   const aka = [];
   for (const n of (raw && Array.isArray(raw.aka) ? raw.aka : []).slice(0, 8)) {
     const a = lbTeamName(n);
@@ -15636,6 +15651,7 @@ function openTeamOne(name, tab) {
         e && (e.email || e.phone) ? h("small", { text: " (different from here)" }) : null),
       h("button", { class: "btn small", type: "button", id: "tmUseHcp", onclick: () => (e ? openLbTeams({ focus: e.name, back: true, fill }) : openLbTeams({ add: x.name, back: true, fill })) }, e ? "Use these" : "Add with these")) : null;
     body = e ? [h("div", { class: "tm-grid" }, kv("Unit", e.unit), kv("Role", LB_ROLES[e.role] || "No role yet"), kv("Email", e.email, "tmEmail"), kv("Phone", e.phone, "tmPhone"),
+        e.color ? h("div", { class: "tm-kv", id: "tmColor" }, h("span", { class: "tm-k", text: "Colour on the Calendar" }), h("span", { class: "tm-v" }, h("i", { class: "cal-dot", style: `background:${e.color}` }), " ", e.color)) : null,
         kv("Since", lbFirstOn(e) ? lbDayText(lbFirstOn(e)).replace(/^\w+, /, "") + `, ${lbFirstOn(e).slice(0, 4)}` : ""), kv("Leaderboard", e.ranked ? "Ranked" : "Not ranked"),
         x.left ? kv("Left the company", lbDayText(e.left).replace(/^\w+, /, "") + `, ${e.left.slice(0, 4)}`) : null),
       offer,
@@ -16247,6 +16263,30 @@ function openLbTeams(opts = {}) {
   } }, "Rename");
   const mailBox = (cls, v, who) => h("input", { type: "email", class: cls, maxlength: "100", autocomplete: "off", inputmode: "email", value: v || "", placeholder: "Add email", "aria-label": `${who || "Their"} email` });
   const phoneBox = (cls, v, who) => h("input", { type: "tel", class: cls, maxlength: "25", autocomplete: "off", value: v || "", placeholder: "Add phone", "aria-label": `${who || "Their"} phone` });
+  /** Their colour on the Calendar: a swatch, any colour (🎨), or none (then ServiceTitan's or Housecall Pro's). A swatch
+   *  someone else already has shows their initials. */
+  const colorBox = (cls, v, who) => {
+    const others = {};
+    for (const p of (cfg.teams || []).concat(cfg.reviewers || [])) if (p.color && p.name !== who) (others[p.color] = others[p.color] || []).push(p.name);
+    const box = h("div", { class: "lb-color " + cls, "data-v": lbHex(v), role: "group", "aria-label": `${who || "Their"} colour on the Calendar` });
+    const mark = () => {
+      const c = box.dataset.v;
+      for (const b of box.querySelectorAll(".lb-sw")) b.setAttribute("aria-pressed", String(b.dataset.c === c));
+      pick.value = c || "#1f77b4"; own.classList.toggle("on", !!c && !LB_COLORS.includes(c)); own.style.background = c && !LB_COLORS.includes(c) ? c : "";
+      none.setAttribute("aria-pressed", String(!c));
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const set = c => { box.dataset.v = lbHex(c); mark(); };
+    const pick = h("input", { type: "color", class: "lb-swin", "aria-label": "Any colour", oninput: e => set(e.target.value) });
+    const own = h("label", { class: "lb-sw lb-swown", title: "Any colour" }, "🎨", pick);
+    const none = h("button", { type: "button", class: "lb-swnone", onclick: () => set("") }, "None");
+    box.append(...LB_COLORS.map(c => h("button", { type: "button", class: "lb-sw", "data-c": c, style: `background:${c}`, title: others[c] ? `Also ${others[c].join(", ")}` : c,
+      "aria-label": others[c] ? `${c}, also ${others[c].join(", ")}` : c, onclick: () => set(c) }, others[c] ? h("i", { text: calInit(others[c][0]) }) : null)), own, none);
+    for (const b of box.querySelectorAll(".lb-sw[data-c]")) b.setAttribute("aria-pressed", String(b.dataset.c === box.dataset.v));
+    pick.value = box.dataset.v || "#1f77b4"; if (box.dataset.v && !LB_COLORS.includes(box.dataset.v)) { own.classList.add("on"); own.style.background = box.dataset.v; }
+    none.setAttribute("aria-pressed", String(!box.dataset.v));
+    return box;
+  };
   /* Each person is one line (who, unit, role, where he stands); a tap opens his fields, one person at a time (Open all:
      everyone, remembered). The fields are the same either way: Save reads them whether open or closed. */
   const monYr = d => { const x = lbDate(d); return `${MONTHS[x.getMonth()]} ${x.getFullYear()}`; };
@@ -16415,7 +16455,8 @@ function openLbTeams(opts = {}) {
         h("div", { class: "field" }, h("label", { text: "Unit" }), h("select", { class: "t-unit" }, LB_GROUPS.map(g => h("option", { value: g, text: g, selected: g === t.unit })))),
         h("div", { class: "field" }, h("label", { text: "Role" }), lbRoleSelect("t-role", t.role, t.name)),
         h("div", { class: "field" }, h("label", { text: "Email" }), mailBox("t-email", t.email, t.name)),
-        h("div", { class: "field" }, h("label", { text: "Phone" }), phoneBox("t-phone", t.phone, t.name))),
+        h("div", { class: "field" }, h("label", { text: "Phone" }), phoneBox("t-phone", t.phone, t.name)),
+        h("div", { class: "field lb-color-f" }, h("label", { text: "Colour on the Calendar" }), colorBox("t-color", t.color, t.name))),
       cntBox(null,
         h("div", { class: "lb-days" },
           h("label", { class: "check" }, h("input", { type: "checkbox", class: "t-on", checked: onNow }), h("span", null, "Revenue ranking ", h("small", { text: "(on the leaderboard)" }))),
@@ -16504,6 +16545,7 @@ function openLbTeams(opts = {}) {
       h("select", { class: "r-unit", "aria-label": `${r.name || "Their"} unit` }, LB_GROUPS.map(g => h("option", { value: g, text: g, selected: g === r.unit }))),
       lbRoleSelect("r-role", r.role, r.name),
       mailBox("r-email", r.email, r.name), phoneBox("r-phone", r.phone, r.name),
+      h("div", { class: "field lb-color-f" }, h("label", { text: "Colour on the Calendar" }), colorBox("r-color", r.color, r.name)),
       cntBox(null, cntTick("rv", r), cntTick("prod", r)),
       h("div", { class: "lb-rvacts" },
         isNew ? null : renameBtn(r.name, rvName, "r-rename"),
@@ -16597,6 +16639,7 @@ function openLbTeams(opts = {}) {
             if (row.querySelector(".t-role").value) team.role = row.querySelector(".t-role").value;
             if (!cntSave(team, row, name)) return;
             if (!contact(team, row, ".t-email", ".t-phone")) return;
+            team.color = lbHex(row.querySelector(".t-color").dataset.v);
             teams.push(team);
           }
           const reviewers = [];
@@ -16611,10 +16654,12 @@ function openLbTeams(opts = {}) {
             if (row.querySelector(".r-role").value) rv.role = row.querySelector(".r-role").value;
             if (!cntSave(rv, row, name)) return;
             if (!contact(rv, row, ".r-email", ".r-phone")) return;
+            rv.color = lbHex(row.querySelector(".r-color").dataset.v);
             reviewers.push(rv);
           }
           const goal = Number(val("lbGoal").replace(/[$,\s]/g, ""));
           if (!(goal > 0)) { err.textContent = "Type the sales goal as a number, like 3000."; return; }
+          if (teams.concat(reviewers).some(t => t.color && t.color !== ((lbTeamOf(cfg, t.name) || lbReviewerOf(cfg, t.name) || {}).color)) && apiLevel && apiLevel < LB_COLOR_API) { err.textContent = "Colours need the newest Google script: paste the latest Code.gs, then Deploy > Manage deployments > New version. Refresh the app after that."; return; }
           if ((teams.concat(reviewers).some(t => t.role) && apiLevel && apiLevel < LB_ROLES_API) || (reviewers.length && apiLevel && apiLevel < LB_REVIEWERS_API)) { err.textContent = "Roles and Not on the leaderboard need the newest Google script: paste the latest Code.gs, then Deploy > Manage deployments > New version. Refresh the app after that."; return; }
           // the exact days need the script that keeps them; whole months and "left in his last month" save as before
           const plain = t => (!t.on || t.on === t.from + "-01") && (!t.off || t.off === lbLastDay(t.to)) && (t.left || "") === (t.to ? lbLastDay(t.to) : "") && !t.was;
@@ -29846,7 +29891,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 449;                   // the same number as sw.js's CACHE ("voda-fleet-v449"): both go up with every change
+const APP_BUILD = 450;                   // the same number as sw.js's CACHE ("voda-fleet-v450"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
