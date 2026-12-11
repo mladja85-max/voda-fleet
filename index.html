@@ -3378,6 +3378,8 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .jp-sum.jp-tot { font-size: 15px; } .jp-sum.jp-due b { color: #c5221f; } .jp-proj { margin: 0; text-align: right; }
 .jp-note { display: grid; gap: 2px; border-top: 1px solid #f1f3f4; padding-top: 8px; white-space: pre-line; } .jp-note:first-of-type { border-top: 0; padding-top: 0; }
 .jp-field { display: grid; gap: 2px; } .jp-field small { font-size: 11px; color: #5f6368; } .jp-pre { white-space: pre-line; font-size: 12px; }
+.jp-fhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; } .jp-fday { display: grid; gap: 6px; } .jp-fdh { font-size: 12px; border-bottom: 1px solid #f1f3f4; padding-bottom: 3px; }
+.jp-allfiles { justify-self: start; } .jp-fdays { display: grid; gap: 14px; }
 @media (max-width: 1100px) { .jp-grid { grid-template-columns: 270px minmax(0, 1fr); } }
 @media (max-width: 760px) { .jp-grid { grid-template-columns: 1fr; } .jp-top { padding: 10px 12px; } .jp-body { padding: 0 12px 24px; } .jp-tabs { margin: 0 -12px 12px; padding: 0 12px; }
   .jp-lrow { grid-template-columns: 1fr 1fr 1fr; } .jp-lname { grid-column: 1 / -1; } .jp-lnum { text-align: left; } }
@@ -10202,6 +10204,36 @@ async function calJobOpen(ev, fresh) {
   calJob.busy = "";
   if (calJob.key === key) calJobDraw();
 }
+/** The job page's photos and files: this visit's (its job's), by the day each was taken (added); "Whole project": every
+ *  visit's, by day, each day with the visit it's from. A file on the project but on none of its jobs: on the visit of its day. */
+function calJobFiles(d, z, V, key) {
+  const g = titanF.sel;
+  if (!g || (apiLevel && apiLevel < FIND_FILES_API)) return null;
+  const fk = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`, all = titanF.files[fk];
+  if (!all && !findFilesBusy.has(fk)) setTimeout(() => findFilesLoad(g), 0);
+  const jobs = new Set(V.map(v => String(v.job || "")).filter(Boolean)); if (d.job) jobs.add(String(d.job));
+  const proj = all && all.ok ? (all.files || []).filter(f => f[0] === d.sys && (jobs.has(String(f[7] || "")) || (d.sys === "st" && d.project && f[8] === String(d.project)))) : [];
+  const vDays = v => new Set([v.day, ...(v.days || [])].filter(Boolean));
+  const visitOf = f => V.find(v => String(v.job || "") === String(f[7] || "")) || V.find(v => vDays(v).has(f[5])) || null;
+  const mine = proj.filter(f => visitOf(f) === z);
+  const whole = !!calJob.allFiles && calJob.allFiles.has(key), list = whole ? proj : mine;
+  const byDay = new Map();
+  list.slice().sort((a, b) => String(a[5] || "").localeCompare(String(b[5] || ""))).forEach(f => { const k = f[5] || ""; if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(f); });
+  const order = [...byDay.values()].flat();   // (the viewer goes through them in this order)
+  const noForms = all && all.ok && d.sys === "st" && (all.errs || []).includes("st_forms");
+  const toggle = proj.length > mine.length || whole ? h("button", { class: "btn small", type: "button", id: "jpFilesWhole", "aria-pressed": String(whole),
+    onclick: () => { calJob.allFiles = calJob.allFiles || new Set(); if (whole) calJob.allFiles.delete(key); else calJob.allFiles.add(key); calJobDraw(); } }, whole ? "This visit" : `Whole project · ${proj.length}`) : null;
+  return h("section", { class: "jp-card", id: "jpFiles" },
+    h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Photos & files${list.length ? ` · ${list.length}` : ""}` }), toggle),
+    !all ? h("p", { class: "loading", text: "Finding the photos, videos and files…" })
+      : !all.ok ? h("p", { class: "dlg-err", text: all.error || "They couldn't be read." })
+      : noForms ? h("p", { class: "dlg-err", text: "ServiceTitan's files couldn't be read: in the Developer Portal, tick Read for Forms (job attachments) in VODA Hub's API scopes, then approve the app again." })
+      : !list.length ? h("p", { class: "meta", id: "jpNoFiles", text: proj.length ? "None from this visit." : "None on this job or its project." })
+      : [...byDay.entries()].map(([day, fs]) => h("div", { class: "jp-fday", "data-day": day },
+          h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length}${whole ? ` · ${[...new Set(fs.map(f => { const v = visitOf(f); return v ? `#${v.num || v.invNum}` : ""; }).filter(Boolean))].join(", ")}` : ""}` })),
+          h("div", { class: "ff-grid" }, fs.map(f => findTile(f, order))))),
+    h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›"));
+}
 function calJobClose() { const x = $("jobPg"); if (x) x.remove(); }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 function calJobDraw() {
@@ -10271,7 +10303,7 @@ function calJobDraw() {
       d.summary ? h("div", { class: "jp-field" }, h("small", { text: "Summary" }), h("span", { class: "jp-pre", text: d.summary })) : null);
     const tags = h("section", { class: "jp-card", id: "jpTags" }, h("h3", { class: "jp-h" }, calIco("a"), est ? "Estimate tags" : "Job tags"),
       (d.tags || []).length ? h("div", { class: "ch-tags" }, d.tags.map(t => h("i", { text: t }))) : h("p", { class: "meta", text: "None." }));
-    const files = !est && d.job ? findInvFilesEl(d, d.sys) : null;
+    const files = !est && d.job ? calJobFiles(d, z, V, key) : null;
     body = h("div", { class: "jp-body" }, tabs,
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, fields, tags, files), h("div", { class: "jp-mid" }, steps, who, ...[].concat(work), notes)));
   }
@@ -10990,7 +11022,15 @@ function findInvFilesEl(d, sys) {
     !all ? h("p", { class: "loading", text: "Finding the photos, videos and files…" })
       : !all.ok ? h("p", { class: "dlg-err", text: all.error || "They couldn't be read." })
       : noForms ? h("p", { class: "dlg-err", text: "ServiceTitan's files couldn't be read: in the Developer Portal, tick Read for Forms (job attachments) in VODA Hub's API scopes, then approve the app again." })
-      : mine.length ? h("div", { class: "ff-grid" }, mine.map(f => findTile(f, mine)))
+      : mine.length ? (() => {   // by the day each was taken (added), the oldest first
+          const byDay = new Map();
+          mine.slice().sort((a, b) => String(a[5] || "").localeCompare(String(b[5] || ""))).forEach(f => { const k = f[5] || ""; if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(f); });
+          const order = [...byDay.values()].flat();
+          return byDay.size < 2 ? h("div", { class: "ff-grid" }, order.map(f => findTile(f, order)))
+            : h("div", { class: "jp-fdays" }, [...byDay.entries()].map(([day, fs]) => h("div", { class: "jp-fday", "data-day": day },
+                h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length}${fs[0][6] ? ` · ${fs[0][6]}` : ""}` })),
+                h("div", { class: "ff-grid" }, fs.map(f => findTile(f, order))))));
+        })()
       : h("p", { class: "meta", id: "findInvNoFiles", text: sys === "st" && d.project ? "None on this job or its project." : "None on this job." }));
 }
 /** The viewer: one file at a time over the screen; ‹ › (the arrow keys, or a swipe on a phone) for the next. One viewer
@@ -30187,7 +30227,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 460;                   // the same number as sw.js's CACHE ("voda-fleet-v460"): both go up with every change
+const APP_BUILD = 461;                   // the same number as sw.js's CACHE ("voda-fleet-v461"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
