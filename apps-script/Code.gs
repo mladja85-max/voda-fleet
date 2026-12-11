@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 260;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 261;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6992,6 +6992,9 @@ function calStEstAmts_(out, jobs, k) {
   if (!ids.length) return;
   const got = fetchMix_(ids.map(function (id) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "True", page: 1 } }; }), k);
   const amt = {}, sent = {};
+  let who = {}, kept = {};
+  try { who = estWhoMap_(); } catch (e) { who = {}; }
+  try { kept = estSentMap_(); } catch (e) { kept = {}; }
   ids.forEach(function (id, i) {
     const r = got[i], list = r && !r.error && r.data && Array.isArray(r.data.data) ? r.data.data : [];
     const mine = list.filter(function (e) { return e && e.active !== false && (e.jobId == null || String(e.jobId) === id) && titanEstSt_(e) !== "d"; });
@@ -6999,12 +7002,13 @@ function calStEstAmts_(out, jobs, k) {
     const c = function (e) { return Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100); };
     const sold = mine.filter(function (e) { return titanEstSt_(e) === "s"; });
     amt[id] = Math.max.apply(null, (sold.length ? sold : mine).map(c));
-    // sent? sold: yes; else any open one ServiceTitan marks sent (a sent date / Sent status): yes; one still a Draft: no;
-    // nothing said either way: not known
-    const says = function (e) { const t = String((e.status && (e.status.name || e.status.value)) || e.status || "") + " " + String(e.reviewStatus || "");
-      return e.sentOn || e.sentDate || e.lastSentOn || e.emailedOn || /\bsent\b|present|emailed/i.test(t) ? "y" : e.isDraft === true || e.draft === true || /draft/i.test(t) ? "n" : ""; };
-    const s = sold.length ? "y" : mine.map(says).reduce(function (a, b) { return a === "y" || b === "y" ? "y" : a === "n" || b === "n" ? "n" : ""; }, "");
-    sent[id] = s;
+    // sent? ServiceTitan's API doesn't say (no Draft or Sent field), its report does ("VODA Hub estimates": Email Sent,
+    // Estimate Viewed Online — read every 5 minutes for the Estimates tab): sold, kept as sent before (the Estimates
+    // tab's "Estimate sent"), emailed or viewed online: sent; every open one in the report and none emailed: not sent;
+    // one not in the report yet: not known
+    const ws = mine.map(function (e) { return who[String(e.id)]; });
+    sent[id] = sold.length || kept["st-" + id] || ws.some(function (w) { return w && (w.mail || w.viewed); }) ? "y"
+      : ws.length && ws.every(function (w) { return w && w.mail === false; }) ? "n" : "";
   });
   out.estSent = { known: 0 };
   out.ev.forEach(function (e) {
