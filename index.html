@@ -3257,7 +3257,14 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .fv-line { flex: 0 0 34px; height: 2px; background: #cbd5e1; margin-top: 12px; } .fv-line.on { background: #1d4ed8; }
 .fv-blk small { display: block; font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); } .fv-blk > div { font-size: .84rem; }
 @media (max-width: 560px) { .fv-step { min-width: 62px; } .fv-line { flex-basis: 10px; } }
-.inv-tbl tr.fv-hid { display: none; } .fv-sec { cursor: pointer; } .fv-fold { color: var(--muted); }
+.find-stdot { margin-left: 6px; vertical-align: 1px; }
+@media (min-width: 900px) { #findInv, #findEst { table-layout: fixed; width: 100%; } :is(#findInv, #findEst) col.c-day { width: 120px; } :is(#findInv, #findEst) col.c-num { width: 200px; }
+  :is(#findInv, #findEst) col.c-what { width: 380px; } :is(#findInv, #findEst) col.c-tot { width: 120px; } :is(#findInv, #findEst) col.c-owe { width: 150px; }
+  :is(#findInv, #findEst) td.find-what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } :is(#findInv, #findEst) .find-fill { padding: 0; }
+  :is(#findInv, #findEst) tbody .find-fill { border-bottom-color: transparent; } }
+@media (max-width: 899px) { :is(#findInv, #findEst) col.c-fill, :is(#findInv, #findEst) .find-fill { display: none; } }
+.inv-tbl tr.fv-hid { display: none; } .fv-sec { cursor: pointer; }
+.inv-tbl tr.inv-subhead th { padding-top: 10px; background: var(--surface, #fff); } .inv-tbl tr.inv-subhead .inv-fill { border-bottom-color: transparent; } .fv-fold { color: var(--muted); }
 .fv-fold::after { content: " ▾"; } .fv-sec.folded .fv-fold::after { content: " ▸"; } .fv-sec.folded .fv-row { display: none; }
 .fv-top { flex-wrap: nowrap !important; gap: 12px !important; } .fv-cal { flex: 0 0 48px; width: 48px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; text-align: center; background: var(--surface, #fff); }
 .fv-mo { background: #16a34a; color: #fff; font-size: .62rem; font-weight: 800; letter-spacing: .06em; padding: 1px 0; } .fv-cal.sch .fv-mo { background: #1d4ed8; } .fv-cal.hold .fv-mo { background: #c2410c; } .fv-cal.x .fv-mo { background: #94a3b8; }
@@ -3281,7 +3288,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
   :is(#findInv, #findEst) td:nth-child(4) { grid-area: tot; } :is(#findInv, #findEst) td:nth-child(5) { grid-area: owe; text-align: right; }
   :is(#findInv, #findEst) td:nth-child(2) :is(button, a) { white-space: nowrap; } :is(#findInv, #findEst) td:nth-child(2) small { font-size: .74rem; }
   :is(#findInv, #findEst) tfoot tr { border-bottom: 0; border-top: 2px solid var(--accent, #1d4ed8); font-weight: 800; }
-  #findInvTbl thead, #findInvTbl colgroup, #findInvTbl .inv-fill { display: none; }
+  #findInvTbl thead, #findInvTbl colgroup, #findInvTbl .inv-fill, #findInvTbl tr.inv-subhead { display: none !important; }
   #findInvTbl, #findInvTbl tbody, #findInvTbl tfoot { display: block; width: 100%; }
   #findInvTbl tr { display: grid; grid-template-columns: 1fr auto auto auto; column-gap: 6px; align-items: baseline; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
   #findInvTbl td { border: 0; padding: 4px 6px; } #findInvTbl tr > td:first-child { grid-column: 1 / -1; }
@@ -10214,26 +10221,27 @@ function findClientEl(g) {
     [["inv", `Invoices ${inv.length}`], ["est", `Estimates ${est.length}`]].concat(!apiLevel || apiLevel >= FIND_FILES_API ? [["files", [h("span", { class: "t-long", text: "Photos & files" }), h("span", { class: "t-short", text: "Files" }), titanF.files[key] && titanF.files[key].ok ? ` ${titanF.files[key].files.length}` : ""]]] : []).map(([k, t]) => h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": k, "aria-selected": String(titanF.kind === k),
       onclick: () => { titanF.kind = k; renderTitan(); if (k === "files") findFilesLoad(g); } }, t)));
   if (titanF.kind === "files" && !titanF.files[key] && !findFilesBusy.has(key)) setTimeout(() => findFilesLoad(g), 0);
-  const invTbl = inv.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl find-tbl", id: "findInv" },
-    h("thead", null, h("tr", null, h("th", { text: "Day", title: "The day the job was scheduled and dispatched to the technician (its first visit)" }), h("th", { text: "Invoice" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { class: "n", text: "Owes" }))),
+  const cols = () => h("colgroup", null, h("col", { class: "c-day" }), h("col", { class: "c-num" }), h("col", { class: "c-what" }), h("col", { class: "c-tot" }), h("col", { class: "c-owe" }), h("col", { class: "c-fill" }));
+  const invTbl = inv.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl find-tbl", id: "findInv" }, cols(),
+    h("thead", null, h("tr", null, h("th", { text: "Day", title: "The day the job was scheduled and dispatched to the technician (its first visit)" }), h("th", { text: "Invoice" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { class: "n", text: "Owes" }), h("th", { class: "find-fill" }))),
     h("tbody", null, inv.map(x => h("tr", { "data-sys": x[0], "data-id": x[1] },
       h("td", { text: x[3] ? lbDayText(x[3]) + (x[3].slice(0, 4) !== lbToday().slice(0, 4) ? `, ${x[3].slice(0, 4)}` : "") : "–" }),
       h("td", null, findSysEl(x[0]), " ", !apiLevel || apiLevel >= FIND_INV_API
           ? [h("button", { type: "button", class: "find-inv-open", title: "See it here, with its line items", onclick: () => findInvOpen(x), onmouseenter: () => findPrefetch("i", x), onmouseleave: () => findStopAhead("i", x) }, `#${x[2] || "–"}`), " ", findLink("inv", x, "")]
-          : findLink("inv", x, `#${x[2] || "–"}`), x[6] ? h("small", { class: "meta", text: ` ${x[6]}` }) : null),
-      h("td", { class: "ph-no find-what", text: x[7] || "" }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
-      h("td", { class: "n" + (x[5] > 0 ? " find-due" : " meta"), text: x[5] > 0 ? money(x[5]) : "–" })))),
-    h("tfoot", null, h("tr", null, h("td", { text: `${inv.length} invoices` }), h("td"), h("td", { class: "ph-no" }), h("td", { class: "n", text: money(billed) }), h("td", { class: "n", text: owed ? money(owed) : "–" })))))
+          : findLink("inv", x, `#${x[2] || "–"}`), x[6] ? (findVisitCls(x[6]) === "ok" ? h("span", { class: "fv-dot ok find-stdot", title: x[6] }) : h("small", { class: "meta", text: ` ${x[6]}` })) : null),
+      h("td", { class: "ph-no find-what", text: x[7] || "", title: x[7] || null }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
+      h("td", { class: "n" + (x[5] > 0 ? " find-due" : " meta"), text: x[5] > 0 ? money(x[5]) : "–" }), h("td", { class: "find-fill" })))),
+    h("tfoot", null, h("tr", null, h("td", { text: `${inv.length} invoices` }), h("td"), h("td", { class: "ph-no" }), h("td", { class: "n", text: money(billed) }), h("td", { class: "n", text: owed ? money(owed) : "–" }), h("td", { class: "find-fill" })))))
     : h("p", { class: "meta", text: "No invoices." });
-  const estTbl = est.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl find-tbl", id: "findEst" },
-    h("thead", null, h("tr", null, h("th", { text: "Day", title: "The day the estimate visit was scheduled and dispatched to the technician" }), h("th", { text: "Estimate" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { text: "Status" }))),
+  const estTbl = est.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl find-tbl", id: "findEst" }, cols(),
+    h("thead", null, h("tr", null, h("th", { text: "Day", title: "The day the estimate visit was scheduled and dispatched to the technician" }), h("th", { text: "Estimate" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { text: "Status" }), h("th", { class: "find-fill" }))),
     h("tbody", null, est.map(x => h("tr", { "data-sys": x[0], "data-id": x[1], class: x[5] === "x" ? "find-x" : null },
       h("td", { text: x[3] ? lbDayText(x[3]) + (x[3].slice(0, 4) !== lbToday().slice(0, 4) ? `, ${x[3].slice(0, 4)}` : "") : "–" }),
       h("td", null, findSysEl(x[0]), " ", findLink("est", x, x[2] ? `#${x[2]}` : "Estimate")),
-      h("td", { class: "ph-no find-what", text: x[6] || "" }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
-      h("td", null, h("span", { class: `titan-est-st ${FIND_EST[x[5]] ? FIND_EST[x[5]][1] : "o"}`, text: (FIND_EST[x[5]] || FIND_EST.o)[0] + (x[5] === "s" && x[8] ? ` ${lbDayText(x[8])}` : "") }))))),
+      h("td", { class: "ph-no find-what", text: x[6] || "", title: x[6] || null }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
+      h("td", null, h("span", { class: `titan-est-st ${FIND_EST[x[5]] ? FIND_EST[x[5]][1] : "o"}`, text: (FIND_EST[x[5]] || FIND_EST.o)[0] + (x[5] === "s" && x[8] ? ` ${lbDayText(x[8])}` : "") })), h("td", { class: "find-fill" })))),
     h("tfoot", null, h("tr", null, h("td", { text: `${est.length} estimates` }), h("td", { text: `${sold.length} sold` }), h("td", { class: "ph-no" }),
-      h("td", { class: "n", text: money(sold.reduce((n, x) => n + (x[4] || 0), 0)) }), h("td", { text: counted.length ? `${Math.round(sold.length / counted.length * 100)}% sold` : "" })))))
+      h("td", { class: "n", text: money(sold.reduce((n, x) => n + (x[4] || 0), 0)) }), h("td", { text: counted.length ? `${Math.round(sold.length / counted.length * 100)}% sold` : "" }), h("td", { class: "find-fill" })))))
     : h("p", { class: "meta", text: "No estimates." });
   return h("div", { class: "find-wrap" }, headCard,
     h("section", { class: "dash-card titan-card", id: "findLists" },
@@ -10589,7 +10597,7 @@ function findInvEl(ref) {
         : kv("Visits", `${v.length || 1} day${v.length === 1 || !v.length ? "" : "s"}`, span || (d.day ? lbDayText(d.day) : "")),
       kv("Total", money(tot), `${multi ? `${P.visits.filter(z => z.inv).length} invoices · ` : ""}Paid ${money(paid)}`),
       kv("Amount due", money(owe), d.terms || (d.day ? `Invoiced ${lbDayText(d.day)}` : ""), owe > 0 ? "inv-due" : "")),
-    multi ? h("div", { class: "fv-chips" + (P.visits.length > 6 ? " many" : ""), id: "findVisitChips" }, P.visits.map((z, i) => h("button", { type: "button", class: "fv-chip" + (z.cur ? " cur" : ""), "data-i": i,
+    multi ? h("div", { class: "fv-chips many", id: "findVisitChips" }, P.visits.map((z, i) => h("button", { type: "button", class: "fv-chip" + (z.cur ? " cur" : ""), "data-i": i,
         title: [z.st, (z.techs || []).map(t => t[0]).join(", ")].filter(Boolean).join(" · "),
         onclick: () => { findFoldSet(ref.key, i, false); const r = $(`fv${i}`); if (r) r.scrollIntoView({ behavior: "smooth", block: "start" }); } },
       h("span", { class: `fv-dot ${findVisitCls(z.st)}` }), h("b", { text: z.day ? lbDayText(z.day) : "–" }), " ", h("span", { class: "fv-chip-st" }, findVisitSt(z.st)),
@@ -10612,7 +10620,9 @@ function findInvEl(ref) {
   const body = [];
   if (P) P.visits.forEach((z, i) => {   // each visit: when, who, how long, its invoice and subtotal; its line items under it (a tap on it folds them)
     const ls = z.cur ? lines : findInvLines(z.lines || []), folded = findFolded(ref.key, i, z, P.visits.length);
-    const rows = ls.length ? ls.flatMap((l, li) => lineRow(l, li, i)) : [h("tr", { class: "inv-zero" }, h("td", { colspan: "5", class: "meta", text: z.inv ? "No line items." : "No invoice yet." }))];
+    // the columns' names right over its own line items (under its day, steps and invoice)
+    const colHead = () => h("tr", { class: "inv-subhead" }, h("th", { text: "Item" }), h("th", { class: "n", text: "Qty" }), h("th", { class: "n", text: "Unit" }), h("th", { class: "n", text: "Amount" }), h("th", { class: "inv-fill" }));
+    const rows = ls.length ? [colHead(), ...ls.flatMap((l, li) => lineRow(l, li, i))] : [h("tr", { class: "inv-zero" }, h("td", { colspan: "5", class: "meta", text: z.inv ? "No line items." : "No invoice yet." }))];
     rows.forEach(r => { r.dataset.v = i; r.classList.toggle("fv-hid", folded); });
     body.push(h("tr", { class: "inv-day fv-sec" + (z.cur ? " cur" : "") + (folded ? " folded" : ""), id: `fv${i}`, "data-v": i,
         onclick: e => { if (e.target.closest("a, button")) return; findFoldSet(ref.key, i, !e.currentTarget.classList.contains("folded")); } },
@@ -10628,7 +10638,7 @@ function findInvEl(ref) {
     d.linesErr ? h("p", { class: "dlg-err", text: `The line items couldn't be read: ${titanErr({ error: d.linesErr })}` }) : null,
     lines.length || P ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl inv-tbl", id: "findInvTbl" },
       h("colgroup", null, h("col", { class: "c-item" }), h("col", { class: "c-qty" }), h("col", { class: "c-unit" }), h("col", { class: "c-amt" }), h("col", { class: "c-fill" })),
-      h("thead", null, h("tr", null, h("th", { text: "Item" }), h("th", { class: "n", text: "Qty" }), h("th", { class: "n", text: "Unit" }), h("th", { class: "n", text: "Amount" }), h("th", { class: "inv-fill" }))),
+      P ? null : h("thead", null, h("tr", null, h("th", { text: "Item" }), h("th", { class: "n", text: "Qty" }), h("th", { class: "n", text: "Unit" }), h("th", { class: "n", text: "Amount" }), h("th", { class: "inv-fill" }))),
       h("tbody", null, body),
       h("tfoot", null, h("tr", null, h("td", { text: P ? `${P.visits.length} visit${P.visits.length === 1 ? "" : "s"}${multi ? ` · ${P.visits.filter(z => z.inv).length} invoices` : ` · ${lines.length} item${lines.length === 1 ? "" : "s"}`}`
         : `${lines.length} item${lines.length === 1 ? "" : "s"}${v.length > 1 ? ` · ${v.length} visits` : ""}` }), h("td", { class: "inv-q" }), h("td", { class: "inv-u" }), h("td", { class: "n inv-a", text: money(tot || sum) }), fill()))))
@@ -29488,7 +29498,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 445;                   // the same number as sw.js's CACHE ("voda-fleet-v445"): both go up with every change
+const APP_BUILD = 447;                   // the same number as sw.js's CACHE ("voda-fleet-v447"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
