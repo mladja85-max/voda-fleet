@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 252;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 253;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6369,6 +6369,15 @@ function finderClient_(req) {
   if (hc && out.st && Array.isArray(out.st.inv)) {
     const before = out.st.inv.length;
     out.st.inv = out.st.inv.filter(function (x) { return !FIND_HC_NUM.test(String(x[2] || "")); });
+    // and a copy under a number of its own: the same total and the same balance as one of Housecall Pro's (each matched once)
+    const hcLeft = ((out.hc && out.hc.inv) || []).filter(function (x) { return x[5] > 0; }).map(function (x) { return x[4] + "|" + x[5]; });
+    out.st.inv = out.st.inv.filter(function (x) {
+      if (!(x[5] > 0)) return true;
+      const i = hcLeft.indexOf(x[4] + "|" + x[5]);
+      if (i < 0) return true;
+      hcLeft.splice(i, 1); out.copies = (out.copies || 0) + 1;
+      return false;
+    });
     out.imported += before - out.st.inv.length;
   }
   try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* the cache is only a speed-up */ }
