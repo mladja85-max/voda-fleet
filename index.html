@@ -12386,7 +12386,7 @@ function applyTab() {
   const es = view.tab === "estimates", at = view.tab === "attendance", dc = view.tab === "documents", tn = view.tab === "titan";
   const hash = sup ? "#supplies" : lb ? "#leaderboard" : of ? "#office" : at ? "#attendance" : rv ? "#revenue" : es ? "#estimates" : rp ? "#repairs" : mk ? "#marketing" : cp ? "#contractors" : dc ? "#documents" : tn ? "#servicetitan" : "";
   if (location.hash !== hash) {
-    try { history.replaceState(null, "", hash || location.pathname + location.search); } catch (e) { /* only the address bar */ }
+    try { history.replaceState(history.state, "", hash || location.pathname + location.search); } catch (e) { /* only the address bar */ }
   }
   const nav = navTabs(), folded = repInLb();
   $("views").hidden = nav.length < 2;
@@ -29454,7 +29454,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 443;                   // the same number as sw.js's CACHE ("voda-fleet-v443"): both go up with every change
+const APP_BUILD = 444;                   // the same number as sw.js's CACHE ("voda-fleet-v444"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
@@ -29526,6 +29526,87 @@ window.addEventListener("online", () => { if (session && CONFIGURED) { refresh(t
 setInterval(() => { if (document.visibilityState === "visible" && session && CONFIGURED && !dlg.open) refresh(true, true); }, 90000);
 
 renderInstall();
+/* ---------- Back (the phone's button, or the browser's): a step back through the screens visited, never out of the app
+   by surprise. A screen is the tab and what's open in it (a sub-tab, a client, an invoice, a person, a day's job...);
+   an open truck panel, dialog or photo is closed first. At the screen the app opened on, Back once more says so, and a
+   second Back then leaves. Periods and filters aren't steps (changing them doesn't make one). ---------- */
+const NAV_KEYS = () => [[view, ["tab", "supTab", "list", "lbSide", "whSide", "ofSide"]], [lbView, ["tab", "open", "part"]], [titanSt, ["sub"]], [titanF, ["sel", "inv", "kind"]],
+  [ofView, ["tab", "who"]], [revView, ["sub", "focus"]], [teamView, ["tab"]], [stubView, ["who"]], [trcView, ["v"]]];
+const nav = { stack: [], i: 0, ready: false, silent: 0, exitAt: 0, ov: false };
+function navSnap() { return { v: NAV_KEYS().map(([o, ks]) => ks.map(k => o[k])), s: !!session, y: 0 }; }
+const navSig = sn => JSON.stringify(sn.v.map(vs => vs.map(v => v && typeof v === "object" ? (v.key || v.id || "o") : v)));
+function navOverlay() { return !!(ffv.box && ffv.box.isConnected) || dlg.open || drawer.open; }
+/** The top overlay closed (the photo viewer, a dialog, the truck panel). */
+function navCloseOverlay() {
+  if (ffv.box && ffv.box.isConnected) { findViewClose(); return; }
+  if (dlg.open) { try { dlg.close(); } catch (e) { dlg.removeAttribute("open"); } return; }
+  if (drawer.open) { try { drawer.close(); } catch (e) { drawer.removeAttribute("open"); } }
+}
+function navPush(st) { try { history.pushState(st, ""); } catch (e) { /* Back leaves as before */ } }
+function navInit() {
+  if (nav.ready) return;
+  nav.ready = true;
+  nav.stack = [navSnap()]; nav.i = 0;
+  try { history.replaceState({ navGuard: 1 }, ""); } catch (e) { return; }
+  navPush({ hub: 0 });
+}
+/** After a tap: a new screen is a step (the app's own ‹ Back to the one before is a step back). */
+function navMark() {
+  if (!nav.ready || lbShowState) return;
+  const cur = navSnap(), top = nav.stack[nav.i];
+  if (!top.s && cur.s) { nav.stack[nav.i] = cur; return; }   // signed in: the first screen is this one
+  const ov = navOverlay();
+  if (navSig(cur) !== navSig(top)) {
+    if (nav.i > 0 && navSig(cur) === navSig(nav.stack[nav.i - 1]) && !nav.ov) {   // the app's own Back: one step back
+      nav.stack.length = nav.i; nav.i--; nav.silent++; try { history.back(); } catch (e) { nav.silent--; }
+    } else {
+      nav.stack.length = nav.i + 1; nav.stack.push(cur); nav.i++;
+      navPush({ hub: nav.i });
+    }
+    nav.ov = false;
+  }
+  if (ov && !nav.ov) { nav.ov = true; navPush({ hub: nav.i, ov: 1 }); }            // a panel, dialog or photo opened: Back closes it
+  else if (!ov && nav.ov) { nav.ov = false; nav.silent++; try { history.back(); } catch (e) { nav.silent--; } }   // closed with its ✕
+}
+function navRestore(sn) {
+  NAV_KEYS().forEach(([o, ks], i) => ks.forEach((k, j) => { o[k] = sn.v[i][j]; }));
+  saveView();
+  try { lbSaveView(); ofSaveView(); revSaveView(); trcSaveView(); store.set(K_TITAN_SUB, titanSt.sub); } catch (e) { /* (saved next time) */ }
+  if (drawer.open) { try { drawer.close(); } catch (e) { /* gone */ } }
+  applyTab();
+  const y = sn.y || 0;
+  requestAnimationFrame(() => window.scrollTo(0, y));
+}
+window.addEventListener("popstate", e => {
+  if (!nav.ready || lbShowState) return;   // the presentation has its own
+  if (nav.silent > 0) { nav.silent--; return; }
+  const st = e.state || {};
+  if (navOverlay()) {   // Back closes what's open over the screen first
+    navCloseOverlay(); nav.ov = navOverlay();
+    if (nav.ov || st.hub !== nav.i) navPush({ hub: nav.i, ov: nav.ov ? 1 : undefined });
+    return;
+  }
+  nav.ov = false;
+  if (st.navGuard) {   // at the first screen
+    if (Date.now() - nav.exitAt < 2500) { try { history.back(); } catch (err) { /* stays */ } return; }
+    nav.exitAt = Date.now();
+    toast("Press Back again to close VODA Hub");
+    navPush({ hub: 0 });
+    return;
+  }
+  const i = typeof st.hub === "number" ? Math.min(st.hub, nav.stack.length - 1) : 0;
+  if (i === nav.i) return;
+  nav.stack[nav.i].y = window.scrollY;
+  nav.i = i;
+  navRestore(nav.stack[i]);
+});
+// every tap (and a choice from a list): looked at once its own handler has run
+document.addEventListener("click", () => { if (nav.ready) { nav.stack[nav.i].y = window.scrollY; setTimeout(navMark, 0); } }, true);
+document.addEventListener("change", () => { if (nav.ready) setTimeout(navMark, 0); }, true);
+document.addEventListener("keydown", e => { if (nav.ready && (e.key === "Enter" || e.key === "Escape")) setTimeout(navMark, 0); }, true);
+drawer.addEventListener("close", () => setTimeout(navMark, 0));
+dlg.addEventListener("close", () => setTimeout(navMark, 0));
+
 if (/^#order-list(\/|$)/.test(location.hash)) {   // the link in the checklist email
   view.tab = "supplies"; view.supTab = "orders"; view.list = decodeURIComponent(location.hash.slice(12)) || view.list; saveView();
 }
@@ -29547,6 +29628,7 @@ else {
   if (cache && Array.isArray(cache.trucks)) { trucks = sortTrucks(cache.trucks); lastSync = new Date(cache.at); loaded = true; }
   startApp();
 }
+navInit();   // the phone's Back: through the screens from here
 
 </script>
 </body>
