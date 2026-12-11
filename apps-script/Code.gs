@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 262;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 263;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6879,10 +6879,16 @@ function titanCal_(req) {
 }
 /** Housecall Pro's tags (names) and notes ([who, when, text]) on a job or estimate. */
 function calHcTags_(t) { return (Array.isArray(t) ? t : []).map(function (x) { return String(typeof x === "string" ? x : (x && x.name) || "").replace(/\s+/g, " ").trim().slice(0, 40); }).filter(Boolean).slice(0, 12); }
+/** A note's time as a whole ISO time in UTC ("…Z"). ServiceTitan writes 7 digits after the seconds
+ *  ("2026-12-11T15:31:22.4433333Z"): cut to 25 characters it lost its "Z" and read as local time (5 hours late). */
+function calIso_(v) {
+  const s = String(v || "").trim().replace(/(\.\d{3})\d+/, "$1"), d = s ? new Date(s) : null;
+  return d && !isNaN(d) ? d.toISOString() : "";
+}
 function calHcNotes_(n) {
   return (Array.isArray(n) ? n : []).map(function (x) {
     const t = findDesc_(x && (x.content || x.text || x.body)).slice(0, 2000);
-    return t ? [String((x.created_by && (x.created_by.name || [x.created_by.first_name, x.created_by.last_name].filter(Boolean).join(" "))) || x.author || "").slice(0, 60), String(x.created_at || "").slice(0, 25), t] : null;
+    return t ? [String((x.created_by && (x.created_by.name || [x.created_by.first_name, x.created_by.last_name].filter(Boolean).join(" "))) || x.author || "").slice(0, 60), calIso_(x.created_at), t] : null;
   }).filter(Boolean).slice(0, 20);
 }
 /* ---------- Calendar › a job or an estimate as a page in the app (Housecall Pro's job page): the client, its visits
@@ -6948,7 +6954,13 @@ function calStJob_(id, tz, fresh) {
   out.bu = nm.error ? "" : String((nm.bu || {})[String(j.businessUnitId || "")] || "");
   out.tags = (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean);
   const nr = titanAll_("/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", { pageSize: 50 }, k, 1);   // (the Job Notes scope)
-  out.notes = nr.error ? [] : nr.list.filter(function (n) { return n && n.text; }).map(function (n) { return ["", String(n.createdOn || "").slice(0, 25), findDesc_(n.text).slice(0, 2000)]; }).slice(0, 20);
+  // who wrote it: ServiceTitan's createdById is their login (a technician's or an office employee's)
+  let ppl = {};
+  if (!nr.error && nr.list.length) { try { ppl = titanPeople_(k, false); } catch (e) { ppl = {}; } }
+  out.notes = nr.error ? [] : nr.list.filter(function (n) { return n && n.text; }).map(function (n) {
+    const by = n.createdById != null ? ppl["u" + n.createdById] || ppl[String(n.createdById)] || "" : "";
+    return [by, calIso_(n.createdOn), findDesc_(n.text).slice(0, 2000)];
+  }).sort(function (a, b) { return a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0; }).slice(0, 20);   // newest first, as ServiceTitan's History
   out.jobNum = String(j.jobNumber || id);
   if (!out.phone || !out.email) {
     const ct = j.customerId != null ? titanAll_("/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", { pageSize: 50 }, k, 1) : { error: "none" };

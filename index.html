@@ -10271,6 +10271,13 @@ function calList(d, days, list) {
    steps (scheduled, on the way, started, finished, invoiced, paid), who was on it and how long, the invoice and every line
    item with its description, the totals and notes in the middle; the fields, tags and photos on the right. ---- */
 const calJob = { data: {}, err: {}, busy: "", ev: null, key: "", vi: {} };
+/** A note's time. One read before script 263 was cut short and lost its time zone ("…T15:31:22.44333"): that's UTC. */
+function calNoteAt(v) {
+  const x = String(v || "").trim();
+  if (!x) return null;
+  const t = new Date(/T\d/.test(x) && !/(Z|[+-]\d{2}:?\d{2})$/.test(x) ? x.replace(/(\.\d{3})\d+$/, "$1") + "Z" : x);
+  return isNaN(t) ? null : t;
+}
 async function calJobOpen(ev, fresh) {
   calHoverOff(true);
   if (!ev || ev[10] === "n") return;
@@ -10395,7 +10402,7 @@ function calJobDraw() {
           h("div", { class: "jp-sums" }, money3("Subtotal", money(sub)), z.cents && Math.abs(z.cents - sub) > 1 ? money3("Tax & discounts", money(z.cents - sub)) : null, money3("Total", money(z.cents || sub), "jp-tot"), z.inv ? money3("Amount due", money(z.due), z.due > 0 ? "jp-due" : "") : null)),
         V.length > 1 ? h("p", { class: "meta jp-proj", text: `All ${V.length} visits: ${money(P.cents)}${P.due ? ` · due ${money(P.due)}` : ""}` }) : null];
     const notes = h("section", { class: "jp-card", id: "jpNotes" }, h("h3", { class: "jp-h", text: "Private notes" }),
-      (d.notes || []).length ? d.notes.map(n => h("div", { class: "jp-note" }, n[0] || n[1] ? h("small", { class: "meta", text: [n[0], n[1] ? fmtTime(new Date(n[1])) + " " + lbDayText(n[1].slice(0, 10)) : ""].filter(Boolean).join(" · ") }) : null, h("div", { text: n[2] })))
+      (d.notes || []).length ? d.notes.map(n => { const t = calNoteAt(n[1]); return h("div", { class: "jp-note" }, n[0] || t ? h("small", { class: "meta", text: [n[0], t ? `${lbDayText(calDayOf(t.toISOString()))} · ${fmtTime(t)}` : ""].filter(Boolean).join(" · ") }) : null, h("div", { text: n[2] })); })
         : h("p", { class: "meta", text: "No notes." }));
     const fields = h("section", { class: "jp-card", id: "jpFields" }, h("h3", { class: "jp-h", text: "Fields" }),
       h("div", { class: "jp-field" }, h("small", { text: est ? "Kind" : "Job type" }), h("span", { text: d.type || ev[15] || "–" })),
@@ -30395,7 +30402,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 471;                   // the same number as sw.js's CACHE ("voda-fleet-v471"): both go up with every change
+const APP_BUILD = 472;                   // the same number as sw.js's CACHE ("voda-fleet-v472"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
