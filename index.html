@@ -3257,7 +3257,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .fv-line { flex: 0 0 34px; height: 2px; background: #cbd5e1; margin-top: 12px; } .fv-line.on { background: #1d4ed8; }
 .fv-blk small { display: block; font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); } .fv-blk > div { font-size: .84rem; }
 @media (max-width: 560px) { .fv-step { min-width: 62px; } .fv-line { flex-basis: 10px; } }
-.find-stdot { margin-left: 6px; vertical-align: 1px; }
+.find-stdot { margin-left: 6px; vertical-align: 1px; } .fv-chip.fv-all { font-weight: 800; color: var(--accent, #1d4ed8); border-color: var(--accent, #1d4ed8); }
 @media (min-width: 900px) { #findInv, #findEst { table-layout: fixed; width: 100%; } :is(#findInv, #findEst) col.c-day { width: 120px; } :is(#findInv, #findEst) col.c-num { width: 200px; }
   :is(#findInv, #findEst) col.c-what { width: 380px; } :is(#findInv, #findEst) col.c-tot { width: 120px; } :is(#findInv, #findEst) col.c-owe { width: 150px; }
   :is(#findInv, #findEst) td.find-what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } :is(#findInv, #findEst) .find-fill { padding: 0; }
@@ -10597,9 +10597,9 @@ function findInvEl(ref) {
         : kv("Visits", `${v.length || 1} day${v.length === 1 || !v.length ? "" : "s"}`, span || (d.day ? lbDayText(d.day) : "")),
       kv("Total", money(tot), `${multi ? `${P.visits.filter(z => z.inv).length} invoices · ` : ""}Paid ${money(paid)}`),
       kv("Amount due", money(owe), d.terms || (d.day ? `Invoiced ${lbDayText(d.day)}` : ""), owe > 0 ? "inv-due" : "")),
-    multi ? h("div", { class: "fv-chips many", id: "findVisitChips" }, P.visits.map((z, i) => h("button", { type: "button", class: "fv-chip" + (z.cur ? " cur" : ""), "data-i": i,
+    multi ? h("div", { class: "fv-chips many", id: "findVisitChips" }, findFoldAllBtn(ref.key, P.visits.length), P.visits.map((z, i) => h("button", { type: "button", class: "fv-chip" + (z.cur ? " cur" : ""), "data-i": i,
         title: [z.st, (z.techs || []).map(t => t[0]).join(", ")].filter(Boolean).join(" · "),
-        onclick: () => { findFoldSet(ref.key, i, false); const r = $(`fv${i}`); if (r) r.scrollIntoView({ behavior: "smooth", block: "start" }); } },
+        onclick: () => { findFoldSet(ref.key, i, false); const r = $(`fv${i}`); if (r) r.scrollIntoView({ behavior: "smooth", block: "start" }); findFoldWord(P.visits.length); } },
       h("span", { class: `fv-dot ${findVisitCls(z.st)}` }), h("b", { text: z.day ? lbDayText(z.day) : "–" }), " ", h("span", { class: "fv-chip-st" }, findVisitSt(z.st)),
       z.techs && z.techs.length ? h("span", { class: "meta fv-chip-who", text: ` ${z.techs.map(t => t[0]).join(", ")}` }) : null))) : null);
   const days = [...new Set(lines.map(l => l.day).filter(Boolean))].sort();
@@ -10625,7 +10625,7 @@ function findInvEl(ref) {
     const rows = ls.length ? [colHead(), ...ls.flatMap((l, li) => lineRow(l, li, i))] : [h("tr", { class: "inv-zero" }, h("td", { colspan: "5", class: "meta", text: z.inv ? "No line items." : "No invoice yet." }))];
     rows.forEach(r => { r.dataset.v = i; r.classList.toggle("fv-hid", folded); });
     body.push(h("tr", { class: "inv-day fv-sec" + (z.cur ? " cur" : "") + (folded ? " folded" : ""), id: `fv${i}`, "data-v": i,
-        onclick: e => { if (e.target.closest("a, button")) return; findFoldSet(ref.key, i, !e.currentTarget.classList.contains("folded")); } },
+        onclick: e => { if (e.target.closest("a, button")) return; findFoldSet(ref.key, i, !e.currentTarget.classList.contains("folded")); findFoldWord(P.visits.length); } },
       h("td", { colspan: "3" }, findVisitHead(z, ls.length)),
       h("td", { class: "n inv-a" }, h("div", { class: z.cents ? "" : "meta", text: money(z.cents) }), h("div", { class: `fv-stt ${findVisitCls(z.st)}`, text: findVisitWord(z.st) })), fill()), ...rows);
   });
@@ -10655,6 +10655,7 @@ function findFolded(key, i, z, n) {
   if (findFold.has(k)) return findFold.get(k);
   return !z.cur && n > 3 && window.matchMedia("(max-width: 560px)").matches;
 }
+function findFoldWord(n) { const b = $("findOpenAll"); if (b) b.textContent = [...Array(n).keys()].some(i => { const r = $(`fv${i}`); return r && r.classList.contains("folded"); }) ? "Open all" : "Fold all"; }
 function findFoldSet(key, i, folded) {
   findFold.set(`${key}|${i}`, folded);
   const head = $(`fv${i}`); if (!head) return;
@@ -10670,6 +10671,17 @@ function findVisitCal(z) {
     h("div", { class: "fv-wd", text: ok ? d.toLocaleDateString("en-US", { weekday: "short" }) : "" }));
 }
 function findVisitWord(st) { const c = findVisitCls(st); return c === "ok" ? "✓ Done" : c === "x" ? "Canceled" : c === "hold" ? "On hold" : String(st || "Scheduled").replace(/\b\w/g, x => x.toUpperCase()); }
+/** "Open all" (every visit's steps and line items) / "Fold all", in front of the visits' days. */
+function findFoldAllBtn(key, n) {
+  const anyFolded = () => [...Array(n).keys()].some(i => { const r = $(`fv${i}`); return r && r.classList.contains("folded"); });
+  const b = h("button", { type: "button", class: "fv-chip fv-all", id: "findOpenAll", onclick: () => {
+    const fold = !anyFolded();
+    for (let i = 0; i < n; i++) findFoldSet(key, i, fold);
+    b.textContent = fold ? "Open all" : "Fold all";
+  } }, "Open all");
+  requestAnimationFrame(() => { if (b.isConnected) b.textContent = anyFolded() ? "Open all" : "Fold all"; });   // what it does now (the rows are drawn after it)
+  return b;
+}
 function findVisitCls(st) { const t = String(st || "").toLowerCase(); return /cancel/.test(t) ? "x" : /hold/.test(t) ? "hold" : /complete|done|paid|finish/.test(t) ? "ok" : "sch"; }
 /** A visit's status as a small tag: done, still to come, canceled, on hold. */
 function findVisitSt(st) {
