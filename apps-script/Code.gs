@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 248;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 249;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6685,7 +6685,8 @@ function titanCal_(req) {
       const lr = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", locIds.filter(function (x, i, a) { return a.indexOf(x) === i; }), k);
       const cust = {}, loc = {};
       if (!cr.error) cr.list.forEach(function (c) { cust[String(c.id)] = name(c.name); });
-      if (!lr.error) lr.list.forEach(function (l) { const a = l.address || {}; loc[String(l.id)] = [a.street, a.city].filter(Boolean).join(", "); });
+      const locFull = {};   // (the hover card: the whole address, for the map)
+      if (!lr.error) lr.list.forEach(function (l) { const a = l.address || {}; loc[String(l.id)] = [a.street, a.city].filter(Boolean).join(", "); locFull[String(l.id)] = calAddr_(a.street, a.unit, a.city, a.state, a.zip); });
       const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {}, tags = calStTags_(k, !!req.fresh);
       live.forEach(function (a) {
         const j = jobs[String(a.jobId || "")] || {};
@@ -6695,7 +6696,7 @@ function titanCal_(req) {
           /done|complete/.test(st) ? "c" : /working|arriv/.test(st) ? "w" : /dispatch/.test(st) ? "d" : "s", j.projectId ? "p" : "", loc[String(j.locationId || "")] || "", String(j.jobNumber || ""),
           sc.bu[String(j.businessUnitId || "")] || "",   // its business unit's colour (no technician's)
           Math.round((Number(j.total) || 0) * 100), bu[String(j.businessUnitId || "")] || "",
-          stText_(j.summary || "").slice(0, 400), (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean), "", ""]);   // (the hover card: what, tags; the phone below)
+          stText_(j.summary || "").slice(0, 400), (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean), "", "", locFull[String(j.locationId || "")] || ""]);   // (the hover card: what, tags; the phone below)
       });
       // what isn't a job (a meeting, time off, a meal): grey
       const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 5);
@@ -6704,7 +6705,7 @@ function titanCal_(req) {
         nj.list.forEach(function (x) {
           if (!x || x.id == null || x.active === false || !x.start) return;
           const p = String(x.duration || "").split(":").map(Number), mins = (p[0] || 0) * 60 + (p[1] || 0), end = mins ? new Date(Date.parse(x.start) + mins * 60000).toISOString() : "";
-          out.ev.push(["st", "n" + x.id, "", "", String(x.start), end, name(x.name) || "Event", stText_(x.summary || "").slice(0, 60), x.technicianId != null && people[String(x.technicianId)] ? [people[String(x.technicianId)]] : [], "s", "n", "", "", "", 0, "", stText_(x.summary || "").slice(0, 400), [], "", ""]);
+          out.ev.push(["st", "n" + x.id, "", "", String(x.start), end, name(x.name) || "Event", stText_(x.summary || "").slice(0, 60), x.technicianId != null && people[String(x.technicianId)] ? [people[String(x.technicianId)]] : [], "s", "n", "", "", "", 0, "", stText_(x.summary || "").slice(0, 400), [], "", "", ""]);
         });
       }
     }
@@ -6724,7 +6725,8 @@ function titanCal_(req) {
         (Array.isArray(x.assigned_employees) ? x.assigned_employees : []).map(function (e) { return name([e.first_name, e.last_name].filter(Boolean).join(" ")); }).filter(Boolean),
         /complete/.test(ws) ? "c" : /progress/.test(ws) ? "w" : "s", kind, [a.street, a.city].filter(Boolean).join(", "), String(x.invoice_number || x.estimate_number || ""), "", cents, kind === "e" ? "Estimates" : hcpJobType_(x),
         name(x.description).slice(0, 400), (Array.isArray(x.tags) ? x.tags : []).map(function (t) { return name(typeof t === "string" ? t : t && t.name); }).filter(Boolean).slice(0, 8),
-        String(c.mobile_number || c.home_number || c.work_number || ""), (Array.isArray(x.notes) ? x.notes : []).map(function (n) { return name(n && (n.content || n.text)); }).filter(Boolean).join(" · ").slice(0, 300)]);
+        String(c.mobile_number || c.home_number || c.work_number || ""), (Array.isArray(x.notes) ? x.notes : []).map(function (n) { return name(n && (n.content || n.text)); }).filter(Boolean).join(" · ").slice(0, 300),
+        calAddr_(a.street, a.street_line_2, a.city, a.state, a.zip)]);
     };
     const hj = hcpPages_("/jobs", q, function (d) { return Array.isArray(d && d.jobs) ? d.jobs : []; }, 5);
     if (hj.error) out.warn.hc = hj.error; else hj.items.forEach(function (x) { add(x, ""); });
@@ -6742,6 +6744,11 @@ function titanCal_(req) {
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
   try { C.put(ck, JSON.stringify(out), CAL_KEEP_S); } catch (e) { /* too big to keep */ }
   return out;
+}
+/** "1503 Harvard St NW, Apt 2, Washington DC 20009" */
+function calAddr_(street, unit, city, state, zip) {
+  const t = function (x) { return String(x == null ? "" : x).replace(/\s+/g, " ").trim(); };
+  return [t(street), t(unit), [t(city), [t(state), t(zip)].filter(Boolean).join(" ")].filter(Boolean).join(" ")].filter(Boolean).join(", ").slice(0, 200);
 }
 /** Names on the calendar without a colour: the same person's in `map` (the whole name; else a first name only one has). */
 function calNameFill_(out, map, src) {

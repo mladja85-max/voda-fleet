@@ -3336,12 +3336,14 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
   font-family: Roboto, "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-size: 12px; line-height: 1.45; display: grid; gap: 9px; }
 .ch-row { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; align-items: start; } .ch-row > .ce-ico { width: 16px; height: 16px; color: #5f6368; margin-top: 1px; }
 .ch-v { display: grid; min-width: 0; overflow-wrap: anywhere; } .ch-v small { font-size: 11px; color: #5f6368; } .ch-top .ch-link { font-size: 13px; font-weight: 500; }
-.ch-link { color: #1d4ed8; } .ch-open { border: 0; background: none; color: #1d4ed8; font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.ch-link { color: #1d4ed8; }
 .ch-usd { width: 16px; text-align: center; font-weight: 500; color: #5f6368; font-size: 14px; line-height: 1.1; }
 .ch-acts { display: grid; gap: 8px; } .ch-acts a { color: #5f6368; display: grid; } .ch-acts .ce-ico { width: 16px; height: 16px; } .ch-acts a:hover { color: #1d4ed8; }
 .ch-techs { display: flex; flex-wrap: wrap; gap: 2px 12px; } .ch-techs .cal-dot { width: 8px; height: 8px; margin-right: 5px; vertical-align: 0; }
 .ch-tags { display: flex; flex-wrap: wrap; gap: 4px; } .ch-tags i { font-style: normal; background: #1d4ed8; color: #fff; border-radius: 999px; padding: 1px 9px; font-size: 11px; }
 .ch-foot { margin: 0; font-size: 10.5px; color: #80868b; border-top: 1px solid #f1f3f4; padding-top: 6px; }
+.cal-hov a.ch-link { text-decoration: none; cursor: pointer; } .cal-hov a.ch-link:hover, .ch-addr:hover { text-decoration: underline; } .ch-num { font-size: 13px; font-weight: 500; }
+.ch-addr { font-size: 11px; color: #5f6368; text-decoration: none; }
 .cal-month { border-color: #e3e5e8; } .cal-mh, .cal-md { border-color: #e3e5e8 !important; } .cal-mev { font-size: 11px; } .cal-md.today .cal-mn { background: #1d4ed8; }
 @media (max-width: 760px) { .cal-right { margin-left: 0; width: 100%; } .cal-label { order: 0; flex-basis: auto; margin: 0 4px; } }
 .cal-bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; padding: 8px 10px; border-radius: 10px; background: #eef4ff; }
@@ -10082,7 +10084,7 @@ function calBlock(d, x, hStart) {
   const av = techs.slice(0, 2).map(t => h("i", { class: "ce-av", title: t, text: calInit(t) }));
   if (techs.length > 2) av.push(h("i", { class: "ce-av", title: techs.slice(2).join(", "), text: `+${techs.length - 2}` }));
   return h("button", { type: "button", class: "cal-ev" + (ev[9] === "c" ? " done" : "") + (nj ? " nj" : "") + (titanCal.plan.has(k) ? " planned" : "") + (titanCal.pick.has(k) ? " picked" : ""),
-      "data-k": k, title: [ev[6], calSpan(x.s, x.e), ev[7], techs.join(", "), calMoney(ev[14])].filter(Boolean).join(" · "),
+      "data-k": k, "aria-label": [ev[6], calSpan(x.s, x.e), ev[7], techs.join(", "), calMoney(ev[14])].filter(Boolean).join(" · "),
       style: `top:${(x.s - hStart * 60) / 60 * CAL_HPX}px;height:${Math.max(18, (x.e - x.s) / 60 * CAL_HPX - 1)}px;left:calc(${x.c / x.n * 100}% + 1px);width:calc(${x.w / x.n * 100}% - 2px);background:${col};color:${fg}`,
       onclick: () => { calHoverOff(true); calTap(d, ev); }, onmouseenter: e => calHoverOn(d, ev, e.currentTarget), onmouseleave: () => calHoverOff() },
     h("span", { class: "ce-1" }, calIco(nj ? "n" : ev[10] === "e" ? "e" : "j"), h("b", { text: ev[6] || (ev[10] === "e" ? "Estimate" : "–") }), nj ? null : h("span", { class: "ce-avs" }, av)),
@@ -10154,12 +10156,15 @@ function calHoverOn(d, ev, el) {
     const what = ev[16] || ev[7], kind = nj ? "" : ev[10] === "e" ? "Estimate" : "Job";
     const card = h("div", { class: "cal-hov", id: "calHov", role: "tooltip", onmouseenter: () => clearTimeout(calHovOff), onmouseleave: () => calHoverOff() },
       h("div", { class: "ch-row ch-top" }, calIco(nj ? "n" : ev[10] === "e" ? "e" : "j"),
-        h("div", { class: "ch-v" }, h("b", { class: "ch-link", text: nj ? (ev[6] || "Event") : `${kind} #${ev[12] || "–"}` }), h("small", { text: when })),
-        h("button", { class: "ch-open", type: "button", onclick: () => { calHoverOff(true); calTap(d, ev); } }, "Open")),
+        h("div", { class: "ch-v" }, nj || !calCrmUrl(ev) ? h("b", { text: nj ? (ev[6] || "Event") : `${kind} #${ev[12] || "–"}` })
+          : h("a", { class: "ch-link ch-num", href: calCrmUrl(ev), target: ev[0] === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", title: `Open in ${ev[0] === "hc" ? "Housecall Pro" : "ServiceTitan"}`, text: `${kind} #${ev[12] || "–"}` }),
+          h("small", { text: when }))),
       what ? row("c", h("span", { text: what })) : null,
       ev[14] ? h("div", { class: "ch-row" }, h("span", { class: "ch-usd", text: "$" }), h("div", { class: "ch-v", text: lbCash(ev[14] / 100).replace(/^\$/, "") })) : null,
       !nj && (ev[6] || ev[11]) ? h("div", { class: "ch-row" }, calIco("u"), h("div", { class: "ch-v" },
-        h("span", { class: "ch-link", text: ev[6] || "–" }), ev[11] ? h("small", { text: ev[11] }) : null, ev[18] ? h("small", { text: titanPhone(ev[18]) || ev[18] }) : null),
+        ev[3] ? h("a", { class: "ch-link", href: "#", title: "Open the client in the Hub", text: ev[6] || "–", onclick: e => { e.preventDefault(); calHoverOff(true); calOpenClient(ev); } }) : h("span", { text: ev[6] || "–" }),
+        ev[20] || ev[11] ? h("a", { class: "ch-addr", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev[20] || ev[11])}`, target: "_blank", rel: "noopener noreferrer", title: "Open in Google Maps", text: ev[20] || ev[11] }) : null,
+        ev[18] ? h("small", { text: titanPhone(ev[18]) || ev[18] }) : null),
         ev[18] ? h("span", { class: "ch-acts" }, h("a", { href: `sms:${String(ev[18]).replace(/[^\d+]/g, "")}`, title: "Text", "aria-label": "Text the client" }, calIco("m")), h("a", { href: `tel:${String(ev[18]).replace(/[^\d+]/g, "")}`, title: "Call", "aria-label": "Call the client" }, calIco("p"))) : null) : null,
       ev[19] ? row("d", h("span", { text: ev[19] })) : null,
       row("b", techs.length ? h("span", { class: "ch-techs" }, techs.map(t => h("span", null, h("i", { class: "cal-dot", style: `background:${(d.colors || {})[t] || CAL_BLUE}` }), t))) : h("span", { class: "meta", text: "No one assigned" })),
@@ -10171,17 +10176,20 @@ function calHoverOn(d, ev, el) {
     card.style.left = `${left}px`; card.style.top = `${Math.max(8, Math.min(vh - hh - 8, b.top))}px`;
   }, 250);
 }
+/** The visit's client in the Hub (ServiceTitan › Clients). */
+function calOpenClient(ev) {
+  const who = { sys: ev[0], id: ev[3], name: ev[6], street: ev[11] || "" };
+  titanF.sel = { key: `cal|${ev[0]}${ev[3]}`, hc: ev[0] === "hc" ? who : null, st: ev[0] === "st" ? who : null, why: [], score: 0 };
+  titanF.inv = null; titanF.kind = "inv"; titanSt.sub = "find"; store.set(K_TITAN_SUB, "find"); renderTitan(); window.scrollTo(0, 0);
+}
+/** The visit in its CRM: ServiceTitan's job, Housecall Pro's job or estimate. */
+const calCrmUrl = ev => (ev[10] === "n" ? "" : ev[0] === "hc" ? findHcUrl(ev[10] === "e" ? "estimates" : "jobs", ev[1]) : ev[2] ? titanJobUrl(ev[2]) : "");
 /** A visit tapped: what it is, when, who, where; the client in the Hub, or it in its CRM. */
 function calPop(d, ev) {
   const old = $("calPop"); if (old) old.remove();
   const close = () => { const p = $("calPop"); if (p) p.remove(); };
   const s = calMin(ev[4]), e = calEnd(ev), col = calColor(d, ev), st = { s: "Scheduled", d: "Dispatched", w: "Working", c: "Done" }[ev[9]] || "";
-  const openClient = () => {
-    close();
-    const who = { sys: ev[0], id: ev[3], name: ev[6], street: ev[11] || "" };
-    titanF.sel = { key: `cal|${ev[0]}${ev[3]}`, hc: ev[0] === "hc" ? who : null, st: ev[0] === "st" ? who : null, why: [], score: 0 };
-    titanF.inv = null; titanF.kind = "inv"; titanSt.sub = "find"; store.set(K_TITAN_SUB, "find"); renderTitan(); window.scrollTo(0, 0);
-  };
+  const openClient = () => { close(); calOpenClient(ev); };
   const crm = ev[10] === "n" ? null : ev[0] === "hc" ? h("a", { class: "btn small", href: findHcUrl(ev[10] === "e" ? "estimates" : "jobs", ev[1]), target: "_blank", rel: "noopener noreferrer" }, "Open in Housecall Pro ↗")
     : h("a", { class: "btn small", href: titanJobUrl(ev[2]), target: titanTarget(), rel: "noopener noreferrer" }, "Open in ServiceTitan ↗");
   document.body.appendChild(h("div", { class: "cal-pop hub-ov", id: "calPop", onclick: e2 => { if (e2.target.id === "calPop") close(); } },
@@ -30007,7 +30015,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 452;                   // the same number as sw.js's CACHE ("voda-fleet-v452"): both go up with every change
+const APP_BUILD = 453;                   // the same number as sw.js's CACHE ("voda-fleet-v453"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
