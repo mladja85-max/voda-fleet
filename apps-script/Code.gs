@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 256;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 257;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6732,15 +6732,22 @@ const calColorOf_ = function (x) { return x ? calHex_(x.color) || calHex_(x.colo
 /** { tech: { name: "#rrggbb" }, bu: { business unit id: "#rrggbb" } }: the colours set in ServiceTitan on its technicians
  *  and its business units (any of the fields a colour could come in). */
 function calStColors_(k, fresh) {
-  const C = CacheService.getScriptCache(), ck = "cal_stc3_" + k.tenant;
+  const C = CacheService.getScriptCache(), ck = "cal_stc4_" + k.tenant;
   if (!fresh) { const c = C.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
-  const out = { tech: {}, bu: {}, names: [] };
+  const out = { tech: {}, bu: {}, names: [], what: {} };
   const r = titanAll_("/settings/v2/tenant/{tenant}/technicians", { pageSize: 200, active: "Any" }, k, 5);
+  // each technician's team and user roles, by name (what they are: Technicians / Assistants / Supervisors, when Employees
+  // doesn't say); the roles' names: read when the scope allows, else only the team
+  const ur = titanAll_("/settings/v2/tenant/{tenant}/user-roles", { pageSize: 200, active: "Any" }, k, 2), roles = {};
+  if (!ur.error) ur.list.forEach(function (x) { if (x && x.id != null && x.name) roles[String(x.id)] = String(x.name).slice(0, 40); });
   if (!r.error) r.list.forEach(function (x) {
     if (!x || !x.name) return;
     const n = String(x.name).replace(/\s+/g, " ").trim(), c = calColorOf_(x);
     if (c) out.tech[n] = c;
     if (x.active !== false) out.names.push(n);   // (who can be assigned)
+    const what = [x.team, x.title, x.position].concat((Array.isArray(x.roleIds) ? x.roleIds : []).map(function (id) { return roles[String(id)]; }))
+      .map(function (t) { return String(t || "").trim(); }).filter(Boolean).join(" · ").slice(0, 120);
+    if (what) out.what[n] = what;
   });
   const b = titanAll_("/settings/v2/tenant/{tenant}/business-units", { pageSize: 200, active: "Any" }, k, 5);
   if (!b.error) b.list.forEach(function (x) { const c = calColorOf_(x); if (x && x.id != null && c) out.bu[String(x.id)] = c; });
@@ -6847,6 +6854,7 @@ function titanCal_(req) {
     if (!out.people || !out.people.length) out.people = hc.n.slice();   // (who can be assigned: ServiceTitan's, else Housecall Pro's)
   }
   calHubColors_(out);
+  calGroups_(out, sc);
   calPhones_(out);
   out.ev.sort(function (a, b) { return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0; });
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
@@ -7016,6 +7024,22 @@ function calHubColors_(out) {
     if (p && p.role) out.grp[n] = p.role === "supervisor" ? "s" : p.role === "assistant" ? "a" : "t";   // (Technicians / Assistants / Supervisors)
     const u = p ? String(p.unit || "").toLowerCase() : "";      // (their department: the Cleaning / Restoration buttons)
     if (/^clean/.test(u)) out.unit[n] = "c"; else if (/^resto/.test(u)) out.unit[n] = "r"; else if (/^repair|^recon/.test(u)) out.unit[n] = "p";
+  });
+}
+/** Who's in which group (Technicians "t", Assistants "a", Supervisors "s") when their role in Employees doesn't say:
+ *  ServiceTitan's team / user role (supervisor, manager, lead, foreman: Supervisors; assistant, helper, apprentice, trainee:
+ *  Assistants); else, a technician ServiceTitan schedules: Technicians. out.grpFrom: { name: "st" | "tech" } (Employees: none). */
+function calGroups_(out, sc) {
+  out.grp = out.grp || {}; out.grpFrom = {};
+  const what = (sc && sc.what) || {}, names = {};
+  out.ev.forEach(function (e) { if (e[10] !== "n") (e[8] || []).forEach(function (n) { names[n] = 1; }); });
+  (out.people || []).forEach(function (n) { names[n] = 1; });
+  Object.keys(names).forEach(function (n) {
+    if (out.grp[n]) return;
+    const w = String(what[n] || "");
+    if (/supervis|manager|\blead\b|foreman|crew ?chief/i.test(w)) { out.grp[n] = "s"; out.grpFrom[n] = "st"; }
+    else if (/assist|helper|apprentic|trainee/i.test(w)) { out.grp[n] = "a"; out.grpFrom[n] = "st"; }
+    else { out.grp[n] = "t"; out.grpFrom[n] = w ? "st" : "tech"; }
   });
 }
 /** How high each role (Employees) ranks: the highest ranked technician on a visit gives it his colour. */
