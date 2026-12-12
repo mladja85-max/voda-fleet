@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 268;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 269;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7150,7 +7150,7 @@ function calStJob_(id, tz, fresh) {
 /* ---------- Calendar › a job's page › Activity (ServiceTitan's History, as near as its API has it) ----------
  * Every thing that happened on a job, newest first: [ISO time, who, what, kind] — kind "e" events (booked, assigned,
  * dispatched, arrived, done, rescheduled… ServiceTitan's job history), "i" the invoice (its line items, total, sent),
- * "s" estimates, "p" payments, "n" notes, "f" files. Each part read on its own: one that can't be read is said (errs),
+ * "s" estimates, "p" payments, "n" notes (files left out: too many). Each part read on its own: one that can't be read is said (errs),
  * the rest still shown. seen: what ServiceTitan's job history sends (its fields and event types), to read it right. */
 const ACT_MAX = 400;
 function calActivity_(req) {
@@ -7176,7 +7176,11 @@ function calStActivity_(id) {
   const list = [], errs = [], seen = {};
   let ppl = {};
   try { ppl = titanPeople_(k, false); } catch (e) { ppl = {}; }
-  const who = function (v) { if (v == null || v === "") return ""; if (typeof v === "object") return actText_(v.name || v.displayName || "", 60); return ppl["u" + v] || ppl[String(v)] || (/^\d+$/.test(String(v)) ? "" : actText_(v, 60)); };
+  const who = function (v) {
+    if (v == null || v === "") return "";
+    if (typeof v === "object") return actText_(v.name || v.displayName || "", 60);
+    return ppl["u" + v] || ppl[String(v)] || ppl["l:" + String(v).toLowerCase()] || (/^\d+$/.test(String(v)) ? "" : actText_(v, 60));   // (a login name: the person's name)
+  };
   const add = function (at, by, what, kind) { const t = calIso_(at); if (t && what) list.push([t, by || "", actText_(what, 300), kind]); };
   const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + id, {}, k);
   if (jr.error) return { ok: false, error: jr.error };
@@ -7187,16 +7191,12 @@ function calStActivity_(id) {
     { sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: id, pageSize: 50, page: 1 } },
     { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: id, pageSize: 20, page: 1 } },
     { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "Any", page: 1 } },
-    { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", query: { pageSize: 50, page: 1 } },
-    { sys: "st", path: "/forms/v2/tenant/{tenant}/jobs/" + id + "/attachments", query: { pageSize: 100, page: 1 } }], k);
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", query: { pageSize: 50, page: 1 } }], k);
   const rows = function (r, name) {
     if (!r || r.error) { errs.push(name); return []; }
     const d = r.data;
     return Array.isArray(d) ? d : d && Array.isArray(d.data) ? d.data : d && Array.isArray(d.history) ? d.history : d && Array.isArray(d.items) ? d.items : [];
   };
-  // the job itself
-  add(j.createdOn, who(j.createdById), "Booked the job" + (j.jobNumber ? " #" + j.jobNumber : ""), "e");
-  if (j.completedOn) add(j.completedOn, "", "Job completed", "e");
   // ServiceTitan's job history: its events, as it names them
   const hist = rows(got[0], "history");
   seen.history = { n: hist.length, keys: hist[0] ? Object.keys(hist[0]).slice(0, 30) : [], types: [] };
@@ -7210,6 +7210,10 @@ function calStActivity_(id) {
     add(x.date || x.createdOn || x.occurredOn || x.eventDate, who(x.employeeId != null ? x.employeeId : x.userId != null ? x.userId : x.createdById != null ? x.createdById : x.employee),
       [type || "Event", more].filter(Boolean).join(": "), "e");
   });
+  // the job itself: booked and completed (when the history doesn't already say it)
+  const said = function (re) { return seen.history.types.some(function (t) { return re.test(t); }); };
+  if (!said(/book/i)) add(j.createdOn, who(j.createdById), "Booked the job" + (j.jobNumber ? " #" + j.jobNumber : ""), "e");
+  if (j.completedOn && !said(/job complet/i)) add(j.completedOn, "", "Job completed", "e");
   // technicians assigned and unassigned (when the history doesn't already say it)
   if (!histAssign) rows(got[1], "assignments").forEach(function (a) {
     if (!a) return;
@@ -7233,10 +7237,10 @@ function calStActivity_(id) {
       const qty = Number(it.quantity), tot = it.total != null ? it.total : Number(it.price) * (isFinite(qty) ? qty : 1);
       add(it.createdOn || it.modifiedOn, who(it.createdById || it.modifiedById), (it.createdOn ? "Added " : "Line item: ") + nm + (isFinite(qty) && qty !== 1 ? " × " + qty : "") + " for " + actMoney_(tot), "i");
     });
-    if (v.modifiedOn && v.modifiedOn !== v.createdOn) add(v.modifiedOn, who(v.modifiedById), "Invoice #" + num + " last changed · total " + actMoney_(v.total) + (Number(v.balance) ? " · due " + actMoney_(v.balance) : ""), "i");
-    const sent = String(v.sentStatus || "");
-    if (sent && !/not ?sent/i.test(sent)) add(v.sentOn || v.modifiedOn, "", "Invoice #" + num + " " + actWords_(sent).toLowerCase(), "i");
-    else if (sent) seen.notSent = (seen.notSent || 0) + 1;
+    // sent: ServiceTitan's API has the invoice's status now (Sent, Opened…), not when it was emailed or to whom
+    const sent = String(v.sentStatus || ""), sentTxt = !sent ? "" : /not ?sent/i.test(sent) ? "not sent yet" : /open/i.test(sent) ? "sent, and the customer opened it" : /sent/i.test(sent) ? "sent" : actWords_(sent).toLowerCase();
+    if (v.modifiedOn && v.modifiedOn !== v.createdOn) add(v.modifiedOn, who(v.modifiedById), "Invoice #" + num + " last changed · total " + actMoney_(v.total) + (Number(v.balance) ? " · due " + actMoney_(v.balance) : "") + (sentTxt ? " · " + sentTxt : ""), "i");
+    else if (sentTxt && !/not sent/.test(sentTxt)) add(v.sentOn || v.modifiedOn || v.createdOn, "", "Invoice #" + num + " " + sentTxt, "i");
     // its payments
     const pr = titanAll_("/accounting/v2/tenant/{tenant}/payments", { appliedToInvoiceIds: String(v.id), pageSize: 50, active: "Any" }, k, 1);
     if (pr.error) errs.push("payments");
@@ -7260,8 +7264,6 @@ function calStActivity_(id) {
   });
   // notes
   rows(got[5], "notes").forEach(function (n) { if (n && n.text) add(n.createdOn, who(n.createdById), "Note: " + findDesc_(n.text).slice(0, 280), "n"); });
-  // files
-  rows(got[6], "files").forEach(function (f) { if (f) add(f.createdOn, who(f.createdById || f.createdBy), "Attached " + actText_(f.fileName || f.name || "a file", 120), "f"); });
   return { ok: true, sys: "st", job: id, list: list, errs: errs, seen: seen };
 }
 /** Housecall Pro (jobs before December 1): what its API has — made, on my way, started, finished, the invoice sent,
@@ -7948,7 +7950,7 @@ function fxSearch_(idx, q) {
 const TITAN_EST_DAYS = 400;
 /** People's names by id (technicians and office employees, inactive ones too), kept 6 hours. */
 function titanPeople_(k, fresh) {
-  const cache = CacheService.getScriptCache(), ck = "st_people_" + k.tenant;
+  const cache = CacheService.getScriptCache(), ck = "st_people_v2_" + k.tenant;   // (v2: by login name too)
   if (!fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const out = {};
   ["technicians", "employees"].forEach(function (w) {
@@ -7957,6 +7959,7 @@ function titanPeople_(k, fresh) {
       if (!x || x.id == null || !x.name) return;
       out[String(x.id)] = String(x.name).slice(0, 60);
       if (x.userId != null) out["u" + x.userId] = String(x.name).slice(0, 60);   // (by their login too: who made a job)
+      if (x.loginName) out["l:" + String(x.loginName).toLowerCase()] = String(x.name).slice(0, 60);   // (a payment's "created by" is the login name)
     });
   });
   try { cache.put(ck, JSON.stringify(out), TITAN_NAMES_S); } catch (e) { /* read each time */ }
