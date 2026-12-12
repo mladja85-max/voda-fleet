@@ -3433,9 +3433,11 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .jp-vs-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 11px; background: color-mix(in srgb, #e0a100 18%, transparent); color: #9a6b00; white-space: nowrap; } .jp-vs-tag.off { background: color-mix(in srgb, var(--muted) 15%, transparent); color: var(--muted); }
 .jp-bk-grid { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 8px 28px; align-items: start; } .jp-bk-sum { display: grid; gap: 2px; align-content: start; }
 .jp-bk-sum .jp-bk-how { margin: 2px 0 6px; } .jp-bk-nums { display: grid; gap: 3px; border-top: 1px solid var(--line); padding-top: 6px; }
-.jp-bk-one .jp-vs-wrap { margin-top: 0; border-top: 0; padding-top: 0; } .jp-bk-one .jp-vs-tbl { width: auto; min-width: min(100%, 480px); } .jp-bk-one .jp-vs-tbl .n { width: auto; } .jp-bk-one .jp-vs-tbl td:first-child { padding-right: 24px; }
-@media (max-width: 900px) { .jp-bk-grid { grid-template-columns: 1fr; } .jp-bk-one .jp-vs-tbl { width: 100%; } }
+.jp-bk-one .jp-vs-wrap { margin-top: 0; border-top: 0; padding-top: 0; width: fit-content; max-width: 100%; } .jp-bk-one .jp-vs-tbl { width: auto; min-width: min(100%, 480px); } .jp-bk-one .jp-vs-tbl .n { width: auto; } .jp-bk-one .jp-vs-tbl td:first-child { padding-right: 24px; }
+@media (max-width: 900px) { .jp-bk-grid { grid-template-columns: 1fr; } .jp-bk-one .jp-vs-wrap { width: auto; } .jp-bk-one .jp-vs-tbl { width: 100%; } }
 @media (max-width: 600px) { .jp-vs-tbl { font-size: 12px; } .jp-vs-tbl td, .jp-vs-tbl th { padding: 4px 3px; } .jp-vs-tbl .n { padding-left: 8px; } }
+.jp-vs-wrap:not(.jp-open) .jp-more, .jp-lines:not(.jp-open) > .jp-more { display: none; }
+.jp-fold { display: block; width: 100%; margin-top: 6px; padding: 7px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; } .jp-fold:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .jp-whorow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 14px; align-items: stretch; }
 .jp-bk-lines { display: grid; gap: 3px; margin-top: 6px; font-size: 12.5px; } .jp-bk-li span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jp-info { gap: 12px; } .jp-info-i { display: grid; gap: 4px; } .jp-info-i + .jp-info-i { border-top: 1px solid var(--line); padding-top: 10px; } .jp-booked { align-content: start; }   /* Field tech status, Booked beside it */ .jp-bk-how { margin: 6px 0 0; font-size: 12.5px; }
@@ -10612,14 +10614,17 @@ function calJobDraw() {
     // who booked it, when, and for how much (the amount quoted in the summary, or the line items put on before the first
     // appointment); the total now beside it
     const bk = d.booked, bkAt = bk && bk.at ? new Date(bk.at) : null, nowC = z.cents || 0;
+    // booked vs now: a sold estimate covers the whole project — every visit's invoice now (this one's: its own lines)
+    const bkAll = V.length > 1, bkNow = bkAll ? (P.cents || V.reduce((a, v) => a + (v.cents || 0), 0)) : nowC;
+    const bkLs = () => findInvLines(bkAll ? V.flatMap(v => v.cur && d.lines && d.lines.length ? d.lines : v.lines || []) : z.cur && d.lines && d.lines.length ? d.lines : z.lines || []);
     // a sold estimate: one card — who, when, booked → now on top, each item booked vs now under it (filled in below)
-    const bkVs = !!(bk && bk.how === "estimate" && !est && (bk.lines || []).length && nowC);
-    const bkDiff = bkVs ? nowC - (bk.cents || 0) : 0;
+    const bkVs = !!(bk && bk.how === "estimate" && !est && (bk.lines || []).length && bkNow);
+    const bkDiff = bkVs ? bkNow - (bk.cents || 0) : 0;
     const bkGrid = bkVs ? h("div", { class: "jp-bk-grid" }, h("div", { class: "jp-bk-sum" },
         h("b", { id: "jpBookedBy", text: bk.by || "Not known who" }), bkAt ? h("small", { class: "meta", text: `${lbDayText(calDayOf(bkAt.toISOString()))} · ${fmtTime(bkAt)}` }) : null,
         h("p", { class: "meta jp-bk-how", id: "jpBookedEst", text: `Sold estimate${bk.est ? `: ${bk.est}` : ""}${bk.soldBy ? ` · sold by ${bk.soldBy}` : ""}${bk.soldAt ? ` · ${lbDayText(calDayOf(bk.soldAt))}` : ""}` }),
         h("div", { class: "jp-bk-nums", id: "jpBookedNow" }, h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Booked" }), h("b", { id: "jpBookedAmt", text: money(bk.cents) })),
-          h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Now" }), h("b", { text: money(nowC) })),
+          h("div", { class: "jp-prow" }, h("span", { class: "meta", text: bkAll ? `Now · all ${V.length} visits` : "Now" }), h("b", { text: money(bkNow) })),
           h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Change" }), h("b", { class: bkDiff > 0 ? "jp-up" : bkDiff < 0 ? "jp-down" : "", text: bkDiff ? `${bkDiff > 0 ? "+" : "−"}${money(Math.abs(bkDiff))}` : "–" }))))) : null;
     const bookBox = !bk || (!bk.by && !bkAt) ? null : bkVs ? h("section", { class: "jp-card jp-booked jp-bk-one", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"), bkGrid)
     : h("section", { class: "jp-card jp-booked", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"),
@@ -10636,14 +10641,14 @@ function calJobDraw() {
           h("td", { text: z.done ? "Done" : z.arr ? "Working" : z.omw ? "On the way" : "Assigned" }), h("td", { class: "n", text: t[1] ? findVisitTime(t[1]) : "–" })))))
         : h("p", { class: "meta", text: "No one assigned." }));
     // the line items (Housecall Pro's way: the name, qty, unit price, amount; the description under it)
-    const linesEl = ls => ls.length ? h("div", { class: "jp-lines" }, ls.map(l => h("div", { class: "jp-li" + (l.c ? "" : " zero") },
+    const linesEl = ls => ls.length ? h("div", { class: "jp-lines" }, ls.map((l, i) => h("div", { class: "jp-li" + (l.c ? "" : " zero") + (i >= JP_FOLD ? " jp-more" : "") },
       h("div", { class: "jp-lrow" }, h("div", { class: "jp-lname" }, l.code ? h("span", { class: "inv-code", text: `${l.code} ` }) : null, l.name, l.n > 1 ? h("span", { class: "meta", text: ` × ${l.n}` }) : null),
         h("div", { class: "jp-lnum" }, h("small", { text: "Qty" }), fmt(Math.round((Number(l.qty) || 0) * 100) / 100)), h("div", { class: "jp-lnum" }, h("small", { text: "Unit price" }), money(l.unit)),
         h("div", { class: "jp-lnum jp-lamt" }, h("small", { text: "Amount" }), money(l.c))),
-      l.desc && l.desc !== l.name ? h("div", { class: "jp-ldesc", text: l.desc }) : null))) : h("p", { class: "meta", text: "No line items." });
+      l.desc && l.desc !== l.name ? h("div", { class: "jp-ldesc", text: l.desc }) : null)), jpFoldBtn(ls.length, "line items")) : h("p", { class: "meta", text: "No line items." });
     const ls = findInvLines(z.cur && d.lines && d.lines.length ? d.lines : z.lines || []), sub = ls.reduce((a, l) => a + (l.c || 0), 0);
     // Booked vs now, line by line (a sold estimate's items against the invoice's now): full width under the row
-    if (bkGrid) bkGrid.appendChild(calBookedVs(bk, ls, money));
+    if (bkGrid) bkGrid.appendChild(calBookedVs(bk, bkLs(), money));
     const money3 = (k, v, cls) => h("div", { class: "jp-sum" + (cls ? ` ${cls}` : "") }, h("span", { text: k }), h("b", { text: v }));
     const work = est
       ? (d.options || []).map((o, i) => h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
@@ -11672,6 +11677,7 @@ function calItemShort(t) {
 /** A line item's code: "UPH01" of "UPH01 - Sofa", "Rug Cln" of "Rug Cln - Synth - …"; none: "". */
 function calItemCode(t) {
   const m = FIND_CODE.exec(String(t || "").trim()); if (m) return m[1].toLowerCase();
+  if (/^[A-Z0-9][A-Z0-9<>&/+.]{1,15}$/.test(String(t || "").trim())) return String(t).trim().toLowerCase();
   const p = String(t || "").split(/\s+-\s+/).map(x => x.trim()).filter(Boolean);
   return p.length > 1 ? p[0].toLowerCase() : "";
 }
@@ -11680,8 +11686,11 @@ function calItemCode(t) {
  *  put on with the same code (or a name that starts the same: "Synth" / "Synthetic…") is one item swapped: one row,
  *  the invoice's name. */
 function calBookedVs(bk, ls, money) {
-  const rows = new Map(), key = t => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const row = t => { const k = key(t); if (!rows.has(k)) rows.set(k, { name: calItemShort(t), code: calItemCode(t), b: null, n: null, was: "" }); return rows.get(k); };
+  // the same item: the same code ("WTRPADS" on the estimate, "WTRPADS - Pads" on the invoice), else the same name
+  const bare = t => /^[A-Z0-9][A-Z0-9<>&/+.]{1,15}$/.test(String(t || "").trim());
+  const key = t => { const m = FIND_CODE.exec(String(t || "").trim()); return m ? "#" + m[1] : bare(t) ? "#" + String(t).trim() : String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
+  const rows = new Map(), row = t => { const k = key(t); if (!rows.has(k)) rows.set(k, { name: calItemShort(t), code: calItemCode(t), b: null, n: null, was: "" });
+    const r = rows.get(k); if (bare(r.name) && !bare(calItemShort(t))) r.name = calItemShort(t); return r; };   // a name, not just a code, when either side has one
   bk.lines.forEach(l => { const r = row(l[0]); r.b = (r.b || 0) + (l[1] || 0); });
   ls.forEach(l => { const r = row(l.code ? `${l.code} - ${l.name}` : l.name); r.n = (r.n || 0) + (l.c || 0); });
   let list = [...rows.values()].filter(r => r.b || r.n);
@@ -11696,10 +11705,18 @@ function calBookedVs(bk, ls, money) {
   const cls = c => "n " + (!c ? "meta" : c > 0 ? "jp-up" : "jp-down");
   return h("div", { class: "jp-vs-wrap", id: "jpBookedVs" }, h("table", { class: "jp-tbl jp-vs-tbl" },
     h("thead", null, h("tr", null, h("th", { text: "Item" }), h("th", { class: "n", text: "Booked" }), h("th", { class: "n", text: "Now" }), h("th", { class: "n", text: "±" }))),
-    h("tbody", null, list.map(r => h("tr", { class: r.b == null ? "jp-vs-add" : r.n == null ? "jp-vs-off" : "", title: r.was ? `Booked as: ${r.was}` : "" },
+    h("tbody", null, list.map((r, i) => h("tr", { class: (r.b == null ? "jp-vs-add" : r.n == null ? "jp-vs-off" : "") + (i >= JP_FOLD ? " jp-more" : ""), title: r.was ? `Booked as: ${r.was}` : "" },
       h("td", null, r.name, r.b == null ? h("span", { class: "jp-vs-tag", text: "added" }) : r.n == null ? h("span", { class: "jp-vs-tag off", text: "off" }) : null),
       h("td", { class: r.b == null ? "n meta" : "n", text: amt(r.b) }), h("td", { class: r.n == null ? "n meta" : "n", text: amt(r.n) }),
-      h("td", { class: cls((r.n || 0) - (r.b || 0)), text: sign((r.n || 0) - (r.b || 0)) }))))));
+      h("td", { class: cls((r.n || 0) - (r.b || 0)), text: sign((r.n || 0) - (r.b || 0)) }))))), jpFoldBtn(list.length, "items"));
+}
+/** A long list: the first JP_FOLD shown; "Show all N" / "Show fewer" opens and closes the rest (its box: .jp-open). */
+const JP_FOLD = 8;
+function jpFoldBtn(n, what) {
+  if (n <= JP_FOLD) return null;
+  const b = h("button", { class: "jp-fold", type: "button", text: `Show all ${n} ${what} ▾` });
+  b.onclick = () => { const box = b.parentElement, open = box.classList.toggle("jp-open"); b.textContent = open ? "Show fewer ▴" : `Show all ${n} ${what} ▾`; };
+  return b;
 }
 function findInvLines(lines) {
   const out = [];
@@ -30646,7 +30663,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 492;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 493;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
