@@ -10490,8 +10490,8 @@ function calJobFiles(d, z, V, key) {
 }
 /** The job page's Activity: everything that happened on the job, newest first (ServiceTitan's History as near as its API
  *  has it; Housecall Pro: what its API has). Read when the page opens; tabs by kind. */
-const ACT_API = 268;   // the Google script that reads it
-const ACT_KINDS = [["all", "All"], ["e", "Events"], ["i", "Invoice"], ["s", "Estimates"], ["p", "Payments"], ["n", "Notes"], ["f", "Files"]];
+const ACT_API = 268;   // the Google script that reads it (269: files left out, login names, the invoice's status)
+const ACT_KINDS = [["all", "All"], ["e", "Events"], ["i", "Invoice"], ["s", "Estimates"], ["p", "Payments"], ["n", "Notes"]];
 const ACT_ERRS = { history: "job history", assignments: "technicians assigned", appointments: "appointments", invoice: "the invoice", estimates: "estimates", notes: "notes", files: "files (Forms scope)", payments: "payments" };
 async function calActLoad(sys, job, fresh) {
   const k = `${sys}|${job}`;
@@ -10507,7 +10507,7 @@ function calActEl(sys, job) {
   if (!job || (apiLevel && apiLevel < ACT_API)) return null;
   const k = `${sys}|${job}`, a = calJob.act[k], err = calJob.actErr[k], busy = calJob.actBusy.has(k);
   if (!a && !err && !busy) setTimeout(() => calActLoad(sys, job), 0);
-  const list = a && a.ok ? a.list || [] : [], kinds = new Set(list.map(x => x[3]));
+  const list = a && a.ok ? (a.list || []).filter(x => x[3] !== "f") : [], kinds = new Set(list.map(x => x[3]));
   const on = kinds.has(calJob.actKind) ? calJob.actKind : "all", shown = on === "all" ? list : list.filter(x => x[3] === on);
   const when = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${fmtTime(d)}`; };
   const seen = a && a.seen && a.seen.history;
@@ -10526,7 +10526,7 @@ function calActEl(sys, job) {
           h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }))))),
     a && a.ok && (a.errs || []).length ? h("p", { class: "meta jp-act-miss", text: `Not read from ${sys === "st" ? "ServiceTitan" : "Housecall Pro"}: ${a.errs.map(e => ACT_ERRS[e] || e).join(", ")}.` }) : null,
     a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
-      h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item, only its History screen does.` })) : null);
+      h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item (or what changed), or when the invoice was emailed and to whom: only its History screen does.` })) : null);
 }
 function calJobClose() { const x = $("jobPg"); if (x) x.remove(); }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
@@ -30551,7 +30551,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 481;                   // the same number as sw.js's CACHE ("voda-fleet-v481"): both go up with every change
+const APP_BUILD = 482;                   // the same number as sw.js's CACHE ("voda-fleet-v482"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
