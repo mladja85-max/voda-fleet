@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 273;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 274;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7078,7 +7078,7 @@ function calHcNotes_(n) {
 function calJob_(req) {
   const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "", kind = req.kind === "e" ? "e" : "j", id = String(req.id || "");
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "cjob2_" + sys + kind + "_" + id;
+  const cache = CacheService.getScriptCache(), ck = "cjob3_" + sys + kind + "_" + id;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const tz = Session.getScriptTimeZone();
   let out;
@@ -7319,6 +7319,23 @@ function calStBooked_(j, inv, id, k, ppl, ests) {
     b.soldAt = calIso_(s0.soldOn);
     b.n = b.lines.length;
     return b;
+  }
+  // a job imported from Housecall Pro: made by the import (no one we know) — who booked it: the first person in its
+  // ServiceTitan history; for how much: the amount imported ("Imported Default Service")
+  if (!b.by) {
+    const hr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + id + "/history", {}, k), hd = hr.error ? null : hr.data;
+    const hist = Array.isArray(hd) ? hd : hd && Array.isArray(hd.data) ? hd.data : hd && Array.isArray(hd.history) ? hd.history : [];
+    const nm = function (v) { return v == null || v === "" ? "" : typeof v === "object" ? String(v.name || v.displayName || "") : ppl["u" + v] || ppl[String(v)] || ppl["l:" + String(v).toLowerCase()] || ""; };
+    const first = hist.map(function (x) { return x && { at: calIso_(x.date || x.createdOn || x.occurredOn || x.eventDate), by: nm(x.employeeId != null ? x.employeeId : x.userId != null ? x.userId : x.createdById != null ? x.createdById : x.employee) }; })
+      .filter(function (x) { return x && x.at && x.by; }).sort(function (a, c) { return a.at < c.at ? -1 : a.at > c.at ? 1 : 0; })[0];
+    if (first) { b.by = first.by; b.firstAt = first.at; }
+  }
+  const imp = (inv && Array.isArray(inv.items) ? inv.items : []).filter(function (it) { return it && /imported default/i.test(String(it.skuName || (it.sku && (it.sku.displayName || it.sku.name)) || it.displayName || "")); });
+  if (imp.length) {
+    b.cents = imp.reduce(function (s2, it) { return s2 + Math.round((Number(it.total != null ? it.total : Number(it.price) * (Number(it.quantity) || 1)) || 0) * 100); }, 0);
+    b.how = "imported"; b.n = imp.length;
+    if (b.cents) return b;
+    b.how = ""; b.cents = null;
   }
   // 1. the amount quoted in the summary ("quoted $202 including December discount")
   const sum = stText_(j.summary).replace(/\s+/g, " ");
