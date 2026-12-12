@@ -3360,6 +3360,9 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .gh-body { max-width: 980px; width: 100%; margin: 0 auto; box-sizing: border-box; padding-top: 16px; display: grid; gap: 12px; align-content: start; }
 .gh-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .gh-opts { margin-top: 10px; }
 .gh-q { flex: 1; min-width: 220px; font: inherit; font-size: 15px; padding: 10px 12px; border: 1px solid #dadce0; border-radius: 8px; background: #fff; color: inherit; }
+.gh-bands { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; } .gh-band { display: inline-block; padding: 1px 8px; border-radius: 5px; font-size: 12.5px; white-space: nowrap; justify-self: end; }
+.gh-band.at { background: var(--ok-bg); color: var(--ok); } .gh-band.next { background: color-mix(in srgb, #1d4ed8 12%, transparent); color: #1d4ed8; } .gh-band.near { background: color-mix(in srgb, #e0a100 18%, transparent); color: #9a6b00; } .gh-band.none { opacity: .55; }
+:root[data-theme="dark"] .gh-band.next { color: #8ab4f8; } :root[data-theme="dark"] .gh-band.near { color: #f0b54d; }
 .gh-seg { display: inline-flex; border: 1px solid #dadce0; border-radius: 8px; overflow: hidden; }
 .gh-r { font: inherit; border: 0; background: #fff; color: #3c4043; padding: 6px 14px; cursor: pointer; border-right: 1px solid #dadce0; } .gh-r:last-child { border-right: 0; }
 .gh-r[aria-checked="true"] { background: #1d4ed8; color: #fff; }
@@ -3370,7 +3373,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .gh-hit { display: grid; grid-template-columns: 170px 80px minmax(140px, 1fr) 110px; gap: 2px 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid #f6f7f8; font-variant-numeric: tabular-nums; }
 .gh-hit:last-child { border-bottom: 0; } .gh-t { font-weight: 500; } .gh-dur, .gh-away { color: #5f6368; } .gh-who .cal-dot { width: 9px; height: 9px; margin-right: 6px; display: inline-block; border-radius: 50%; }
 .gh-a { grid-column: 1 / -1; color: #80868b; font-size: 12px; }
-@media (max-width: 760px) { .gh-hit { grid-template-columns: 1fr auto; } .gh-who { grid-column: 1; } .gh-away { text-align: right; } }
+@media (max-width: 760px) { .gh-hit { grid-template-columns: 1fr auto; } .gh-who { grid-column: 1; } .gh-away, .gh-hit .gh-band { text-align: right; } }
 :root[data-theme="dark"] .gh-q, :root[data-theme="dark"] .gh-r { background: var(--surface); color: var(--ink); border-color: var(--line); } :root[data-theme="dark"] .gh-seg { border-color: var(--line); }
 :root[data-theme="dark"] .gh-r[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); } :root[data-theme="dark"] .gh-dh { color: var(--ink); border-color: var(--line); } :root[data-theme="dark"] .gh-hit { border-color: var(--line); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gh-q, :root:not([data-theme="light"]) .gh-r { background: var(--surface); color: var(--ink); border-color: var(--line); } :root:not([data-theme="light"]) .gh-seg { border-color: var(--line); }
@@ -10257,8 +10260,10 @@ async function titanCalLoad(r, fresh) {
  * Every truck's GPS stops, back as far as One Step keeps them (3 years); the Google script reads them on a timer. */
 const GH_API = 264;                                        // the Google script with Address history
 const ghCan = () => !!session && (isAdmin() || (apiLevel >= STOPS_ACC_API && canSee("truck-stops"))) && (!apiLevel || apiLevel >= GH_API);
-const GH_RADII = [[60, "Exact", "the house itself (about 200 ft)"], [150, "Close", "next door or across the street (about 500 ft)"], [400, "Nearby", "the same block (about a quarter mile)"]];
-const gh = { q: "", r: 150, busy: false, res: null, err: "", truck: "" };
+// how close each visit was (all three searched at once; nothing to pick): at the address, next door or across the street, the block
+const GH_BANDS = [[60, "At the address", "at"], [150, "Next door", "next"], [400, "Nearby", "near"]];
+const ghBand = m => (m < 0 || m <= 60 ? 0 : m <= 150 ? 1 : 2);
+const gh = { q: "", r: 400, busy: false, res: null, err: "", truck: "" };
 function ghOpen() {
   if (!ghCan()) return;
   if (apiLevel && apiLevel < GH_API) { toast("Address history needs the latest Code.gs: Deploy > Manage deployments > New version."); return; }
@@ -10273,7 +10278,7 @@ async function ghSearch() {
   if (q.length < 4) { gh.err = "Paste an address first."; gh.res = null; ghDraw(); return; }
   gh.busy = true; gh.err = ""; gh.truck = ""; ghDraw();
   try {
-    const res = await api("gpsFind", { q, r: gh.r }, 120000);
+    const res = await api("gpsFind", { q, r: 400 }, 120000);
     gh.res = res;
   } catch (e) {
     const code = e && (e.code || e.error || e.message) || "";
@@ -10293,13 +10298,8 @@ function ghDraw() {
   const res = gh.res && gh.res.ok ? gh.res : null;
   const q = h("input", { class: "gh-q", id: "ghQ", type: "search", value: gh.q, autocomplete: "off", "aria-label": "Address",
     placeholder: "Paste an address: 123 Main St, Fairfax VA 22030", onkeydown: e => { if (e.key === "Enter") { e.preventDefault(); ghSearch(); } } });
-  const seg = h("div", { class: "gh-seg", role: "radiogroup", "aria-label": "How close" }, GH_RADII.map(([m, name, tip]) =>
-    h("button", { type: "button", class: "gh-r", role: "radio", "aria-checked": String(gh.r === m), "data-r": m, title: tip,
-      onclick: () => { gh.r = m; gh.q = $("ghQ").value; if (gh.res) ghSearch(); else ghDraw(); } }, name)));
   const form = h("section", { class: "jp-card gh-form" },
     h("div", { class: "gh-row" }, q, h("button", { class: "btn primary", type: "button", id: "ghGo", disabled: gh.busy, onclick: ghSearch }, gh.busy ? "Searching…" : "Search")),
-    h("div", { class: "gh-row gh-opts" }, h("span", { class: "meta", text: "How close:" }), seg,
-      h("span", { class: "meta gh-tip", text: (GH_RADII.find(x => x[0] === gh.r) || [])[2] || "" })),
     gh.err ? h("p", { class: "gh-err", role: "alert", text: gh.err }) : null);
   const out = [form];
   if (res) {
@@ -10314,7 +10314,9 @@ function ghDraw() {
       h("p", { class: "gh-place" }, h("b", { text: "Google found: " }), h("a", { href: mapUrl, target: "_blank", rel: "noopener", text: pl.a || gh.q }),
         pl.exact ? null : h("span", { class: "gh-warn", text: " · not an exact house: check the address" })),
       h("p", { class: "gh-big", id: "ghCount", text: hits.length ? `${hits.length} visit${hits.length === 1 ? "" : "s"} · ${days.size} day${days.size === 1 ? "" : "s"} · ${Object.keys(per).length} truck${Object.keys(per).length === 1 ? "" : "s"}` : "No truck stopped there" }),
-      res.more ? h("p", { class: "meta", text: `Showing the newest ${hits.length}; ${res.more} older not shown.` }) : null,
+      hits.length ? h("p", { class: "gh-bands", id: "ghBands" }, GH_BANDS.map(([, name, c], i) => { const n = hits.filter(x => ghBand(x[3]) === i).length;
+        return h("span", { class: `gh-band ${c}${n ? "" : " none"}`, text: `${name} · ${n}` }); })) : null,
+      res.more ? h("p", { class: "meta", text: `Showing ${hits.length}, the closest first; ${res.more} more farther or older not shown.` }) : null,
       h("p", { class: "meta", id: "ghCover", text: !cv.started ? "The trucks' GPS history is being read for the first time (every 10 minutes). Search again in a while for more." :
         `Searched every truck's stops from ${cv.from ? ghDayText(cv.from) : "–"} to ${cv.to ? `${ghDayText(cv.to)} ${fmtTime(new Date(cv.to))}` : "–"}` +
         (cv.done < cv.trucks ? ". Older days are still being read (every 10 minutes), back 3 years." : " (as far back as One Step keeps).") }),
@@ -10332,7 +10334,7 @@ function ghDraw() {
             h("span", { class: "gh-t", text: `${fmtTime(new Date(x[1]))} – ${fmtTime(new Date(x[2]))}${ghDayOf(x[2]) !== g.d ? ` (${ghDayText(x[2]).replace(/, \d{4}$/, "")})` : ""}` }),
             h("span", { class: "gh-dur", text: ghDur(x[2] - x[1]) }),
             h("span", { class: "gh-who" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), t ? label(t) : "A truck no longer listed"),
-            h("span", { class: "gh-away", text: ghAway(x[3]) }),
+            h("span", { class: `gh-band ${GH_BANDS[ghBand(x[3])][2]}`, title: ghAway(x[3]), text: `${GH_BANDS[ghBand(x[3])][1]}${ghBand(x[3]) ? ` · ${ghAway(x[3])}` : ""}` }),
             x[4] ? h("span", { class: "gh-a", text: x[4] }) : null); })))));
     }
   }
@@ -30791,7 +30793,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 497;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 498;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

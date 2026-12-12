@@ -4265,11 +4265,12 @@ function ghPlace_(q) {
   return out;
 }
 /** Which trucks were at an address, when: { place, r, hits: [[truck id, from ms, to ms, meters away, the address One Step
- *  wrote]], more, cover }. r: 60 (Exact), 150 (Close) or 400 (Nearby) meters; the same house number and street counts too. */
+ *  wrote]], more, cover }. r: 400 meters (everything; the app labels each: at the address ≤ 60, next door ≤ 150, nearby);
+ *  60 or 150 still work. The same house number and street counts too. */
 function gpsFind_(req) {
   const q = String(req.q || "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (q.length < 4) return { ok: false, error: "bad_request" };
-  const r = GH_RADII.indexOf(Number(req.r)) !== -1 ? Number(req.r) : 150;
+  const r = GH_RADII.indexOf(Number(req.r)) !== -1 ? Number(req.r) : 400;   // (all three at once: the app labels each visit by how close)
   ghEnsureTimer_();
   let place;
   try { place = ghPlace_(q); } catch (e) { return { ok: false, error: "geo", message: String(e && e.message || e).slice(0, 200) }; }
@@ -4294,8 +4295,11 @@ function gpsFind_(req) {
       hits.push([String(x[0]), Number(x[2]), Number(x[3]), isFinite(m) ? Math.round(m) : has ? Math.round(gpsDistM_(lat, lng, place.lat, place.lng)) : -1, String(x[6] || "").slice(0, 120)]);
     });
   }
-  hits.sort(function (a, b) { return b[1] - a[1]; });
-  return { ok: true, place: place, r: r, hits: hits.slice(0, GH_MAX), more: Math.max(0, hits.length - GH_MAX), cover: ghCover_() };
+  // more than fit: the closest kept first (at the house, then next door, then the block), each the newest first
+  const band = function (x) { return x[3] < 0 || x[3] <= GH_RADII[0] ? 0 : x[3] <= GH_RADII[1] ? 1 : 2; };
+  hits.sort(function (a, b) { return band(a) - band(b) || b[1] - a[1]; });
+  const kept = hits.slice(0, GH_MAX).sort(function (a, b) { return b[1] - a[1]; });
+  return { ok: true, place: place, r: r, hits: kept, more: Math.max(0, hits.length - GH_MAX), cover: ghCover_() };
 }
 
 /** Admin: a truck's stops on day..to (≤ 14 days), each laid next to the schedule of the person driving it.
