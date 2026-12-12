@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 274;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 275;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -498,6 +498,12 @@ function doPost(e) {
       case "calActivity": // Calendar › a job's page › Activity: everything that happened on the job, who and when
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(calActivity_(req));
+      case "calSales":    // Calendar › a job's page: each add-on checked against the address's past 2 years (a technician's sale or not)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(calSales_(req));
+      case "techSaleSet": // Calendar › a job's page: an Admin approves a technician's sale (and its amount), or takes it back
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(techSaleSet_(req, user));
       case "calJob":      // Calendar: one job or estimate as a page in the app (as Housecall Pro's job page)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(calJob_(req));
@@ -7380,6 +7386,204 @@ function calStVisitBooked_(visits, id, bk, k, ppl) {
       v.booked = calStBooked_(jobs[v.job] || { id: v.job }, inv, v.job, k, ppl, ests);
     } catch (e) { v.booked = null; }
   });
+}
+/* ---------- A technician's sales on a visit: each add-on on the invoice (spot treatment, protection, deodorizing…)
+   checked against the client's past 2 years at the same address, in both CRMs. Booked by the office (on the invoice before
+   the visit, or in a sold estimate): not a technician's sale. The same service as one booked, on more areas: not a sale.
+   Done here before on the same areas: not a sale (the invoice it was on said). Never done here, or on new areas: a possible
+   sale, which an Admin approves and gives the amount it counts for (the "Tech sales" tab). ---------- */
+const SALE_SHEET = "Tech sales", SALE_COLS = ["Key", "System", "Job", "Item", "Item name", "Technicians", "Amount", "Approved", "By", "At"];
+const SALE_YEARS = 2, SALE_HC_JOBS = 30;
+const SALE_SKIP = /discount|special|surcharge|\bfee\b|\btax\b|coupon|imported default|trip charge|service call|minimum|credit/i;
+const SALE_KINDS = [["spot", "Spot treatment", /spot/i], ["protect", "Fabric protection", /protect|scotch|maxim|guard/i],
+  ["odor", "Deodorizing", /odou?r|deodori|urine|enzyme|sanitiz/i], ["uph", "Upholstery", /upholster|sofa|sectional|loveseat|chair|ottoman|couch|cushion|recliner|futon/i],
+  ["rug", "Rug cleaning", /\brugs?\b/i], ["tile", "Tile & grout", /tile|grout/i], ["wood", "Hardwood", /hardwood|wood floor/i], ["mattress", "Mattress", /mattress/i],
+  ["duct", "Air ducts", /\bducts?\b|dryer vent/i], ["carpet", "Carpet cleaning", /carpet|truck.?mount|steam|furnished|room|area/i]];
+const SALE_ROOMS = [["master bedroom", /master\s*bed/i], ["bedroom", /bed\s*room|\bbdr?m?\b/i], ["basement", /basement/i], ["living room", /living/i], ["dining room", /dining/i],
+  ["family room", /family/i], ["great room", /great\s*room/i], ["hallway", /\bhall/i], ["stairs", /stair|steps/i], ["landing", /landing/i], ["office", /office/i], ["kitchen", /kitchen/i],
+  ["den", /\bden\b/i], ["closet", /closet/i], ["bathroom", /bath/i], ["loft", /\bloft/i], ["foyer", /foyer|entry/i], ["bonus room", /bonus/i], ["rec room", /rec\s*room|recreation/i],
+  ["sunroom", /sun\s*room/i], ["playroom", /play\s*room/i], ["nursery", /nursery/i], ["cubicles", /cubicle/i], ["conference room", /conference/i], ["break room", /break\s*room/i],
+  ["sofa", /sofa|couch/i], ["sectional", /sectional/i], ["loveseat", /loveseat/i], ["chairs", /chair/i], ["ottoman", /ottoman/i], ["mattress", /mattress/i]];
+/** What kind of service a line item is (by its name): [key, label], or null (a discount, a fee, a kind not checked). */
+function saleKind_(name) {
+  const n = String(name || "");
+  if (!n || SALE_SKIP.test(n)) return null;
+  for (let i = 0; i < SALE_KINDS.length; i++) if (SALE_KINDS[i][2].test(n)) return [SALE_KINDS[i][0], SALE_KINDS[i][1]];
+  return null;   // (restoration's items and anything else: not checked — another kind goes in SALE_KINDS)
+}
+/** The areas a line item lists: its description's lines that list a room ("-Bedroom 182", "3) office 129 sq ft") — not
+ *  the general words ("1 staircase with up to 12 steps counts as 1 area"); upholstery: the pieces in its name. */
+function saleAreas_(name, desc) {
+  const out = [], put = function (t) { SALE_ROOMS.forEach(function (r) { if (r[1].test(t) && out.indexOf(r[0]) < 0) out.push(r[0]); }); };
+  String(desc || "").split(/\n|;/).forEach(function (l) { if (/^\s*([-•*]|\d+\s*[).:-])/.test(l) || /\d+\s*(sq|sf|ft|')/i.test(l)) put(l); });
+  if (/upholster|sofa|sectional|loveseat|chair|ottoman|couch|mattress/i.test(String(name || ""))) put(String(name));
+  return out;
+}
+function saleStreet_(a) { const m = /^\s*(\d+[A-Za-z]?)\s+([A-Za-z0-9]+)/.exec(String(a || "")); return m ? (m[1] + " " + m[2]).toLowerCase() : ""; }
+function saleSheet_(create) {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(SALE_SHEET);
+  if (!sh && create) {
+    sh = ss.insertSheet(SALE_SHEET);
+    sh.getRange(1, 1, 1, SALE_COLS.length).setValues([SALE_COLS]).setFontWeight("bold");
+    sh.setFrozenRows(1);
+    sh.getRange("A:D").setNumberFormat("@");
+  }
+  return sh;
+}
+/** The approvals kept for a job: { item id: { ok, cents, by, at } }. */
+function saleKept_(sys, job) {
+  const sh = saleSheet_(false), out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, SALE_COLS.length).getValues().forEach(function (r) {
+    if (String(r[1]) !== sys || String(r[2]) !== job) return;
+    out[String(r[3])] = { ok: r[7] === true || String(r[7]).toUpperCase() === "TRUE", cents: Math.round((Number(r[6]) || 0) * 100), by: String(r[8] || ""), at: r[9] instanceof Date ? r[9].toISOString() : String(r[9] || "") };
+  });
+  return out;
+}
+/** { sys, job, item, name, ok, cents, techs } (an Admin): kept in the Tech sales tab, one row per line item. */
+function techSaleSet_(req, user) {
+  const sys = String(req.sys || ""), job = String(req.job || ""), item = String(req.item || "");
+  if (sys !== "st" || !/^\d{1,15}$/.test(job) || !/^[A-Za-z0-9_-]{1,40}$/.test(item)) return { ok: false, error: "bad_request" };
+  const cents = Math.round(Number(req.cents) || 0);
+  if (cents < 0 || cents > 100000000) return { ok: false, error: "bad_request" };
+  const techs = (Array.isArray(req.techs) ? req.techs : []).map(function (x) { return String(x || "").replace(/\s+/g, " ").trim().slice(0, 60); }).filter(Boolean).slice(0, 10).join(", ");
+  const row = [sys + "|" + job + "|" + item, sys, job, item, String(req.name || "").replace(/\s+/g, " ").trim().slice(0, 120), techs, cents / 100, req.ok === true, String(user.name || user.username || ""), new Date()];
+  return withTabLock_(function () {
+    const sh = saleSheet_(true), n = sh.getLastRow() - 1;
+    const keys = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+    const at = keys.indexOf(row[0]);
+    if (at > -1) sh.getRange(at + 2, 1, 1, SALE_COLS.length).setValues([row]); else sh.appendRow(row);
+    try { CacheService.getScriptCache().remove("csale_" + job); } catch (e) { /* only a speed-up */ }
+    return { ok: true, item: item, kept: { ok: row[7], cents: cents, by: row[8], at: row[9].toISOString() } };
+  });
+}
+/** { sys: "st", job } → { lines: [{ id, name, cents, kind, label, areas, flag ("booked" | "more" | "repeat" | "check" | "sale"),
+ *  ref: { sys, num, day, areas }, kept }], past: [{ sys, id (HCP job / ST invoice), job, num, day, cents, items: [[label, areas]] }],
+ *  addr, read: { st, hc, errs } }. Past: every visit to the address in 2 years (with any line item), the newest first. */
+function calSales_(req) {
+  const job = String(req.job || "");
+  if (String(req.sys || "") !== "st" || !/^\d{1,15}$/.test(job)) return { ok: false, error: "bad_request" };
+  const cache = CacheService.getScriptCache(), ck = "csale_" + job;
+  let out = null;
+  if (!req.fresh) { const c = cache.get(ck); if (c) { try { out = JSON.parse(c); } catch (e) { out = null; } } }
+  if (!out) {
+    out = calSalesRead_(job);
+    if (out.ok) { try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, 300); } catch (e) { /* only a speed-up */ } }
+  }
+  if (out.ok) { const kept = saleKept_("st", job); out.lines.forEach(function (l) { l.kept = kept[l.id] || null; }); }
+  return out;
+}
+function calSalesRead_(job) {
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys" };
+  PRE_ = {};
+  const tz = Session.getScriptTimeZone();
+  const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + job, {}, k);
+  if (jr.error) return { ok: false, error: jr.error };
+  const j = jr.data || {};
+  fetchMix_([{ sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: job, pageSize: 20, page: 1 } },
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: job, pageSize: 50, page: 1 } },
+    { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: job, pageSize: 50, active: "Any", page: 1 } },
+    j.locationId != null ? { sys: "st", path: "/crm/v2/tenant/{tenant}/locations/" + j.locationId, query: {} } : null,
+    j.projectId != null ? { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { projectId: j.projectId, pageSize: 100, page: 1 } } : null].filter(Boolean), k);
+  const iv = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { jobId: job, pageSize: 20 }, k, 1);
+  const invs = iv.error ? [] : iv.list.filter(function (v) { return v && v.job && String(v.job.id) === job && v.active !== false; });
+  const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: job, pageSize: 50 }, k, 1);
+  const starts = ap.error ? [] : ap.list.filter(function (a) { return a && !/cancel/i.test(String(a.status || "")); }).map(function (a) { return Date.parse(a.start); }).filter(isFinite);
+  const first = starts.length ? Math.min.apply(null, starts) : Infinity;
+  // the project's jobs (their sold estimates were booked too; their invoices aren't "past visits")
+  let proj = [job];
+  if (j.projectId != null) { const pr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { projectId: j.projectId, pageSize: 100 }, k, 1);
+    if (!pr.error) pr.list.forEach(function (x) { if (x && x.id != null && String(x.projectId || "") === String(j.projectId) && proj.indexOf(String(x.id)) < 0) proj.push(String(x.id)); }); }
+  proj = proj.slice(0, 30);
+  fetchMix_(proj.filter(function (x) { return x !== job; }).map(function (x) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: x, pageSize: 50, active: "Any", page: 1 } }; }), k);
+  const soldNames = {}, bookedKinds = {};
+  proj.forEach(function (x) {
+    const er = titanAll_("/sales/v2/tenant/{tenant}/estimates", { jobId: x, pageSize: 50, active: "Any" }, k, 1);
+    (er.error ? [] : er.list).filter(function (e) { return e && e.active !== false && titanEstSt_(e) === "s"; }).forEach(function (e) {
+      findStEstLines_(e, tz).forEach(function (l) { soldNames[String(l[0]).toLowerCase()] = true; const kd = saleKind_(l[0]); if (kd) bookedKinds[kd[0]] = true; });
+    });
+  });
+  // this visit's line items: booked (before the visit, or sold on an estimate) or put on by the technician
+  const cur = [];
+  invs.forEach(function (v) {
+    (Array.isArray(v.items) ? v.items : []).filter(Boolean).forEach(function (it) {
+      const code = String(it.skuName || ""), nm = stText_(it.displayName || "") || code, name = (code && nm !== code ? code + " - " : "") + nm;
+      const cents = Math.round((Number(it.total != null ? it.total : Number(it.price) * (Number(it.quantity) || 1)) || 0) * 100);
+      const t = Date.parse(it.createdOn || it.modifiedOn || "");
+      const booked = (isFinite(t) && t < first) || !!soldNames[name.toLowerCase()];
+      const kd = saleKind_(name);
+      cur.push({ id: String(it.id != null ? it.id : cur.length), name: name.slice(0, 160), cents: cents, kind: kd ? kd[0] : "", label: kd ? kd[1] : "", areas: saleAreas_(name, findDesc_(it.description)), booked: booked });
+      if (booked && kd) bookedKinds[kd[0]] = true;
+    });
+  });
+  // the address's past 2 years: ServiceTitan's invoices for the client at this location, and Housecall Pro's jobs at the street
+  const lr = j.locationId != null ? titanGet_("/crm/v2/tenant/{tenant}/locations/" + j.locationId, {}, k) : { error: "none" };
+  const la = lr.error ? {} : (lr.data && lr.data.address) || {}, street = saleStreet_(la.street);
+  const since = new Date(Date.now() - SALE_YEARS * 365.25 * 864e5), past = [], read = { st: 0, hc: 0, errs: [] };
+  let hcIds = [];
+  if (street && hcpKey_()) {
+    try {
+      const sr = finderSearch_({ q: String(la.street).slice(0, 60) });
+      hcIds = ((sr && sr.list) || []).filter(function (c) { return c && c.sys === "hc" && saleStreet_(c.street) === street; }).map(function (c) { return String(c.id); }).slice(0, 3);
+    } catch (e) { read.errs.push("hc"); }
+  }
+  if (hcIds.length) {
+    const jl = hcpGetAll_(hcIds.map(function (id) { return { path: "/jobs", query: { customer_id: id, page_size: 100, sort_by: "created_at", sort_direction: "desc" } }; }));
+    let hj = [];
+    jl.forEach(function (r) { if (r && r.error) read.errs.push("hc"); else Array.prototype.push.apply(hj, (r && r.data && r.data.jobs) || []); });
+    hj = hj.filter(function (x) { const d = Date.parse((x.schedule && x.schedule.scheduled_start) || x.created_at || ""); return x && isFinite(d) && d >= since.getTime() && !/cancel/i.test(String(x.work_status || ""))
+      && saleStreet_(x.address && x.address.street) === street; }).slice(0, SALE_HC_JOBS);
+    const li = hcpGetAll_(hj.map(function (x) { return { path: "/jobs/" + encodeURIComponent(x.id) + "/line_items", query: {} }; }));
+    hj.forEach(function (x, i) {
+      if (li[i] && li[i].error) { read.errs.push("hc"); return; }
+      const items = findHcLines_(li[i] && li[i].data).map(function (l) { const kd = saleKind_(l[0]); return kd ? { kind: kd[0], label: kd[1], areas: saleAreas_(l[0], l[1]) } : null; }).filter(Boolean);
+      past.push({ sys: "hc", id: String(x.id), num: String(x.invoice_number || ""), day: findDay_((x.schedule && x.schedule.scheduled_start) || x.created_at, tz), cents: Math.round(Number(x.total_amount) || 0), items: items });
+    });
+    read.hc = hj.length;
+  }
+  if (j.customerId != null) {
+    const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { customerId: j.customerId, invoicedOnOrAfter: since.toISOString(), pageSize: 100 }, k, 2);
+    if (ir.error) read.errs.push("st");
+    (ir.error ? [] : ir.list).filter(function (v) {
+      if (!v || v.active === false || (v.job && proj.indexOf(String(v.job.id)) > -1)) return false;
+      if (v.location && v.location.id != null && j.locationId != null && String(v.location.id) !== String(j.locationId)) return false;
+      if (hcIds.length && FIND_HC_NUM.test(String(v.referenceNumber || ""))) return false;   // ServiceTitan's copy of a Housecall Pro invoice: read there
+      return true;
+    }).forEach(function (v) {
+      const items = (Array.isArray(v.items) ? v.items : []).filter(Boolean).map(function (it) {
+        const code = String(it.skuName || ""), nm = stText_(it.displayName || "") || code, kd = saleKind_((code && nm !== code ? code + " - " : "") + nm);
+        return kd ? { kind: kd[0], label: kd[1], areas: saleAreas_(nm, findDesc_(it.description)) } : null;
+      }).filter(Boolean);
+      past.push({ sys: "st", id: String(v.id), job: v.job && v.job.id != null ? String(v.job.id) : "", num: String(v.referenceNumber || (v.job && v.job.number) || v.id), day: findDay_(v.invoiceDate || v.createdOn, tz),
+        cents: Math.round((Number(v.total) || 0) * 100), items: items });
+      read.st++;
+    });
+  }
+  past.sort(function (a, b) { return a.day < b.day ? 1 : a.day > b.day ? -1 : 0; });
+  // each line: booked, the same service as booked, done here before, or a possible sale
+  const lines = cur.map(function (c) {
+    const l = { id: c.id, name: c.name, cents: c.cents, kind: c.kind, label: c.label, areas: c.areas, flag: "", ref: null };
+    if (!c.kind || c.cents <= 0) return l;
+    if (c.booked) { l.flag = "booked"; return l; }
+    if (bookedKinds[c.kind]) { l.flag = "more"; return l; }
+    let unknown = null;
+    for (let i = 0; i < past.length; i++) {
+      const hit = past[i].items.filter(function (x) { return x.kind === c.kind; });
+      if (!hit.length) continue;
+      const areas = hit.reduce(function (a, x) { x.areas.forEach(function (r) { if (a.indexOf(r) < 0) a.push(r); }); return a; }, []);
+      const same = c.areas.filter(function (r) { return areas.indexOf(r) > -1; });
+      const ref = { sys: past[i].sys, num: past[i].num, day: past[i].day, areas: areas };
+      if (same.length) { l.flag = "repeat"; l.ref = ref; return l; }
+      if ((!c.areas.length || !areas.length) && !unknown) unknown = ref;
+    }
+    if (unknown) { l.flag = "check"; l.ref = unknown; return l; }
+    l.flag = "sale";
+    return l;
+  });
+  return { ok: true, sys: "st", job: job, at: new Date().toISOString(), addr: String(la.street || ""), lines: lines,
+    past: past.slice(0, 30).map(function (p) { return { sys: p.sys, id: p.id, job: p.job || "", num: p.num, day: p.day, cents: p.cents, items: p.items.map(function (x) { return [x.label, x.areas]; }) }; }), read: read };
 }
 /** A Housecall Pro estimate: its options (name, total, approved/declined, line items), the visit, the client. */
 function calHcEstimate_(id, tz) {
