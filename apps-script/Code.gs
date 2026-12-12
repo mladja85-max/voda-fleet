@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 270;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 272;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7141,7 +7141,7 @@ function calStJob_(id, tz, fresh) {
     return [by, calIso_(n.createdOn), findDesc_(n.text).slice(0, 2000)];
   }).sort(function (a, b) { return a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0; }).slice(0, 20);   // newest first, as ServiceTitan's History
   out.jobNum = String(j.jobNumber || id);
-  try { out.booked = calStBooked_(j, inv, id, k, ppl); } catch (e) { out.booked = null; }
+  try { out.booked = calStBooked_(j, inv, id, k, ppl, ests); } catch (e) { out.booked = null; }
   if (!out.phone || !out.email) {
     const ct = j.customerId != null ? titanAll_("/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", { pageSize: 50 }, k, 1) : { error: "none" };
     if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
@@ -7236,7 +7236,8 @@ function calStActivity_(id) {
       if (!it) return;
       const nm = actText_(it.skuName || (it.sku && (it.sku.displayName || it.sku.name)) || it.displayName || it.description || "a line item", 90);
       const qty = Number(it.quantity), tot = it.total != null ? it.total : Number(it.price) * (isFinite(qty) ? qty : 1);
-      add(it.createdOn || it.modifiedOn, who(it.createdById || it.modifiedById), (it.createdOn ? "Added " : "Line item: ") + nm + (isFinite(qty) && qty !== 1 ? " × " + qty : "") + " for " + actMoney_(tot), "i");
+      // (ServiceTitan's API has the line item as it is now: its amount now, not what it was added for or each edit)
+      add(it.createdOn || it.modifiedOn, who(it.createdById || it.modifiedById), (it.createdOn ? "Added " : "Line item: ") + nm + " · now " + (isFinite(qty) && qty !== 1 ? qty + " × " : "") + actMoney_(tot), "i");
     });
     // sent: ServiceTitan's API has the invoice's status now (Sent, Opened…), not when it was emailed or to whom
     const sent = String(v.sentStatus || ""), sentTxt = !sent ? "" : /not ?sent/i.test(sent) ? "not sent yet" : /open/i.test(sent) ? "sent, and the customer opened it" : /sent/i.test(sent) ? "sent" : actWords_(sent).toLowerCase();
@@ -7298,9 +7299,25 @@ function calHcActivity_(id) {
 /** Who booked a ServiceTitan job, when, and for how much: { by, at (ISO), cents (null: not known), how ("summary": the
  *  amount quoted in the job's summary, "items": the invoice's line items put on before the first appointment — the ones
  *  the office booked; a later change to one of them moves it out), quote (the summary's words around the amount), n }. */
-function calStBooked_(j, inv, id, k, ppl) {
+function calStBooked_(j, inv, id, k, ppl, ests) {
   if (!ppl || !Object.keys(ppl).length) { try { ppl = titanPeople_(k, false); } catch (e) { ppl = {}; } }
   const b = { by: j.createdById != null ? ppl["u" + j.createdById] || ppl[String(j.createdById)] || "" : "", at: calIso_(j.createdOn), cents: null, how: "", quote: "", n: 0 };
+  // 0. a sold estimate on the job: what was sold — its line items (name, amount) and its total, who sold it and when
+  const sold = (Array.isArray(ests) ? ests : []).filter(function (e) { return e && e.active !== false && titanEstSt_(e) === "s"; });
+  if (sold.length) {
+    const tz = Session.getScriptTimeZone();
+    b.how = "estimate"; b.lines = [];
+    sold.forEach(function (e) {
+      findStEstLines_(e, tz).forEach(function (l) { if (b.lines.length < 30) b.lines.push([String(l[0]).slice(0, 120), l[4]]); });
+    });
+    b.cents = sold.reduce(function (s2, e) { return s2 + Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100); }, 0) || b.lines.reduce(function (s2, l) { return s2 + (l[1] || 0); }, 0);
+    b.est = sold.map(function (e) { return stText_(e.name).slice(0, 80); }).filter(Boolean).join(", ");
+    const s0 = sold[0];
+    b.soldBy = s0.soldBy != null ? ppl["u" + s0.soldBy] || ppl[String(s0.soldBy)] || "" : "";
+    b.soldAt = calIso_(s0.soldOn);
+    b.n = b.lines.length;
+    return b;
+  }
   // 1. the amount quoted in the summary ("quoted $202 including December discount")
   const sum = stText_(j.summary).replace(/\s+/g, " ");
   const amt = function (t) { return Math.round(Number(String(t).replace(/,/g, "")) * 100); };
@@ -7511,7 +7528,10 @@ const fileKind_ = (name, type) => { for (let i = 0; i < FILE_KINDS.length; i++) 
 function finderFiles_(req) {
   const hc = /^[A-Za-z0-9_-]{1,80}$/.test(String(req.hc || "")) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
   if (!hc && !st) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "ffiles_" + hc + "_" + st;
+  // the jobs a page needs (a job page: its visits' jobs), read even when the client has more jobs than are read
+  const want = (Array.isArray(req.jobs) ? req.jobs : []).map(function (x) { return x && /^\d{1,15}$/.test(String(x.id)) ? { id: String(x.id), proj: /^\d{1,15}$/.test(String(x.proj || "")) ? String(x.proj) : "" } : null; })
+    .filter(Boolean).slice(0, 30);
+  const cache = CacheService.getScriptCache(), ck = "ffiles_" + hc + "_" + st + (want.length ? "_" + want.map(function (x) { return x.id; }).sort().join(".").slice(0, 120) : "");
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), files: [], errs: [], more: 0 };
@@ -7520,7 +7540,7 @@ function finderFiles_(req) {
   if (hc) w.push({ sys: "hc", path: "/customers/" + encodeURIComponent(hc), query: ex },
     { sys: "hc", path: "/jobs", query: Object.assign({ customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" }, ex) },
     { sys: "hc", path: "/estimates", query: Object.assign({ customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" }, ex) });
-  if (st) w.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1 } });
+  if (st) w.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1, sort: "-CreatedOn" } });   // (the newest: a client with hundreds of jobs)
   const got = fetchMix_(w, k);
   const add = function (sys, a, where, job, day0, proj) {
     if (!a || a.id == null) return;
@@ -7542,6 +7562,8 @@ function finderFiles_(req) {
         .sort(function (x, y) { return String(y.createdOn || "").localeCompare(String(x.createdOn || "")); });
       if (jobs.length > FIND_ST_JOBS) out.more = jobs.length;
       const use = jobs.slice(0, FIND_ST_JOBS);
+      want.forEach(function (x) { if (!use.some(function (j) { return String(j.id) === x.id; })) use.push({ id: x.id, jobNumber: "", projectId: x.proj, createdOn: "" }); });
+      out.read = use.map(function (j) { return String(j.id); });   // (whose files were read: a page knows its job's are in)
       const ar = fetchMix_(use.map(function (j) { return { sys: "st", path: "/forms/v2/tenant/{tenant}/jobs/" + j.id + "/attachments", query: { pageSize: 200, page: 1 } }; }), k);
       ar.forEach(function (r, i) {
         if (r.error) { if (out.errs.indexOf(r.error === "st_forbidden" ? "st_forms" : "st") === -1) out.errs.push(r.error === "st_forbidden" ? "st_forms" : "st"); return; }

@@ -3429,6 +3429,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .jp-fkinds .jp-act-tab { padding: 4px 2px; display: grid; justify-items: center; line-height: 1.25; } .jp-fkinds .jp-act-tab small { font-size: 11px; color: var(--muted); font-weight: 400; } .jp-act-tab:disabled { opacity: .45; cursor: default; }
 .jp-note-by { color: var(--ink); font-weight: 600; }   /* who wrote it, bold as on Activity */
 .jp-whorow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 14px; align-items: stretch; }
+.jp-bk-lines { display: grid; gap: 3px; margin-top: 6px; font-size: 12.5px; } .jp-bk-li span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jp-info { gap: 12px; } .jp-info-i { display: grid; gap: 4px; } .jp-info-i + .jp-info-i { border-top: 1px solid var(--line); padding-top: 10px; } .jp-booked { align-content: start; }   /* Field tech status, Booked beside it */ .jp-bk-how { margin: 6px 0 0; font-size: 12.5px; }
 .jp-plist { display: grid; gap: 8px; } .jp-pay { display: grid; gap: 1px; border-bottom: 1px solid #f1f3f4; padding-bottom: 6px; } .jp-prow { display: flex; justify-content: space-between; gap: 8px; }
 .jp-pays.paid { background: #e8f0fe; border: 1.5px solid #1a73e8; } .jp-pays.paid .jp-h, .jp-pays.paid .jp-pdue { color: #174ea6; } .jp-pays.paid .jp-pay { border-color: #c6dafc; }
@@ -10437,7 +10438,7 @@ function calList(d, days, list) {
 /* ---- A job or an estimate as a page here, as Housecall Pro's job page: the visits as tabs; the client on the left; the
    steps (scheduled, on the way, started, finished, invoiced, paid), who was on it and how long, the invoice and every line
    item with its description, the totals and notes in the middle; the fields, tags and photos on the right. ---- */
-const calJob = { data: {}, err: {}, busy: "", ev: null, key: "", vi: {}, act: {}, actErr: {}, actBusy: new Set(), actKind: "all" };
+const calJob = { data: {}, err: {}, busy: "", ev: null, key: "", vi: {}, act: {}, actErr: {}, actBusy: new Set(), actKind: "all", fAsked: new Set() };
 /** A note's time. One read before script 263 was cut short and lost its time zone ("…T15:31:22.44333"): that's UTC. */
 function calNoteAt(v) {
   const x = String(v || "").trim();
@@ -10473,6 +10474,11 @@ function calJobFiles(d, z, V, key) {
   const fk = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`, all = titanF.files[fk];
   if (!all && !findFilesBusy.has(fk)) setTimeout(() => findFilesLoad(g), 0);
   const jobs = new Set(V.map(v => String(v.job || "")).filter(Boolean)); if (d.job) jobs.add(String(d.job));
+  // a client with many jobs: this page's jobs may not be among the ones read — read again with them (once)
+  if (all && all.ok && Array.isArray(all.read) && d.sys === "st" && !findFilesBusy.has(fk)) {
+    const miss = [...jobs].filter(j => !all.read.includes(j)), ask = `${fk}|${miss.join(",")}`;
+    if (miss.length && !calJob.fAsked.has(ask)) { calJob.fAsked.add(ask); setTimeout(() => findFilesLoad(g, false, [...jobs].map(id => ({ id, proj: d.project || "" }))), 0); }
+  }
   const proj = all && all.ok ? (all.files || []).filter(f => f[0] === d.sys && (jobs.has(String(f[7] || "")) || (d.sys === "st" && d.project && f[8] === String(d.project)))) : [];
   const vDays = v => new Set([v.day, ...(v.days || [])].filter(Boolean));
   const visitOf = f => V.find(v => String(v.job || "") === String(f[7] || "")) || V.find(v => vDays(v).has(f[5])) || null;
@@ -10496,7 +10502,7 @@ function calJobFiles(d, z, V, key) {
   return h("section", { class: "jp-card", id: "jpFiles" },
     h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Photos & files${every.length ? ` · ${every.length}` : ""}` }), toggle),
     kinds,
-    !all ? h("p", { class: "loading", text: "Finding the photos, videos and files…" })
+    !all || (!list.length && findFilesBusy.has(fk)) ? h("p", { class: "loading", text: "Finding the photos, videos and files…" })
       : !all.ok ? h("p", { class: "dlg-err", text: all.error || "They couldn't be read." })
       : noForms ? h("p", { class: "dlg-err", text: "ServiceTitan's files couldn't be read: in the Developer Portal, tick Read for Forms (job attachments) in VODA Hub's API scopes, then approve the app again." })
       : !list.length ? h("p", { class: "meta", id: "jpNoFiles", text: every.length ? "None of these." : proj.length ? "None from this visit." : "None on this job or its project." })
@@ -10601,7 +10607,10 @@ function calJobDraw() {
     const bookBox = !bk || (!bk.by && !bkAt) ? null : h("section", { class: "jp-card jp-booked", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"),
       h("div", { class: "jp-prow" }, h("b", { id: "jpBookedBy", text: bk.by || "Not known who" }), bk.cents != null ? h("b", { class: "jp-pamt", id: "jpBookedAmt", text: money(bk.cents) }) : null),
       bkAt ? h("small", { class: "meta", text: `${lbDayText(calDayOf(bkAt.toISOString()))} · ${fmtTime(bkAt)}` }) : null,
-      h("p", { class: "meta jp-bk-how", text: bk.how === "summary" ? `Quoted in the summary: “${bk.quote}”` : bk.how === "items" ? `The ${bk.n === 1 ? "line item" : `${bk.n} line items`} on the invoice before the visit` : "No amount when booked: none quoted in the summary, no line items before the visit." }),
+      bk.how === "estimate" ? h("div", { class: "jp-bk-est", id: "jpBookedEst" },
+          h("p", { class: "meta jp-bk-how", text: `Sold estimate${bk.est ? `: ${bk.est}` : ""}${bk.soldBy ? ` · sold by ${bk.soldBy}` : ""}${bk.soldAt ? ` · ${lbDayText(calDayOf(bk.soldAt))}` : ""}` }),
+          (bk.lines || []).length ? h("div", { class: "jp-bk-lines" }, bk.lines.map(l => h("div", { class: "jp-prow jp-bk-li" }, h("span", { text: l[0] }), h("span", { class: "jp-pamt", text: money(l[1]) })))) : null)
+        : h("p", { class: "meta jp-bk-how", text: bk.how === "summary" ? `Quoted in the summary: “${bk.quote}”` : bk.how === "items" ? `The ${bk.n === 1 ? "line item" : `${bk.n} line items`} on the invoice before the visit` : "No amount when booked: no sold estimate, none quoted in the summary, no line items before the visit." }),
       bk.cents != null && !est && nowC ? h("div", { class: "jp-prow jp-pdue" }, h("span", { text: "Total now" }), h("b", { id: "jpBookedNow", text: `${money(nowC)}${nowC !== bk.cents ? ` · ${nowC > bk.cents ? "+" : "−"}${money(Math.abs(nowC - bk.cents))}` : ""}` })) : null);
     const who = h("section", { class: "jp-card", id: "jpTechs" }, h("h3", { class: "jp-h", text: "Field tech status" }),
       z.techs && z.techs.length ? h("table", { class: "jp-tbl" }, h("thead", null, h("tr", null, h("th", { text: "Employee name" }), h("th", { text: "Status" }), h("th", { class: "n", text: "Total time on job" }))),
@@ -11324,12 +11333,12 @@ const FIND_FILES_API = 240;   // (241: ServiceTitan files shown from their own l
 Object.assign(titanF, { files: {}, fileUrl: new Map(), fileFilter: "all", viewer: null });
 const FIND_FILE_KIND = { img: "Photos", vid: "Videos", pdf: "PDFs", file: "Other" };
 const findFilesBusy = new Set();   // clients whose files are being read
-async function findFilesLoad(g, fresh) {
+async function findFilesLoad(g, fresh, jobs) {
   const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`;
   if (findFilesBusy.has(key)) return;
   findFilesBusy.add(key);
   if (fresh) renderTitan();
-  try { titanF.files[key] = await api("finderFiles", { hc: g.hc ? g.hc.id : "", st: g.st ? g.st.id : "", fresh: !!fresh }, 240000); }
+  try { titanF.files[key] = await api("finderFiles", { hc: g.hc ? g.hc.id : "", st: g.st ? g.st.id : "", fresh: !!fresh, jobs: jobs && jobs.length ? jobs : undefined }, 240000); }
   catch (e) { titanF.files[key] = { ok: false, error: titanDayErr(e) }; }
   findFilesBusy.delete(key);
   if (titanOn()) renderTitan();
@@ -30579,7 +30588,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 488;                   // the same number as sw.js's CACHE ("voda-fleet-v488"): both go up with every change
+const APP_BUILD = 490;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
