@@ -10607,6 +10607,7 @@ function salePanelEl(sd, z) {
   const err = calJob.salesErr[z.job], busy = calJob.salesBusy.has(z.job), money = c => lbCash((c || 0) / 100);
   if (!sd) return h("div", { class: "jp-sale-pan", id: "jpSales" }, err ? h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${err}` }) : h("p", { class: "loading", text: busy ? "Reading the past 2 years at this address…" : "" }));
   if (!sd.ok) return h("div", { class: "jp-sale-pan", id: "jpSales" }, h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${titanErr(sd)}` }));
+  if (sd.skip) return null;   // (Restoration and Repairs: not checked for technicians' sales)
   const L = sd.lines || [], pend = L.filter(l => (l.flag === "sale" || l.flag === "check") && !(l.kept && l.kept.ok));
   const ok = L.filter(l => l.kept && l.kept.ok), no = L.filter(l => l.flag === "repeat" || l.flag === "more");
   const techs = (z.techs || []).map(t => t[0]).join(", ");
@@ -10681,7 +10682,8 @@ function calJobDraw() {
   else {
     const P = d.proj && Array.isArray(d.proj.visits) && d.proj.visits.length ? d.proj : { visits: [{ sys: d.sys, job: d.job, num: d.num, inv: d.id, invNum: d.num, day: d.day, days: d.visits || [], st: d.status, win: "", omw: "", arr: "", done: "", on: 0, techs: [], cents: d.cents, due: d.due, lines: d.lines, cur: true }] };
     const V = P.visits, cur = Math.max(0, V.findIndex(z => z.cur)), vi = Math.min(V.length - 1, calJob.vi[key] == null ? cur : calJob.vi[key]), z = V[vi];
-    const saleOn = !!(z && z.sys === "st" && z.job && !est && !(apiLevel && apiLevel < SALE_API)), sd = saleOn ? calSalesOf(z, est) : null, salePan = saleOn ? salePanelEl(sd, z) : null;
+    // technicians' sales: ServiceTitan's Cleaning jobs (Restoration and Repairs aren't checked: the page as it was)
+    const saleOn = !!(z && z.sys === "st" && z.job && !est && !(apiLevel && apiLevel < SALE_API) && !/restor|reconstr|repair|water|mold/i.test(d.bu || "")), sd = saleOn ? calSalesOf(z, est) : null, salePan = saleOn ? salePanelEl(sd, z) : null;
     // a visit picked: the title and "Open in …" are that visit's job (not the one opened from the Calendar)
     if (V.length > 1 && z && z.job && !est) {
       title.firstChild.textContent = `${word.toUpperCase()} #${z.num || z.invNum || num}`;
@@ -30789,7 +30791,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 496;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 497;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

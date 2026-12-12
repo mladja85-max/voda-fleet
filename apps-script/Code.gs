@@ -7482,6 +7482,9 @@ function calSalesRead_(job) {
   const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + job, {}, k);
   if (jr.error) return { ok: false, error: jr.error };
   const j = jr.data || {};
+  // Cleaning only: Restoration and Repairs (Reconstruction) jobs aren't checked for technicians' sales
+  const nm = titanNames_(k, false), bu = nm.error ? "" : String((nm.bu || {})[String(j.businessUnitId || "")] || "");
+  if (!/clean/i.test(bu)) return { ok: true, sys: "st", job: job, skip: bu || "not cleaning", lines: [], past: [], addr: "", read: { st: 0, hc: 0, errs: [] } };
   fetchMix_([{ sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: job, pageSize: 20, page: 1 } },
     { sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: job, pageSize: 50, page: 1 } },
     { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: job, pageSize: 50, active: "Any", page: 1 } },
