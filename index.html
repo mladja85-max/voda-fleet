@@ -3436,6 +3436,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .jp-bk-one .jp-vs-wrap { margin-top: 0; border-top: 0; padding-top: 0; width: fit-content; max-width: 100%; } .jp-bk-one .jp-vs-tbl { width: auto; min-width: min(100%, 480px); } .jp-bk-one .jp-vs-tbl .n { width: auto; } .jp-bk-one .jp-vs-tbl td:first-child { padding-right: 24px; }
 @media (max-width: 900px) { .jp-bk-grid { grid-template-columns: 1fr; } .jp-bk-one .jp-vs-wrap { width: auto; } .jp-bk-one .jp-vs-tbl { width: 100%; } }
 @media (max-width: 600px) { .jp-vs-tbl { font-size: 12px; } .jp-vs-tbl td, .jp-vs-tbl th { padding: 4px 3px; } .jp-vs-tbl .n { padding-left: 8px; } }
+.jp-vs-tbl .jp-vs-this { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .jp-vs-wrap:not(.jp-open) .jp-more, .jp-lines:not(.jp-open) > .jp-more { display: none; }
 .jp-fold { display: block; width: 100%; margin-top: 6px; padding: 7px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; } .jp-fold:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .jp-whorow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 14px; align-items: stretch; }
@@ -10583,6 +10584,11 @@ function calJobDraw() {
   else {
     const P = d.proj && Array.isArray(d.proj.visits) && d.proj.visits.length ? d.proj : { visits: [{ sys: d.sys, job: d.job, num: d.num, inv: d.id, invNum: d.num, day: d.day, days: d.visits || [], st: d.status, win: "", omw: "", arr: "", done: "", on: 0, techs: [], cents: d.cents, due: d.due, lines: d.lines, cur: true }] };
     const V = P.visits, cur = Math.max(0, V.findIndex(z => z.cur)), vi = Math.min(V.length - 1, calJob.vi[key] == null ? cur : calJob.vi[key]), z = V[vi];
+    // a visit picked: the title and "Open in …" are that visit's job (not the one opened from the Calendar)
+    if (V.length > 1 && z && z.job && !est) {
+      title.firstChild.textContent = `${word.toUpperCase()} #${z.num || z.invNum || num}`;
+      const crm = bar.querySelector("#jpCrm"); if (crm) crm.href = z.sys === "hc" ? findHcUrl("jobs", z.job) : titanJobUrl(z.job);
+    }
     const mmddyy = x => (x ? `${x.slice(5, 7)}/${x.slice(8, 10)}/${x.slice(2, 4)}` : "–");
     const pill = st => { const c = findVisitCls(st); return h("span", { class: `jp-pill ${c}`, text: findVisitWord(st).replace(/^✓ /, "") }); };
     const tabs = V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, V.map((x, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
@@ -10613,27 +10619,36 @@ function calJobDraw() {
       : h("p", { class: "meta", text: d.paysErr ? `They couldn't be read (${titanErr({ error: d.paysErr })}).` : !z.inv ? "No invoice yet." : z.due > 0 ? `None yet · ${money(z.due)} due` : z.cents ? "Paid (how isn't listed)." : "None." }));
     // who booked it, when, and for how much (the amount quoted in the summary, or the line items put on before the first
     // appointment); the total now beside it
-    const bk = d.booked, bkAt = bk && bk.at ? new Date(bk.at) : null, nowC = z.cents || 0;
-    // booked vs now: a sold estimate covers the whole project — every visit's invoice now (this one's: its own lines)
-    const bkAll = V.length > 1, bkNow = bkAll ? (P.cents || V.reduce((a, v) => a + (v.cents || 0), 0)) : nowC;
-    const bkLs = () => findInvLines(bkAll ? V.flatMap(v => v.cur && d.lines && d.lines.length ? d.lines : v.lines || []) : z.cur && d.lines && d.lines.length ? d.lines : z.lines || []);
-    // a sold estimate: one card — who, when, booked → now on top, each item booked vs now under it (filled in below)
-    const bkVs = !!(bk && bk.how === "estimate" && !est && (bk.lines || []).length && bkNow);
-    const bkDiff = bkVs ? bkNow - (bk.cents || 0) : 0;
+    // who booked this visit and when (each visit of a project: its own); the sold estimate: this visit's own, else the
+    // project's (sold on another visit), which covers that visit and every visit without an estimate of its own
+    const vLn = v => v.cur && d.lines && d.lines.length ? d.lines : v.lines || [];
+    const bk = V.length > 1 && z.booked !== undefined ? z.booked : d.booked, bkAt = bk && bk.at ? new Date(bk.at) : null, nowC = z.cents || 0;
+    const hasEst = v => !!(v && v.booked && v.booked.how === "estimate" && (v.booked.lines || []).length);
+    // a visit without an estimate of its own goes with the latest estimate sold on a visit before it (else the first)
+    const ownerOf = v => hasEst(v) ? v : V.filter(x => hasEst(x) && x.day <= v.day).pop() || V.find(hasEst) || null;
+    const estV = V.length > 1 && V.some(v => v.booked !== undefined) ? ownerOf(z) : null;
+    const E = estV ? estV.booked : bk && bk.how === "estimate" ? bk : null;
+    const cov = estV ? V.filter(v => ownerOf(v) === estV) : V, bkAll = cov.length > 1;
+    const bkNow = cov.reduce((a, v) => a + (v.cents || 0), 0) || (bkAll ? 0 : nowC);
+    const bkLs = () => findInvLines(cov.flatMap(vLn)), bkThis = () => bkAll ? findInvLines(vLn(z)) : null;
+    // a sold estimate: one card — who, when, booked → now on the left, each item booked vs now beside it (filled in below)
+    const bkVs = !!(E && !est && (E.lines || []).length && bkNow);
+    const bkDiff = bkVs ? bkNow - (E.cents || 0) : 0, who1 = bk && (bk.by || bkAt) ? bk : E, at1 = who1 && who1.at ? new Date(who1.at) : null;
     const bkGrid = bkVs ? h("div", { class: "jp-bk-grid" }, h("div", { class: "jp-bk-sum" },
-        h("b", { id: "jpBookedBy", text: bk.by || "Not known who" }), bkAt ? h("small", { class: "meta", text: `${lbDayText(calDayOf(bkAt.toISOString()))} · ${fmtTime(bkAt)}` }) : null,
-        h("p", { class: "meta jp-bk-how", id: "jpBookedEst", text: `Sold estimate${bk.est ? `: ${bk.est}` : ""}${bk.soldBy ? ` · sold by ${bk.soldBy}` : ""}${bk.soldAt ? ` · ${lbDayText(calDayOf(bk.soldAt))}` : ""}` }),
-        h("div", { class: "jp-bk-nums", id: "jpBookedNow" }, h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Booked" }), h("b", { id: "jpBookedAmt", text: money(bk.cents) })),
-          h("div", { class: "jp-prow" }, h("span", { class: "meta", text: bkAll ? `Now · all ${V.length} visits` : "Now" }), h("b", { text: money(bkNow) })),
+        h("b", { id: "jpBookedBy", text: who1.by || "Not known who" }), at1 ? h("small", { class: "meta", text: `${lbDayText(calDayOf(at1.toISOString()))} · ${fmtTime(at1)}` }) : null,
+        h("p", { class: "meta jp-bk-how", id: "jpBookedEst", text: `Sold estimate${E.est ? `: ${E.est}` : ""}${E.soldBy ? ` · sold by ${E.soldBy}` : ""}${E.soldAt ? ` · ${lbDayText(calDayOf(E.soldAt))}` : ""}${estV && estV !== z ? ` · on the ${lbDayText(estV.day)} visit` : ""}` }),
+        h("div", { class: "jp-bk-nums", id: "jpBookedNow" }, h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Booked" }), h("b", { id: "jpBookedAmt", text: money(E.cents) })),
+          bkAll ? h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "This visit" }), h("b", { text: money(nowC) })) : null,
+          h("div", { class: "jp-prow" }, h("span", { class: "meta", text: bkAll ? `Now · all ${cov.length} visits` : "Now" }), h("b", { text: money(bkNow) })),
           h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Change" }), h("b", { class: bkDiff > 0 ? "jp-up" : bkDiff < 0 ? "jp-down" : "", text: bkDiff ? `${bkDiff > 0 ? "+" : "−"}${money(Math.abs(bkDiff))}` : "–" }))))) : null;
-    const bookBox = !bk || (!bk.by && !bkAt) ? null : bkVs ? h("section", { class: "jp-card jp-booked jp-bk-one", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"), bkGrid)
-    : h("section", { class: "jp-card jp-booked", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"),
+    const bookBox = bkVs ? h("section", { class: "jp-card jp-booked jp-bk-one", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"), bkGrid)
+    : !bk || (!bk.by && !bkAt) ? null : h("section", { class: "jp-card jp-booked", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"),
       h("div", { class: "jp-prow" }, h("b", { id: "jpBookedBy", text: bk.by || "Not known who" }), bk.cents != null ? h("b", { class: "jp-pamt", id: "jpBookedAmt", text: money(bk.cents) }) : null),
       bkAt ? h("small", { class: "meta", text: `${lbDayText(calDayOf(bkAt.toISOString()))} · ${fmtTime(bkAt)}` }) : null,
       bk.how === "estimate" ? h("div", { class: "jp-bk-est", id: "jpBookedEst" },
           h("p", { class: "meta jp-bk-how", text: `Sold estimate${bk.est ? `: ${bk.est}` : ""}${bk.soldBy ? ` · sold by ${bk.soldBy}` : ""}${bk.soldAt ? ` · ${lbDayText(calDayOf(bk.soldAt))}` : ""}` }),
           (bk.lines || []).length && est ? h("div", { class: "jp-bk-lines" }, bk.lines.map(l => h("div", { class: "jp-prow jp-bk-li" }, h("span", { text: calItemShort(l[0]) }), h("span", { class: "jp-pamt", text: money(l[1]) })))) : null)
-        : h("p", { class: "meta jp-bk-how", text: bk.how === "summary" ? `Quoted in the summary: “${bk.quote}”` : bk.how === "items" ? `The ${bk.n === 1 ? "line item" : `${bk.n} line items`} on the invoice before the visit` : "No amount when booked: no sold estimate, none quoted in the summary, no line items before the visit." }),
+        : h("p", { class: "meta jp-bk-how", text: bk.how === "imported" ? `Imported from Housecall Pro for ${money(bk.cents)}${bk.firstAt ? ` · first in ServiceTitan ${lbDayText(calDayOf(bk.firstAt))}` : ""}` : bk.how === "summary" ? `Quoted in the summary: “${bk.quote}”` : bk.how === "items" ? `The ${bk.n === 1 ? "line item" : `${bk.n} line items`} on the invoice before the visit` : "No amount when booked: no sold estimate, none quoted in the summary, no line items before the visit." }),
       bk.cents != null && !est && nowC ? h("div", { class: "jp-prow jp-pdue" }, h("span", { text: "Total now" }), h("b", { id: "jpBookedNow", text: `${money(nowC)}${nowC !== bk.cents ? ` · ${nowC > bk.cents ? "+" : "−"}${money(Math.abs(nowC - bk.cents))}` : ""}` })) : null);
     const who = h("section", { class: "jp-card", id: "jpTechs" }, h("h3", { class: "jp-h", text: "Field tech status" }),
       z.techs && z.techs.length ? h("table", { class: "jp-tbl" }, h("thead", null, h("tr", null, h("th", { text: "Employee name" }), h("th", { text: "Status" }), h("th", { class: "n", text: "Total time on job" }))),
@@ -10648,7 +10663,7 @@ function calJobDraw() {
       l.desc && l.desc !== l.name ? h("div", { class: "jp-ldesc", text: l.desc }) : null)), jpFoldBtn(ls.length, "line items")) : h("p", { class: "meta", text: "No line items." });
     const ls = findInvLines(z.cur && d.lines && d.lines.length ? d.lines : z.lines || []), sub = ls.reduce((a, l) => a + (l.c || 0), 0);
     // Booked vs now, line by line (a sold estimate's items against the invoice's now): full width under the row
-    if (bkGrid) bkGrid.appendChild(calBookedVs(bk, bkLs(), money));
+    if (bkGrid) bkGrid.appendChild(calBookedVs(E, bkLs(), money, bkThis()));
     const money3 = (k, v, cls) => h("div", { class: "jp-sum" + (cls ? ` ${cls}` : "") }, h("span", { text: k }), h("b", { text: v }));
     const work = est
       ? (d.options || []).map((o, i) => h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
@@ -11685,7 +11700,7 @@ function calItemCode(t) {
  *  now and the change; put on later: "added", taken off: "off". The same item twice: one row. An item taken off and one
  *  put on with the same code (or a name that starts the same: "Synth" / "Synthetic…") is one item swapped: one row,
  *  the invoice's name. */
-function calBookedVs(bk, ls, money) {
+function calBookedVs(bk, ls, money, mine) {
   // the same item: the same code ("WTRPADS" on the estimate, "WTRPADS - Pads" on the invoice), else the same name
   const bare = t => /^[A-Z0-9][A-Z0-9<>&/+.]{1,15}$/.test(String(t || "").trim());
   const key = t => { const m = FIND_CODE.exec(String(t || "").trim()); return m ? "#" + m[1] : bare(t) ? "#" + String(t).trim() : String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
@@ -11693,21 +11708,24 @@ function calBookedVs(bk, ls, money) {
     const r = rows.get(k); if (bare(r.name) && !bare(calItemShort(t))) r.name = calItemShort(t); return r; };   // a name, not just a code, when either side has one
   bk.lines.forEach(l => { const r = row(l[0]); r.b = (r.b || 0) + (l[1] || 0); });
   ls.forEach(l => { const r = row(l.code ? `${l.code} - ${l.name}` : l.name); r.n = (r.n || 0) + (l.c || 0); });
+  (mine || []).forEach(l => { const r = row(l.code ? `${l.code} - ${l.name}` : l.name); r.t = (r.t || 0) + (l.c || 0); });   // this visit's part of "now"
   let list = [...rows.values()].filter(r => r.b || r.n);
   const words = t => key(t).split(" ").filter(w => w.length >= 5 && !/^clean/.test(w));
   const alike = (a, b) => (a.code && a.code === b.code) || words(a.name).some(w => words(b.name).some(v => v.startsWith(w) || w.startsWith(v)));
   list.filter(r => r.n == null && r.b > 0).forEach(off => {   // a discount is never one item swapped
     const on = list.find(r => r.b == null && r.n > 0 && !r.gone && alike(off, r));
-    if (on) { off.n = on.n; off.was = off.name; off.name = on.name; on.gone = true; }
+    if (on) { off.n = on.n; off.t = on.t; off.was = off.name; off.name = on.name; on.gone = true; }
   });
   list = list.filter(r => !r.gone);
   const sign = c => !c ? "–" : `${c > 0 ? "+" : "−"}${money(Math.abs(c))}`, amt = c => c == null ? "–" : money(c);
   const cls = c => "n " + (!c ? "meta" : c > 0 ? "jp-up" : "jp-down");
   return h("div", { class: "jp-vs-wrap", id: "jpBookedVs" }, h("table", { class: "jp-tbl jp-vs-tbl" },
-    h("thead", null, h("tr", null, h("th", { text: "Item" }), h("th", { class: "n", text: "Booked" }), h("th", { class: "n", text: "Now" }), h("th", { class: "n", text: "±" }))),
+    h("thead", null, h("tr", null, h("th", { text: "Item" }), h("th", { class: "n", text: "Booked" }), mine ? h("th", { class: "n jp-vs-this", text: "This visit" }) : null,
+      h("th", { class: "n", text: mine ? "All visits" : "Now" }), h("th", { class: "n", text: "±" }))),
     h("tbody", null, list.map((r, i) => h("tr", { class: (r.b == null ? "jp-vs-add" : r.n == null ? "jp-vs-off" : "") + (i >= JP_FOLD ? " jp-more" : ""), title: r.was ? `Booked as: ${r.was}` : "" },
       h("td", null, r.name, r.b == null ? h("span", { class: "jp-vs-tag", text: "added" }) : r.n == null ? h("span", { class: "jp-vs-tag off", text: "off" }) : null),
-      h("td", { class: r.b == null ? "n meta" : "n", text: amt(r.b) }), h("td", { class: r.n == null ? "n meta" : "n", text: amt(r.n) }),
+      h("td", { class: r.b == null ? "n meta" : "n", text: amt(r.b) }), mine ? h("td", { class: r.t ? "n jp-vs-this" : "n meta jp-vs-this", text: r.t ? money(r.t) : "–" }) : null,
+      h("td", { class: r.n == null ? "n meta" : "n", text: amt(r.n) }),
       h("td", { class: cls((r.n || 0) - (r.b || 0)), text: sign((r.n || 0) - (r.b || 0)) }))))), jpFoldBtn(list.length, "items"));
 }
 /** A long list: the first JP_FOLD shown; "Show all N" / "Show fewer" opens and closes the rest (its box: .jp-open). */
@@ -30663,7 +30681,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 493;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 495;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

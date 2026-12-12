@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 272;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 274;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6848,6 +6848,7 @@ function finderStProject_(cur, tz) {
   if (cur.project) { const r = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { projectId: cur.project, pageSize: 100 }, k, 1); if (!r.error) jobs = r.list.filter(function (j) { return j && j.id != null && String(j.projectId || "") === cur.project; }); }
   if (!jobs.some(function (j) { return String(j.id) === cur.job; })) jobs.push(PRE_["stjob"] || { id: cur.job, jobNumber: cur.num });
   jobs = jobs.slice(0, FIND_PROJ_MAX);
+  PRE_["stprojj"] = {}; jobs.forEach(function (j) { PRE_["stprojj"][String(j.id)] = j; });   // (each visit's booking: calStVisitBooked_)
   // each job's visits, invoices and timesheets, asked for together
   const pre = [];
   jobs.forEach(function (j) {
@@ -7077,7 +7078,7 @@ function calHcNotes_(n) {
 function calJob_(req) {
   const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "", kind = req.kind === "e" ? "e" : "j", id = String(req.id || "");
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "cjob_" + sys + kind + "_" + id;
+  const cache = CacheService.getScriptCache(), ck = "cjob3_" + sys + kind + "_" + id;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const tz = Session.getScriptTimeZone();
   let out;
@@ -7142,6 +7143,7 @@ function calStJob_(id, tz, fresh) {
   }).sort(function (a, b) { return a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0; }).slice(0, 20);   // newest first, as ServiceTitan's History
   out.jobNum = String(j.jobNumber || id);
   try { out.booked = calStBooked_(j, inv, id, k, ppl, ests); } catch (e) { out.booked = null; }
+  if (out.proj && Array.isArray(out.proj.visits) && out.proj.visits.length > 1) { try { calStVisitBooked_(out.proj.visits, id, out.booked, k, ppl); } catch (e) { /* the job's own Booked stays */ } }
   if (!out.phone || !out.email) {
     const ct = j.customerId != null ? titanAll_("/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", { pageSize: 50 }, k, 1) : { error: "none" };
     if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
@@ -7318,6 +7320,23 @@ function calStBooked_(j, inv, id, k, ppl, ests) {
     b.n = b.lines.length;
     return b;
   }
+  // a job imported from Housecall Pro: made by the import (no one we know) — who booked it: the first person in its
+  // ServiceTitan history; for how much: the amount imported ("Imported Default Service")
+  if (!b.by) {
+    const hr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + id + "/history", {}, k), hd = hr.error ? null : hr.data;
+    const hist = Array.isArray(hd) ? hd : hd && Array.isArray(hd.data) ? hd.data : hd && Array.isArray(hd.history) ? hd.history : [];
+    const nm = function (v) { return v == null || v === "" ? "" : typeof v === "object" ? String(v.name || v.displayName || "") : ppl["u" + v] || ppl[String(v)] || ppl["l:" + String(v).toLowerCase()] || ""; };
+    const first = hist.map(function (x) { return x && { at: calIso_(x.date || x.createdOn || x.occurredOn || x.eventDate), by: nm(x.employeeId != null ? x.employeeId : x.userId != null ? x.userId : x.createdById != null ? x.createdById : x.employee) }; })
+      .filter(function (x) { return x && x.at && x.by; }).sort(function (a, c) { return a.at < c.at ? -1 : a.at > c.at ? 1 : 0; })[0];
+    if (first) { b.by = first.by; b.firstAt = first.at; }
+  }
+  const imp = (inv && Array.isArray(inv.items) ? inv.items : []).filter(function (it) { return it && /imported default/i.test(String(it.skuName || (it.sku && (it.sku.displayName || it.sku.name)) || it.displayName || "")); });
+  if (imp.length) {
+    b.cents = imp.reduce(function (s2, it) { return s2 + Math.round((Number(it.total != null ? it.total : Number(it.price) * (Number(it.quantity) || 1)) || 0) * 100); }, 0);
+    b.how = "imported"; b.n = imp.length;
+    if (b.cents) return b;
+    b.how = ""; b.cents = null;
+  }
   // 1. the amount quoted in the summary ("quoted $202 including December discount")
   const sum = stText_(j.summary).replace(/\s+/g, " ");
   const amt = function (t) { return Math.round(Number(String(t).replace(/,/g, "")) * 100); };
@@ -7333,7 +7352,7 @@ function calStBooked_(j, inv, id, k, ppl, ests) {
   // 2. the line items on the invoice before the first appointment (what the office put on when booking)
   const items = inv && Array.isArray(inv.items) ? inv.items.filter(Boolean) : [];
   if (!items.length) return b;
-  const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: id, pageSize: 20 }, k, 1);
+  const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: id, pageSize: 50 }, k, 1);   // (as the project's visits ask: read once)
   const starts = ap.error ? [] : ap.list.map(function (a) { return a && Date.parse(a.start); }).filter(function (t) { return isFinite(t); });
   if (!starts.length) return b;
   const first = Math.min.apply(null, starts);
@@ -7342,6 +7361,25 @@ function calStBooked_(j, inv, id, k, ppl, ests) {
   b.cents = before.reduce(function (s2, it) { return s2 + Math.round((Number(it.total != null ? it.total : Number(it.price) * (Number(it.quantity) || 1)) || 0) * 100); }, 0);
   b.how = "items"; b.n = before.length;
   return b;
+}
+/** Each visit (job) of a project: who booked it, when, and its own sold estimate or quote (visit.booked, as calStBooked_).
+ *  The job opened has its own already; the others' estimates asked for together. */
+function calStVisitBooked_(visits, id, bk, k, ppl) {
+  const jobs = PRE_["stprojj"] || {};
+  if (!ppl || !Object.keys(ppl).length) { try { ppl = titanPeople_(k, false); } catch (e) { ppl = {}; } }
+  const others = visits.filter(function (v) { return v && v.job && v.job !== id; });
+  fetchMix_(others.map(function (v) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: v.job, pageSize: 50, active: "Any", page: 1 } }; }), k);
+  visits.forEach(function (v) {
+    if (!v || !v.job) return;
+    if (v.job === id) { v.booked = bk; return; }
+    try {
+      const er = titanAll_("/sales/v2/tenant/{tenant}/estimates", { jobId: v.job, pageSize: 50, active: "Any" }, k, 1);
+      const ests = er.error ? [] : er.list.filter(function (e) { return e && e.id != null && (e.jobId == null || String(e.jobId) === v.job); });
+      const iv = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { jobId: v.job, pageSize: 20 }, k, 1);
+      const inv = iv.error ? null : iv.list.filter(function (x) { return x && x.job && String(x.job.id) === v.job && x.active !== false; })[0] || null;
+      v.booked = calStBooked_(jobs[v.job] || { id: v.job }, inv, v.job, k, ppl, ests);
+    } catch (e) { v.booked = null; }
+  });
 }
 /** A Housecall Pro estimate: its options (name, total, approved/declined, line items), the visit, the client. */
 function calHcEstimate_(id, tz) {
