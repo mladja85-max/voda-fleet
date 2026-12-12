@@ -3428,6 +3428,10 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; }
 .jp-fkinds .jp-act-tab { padding: 4px 2px; display: grid; justify-items: center; line-height: 1.25; } .jp-fkinds .jp-act-tab small { font-size: 11px; color: var(--muted); font-weight: 400; } .jp-act-tab:disabled { opacity: .45; cursor: default; }
 .jp-note-by { color: var(--ink); font-weight: 600; }   /* who wrote it, bold as on Activity */
+.jp-vs-wrap { overflow-x: auto; } .jp-vs-tbl { width: 100%; font-size: 13px; } .jp-vs-tbl td, .jp-vs-tbl th { padding: 5px 8px; } .jp-vs-tbl .n { width: 1%; white-space: nowrap; padding-left: 36px; } .jp-vs-tbl tfoot td { border-top: 1px solid var(--line); font-weight: 700; }
+.jp-vs-tbl .jp-up { color: var(--ok, #1a7f37); } .jp-vs-tbl .jp-down { color: var(--due); } .jp-vs-off td:first-child { color: var(--muted); }
+.jp-vs-tag { display: inline-block; margin-left: 8px; padding: 1px 6px; border-radius: 4px; font-size: 11px; background: color-mix(in srgb, #e0a100 18%, transparent); color: #9a6b00; white-space: nowrap; } .jp-vs-tag.off { background: color-mix(in srgb, var(--muted) 15%, transparent); color: var(--muted); }
+@media (max-width: 600px) { .jp-vs-tbl { font-size: 12px; } .jp-vs-tbl td, .jp-vs-tbl th { padding: 4px 4px; } .jp-vs-tag { display: block; margin: 2px 0 0; width: max-content; } }
 .jp-whorow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 14px; align-items: stretch; }
 .jp-bk-lines { display: grid; gap: 3px; margin-top: 6px; font-size: 12.5px; } .jp-bk-li span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jp-info { gap: 12px; } .jp-info-i { display: grid; gap: 4px; } .jp-info-i + .jp-info-i { border-top: 1px solid var(--line); padding-top: 10px; } .jp-booked { align-content: start; }   /* Field tech status, Booked beside it */ .jp-bk-how { margin: 6px 0 0; font-size: 12.5px; }
@@ -10609,7 +10613,7 @@ function calJobDraw() {
       bkAt ? h("small", { class: "meta", text: `${lbDayText(calDayOf(bkAt.toISOString()))} · ${fmtTime(bkAt)}` }) : null,
       bk.how === "estimate" ? h("div", { class: "jp-bk-est", id: "jpBookedEst" },
           h("p", { class: "meta jp-bk-how", text: `Sold estimate${bk.est ? `: ${bk.est}` : ""}${bk.soldBy ? ` · sold by ${bk.soldBy}` : ""}${bk.soldAt ? ` · ${lbDayText(calDayOf(bk.soldAt))}` : ""}` }),
-          (bk.lines || []).length ? h("div", { class: "jp-bk-lines" }, bk.lines.map(l => h("div", { class: "jp-prow jp-bk-li" }, h("span", { text: l[0] }), h("span", { class: "jp-pamt", text: money(l[1]) })))) : null)
+          (bk.lines || []).length && est ? h("div", { class: "jp-bk-lines" }, bk.lines.map(l => h("div", { class: "jp-prow jp-bk-li" }, h("span", { text: calItemShort(l[0]) }), h("span", { class: "jp-pamt", text: money(l[1]) })))) : null)
         : h("p", { class: "meta jp-bk-how", text: bk.how === "summary" ? `Quoted in the summary: “${bk.quote}”` : bk.how === "items" ? `The ${bk.n === 1 ? "line item" : `${bk.n} line items`} on the invoice before the visit` : "No amount when booked: no sold estimate, none quoted in the summary, no line items before the visit." }),
       bk.cents != null && !est && nowC ? h("div", { class: "jp-prow jp-pdue" }, h("span", { text: "Total now" }), h("b", { id: "jpBookedNow", text: `${money(nowC)}${nowC !== bk.cents ? ` · ${nowC > bk.cents ? "+" : "−"}${money(Math.abs(nowC - bk.cents))}` : ""}` })) : null);
     const who = h("section", { class: "jp-card", id: "jpTechs" }, h("h3", { class: "jp-h", text: "Field tech status" }),
@@ -10624,6 +10628,8 @@ function calJobDraw() {
         h("div", { class: "jp-lnum jp-lamt" }, h("small", { text: "Amount" }), money(l.c))),
       l.desc && l.desc !== l.name ? h("div", { class: "jp-ldesc", text: l.desc }) : null))) : h("p", { class: "meta", text: "No line items." });
     const ls = findInvLines(z.cur && d.lines && d.lines.length ? d.lines : z.lines || []), sub = ls.reduce((a, l) => a + (l.c || 0), 0);
+    // Booked vs now, line by line (a sold estimate's items against the invoice's now): full width under the row
+    const vs = bk && bk.how === "estimate" && !est && (bk.lines || []).length ? calBookedVs(bk, ls, nowC, money) : null;
     const money3 = (k, v, cls) => h("div", { class: "jp-sum" + (cls ? ` ${cls}` : "") }, h("span", { text: k }), h("b", { text: v }));
     const work = est
       ? (d.options || []).map((o, i) => h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
@@ -10650,7 +10656,7 @@ function calJobDraw() {
     const files = d.job && (!est || d.estJob) ? calJobFiles(d, z, V, key) : null;
     body = h("div", { class: "jp-body" }, tabs,
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
-        bookBox ? h("div", { class: "jp-whorow" }, who, bookBox) : who, ...[].concat(work), notes,
+        bookBox ? h("div", { class: "jp-whorow" }, who, bookBox) : who, vs, ...[].concat(work), notes,
         calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || "")))));
   }
   // (Esc: the document's own listener — a photo open over the page closes first, the page stays)
@@ -11643,6 +11649,31 @@ async function findInvOpen(x, fresh) {
   if (titanOn()) renderTitan();
 }
 const FIND_CODE = /^([A-Z0-9][A-Z0-9<>&/+.]{1,15})\s+-\s+(.+)$/;
+/** A line item's short name: no code in front, no description after it
+ *  ("UPH01 - Sectional Sofa - Upholstery Cleaning: Sectional Sofa" → "Sectional Sofa"). */
+function calItemShort(t) {
+  const m = FIND_CODE.exec(String(t || "").trim()), p = (m ? m[2] : String(t || "")).split(/\s+-\s+/).map(x => x.trim()).filter(Boolean);
+  return (m ? p[0] : p.length > 1 ? p[1] : p[0]) || String(t || "").trim() || "(no name)";   // no code matched: the first part is the code
+}
+/** Booked vs now: each item of the sold estimate, its price when sold, its amount on the invoice now and the change;
+ *  items put on later marked "added on the visit", taken off: "–" now. The same item twice: one row. Matched by name. */
+function calBookedVs(bk, ls, nowC, money) {
+  const rows = new Map(), key = t => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const row = (t, nm) => { const k = key(t); if (!rows.has(k)) rows.set(k, { name: nm, b: null, n: null }); return rows.get(k); };
+  bk.lines.forEach(l => { const r = row(l[0], calItemShort(l[0])); r.b = (r.b || 0) + (l[1] || 0); });
+  ls.forEach(l => { const full = l.code ? `${l.code} - ${l.name}` : l.name; const r = row(full, calItemShort(full)); r.n = (r.n || 0) + (l.c || 0); });
+  const list = [...rows.values()].filter(r => r.b || r.n), sign = c => !c ? "–" : `${c > 0 ? "+" : "−"}${money(Math.abs(c))}`;
+  const cls = c => "n " + (!c ? "meta" : c > 0 ? "jp-up" : "jp-down"), amt = c => c == null ? "–" : money(c);
+  const tb = bk.cents || 0, tn = nowC || 0;
+  return h("section", { class: "jp-card jp-vs", id: "jpBookedVs" }, h("h3", { class: "jp-h", text: "Booked vs now" }),
+    h("div", { class: "jp-vs-wrap" }, h("table", { class: "jp-tbl jp-vs-tbl" },
+      h("thead", null, h("tr", null, h("th", { text: "Item" }), h("th", { class: "n", text: "Booked" }), h("th", { class: "n", text: "Now" }), h("th", { class: "n", text: "Change" }))),
+      h("tbody", null, list.map(r => h("tr", { class: r.b == null ? "jp-vs-add" : r.n == null ? "jp-vs-off" : "" },
+        h("td", null, r.name, r.b == null ? h("span", { class: "jp-vs-tag", text: "added on the visit" }) : r.n == null ? h("span", { class: "jp-vs-tag off", text: "not on the invoice" }) : null),
+        h("td", { class: r.b == null ? "n meta" : "n", text: amt(r.b) }), h("td", { class: r.n == null ? "n meta" : "n", text: amt(r.n) }),
+        h("td", { class: cls((r.n || 0) - (r.b || 0)), text: sign((r.n || 0) - (r.b || 0)) })))),
+      tn ? h("tfoot", null, h("tr", null, h("td", { text: "Total" }), h("td", { class: "n", text: money(tb) }), h("td", { class: "n", text: money(tn) }), h("td", { class: cls(tn - tb), text: sign(tn - tb) }))) : null)));
+}
 function findInvLines(lines) {
   const out = [];
   for (const l of lines) {
@@ -30588,7 +30619,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 490;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 491;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
