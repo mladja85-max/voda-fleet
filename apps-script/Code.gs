@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 267;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 268;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -495,6 +495,9 @@ function doPost(e) {
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
+      case "calActivity": // Calendar › a job's page › Activity: everything that happened on the job, who and when
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(calActivity_(req));
       case "calJob":      // Calendar: one job or estimate as a page in the app (as Housecall Pro's job page)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(calJob_(req));
@@ -7143,6 +7146,151 @@ function calStJob_(id, tz, fresh) {
     if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
   }
   return out;
+}
+/* ---------- Calendar › a job's page › Activity (ServiceTitan's History, as near as its API has it) ----------
+ * Every thing that happened on a job, newest first: [ISO time, who, what, kind] — kind "e" events (booked, assigned,
+ * dispatched, arrived, done, rescheduled… ServiceTitan's job history), "i" the invoice (its line items, total, sent),
+ * "s" estimates, "p" payments, "n" notes, "f" files. Each part read on its own: one that can't be read is said (errs),
+ * the rest still shown. seen: what ServiceTitan's job history sends (its fields and event types), to read it right. */
+const ACT_MAX = 400;
+function calActivity_(req) {
+  const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "", id = String(req.job || "");
+  if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
+  const cache = CacheService.getScriptCache(), ck = "cact_" + sys + "_" + id;
+  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const out = sys === "st" ? calStActivity_(id) : calHcActivity_(id);
+  if (out.ok) {
+    out.list = out.list.filter(function (x) { return x[0]; }).sort(function (a, b) { return a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0; }).slice(0, ACT_MAX);
+    out.at = new Date().toISOString();
+    try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, 300); } catch (e) { /* only a speed-up */ }
+  }
+  return out;
+}
+const actMoney_ = function (v) { const n = Number(v); return isFinite(n) ? "$" + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : ""; };
+const actText_ = function (t, n) { return String(t == null ? "" : t).replace(/<[^>]*>/g, " ").replace(/\b\d[\d -]{10,}\d\b/g, "…").replace(/\s+/g, " ").trim().slice(0, n || 200); };
+/** "TechnicianDispatched" / "technician_dispatched" → "Technician dispatched" */
+const actWords_ = function (t) { t = String(t || "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1).toLowerCase() : ""; };
+function calStActivity_(id) {
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys" };
+  const list = [], errs = [], seen = {};
+  let ppl = {};
+  try { ppl = titanPeople_(k, false); } catch (e) { ppl = {}; }
+  const who = function (v) { if (v == null || v === "") return ""; if (typeof v === "object") return actText_(v.name || v.displayName || "", 60); return ppl["u" + v] || ppl[String(v)] || (/^\d+$/.test(String(v)) ? "" : actText_(v, 60)); };
+  const add = function (at, by, what, kind) { const t = calIso_(at); if (t && what) list.push([t, by || "", actText_(what, 300), kind]); };
+  const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + id, {}, k);
+  if (jr.error) return { ok: false, error: jr.error };
+  const j = jr.data || {};
+  const got = fetchMix_([
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + id + "/history", query: {} },
+    { sys: "st", path: "/dispatch/v2/tenant/{tenant}/appointment-assignments", query: { jobId: id, pageSize: 100, active: "Any", page: 1 } },
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: id, pageSize: 50, page: 1 } },
+    { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: id, pageSize: 20, page: 1 } },
+    { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "Any", page: 1 } },
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", query: { pageSize: 50, page: 1 } },
+    { sys: "st", path: "/forms/v2/tenant/{tenant}/jobs/" + id + "/attachments", query: { pageSize: 100, page: 1 } }], k);
+  const rows = function (r, name) {
+    if (!r || r.error) { errs.push(name); return []; }
+    const d = r.data;
+    return Array.isArray(d) ? d : d && Array.isArray(d.data) ? d.data : d && Array.isArray(d.history) ? d.history : d && Array.isArray(d.items) ? d.items : [];
+  };
+  // the job itself
+  add(j.createdOn, who(j.createdById), "Booked the job" + (j.jobNumber ? " #" + j.jobNumber : ""), "e");
+  if (j.completedOn) add(j.completedOn, "", "Job completed", "e");
+  // ServiceTitan's job history: its events, as it names them
+  const hist = rows(got[0], "history");
+  seen.history = { n: hist.length, keys: hist[0] ? Object.keys(hist[0]).slice(0, 30) : [], types: [] };
+  let histAssign = false;
+  hist.forEach(function (x) {
+    if (!x) return;
+    const type = actWords_(x.eventType || x.type || x.event || x.name || x.action || "");
+    if (type && seen.history.types.indexOf(type) < 0 && seen.history.types.length < 40) seen.history.types.push(type);
+    if (/assign/i.test(type)) histAssign = true;
+    const more = [x.description, x.details, x.text, x.message, x.notes].map(function (v) { return actText_(v, 200); }).filter(Boolean)[0] || "";
+    add(x.date || x.createdOn || x.occurredOn || x.eventDate, who(x.employeeId != null ? x.employeeId : x.userId != null ? x.userId : x.createdById != null ? x.createdById : x.employee),
+      [type || "Event", more].filter(Boolean).join(": "), "e");
+  });
+  // technicians assigned and unassigned (when the history doesn't already say it)
+  if (!histAssign) rows(got[1], "assignments").forEach(function (a) {
+    if (!a) return;
+    const tech = actText_(a.technicianName || ppl[String(a.technicianId)] || "a technician", 60);
+    add(a.assignedOn, who(a.assignedById), "Assigned " + tech + " to the appointment", "e");
+    if (a.active === false || /unassign/i.test(String(a.status || ""))) add(a.unassignedOn || a.modifiedOn, who(a.unassignedById), "Unassigned " + tech, "e");
+  });
+  // appointments: made, and their windows
+  rows(got[2], "appointments").forEach(function (a) {
+    if (!a) return;
+    const tz = Session.getScriptTimeZone(), w = a.start ? Utilities.formatDate(new Date(a.start), tz, "M/d/yyyy h:mm a") + (a.end ? " – " + Utilities.formatDate(new Date(a.end), tz, "h:mm a") : "") : "";
+    add(a.createdOn, who(a.createdById), "Scheduled appointment" + (a.appointmentNumber ? " #" + a.appointmentNumber : "") + (w ? " for " + w : ""), "e");
+  });
+  // the invoice: made, its line items (when each was last changed: ServiceTitan doesn't say who), sent
+  rows(got[3], "invoice").filter(function (v) { return v && v.active !== false && (!v.job || String(v.job.id) === id); }).forEach(function (v) {
+    const num = v.referenceNumber || v.number || v.id;
+    add(v.createdOn, who(v.createdBy || v.createdById), "Invoice #" + num + " made", "i");
+    (Array.isArray(v.items) ? v.items : []).forEach(function (it) {
+      if (!it) return;
+      const nm = actText_(it.skuName || (it.sku && (it.sku.displayName || it.sku.name)) || it.displayName || it.description || "a line item", 90);
+      const qty = Number(it.quantity), tot = it.total != null ? it.total : Number(it.price) * (isFinite(qty) ? qty : 1);
+      add(it.createdOn || it.modifiedOn, who(it.createdById || it.modifiedById), (it.createdOn ? "Added " : "Line item: ") + nm + (isFinite(qty) && qty !== 1 ? " × " + qty : "") + " for " + actMoney_(tot), "i");
+    });
+    if (v.modifiedOn && v.modifiedOn !== v.createdOn) add(v.modifiedOn, who(v.modifiedById), "Invoice #" + num + " last changed · total " + actMoney_(v.total) + (Number(v.balance) ? " · due " + actMoney_(v.balance) : ""), "i");
+    const sent = String(v.sentStatus || "");
+    if (sent && !/not ?sent/i.test(sent)) add(v.sentOn || v.modifiedOn, "", "Invoice #" + num + " " + actWords_(sent).toLowerCase(), "i");
+    else if (sent) seen.notSent = (seen.notSent || 0) + 1;
+    // its payments
+    const pr = titanAll_("/accounting/v2/tenant/{tenant}/payments", { appliedToInvoiceIds: String(v.id), pageSize: 50, active: "Any" }, k, 1);
+    if (pr.error) errs.push("payments");
+    else pr.list.forEach(function (p) {
+      if (!p) return;
+      const type = actWords_(p.type || (p.paymentType && p.paymentType.name) || "Payment");
+      const amt = (Array.isArray(p.appliedTo) ? p.appliedTo : []).filter(function (a) { return a && String(a.appliedTo != null ? a.appliedTo : a.invoiceId) === String(v.id); })
+        .reduce(function (s2, a) { return s2 + (Number(a.appliedAmount != null ? a.appliedAmount : a.amount) || 0); }, 0) || Number(p.total) || 0;
+      const voided = p.active === false || /void|fail|declin|cancel/i.test(String(p.status || ""));
+      add(p.createdOn || p.paidOn || p.date, who(p.createdBy || p.createdById), (voided ? "Voided payment: " : "Payment: ") + type + " " + actMoney_(amt) + (p.checkNumber ? " · check #" + actText_(p.checkNumber, 20) : "") + " to invoice #" + num, "p");
+    });
+  });
+  // estimates on the job
+  rows(got[4], "estimates").forEach(function (e) {
+    if (!e) return;
+    const nm = actText_(e.name || "Estimate", 90), amt = actMoney_(e.subtotal != null ? e.subtotal : e.total);
+    add(e.createdOn, who(e.createdById), "Estimate made: " + nm + (amt ? " " + amt : ""), "s");
+    if (e.soldOn) add(e.soldOn, who(e.soldBy), "Estimate sold: " + nm + (amt ? " " + amt : ""), "s");
+    if (e.modifiedOn && e.modifiedOn !== e.createdOn && !e.soldOn) add(e.modifiedOn, "", "Estimate changed: " + nm + (amt ? " · now " + amt : ""), "s");
+    if (e.active === false || titanEstSt_(e) === "d") add(e.modifiedOn, "", "Estimate dismissed: " + nm, "s");
+  });
+  // notes
+  rows(got[5], "notes").forEach(function (n) { if (n && n.text) add(n.createdOn, who(n.createdById), "Note: " + findDesc_(n.text).slice(0, 280), "n"); });
+  // files
+  rows(got[6], "files").forEach(function (f) { if (f) add(f.createdOn, who(f.createdById || f.createdBy), "Attached " + actText_(f.fileName || f.name || "a file", 120), "f"); });
+  return { ok: true, sys: "st", job: id, list: list, errs: errs, seen: seen };
+}
+/** Housecall Pro (jobs before December 1): what its API has — made, on my way, started, finished, the invoice sent,
+ *  payments, notes. */
+function calHcActivity_(id) {
+  if (!hcpKey_()) return { ok: false, error: "no_key" };
+  const r = hcpGet_("/jobs/" + encodeURIComponent(id), {});
+  if (r.error) return { ok: false, error: r.error };
+  const j = r.data || {}, wt = j.work_timestamps || {}, sc = j.schedule || {}, list = [], errs = [];
+  const add = function (at, by, what, kind) { const t = calIso_(at); if (t && what) list.push([t, by || "", actText_(what, 300), kind]); };
+  const nm = function (e) { return e ? [e.first_name, e.last_name].filter(Boolean).join(" ") : ""; };
+  add(j.created_at, "", "Job made" + (j.invoice_number ? " #" + j.invoice_number : ""), "e");
+  if (sc.scheduled_start) add(j.updated_at && !j.created_at ? j.updated_at : j.created_at, "", "Scheduled for " + Utilities.formatDate(new Date(sc.scheduled_start), Session.getScriptTimeZone(), "M/d/yyyy h:mm a"), "e");
+  (Array.isArray(j.assigned_employees) ? j.assigned_employees : []).forEach(function (e) { if (nm(e)) add(j.created_at, "", "Assigned " + nm(e), "e"); });
+  add(wt.on_my_way_at, "", "On my way", "e"); add(wt.started_at, "", "Started", "e"); add(wt.completed_at, "", "Finished", "e");
+  const iv = hcpGet_("/jobs/" + encodeURIComponent(id) + "/invoices", {});
+  if (iv.error) errs.push("invoice");
+  else {
+    const d = iv.data || {}, ivs = Array.isArray(d) ? d : Array.isArray(d.invoices) ? d.invoices : Array.isArray(d.data) ? d.data : [];
+    ivs.forEach(function (v) {
+      if (!v) return;
+      const num = v.invoice_number || "";
+      add(v.created_at, "", "Invoice #" + num + " made · " + actMoney_((Number(v.amount) || 0) / 100), "i");
+      if (v.sent_at) add(v.sent_at, "", "Invoice #" + num + " sent", "i");
+      (Array.isArray(v.payments) ? v.payments : []).forEach(function (p) { if (p) add(p.paid_at || p.created_at, "", "Payment: " + actWords_(p.payment_method || "Payment") + " " + actMoney_((Number(p.amount) || 0) / 100) + " to invoice #" + num, "p"); });
+    });
+  }
+  (Array.isArray(j.notes) ? j.notes : []).forEach(function (n) { if (n && n.content) add(n.created_at || j.updated_at, "", "Note: " + actText_(n.content, 280), "n"); });
+  return { ok: true, sys: "hc", job: id, list: list, errs: errs, seen: {} };
 }
 /** A Housecall Pro estimate: its options (name, total, approved/declined, line items), the visit, the client. */
 function calHcEstimate_(id, tz) {
