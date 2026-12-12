@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 269;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 270;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7141,6 +7141,7 @@ function calStJob_(id, tz, fresh) {
     return [by, calIso_(n.createdOn), findDesc_(n.text).slice(0, 2000)];
   }).sort(function (a, b) { return a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0; }).slice(0, 20);   // newest first, as ServiceTitan's History
   out.jobNum = String(j.jobNumber || id);
+  try { out.booked = calStBooked_(j, inv, id, k, ppl); } catch (e) { out.booked = null; }
   if (!out.phone || !out.email) {
     const ct = j.customerId != null ? titanAll_("/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", { pageSize: 50 }, k, 1) : { error: "none" };
     if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
@@ -7293,6 +7294,37 @@ function calHcActivity_(id) {
   }
   (Array.isArray(j.notes) ? j.notes : []).forEach(function (n) { if (n && n.content) add(n.created_at || j.updated_at, "", "Note: " + actText_(n.content, 280), "n"); });
   return { ok: true, sys: "hc", job: id, list: list, errs: errs, seen: {} };
+}
+/** Who booked a ServiceTitan job, when, and for how much: { by, at (ISO), cents (null: not known), how ("summary": the
+ *  amount quoted in the job's summary, "items": the invoice's line items put on before the first appointment — the ones
+ *  the office booked; a later change to one of them moves it out), quote (the summary's words around the amount), n }. */
+function calStBooked_(j, inv, id, k, ppl) {
+  if (!ppl || !Object.keys(ppl).length) { try { ppl = titanPeople_(k, false); } catch (e) { ppl = {}; } }
+  const b = { by: j.createdById != null ? ppl["u" + j.createdById] || ppl[String(j.createdById)] || "" : "", at: calIso_(j.createdOn), cents: null, how: "", quote: "", n: 0 };
+  // 1. the amount quoted in the summary ("quoted $202 including December discount")
+  const sum = stText_(j.summary).replace(/\s+/g, " ");
+  const amt = function (t) { return Math.round(Number(String(t).replace(/,/g, "")) * 100); };
+  const said = /\b(?:quot|book|pric|total|estimat|charg|agreed|for)\w*\b[^$]{0,40}\$\s?(\d[\d,]*(?:\.\d{1,2})?)/i.exec(sum);
+  const all = sum.match(/\$\s?\d[\d,]*(?:\.\d{1,2})?/g) || [];
+  const hit = said ? said[1] : all.length === 1 ? all[0].replace(/[$\s]/g, "") : "";
+  if (hit && amt(hit) > 0) {
+    const at = sum.indexOf(hit);
+    b.cents = amt(hit); b.how = "summary";
+    b.quote = (at > 50 ? "…" : "") + sum.slice(Math.max(0, at - 50), at + hit.length + 40).trim() + (at + hit.length + 40 < sum.length ? "…" : "");
+    return b;
+  }
+  // 2. the line items on the invoice before the first appointment (what the office put on when booking)
+  const items = inv && Array.isArray(inv.items) ? inv.items.filter(Boolean) : [];
+  if (!items.length) return b;
+  const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: id, pageSize: 20 }, k, 1);
+  const starts = ap.error ? [] : ap.list.map(function (a) { return a && Date.parse(a.start); }).filter(function (t) { return isFinite(t); });
+  if (!starts.length) return b;
+  const first = Math.min.apply(null, starts);
+  const before = items.filter(function (it) { const t = Date.parse(it.modifiedOn || it.createdOn || ""); return isFinite(t) && t < first; });
+  if (!before.length) return b;
+  b.cents = before.reduce(function (s2, it) { return s2 + Math.round((Number(it.total != null ? it.total : Number(it.price) * (Number(it.quantity) || 1)) || 0) * 100); }, 0);
+  b.how = "items"; b.n = before.length;
+  return b;
 }
 /** A Housecall Pro estimate: its options (name, total, approved/declined, line items), the visit, the client. */
 function calHcEstimate_(id, tz) {
