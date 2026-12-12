@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 271;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 272;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7528,7 +7528,10 @@ const fileKind_ = (name, type) => { for (let i = 0; i < FILE_KINDS.length; i++) 
 function finderFiles_(req) {
   const hc = /^[A-Za-z0-9_-]{1,80}$/.test(String(req.hc || "")) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
   if (!hc && !st) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "ffiles_" + hc + "_" + st;
+  // the jobs a page needs (a job page: its visits' jobs), read even when the client has more jobs than are read
+  const want = (Array.isArray(req.jobs) ? req.jobs : []).map(function (x) { return x && /^\d{1,15}$/.test(String(x.id)) ? { id: String(x.id), proj: /^\d{1,15}$/.test(String(x.proj || "")) ? String(x.proj) : "" } : null; })
+    .filter(Boolean).slice(0, 30);
+  const cache = CacheService.getScriptCache(), ck = "ffiles_" + hc + "_" + st + (want.length ? "_" + want.map(function (x) { return x.id; }).sort().join(".").slice(0, 120) : "");
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), files: [], errs: [], more: 0 };
@@ -7537,7 +7540,7 @@ function finderFiles_(req) {
   if (hc) w.push({ sys: "hc", path: "/customers/" + encodeURIComponent(hc), query: ex },
     { sys: "hc", path: "/jobs", query: Object.assign({ customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" }, ex) },
     { sys: "hc", path: "/estimates", query: Object.assign({ customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" }, ex) });
-  if (st) w.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1 } });
+  if (st) w.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1, sort: "-CreatedOn" } });   // (the newest: a client with hundreds of jobs)
   const got = fetchMix_(w, k);
   const add = function (sys, a, where, job, day0, proj) {
     if (!a || a.id == null) return;
@@ -7559,6 +7562,8 @@ function finderFiles_(req) {
         .sort(function (x, y) { return String(y.createdOn || "").localeCompare(String(x.createdOn || "")); });
       if (jobs.length > FIND_ST_JOBS) out.more = jobs.length;
       const use = jobs.slice(0, FIND_ST_JOBS);
+      want.forEach(function (x) { if (!use.some(function (j) { return String(j.id) === x.id; })) use.push({ id: x.id, jobNumber: "", projectId: x.proj, createdOn: "" }); });
+      out.read = use.map(function (j) { return String(j.id); });   // (whose files were read: a page knows its job's are in)
       const ar = fetchMix_(use.map(function (j) { return { sys: "st", path: "/forms/v2/tenant/{tenant}/jobs/" + j.id + "/attachments", query: { pageSize: 200, page: 1 } }; }), k);
       ar.forEach(function (r, i) {
         if (r.error) { if (out.errs.indexOf(r.error === "st_forbidden" ? "st_forms" : "st") === -1) out.errs.push(r.error === "st_forbidden" ? "st_forms" : "st"); return; }
