@@ -3375,6 +3375,17 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 :root[data-theme="dark"] .gh-r[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); } :root[data-theme="dark"] .gh-dh { color: var(--ink); border-color: var(--line); } :root[data-theme="dark"] .gh-hit { border-color: var(--line); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gh-q, :root:not([data-theme="light"]) .gh-r { background: var(--surface); color: var(--ink); border-color: var(--line); } :root:not([data-theme="light"]) .gh-seg { border-color: var(--line); }
   :root:not([data-theme="light"]) .gh-r[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); } :root:not([data-theme="light"]) .gh-dh { color: var(--ink); border-color: var(--line); } :root:not([data-theme="light"]) .gh-hit { border-color: var(--line); } }
+/* the job page's Activity (as ServiceTitan's History) */
+.jp-act-tabs { display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 6px 0 10px; width: fit-content; max-width: 100%; }
+.jp-act-tab { font: inherit; font-size: 12.5px; border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--ink); padding: 5px 12px; cursor: pointer; }
+.jp-act-tab:last-child { border-right: 0; } .jp-act-tab[aria-selected="true"] { background: rgba(127, 127, 127, .16); font-weight: 600; }
+.jp-act-list { list-style: none; margin: 0; padding: 0; } .jp-act-i { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.jp-act-i:last-child { border-bottom: 0; } .jp-act-i small { display: block; margin-top: 1px; }
+.jp-act-av { width: 30px; height: 30px; border-radius: 4px; background: #d9dde3; color: #5f6368; display: grid; place-items: center; font-size: 11px; font-weight: 600; }
+.jp-act-i.k-p .jp-act-av { background: #e8f0fe; color: #174ea6; } .jp-act-i.k-i .jp-act-av { background: #e6f4ea; color: #137333; } .jp-act-i.k-n .jp-act-av { background: #fef7e0; color: #b06000; }
+:root[data-theme="dark"] .jp-act-av { background: rgba(255, 255, 255, .1); color: var(--ink); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .jp-act-av { background: rgba(255, 255, 255, .1); color: var(--ink); } }
+.jp-act-miss { margin-top: 8px; } .jp-act-about { margin-top: 8px; font-size: 12.5px; } .jp-act-about summary { cursor: pointer; color: var(--muted); }
 /* a job as a page (Housecall Pro's job page) */
 .jobpg { position: fixed; inset: 0; z-index: 900; background: #f6f7f9; display: flex; flex-direction: column; font-family: Roboto, "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #202124; font-size: 13px; }
 .jp-top { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: #fff; border-bottom: 1px solid #e3e5e8; flex-wrap: wrap; }
@@ -10419,7 +10430,7 @@ function calList(d, days, list) {
 /* ---- A job or an estimate as a page here, as Housecall Pro's job page: the visits as tabs; the client on the left; the
    steps (scheduled, on the way, started, finished, invoiced, paid), who was on it and how long, the invoice and every line
    item with its description, the totals and notes in the middle; the fields, tags and photos on the right. ---- */
-const calJob = { data: {}, err: {}, busy: "", ev: null, key: "", vi: {} };
+const calJob = { data: {}, err: {}, busy: "", ev: null, key: "", vi: {}, act: {}, actErr: {}, actBusy: new Set(), actKind: "all" };
 /** A note's time. One read before script 263 was cut short and lost its time zone ("…T15:31:22.44333"): that's UTC. */
 function calNoteAt(v) {
   const x = String(v || "").trim();
@@ -10476,6 +10487,46 @@ function calJobFiles(d, z, V, key) {
           h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length}${whole ? ` · ${[...new Set(fs.map(f => { const v = visitOf(f); return v ? `#${v.num || v.invNum}` : ""; }).filter(Boolean))].join(", ")}` : ""}` })),
           h("div", { class: "ff-grid" }, fs.map(f => findTile(f, order))))),
     !titanCan() ? null : h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›"));
+}
+/** The job page's Activity: everything that happened on the job, newest first (ServiceTitan's History as near as its API
+ *  has it; Housecall Pro: what its API has). Read when the page opens; tabs by kind. */
+const ACT_API = 268;   // the Google script that reads it
+const ACT_KINDS = [["all", "All"], ["e", "Events"], ["i", "Invoice"], ["s", "Estimates"], ["p", "Payments"], ["n", "Notes"], ["f", "Files"]];
+const ACT_ERRS = { history: "job history", assignments: "technicians assigned", appointments: "appointments", invoice: "the invoice", estimates: "estimates", notes: "notes", files: "files (Forms scope)", payments: "payments" };
+async function calActLoad(sys, job, fresh) {
+  const k = `${sys}|${job}`;
+  if (calJob.actBusy.has(k)) return;
+  calJob.actBusy.add(k); delete calJob.actErr[k];
+  if ($("jobPg")) calJobDraw();
+  try { calJob.act[k] = await api("calActivity", { sys, job, fresh: !!fresh }, 120000); }
+  catch (e) { calJob.actErr[k] = titanDayErr(e); }
+  calJob.actBusy.delete(k);
+  if ($("jobPg")) calJobDraw();
+}
+function calActEl(sys, job) {
+  if (!job || (apiLevel && apiLevel < ACT_API)) return null;
+  const k = `${sys}|${job}`, a = calJob.act[k], err = calJob.actErr[k], busy = calJob.actBusy.has(k);
+  if (!a && !err && !busy) setTimeout(() => calActLoad(sys, job), 0);
+  const list = a && a.ok ? a.list || [] : [], kinds = new Set(list.map(x => x[3]));
+  const on = kinds.has(calJob.actKind) ? calJob.actKind : "all", shown = on === "all" ? list : list.filter(x => x[3] === on);
+  const when = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${fmtTime(d)}`; };
+  const seen = a && a.seen && a.seen.history;
+  return h("section", { class: "jp-card jp-act", id: "jpAct" },
+    h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Activity${list.length ? ` · ${list.length}` : ""}` }),
+      h("button", { class: "btn small", type: "button", id: "jpActAgain", disabled: busy, onclick: () => calActLoad(sys, job, true) }, busy ? "Reading…" : "Read again")),
+    list.length ? h("div", { class: "jp-act-tabs", role: "tablist" }, ACT_KINDS.filter(([kk]) => kk === "all" || kinds.has(kk)).map(([kk, label]) =>
+      h("button", { type: "button", role: "tab", class: "jp-act-tab", "data-k": kk, "aria-selected": String(on === kk), onclick: () => { calJob.actKind = kk; calJobDraw(); } },
+        `${label} (${kk === "all" ? list.length : list.filter(x => x[3] === kk).length})`))) : null,
+    !a && !err ? h("p", { class: "loading", text: "Reading everything that happened on this job…" })
+      : err ? h("p", { class: "dlg-err", text: err })
+      : !a.ok ? h("p", { class: "dlg-err", text: `It couldn't be read: ${titanErr(a)}` })
+      : !list.length ? h("p", { class: "meta", text: "Nothing yet." })
+      : h("ol", { class: "jp-act-list", id: "jpActList" }, shown.map(x => h("li", { class: `jp-act-i k-${x[3]}` },
+          h("span", { class: "jp-act-av", "aria-hidden": "true", text: x[1] ? x[1].split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase() : "·" }),
+          h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }))))),
+    a && a.ok && (a.errs || []).length ? h("p", { class: "meta jp-act-miss", text: `Not read from ${sys === "st" ? "ServiceTitan" : "Housecall Pro"}: ${a.errs.map(e => ACT_ERRS[e] || e).join(", ")}.` }) : null,
+    a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
+      h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item, only its History screen does.` })) : null);
 }
 function calJobClose() { const x = $("jobPg"); if (x) x.remove(); }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
@@ -10563,7 +10614,8 @@ function calJobDraw() {
       (d.tags || []).length ? h("div", { class: "ch-tags" }, d.tags.map(t => h("i", { text: t }))) : h("p", { class: "meta", text: "None." }));
     const files = d.job && (!est || d.estJob) ? calJobFiles(d, z, V, key) : null;
     body = h("div", { class: "jp-body" }, tabs,
-      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, fields, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps, who, ...[].concat(work), notes)));
+      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, fields, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps, who, ...[].concat(work), notes,
+        calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || "")))));
   }
   const pg = h("div", { class: "jobpg hub-ov", id: "jobPg", role: "dialog", "aria-label": `${word} ${num}`, onkeydown: e => { if (e.key === "Escape") calJobClose(); } }, bar, body);
   if (old) old.replaceWith(pg); else document.body.appendChild(pg);
@@ -30499,7 +30551,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 480;                   // the same number as sw.js's CACHE ("voda-fleet-v480"): both go up with every change
+const APP_BUILD = 481;                   // the same number as sw.js's CACHE ("voda-fleet-v481"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
