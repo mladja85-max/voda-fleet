@@ -3436,6 +3436,18 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .jp-bk-one .jp-vs-wrap { margin-top: 0; border-top: 0; padding-top: 0; width: fit-content; max-width: 100%; } .jp-bk-one .jp-vs-tbl { width: auto; min-width: min(100%, 480px); } .jp-bk-one .jp-vs-tbl .n { width: auto; } .jp-bk-one .jp-vs-tbl td:first-child { padding-right: 24px; }
 @media (max-width: 900px) { .jp-bk-grid { grid-template-columns: 1fr; } .jp-bk-one .jp-vs-wrap { width: auto; } .jp-bk-one .jp-vs-tbl { width: 100%; } }
 @media (max-width: 600px) { .jp-vs-tbl { font-size: 12px; } .jp-vs-tbl td, .jp-vs-tbl th { padding: 4px 3px; } .jp-vs-tbl .n { padding-left: 8px; } }
+.jp-bk-grid.has-sales { grid-template-columns: minmax(200px, 240px) max-content minmax(260px, 1fr); }
+.jp-bk-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr); gap: 8px 28px; align-items: start; }
+.jp-sale-pan { display: grid; gap: 4px; align-content: start; border-left: 1px solid var(--line); padding-left: 20px; min-width: 0; } .jp-sale-pan .jp-sub { margin: 0 0 2px; } .jp-sale-ph { margin-top: 10px !important; }
+.jp-sale-past { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; padding-right: 4px; } .jp-sale-pv { border-top: 1px solid var(--line); padding-top: 5px; } .jp-sale-pv small { display: block; line-height: 1.35; }
+.jp-sale-no { margin: 2px 0 0; }
+.jp-sale { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 12.5px; }
+.jp-sale-f { padding: 2px 8px; border-radius: 5px; } .jp-sale-f a { color: inherit; text-decoration: underline; }
+.jp-sale-f.ok { background: var(--ok-bg); color: var(--ok); } .jp-sale-f.no { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); }
+.jp-sale-f.of { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); } .jp-sale-f.mi { background: color-mix(in srgb, #e0a100 18%, transparent); color: #9a6b00; }
+.jp-sale-ctl { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; cursor: pointer; } .jp-sale-amt { width: 92px; padding: 3px 6px; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--card, transparent); color: inherit; }
+@media (max-width: 1280px) { .jp-bk-grid.has-sales { grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); } .jp-bk-grid.has-sales .jp-sale-pan { grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; } }
+@media (max-width: 900px) { .jp-bk-grid.has-sales, .jp-bk-two { grid-template-columns: 1fr; } .jp-bk-two .jp-sale-pan { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; } }
 .jp-vs-tbl .jp-vs-this { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .jp-vs-wrap:not(.jp-open) .jp-more, .jp-lines:not(.jp-open) > .jp-more { display: none; }
 .jp-fold { display: block; width: 100%; margin-top: 6px; padding: 7px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; } .jp-fold:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
@@ -10449,7 +10461,7 @@ function calList(d, days, list) {
 /* ---- A job or an estimate as a page here, as Housecall Pro's job page: the visits as tabs; the client on the left; the
    steps (scheduled, on the way, started, finished, invoiced, paid), who was on it and how long, the invoice and every line
    item with its description, the totals and notes in the middle; the fields, tags and photos on the right. ---- */
-const calJob = { data: {}, err: {}, busy: "", ev: null, key: "", vi: {}, act: {}, actErr: {}, actBusy: new Set(), actKind: "all", fAsked: new Set() };
+const calJob = { data: {}, err: {}, busy: "", ev: null, key: "", vi: {}, act: {}, actErr: {}, actBusy: new Set(), actKind: "all", fAsked: new Set(), sales: {}, salesErr: {}, salesBusy: new Set(), saleSaving: new Set() };
 /** A note's time. One read before script 263 was cut short and lost its time zone ("…T15:31:22.44333"): that's UTC. */
 function calNoteAt(v) {
   const x = String(v || "").trim();
@@ -10527,6 +10539,92 @@ function calJobFiles(d, z, V, key) {
 const ACT_API = 268;   // the Google script that reads it (269: files left out, login names, the invoice's status)
 const ACT_KINDS = [["all", "All"], ["e", "Events"], ["i", "Invoice"], ["s", "Estimates"], ["p", "Payments"], ["n", "Notes"]];
 const ACT_ERRS = { history: "job history", assignments: "technicians assigned", appointments: "appointments", invoice: "the invoice", estimates: "estimates", notes: "notes", files: "files (Forms scope)", payments: "payments" };
+/* ---------- A technician's sales on a visit: each add-on checked against the address's past 2 years (both CRMs) ----------
+   On the invoice: under each line, booked / the same as before / a possible sale (an Admin ticks it and can change the
+   amount it counts for). Beside Booked: the technician's sales on the visit, and every visit to the address in 2 years. */
+const SALE_API = 275;
+async function calSalesLoad(job, fresh) {
+  if (!job || calJob.salesBusy.has(job)) return;
+  calJob.salesBusy.add(job); delete calJob.salesErr[job];
+  try { calJob.sales[job] = await api("calSales", { sys: "st", job, fresh: !!fresh }, 120000); }
+  catch (e) { calJob.salesErr[job] = titanDayErr(e); }
+  calJob.salesBusy.delete(job);
+  if ($("jobPg")) calJobDraw();
+}
+/** This visit's sales check (read when first needed): { ok, lines, past, … } or null (not yet / not a ServiceTitan job). */
+function calSalesOf(z, est) {
+  if (!z || z.sys !== "st" || !z.job || est || (apiLevel && apiLevel < SALE_API)) return null;
+  const d = calJob.sales[z.job];
+  if (!d && !calJob.salesErr[z.job] && !calJob.salesBusy.has(z.job)) setTimeout(() => calSalesLoad(z.job), 0);
+  return d || null;
+}
+const SALE_WORD = { booked: "Booked by the office · not a tech sale", more: "More of a booked service · not a sale" };
+const saleDay = d => (d ? new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "");
+const saleAreas = a => (a && a.length ? a.map(x => x[0].toUpperCase() + x.slice(1)).join(", ") : "");
+/** Where it was done before: "#26011 ↗ · Mar 12, 2025 (Bedroom, Basement)". */
+function saleRef(r) {
+  if (!r) return null;
+  return h("span", null, saleLink(r), ` · ${saleDay(r.day)}${r.areas && r.areas.length ? ` (${saleAreas(r.areas)})` : ""}`);
+}
+function saleLink(p) {
+  const href = p.sys === "hc" ? (p.id ? findHcUrl("jobs", p.id) : "") : p.id ? titanHref(`EditInvoice/${p.id}`) : "";
+  return href ? h("a", { href, target: p.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", text: `#${p.num || "–"} ↗` }) : h("span", { text: `#${p.num || "–"}` });
+}
+/** The flag under a line item of the invoice (and, for a possible sale, the Admin's tick and amount). */
+function saleFlagEl(l, sd, z) {
+  if (!l || !l.flag) return null;
+  const cls = { booked: "of", more: "no", repeat: "no", check: "mi", sale: "ok" }[l.flag] || "no";
+  const words = l.flag === "repeat" ? ["Not a sale · same as before: ", saleRef(l.ref)]
+    : l.flag === "check" ? [`Had ${l.label.toLowerCase()} here before (`, saleRef(l.ref), `) · ${l.areas.length ? "their areas" : "areas"} not listed: check`]
+    : l.flag === "sale" ? [`✓ Possible sale · ${l.areas.length ? `${saleAreas(l.areas)}: ` : ""}no ${l.label.toLowerCase()} here in 2 years${l.ref ? "" : ""}`]
+    : [SALE_WORD[l.flag] || ""];
+  const tag = h("span", { class: `jp-sale-f ${cls}` }, ...words);
+  if (l.flag !== "sale" && l.flag !== "check") return h("div", { class: "jp-sale", "data-item": l.id }, tag);
+  const k = l.kept, money = c => lbCash((c || 0) / 100);
+  if (!isAdmin()) return h("div", { class: "jp-sale", "data-item": l.id }, tag,
+    h("span", { class: "jp-sale-st meta", text: k && k.ok ? `Approved as a sale: ${money(k.cents)}${k.by ? ` · ${k.by}` : ""}` : "Not approved yet" }));
+  const key = `${z.job}|${l.id}`, busy = calJob.saleSaving.has(key);
+  const amt = h("input", { class: "jp-sale-amt", type: "number", min: "0", step: "0.01", inputmode: "decimal", "aria-label": "The sale's amount", value: ((k ? k.cents : l.cents) / 100).toFixed(2), disabled: busy });
+  const box = h("input", { type: "checkbox", class: "jp-sale-ok", checked: !!(k && k.ok), disabled: busy });
+  const save = async () => {
+    const cents = Math.round((Number(amt.value) || 0) * 100);
+    if (cents < 0) { amt.value = "0.00"; return; }
+    calJob.saleSaving.add(key); st.textContent = "Saving…";
+    try {
+      const r = await api("techSaleSet", { sys: "st", job: z.job, item: l.id, name: l.name, ok: box.checked, cents, techs: (z.techs || []).map(t => t[0]) });
+      l.kept = r.kept; st.textContent = "Saved ✓";
+    } catch (e) { st.textContent = `Not saved: ${errText(e, "try again")}`; }
+    calJob.saleSaving.delete(key);
+    setTimeout(() => { if ($("jobPg")) calJobDraw(); }, 600);
+  };
+  box.onchange = save; amt.onchange = () => { if (box.checked) save(); };
+  const st = h("span", { class: "jp-sale-st meta", text: k ? (k.ok ? `Approved${k.by ? ` · ${k.by}` : ""}` : `Not approved${k.by ? ` · ${k.by}` : ""}`) : "" });
+  return h("div", { class: "jp-sale", "data-item": l.id }, tag,
+    h("label", { class: "jp-sale-ctl" }, box, h("span", { text: "Approve as sale" })), h("label", { class: "jp-sale-ctl" }, h("span", { text: "$" }), amt), st);
+}
+/** Beside Booked: the technician's sales on this visit and every visit to the address in 2 years (with links). */
+function salePanelEl(sd, z) {
+  const err = calJob.salesErr[z.job], busy = calJob.salesBusy.has(z.job), money = c => lbCash((c || 0) / 100);
+  if (!sd) return h("div", { class: "jp-sale-pan", id: "jpSales" }, err ? h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${err}` }) : h("p", { class: "loading", text: busy ? "Reading the past 2 years at this address…" : "" }));
+  if (!sd.ok) return h("div", { class: "jp-sale-pan", id: "jpSales" }, h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${titanErr(sd)}` }));
+  if (sd.skip) return null;   // (Restoration and Repairs: not checked for technicians' sales)
+  const L = sd.lines || [], pend = L.filter(l => (l.flag === "sale" || l.flag === "check") && !(l.kept && l.kept.ok));
+  const ok = L.filter(l => l.kept && l.kept.ok), no = L.filter(l => l.flag === "repeat" || l.flag === "more");
+  const techs = (z.techs || []).map(t => t[0]).join(", ");
+  const P = sd.past || [];
+  return h("div", { class: "jp-sale-pan", id: "jpSales" },
+    h("h4", { class: "jp-sub", text: `Technician sale${techs ? ` · ${techs}` : ""}` }),
+    h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Approved as sales" }), h("b", { class: ok.length ? "jp-up" : "", id: "jpSaleOk", text: money(ok.reduce((a, l) => a + l.kept.cents, 0)) })),
+    pend.length ? h("div", { class: "jp-prow" }, h("span", { class: "meta", text: `To check: ${pend.length} possible sale${pend.length === 1 ? "" : "s"}` }), h("b", { text: money(pend.reduce((a, l) => a + l.cents, 0)) })) : null,
+    no.length ? h("p", { class: "meta jp-sale-no", text: `Not counted: ${no.map(l => `${l.label} (${l.flag === "more" ? "more of a booked service" : `same as ${saleDay(l.ref && l.ref.day)}`})`).join(", ")}` }) : null,
+    !L.some(l => l.flag) ? h("p", { class: "meta", text: "No add-ons to check on this visit." }) : null,
+    h("h4", { class: "jp-sub jp-sale-ph", text: `${sd.addr || "This address"} · past 2 years · ${P.length}` }),
+    P.length ? h("div", { class: "jp-sale-past", id: "jpSalePast" }, P.map(p => h("div", { class: "jp-sale-pv" },
+      h("div", { class: "jp-prow" }, h("span", null, saleLink(p), h("span", { class: "meta", text: ` · ${saleDay(p.day)} · ${p.sys === "hc" ? "Housecall Pro" : "ServiceTitan"}` })), h("b", { text: p.cents ? money(p.cents) : "" })),
+      h("small", { class: "meta", text: (p.items || []).length ? p.items.map(x => `${x[0]}${x[1] && x[1].length ? ` (${saleAreas(x[1])})` : ""}`).filter((x, i, a) => a.indexOf(x) === i).join(" · ") : "Nothing to compare on it" }))))
+      : h("p", { class: "meta", text: "No visits here in the past 2 years." }),
+    sd.read && (sd.read.errs || []).length ? h("p", { class: "meta", text: `Not read: ${[...new Set(sd.read.errs)].map(x => x === "hc" ? "Housecall Pro" : "ServiceTitan").join(", ")}.` }) : null);
+}
 async function calActLoad(sys, job, fresh) {
   const k = `${sys}|${job}`;
   if (calJob.actBusy.has(k)) return;
@@ -10584,6 +10682,8 @@ function calJobDraw() {
   else {
     const P = d.proj && Array.isArray(d.proj.visits) && d.proj.visits.length ? d.proj : { visits: [{ sys: d.sys, job: d.job, num: d.num, inv: d.id, invNum: d.num, day: d.day, days: d.visits || [], st: d.status, win: "", omw: "", arr: "", done: "", on: 0, techs: [], cents: d.cents, due: d.due, lines: d.lines, cur: true }] };
     const V = P.visits, cur = Math.max(0, V.findIndex(z => z.cur)), vi = Math.min(V.length - 1, calJob.vi[key] == null ? cur : calJob.vi[key]), z = V[vi];
+    // technicians' sales: ServiceTitan's Cleaning jobs (Restoration and Repairs aren't checked: the page as it was)
+    const saleOn = !!(z && z.sys === "st" && z.job && !est && !(apiLevel && apiLevel < SALE_API) && !/restor|reconstr|repair|water|mold/i.test(d.bu || "")), sd = saleOn ? calSalesOf(z, est) : null, salePan = saleOn ? salePanelEl(sd, z) : null;
     // a visit picked: the title and "Open in …" are that visit's job (not the one opened from the Calendar)
     if (V.length > 1 && z && z.job && !est) {
       title.firstChild.textContent = `${word.toUpperCase()} #${z.num || z.invNum || num}`;
@@ -10656,14 +10756,24 @@ function calJobDraw() {
           h("td", { text: z.done ? "Done" : z.arr ? "Working" : z.omw ? "On the way" : "Assigned" }), h("td", { class: "n", text: t[1] ? findVisitTime(t[1]) : "–" })))))
         : h("p", { class: "meta", text: "No one assigned." }));
     // the line items (Housecall Pro's way: the name, qty, unit price, amount; the description under it)
-    const linesEl = ls => ls.length ? h("div", { class: "jp-lines" }, ls.map((l, i) => h("div", { class: "jp-li" + (l.c ? "" : " zero") + (i >= JP_FOLD ? " jp-more" : "") },
+    const linesEl = (ls, flag) => ls.length ? h("div", { class: "jp-lines" }, ls.map((l, i) => h("div", { class: "jp-li" + (l.c ? "" : " zero") + (i >= JP_FOLD ? " jp-more" : "") },
       h("div", { class: "jp-lrow" }, h("div", { class: "jp-lname" }, l.code ? h("span", { class: "inv-code", text: `${l.code} ` }) : null, l.name, l.n > 1 ? h("span", { class: "meta", text: ` × ${l.n}` }) : null),
         h("div", { class: "jp-lnum" }, h("small", { text: "Qty" }), fmt(Math.round((Number(l.qty) || 0) * 100) / 100)), h("div", { class: "jp-lnum" }, h("small", { text: "Unit price" }), money(l.unit)),
         h("div", { class: "jp-lnum jp-lamt" }, h("small", { text: "Amount" }), money(l.c))),
-      l.desc && l.desc !== l.name ? h("div", { class: "jp-ldesc", text: l.desc }) : null)), jpFoldBtn(ls.length, "line items")) : h("p", { class: "meta", text: "No line items." });
+      l.desc && l.desc !== l.name ? h("div", { class: "jp-ldesc", text: l.desc }) : null, flag ? flag(l) : null)), jpFoldBtn(ls.length, "line items")) : h("p", { class: "meta", text: "No line items." });
+    // each line's sales check (matched by its name and amount, each used once)
+    const saleUsed = new Set(), saleFor = l => {
+      const full = l.code ? `${l.code} - ${l.name}` : l.name, x = sd && sd.ok ? (sd.lines || []).find(y => !saleUsed.has(y) && y.name === full && y.cents === l.c) : null;
+      if (x) saleUsed.add(x);
+      return x ? saleFlagEl(x, sd, z) : null;
+    };
     const ls = findInvLines(z.cur && d.lines && d.lines.length ? d.lines : z.lines || []), sub = ls.reduce((a, l) => a + (l.c || 0), 0);
     // Booked vs now, line by line (a sold estimate's items against the invoice's now): full width under the row
     if (bkGrid) bkGrid.appendChild(calBookedVs(E, bkLs(), money, bkThis()));
+    // beside Booked (its empty space): the technician's sales on the visit and every visit to the address in 2 years
+    if (salePan && bkGrid) { bkGrid.appendChild(salePan); bkGrid.classList.add("has-sales"); }
+    else if (salePan && bookBox) { const main = h("div", { class: "jp-bk-main" }, ...[...bookBox.children].slice(1)); bookBox.append(h("div", { class: "jp-bk-two" }, main, salePan)); }
+    const bookCard = bookBox || (salePan ? h("section", { class: "jp-card jp-booked", id: "jpSalesCard" }, h("h3", { class: "jp-h" }, calIco("u"), "Past visits here"), salePan) : null);
     const money3 = (k, v, cls) => h("div", { class: "jp-sum" + (cls ? ` ${cls}` : "") }, h("span", { text: k }), h("b", { text: v }));
     const work = est
       ? (d.options || []).map((o, i) => h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
@@ -10674,7 +10784,7 @@ function calJobDraw() {
       : [h("section", { class: "jp-card", id: "jpInv" }, h("h3", { class: "jp-h" }, "Invoice ", z.inv ? h("a", { href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", class: "jp-inum", text: `#${z.invNum || z.num}` }) : h("span", { class: "meta", text: "not yet" }),
             z.due > 0 ? h("span", { class: "jp-pill d", text: `Due ${money(z.due)}` }) : z.inv && z.cents ? h("span", { class: "jp-pill ok", text: "Paid" }) : null,
             sentKnown && !sent ? h("span", { class: "jp-pill x", id: "jpNotSent", text: "Not sent" }) : null),
-          h("h4", { class: "jp-sub", text: "Line items" }), linesEl(ls),
+          h("h4", { class: "jp-sub", text: "Line items" }), linesEl(ls, saleFor),
           h("div", { class: "jp-sums" }, money3("Subtotal", money(sub)), z.cents && Math.abs(z.cents - sub) > 1 ? money3("Tax & discounts", money(z.cents - sub)) : null, money3("Total", money(z.cents || sub), "jp-tot"), z.inv ? money3("Amount due", money(z.due), z.due > 0 ? "jp-due" : "") : null)),
         V.length > 1 ? h("p", { class: "meta jp-proj", text: `All ${V.length} visits: ${money(P.cents)}${P.due ? ` · due ${money(P.due)}` : ""}` }) : null];
     const notes = h("section", { class: "jp-card", id: "jpNotes" }, h("h3", { class: "jp-h", text: "Private notes" }),
@@ -10690,7 +10800,7 @@ function calJobDraw() {
     const files = d.job && (!est || d.estJob) ? calJobFiles(d, z, V, key) : null;
     body = h("div", { class: "jp-body" }, tabs,
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, who, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
-        bookBox, ...[].concat(work), notes,
+        bookCard, ...[].concat(work), notes,
         calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || "")))));
   }
   // (Esc: the document's own listener — a photo open over the page closes first, the page stays)
@@ -30681,7 +30791,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 495;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 497;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
