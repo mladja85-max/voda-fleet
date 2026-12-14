@@ -3380,7 +3380,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .bdm-tw { overflow-x: auto; } .bdm-tbl { width: 100%; border-collapse: collapse; font-size: 13px; } .bdm-tbl th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .bdm-tbl td { padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; } .bdm-tbl .n { text-align: right; white-space: nowrap; }
 .bdm-type { cursor: pointer; } .bdm-type:hover, .bdm-type.on { background: color-mix(in srgb, var(--accent) 6%, transparent); } .bdm-open > td { padding: 4px 0 10px 18px; background: color-mix(in srgb, var(--accent) 3%, transparent); }
-.bdm-lead-a { color: inherit; text-decoration: none; } .bdm-lead-a:hover b, .bdm-lead-a:focus-visible b { text-decoration: underline; }
+.bdm-lead-a { color: inherit; text-decoration: none; } .bdm-num, .bdm-day { white-space: nowrap; } .bdm-id { font-variant-numeric: tabular-nums; } .bdm-lead-a:hover b, .bdm-lead-a:focus-visible b { text-decoration: underline; }
 .bdm-tag { display: inline-block; margin: 0 4px 2px 0; padding: 1px 7px; border-radius: 5px; font-size: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); white-space: nowrap; } .bdm-tag.none { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
 .bdm-rate { display: flex; align-items: center; gap: 8px; min-width: 130px; } .bdm-barx { flex: 1; height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 15%, transparent); overflow: hidden; min-width: 60px; } .bdm-barx i { display: block; height: 100%; background: var(--ok); }
 .bdm-st { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 12px; } .bdm-st.o { background: color-mix(in srgb, #e0a100 18%, transparent); color: #9a6b00; } .bdm-st.w { background: var(--ok-bg); color: var(--ok); } .bdm-st.x { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
@@ -10224,21 +10224,23 @@ const bdmMoney = c => lbMoney((c || 0) / 100);
 const bdmSt = { open: ["Open", "o"], won: ["Converted", "w"], dismissed: ["Dismissed", "x"] };
 function bdmLeadRow(l, today, fu) {
   const late = l.st === "open" && l.fu && l.fu < today, due = l.st === "open" && l.fu && l.fu <= today;
+  const lead = { href: titanHref(`lead/${encodeURIComponent(l.id)}`), target: titanTarget(), rel: "noopener noreferrer", title: "Open the lead in ServiceTitan" };
+  // Lead #, Customer, Type, Status, Follow-up, Job · won $ (Follow-ups: Last note), Notes, Created
   return h("tr", { class: "bdm-lead" + (late ? " late" : "") },
-    h("td", null, h("a", { class: "bdm-lead-a", href: titanHref(`lead/${encodeURIComponent(l.id)}`), target: titanTarget(), rel: "noopener noreferrer", title: "Open the lead in ServiceTitan" },
-        h("b", { text: l.cust || `Lead ${l.id}` })), h("small", { class: "meta", text: ` · #${l.id}${l.camp ? ` · ${l.camp}` : ""}` })),
+    h("td", { class: "bdm-num" }, h("a", Object.assign({ class: "bdm-lead-a bdm-id" }, lead), `#${l.id}`)),
+    h("td", null, h("a", Object.assign({ class: "bdm-lead-a" }, lead), h("b", { text: l.cust || `Lead ${l.id}` })), l.camp ? h("small", { class: "meta", text: ` · ${l.camp}` }) : null),
     h("td", null, bdmTypes(l).map(t => h("span", { class: "bdm-tag" + (t === BDM_NONE ? " none" : ""), text: t }))),
-    h("td", { text: lbDayText(l.day).replace(/, \d{4}$/, "") }),
     h("td", null, h("span", { class: `bdm-st ${bdmSt[l.st][1]}`, text: bdmSt[l.st][0] })),
-    h("td", { class: "n", text: l.notes == null ? "–" : String(l.notes) }),
     h("td", { class: due ? "bdm-due" : "", text: l.st !== "open" ? "" : l.fu ? (l.fu === today ? "Today" : lbDayText(l.fu).replace(/, \d{4}$/, "")) : "None set" }),
     fu ? h("td", { class: "bdm-note-c" }, l.last ? [h("small", { class: "meta", text: `${lbDayText(l.last[0]).replace(/, \d{4}$/, "")}${l.last[1] ? ` · ${l.last[1]}` : ""}: ` }), l.last[2]] : h("span", { class: "meta", text: "–" }))
       : h("td", { class: "n" }, l.job ? h("a", { href: titanJobUrl(l.job.id), target: titanTarget(), rel: "noopener noreferrer", text: `#${l.job.num} ↗` }) : null,
-        l.job ? h("b", { class: "bdm-won", text: ` ${bdmMoney(l.cents)}` }) : null));
+        l.job ? h("b", { class: "bdm-won", text: ` ${bdmMoney(l.cents)}` }) : null),
+    h("td", { class: "n", text: l.notes == null ? "–" : String(l.notes) }),
+    h("td", { class: "bdm-day", text: lbDayText(l.day).replace(/, \d{4}$/, "") }));
 }
 function bdmLeadTable(list, today, fu) {
   return h("div", { class: "bdm-tw" }, h("table", { class: "bdm-tbl bdm-leads" },
-    h("thead", null, h("tr", null, ["Lead", "Type", "Created", "Status", "Notes", "Follow-up", fu ? "Last note" : "Job · won $"].map((t, i) => h("th", { class: i === 4 || (i === 6 && !fu) ? "n" : "", text: t })))),
+    h("thead", null, h("tr", null, ["Lead #", "Customer", "Type", "Status", "Follow-up", fu ? "Last note" : "Job · won $", "Notes", "Created"].map((t, i) => h("th", { class: (i === 5 && !fu) || i === 6 ? "n" : "", text: t })))),
     h("tbody", null, list.map(l => bdmLeadRow(l, today, fu)))));
 }
 function renderBdm() {
@@ -31074,7 +31076,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 513;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 514;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
