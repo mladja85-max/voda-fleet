@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 286;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 287;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -503,6 +503,12 @@ function doPost(e) {
       case "bdm":         // BDM (business development): ServiceTitan's leads in some days, by their kind (tag), won or not
         if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(bdm_(req));
+      case "prodRecSave": // a job's page › Production: what was typed for its technicians, kept with the invoice as it was then
+        if (!canJobProd_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return prodRecSave_(req, user); }));
+      case "prodRecs":    // a job's Production records (newest first); with no job: the latest one of every job (Price changes to check)
+        if (!canJobProd_(user) && user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(prodRecs_(req));
       case "calSales":    // Calendar › a job's page: each add-on checked against the address's past 2 years (a technician's sale or not)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(calSales_(req));
@@ -7729,6 +7735,53 @@ function bdm_(req) {
   const res = { ok: true, from: from, to: to, at: new Date().toISOString(), leads: leads, more: more, seen: raw[0] ? Object.keys(raw[0]).slice(0, 40) : [] };
   try { const t = JSON.stringify(res); if (t.length < 95000) cache.put(ck, t, 600); } catch (e) { /* only a speed-up */ }
   return res;
+}
+/* ---------- Production records: each Save of a job's Production (or leaving the job with numbers typed) is kept: who, when,
+   the visit's invoice and its line items then, the project's total then, and each technician's numbers (Jobs, Work day,
+   Revenue, # of techs; sales; help). A later price change shows what was saved, so it can be fixed again. ---------- */
+const PREC_SHEET = "Production records", PREC_COLS = ["Id", "System", "Job", "Project jobs", "Day", "Visit $", "Project $", "Line items", "Technicians", "By", "At"];
+const precTxt_ = function (v, n) { return String(v == null ? "" : v).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n); };
+/** { sys, job, jobs: [ids], day, cents, proj, lines: [[name, qty, cents]], techs: [[name, t[4], s[5], help[[name, jobs, $]]]] }. */
+function prodRecSave_(req, user) {
+  const sys = String(req.sys || ""), job = String(req.job || ""), day = String(req.day || "");
+  if (!/^(st|hc)$/.test(sys) || !/^[A-Za-z0-9_-]{1,40}$/.test(job) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { ok: false, error: "bad_request" };
+  const num = function (v) { const n = Number(v); return v == null || v === "" || !isFinite(n) ? null : Math.round(n * 100) / 100; };
+  const jobs = (Array.isArray(req.jobs) ? req.jobs : []).map(String).filter(function (x) { return /^[A-Za-z0-9_-]{1,40}$/.test(x); }).slice(0, 30);
+  if (jobs.indexOf(job) === -1) jobs.unshift(job);
+  const lines = (Array.isArray(req.lines) ? req.lines : []).slice(0, 80).map(function (l) { return [precTxt_(l && l[0], 120), num(l && l[1]), Math.round(Number(l && l[2]) || 0)]; });
+  const techs = (Array.isArray(req.techs) ? req.techs : []).slice(0, 10).map(function (t) {
+    const arr = function (a, n) { return (Array.isArray(a) ? a : []).slice(0, n).map(num); };
+    return [precTxt_(t && t[0], 60), arr(t && t[1], 4), arr(t && t[2], 5),
+      (Array.isArray(t && t[3]) ? t[3] : []).slice(0, 8).map(function (x) { return [precTxt_(x && x[0], 60), num(x && x[1]), num(x && x[2])]; })];
+  }).filter(function (t) { return t[0]; });
+  const at = new Date(), id = Utilities.getUuid().slice(0, 12);
+  const row = [id, sys, job, jobs.join(","), day, Math.round(Number(req.cents) || 0), Math.round(Number(req.proj) || 0), JSON.stringify(lines), JSON.stringify(techs), String(user.name || user.username || ""), at.toISOString()];
+  const sh = pcSheet_(PREC_SHEET, PREC_COLS);
+  sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setNumberFormat("@").setValues([row]);
+  try { CacheService.getScriptCache().remove("prec_idx"); } catch (e) { /* only a speed-up */ }
+  return { ok: true, rec: precOut_(row) };
+}
+function precOut_(r) {
+  const js = function (v) { try { const x = JSON.parse(String(v || "")); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
+  return { id: String(r[0]), sys: String(r[1]), job: String(r[2]), jobs: String(r[3] || "").split(",").filter(String), day: String(r[4]), cents: Number(r[5]) || 0, proj: Number(r[6]) || 0,
+    lines: js(r[7]), techs: js(r[8]), by: String(r[9] || ""), at: r[10] instanceof Date ? r[10].toISOString() : String(r[10] || "") };
+}
+/** { sys, job }: that job's records, newest first (any of the project's jobs: one record covers its project's visit). No job: an
+ *  index of the latest record of each job id { "st|123": [at, by] } (every job of the record's project). */
+function prodRecs_(req) {
+  const rows = pcRows_(PREC_SHEET, PREC_COLS.length).map(precOut_).filter(function (r) { return r.id; });
+  const sys = String(req.sys || ""), job = String(req.job || "");
+  if (job) {
+    const list = rows.filter(function (r) { return r.sys === sys && r.job === job; }).sort(function (a, b) { return b.at.localeCompare(a.at); });
+    return { ok: true, recs: list.slice(0, 10) };
+  }
+  const C = CacheService.getScriptCache();
+  try { const c = C.get("prec_idx"); if (c) return JSON.parse(c); } catch (e) { /* read again */ }
+  const idx = {};
+  rows.forEach(function (r) { r.jobs.concat([r.job]).forEach(function (j) { const k = r.sys + "|" + j; if (!idx[k] || idx[k][0] < r.at) idx[k] = [r.at, r.by]; }); });
+  const out = { ok: true, idx: idx };
+  try { const t = JSON.stringify(out); if (t.length < 95000) C.put("prec_idx", t, 600); } catch (e) { /* too big to keep */ }
+  return out;
 }
 /** A Housecall Pro estimate: its options (name, total, approved/declined, line items), the visit, the client. */
 function calHcEstimate_(id, tz) {
