@@ -1750,7 +1750,7 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
   gap: 4px 16px; align-items: center; padding: 10px 14px 8px; border-top: 1px solid var(--line); border-left: 4px solid var(--due); }
 .price-card:first-child { border-top: 0; }
 .price-card.up { border-left-color: var(--ok); }
-.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } .price-acts { grid-area: act; }
+.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } .price-acts { grid-area: act; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; } .price-hub .ce-ico { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; } .price-hub .ce-ico svg { width: 100%; height: 100%; }
 .price-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .price-inv { font-size: 1rem; } .price-client { font-weight: 700; overflow-wrap: anywhere; }
 .price-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: .78rem; color: var(--muted); }
@@ -20020,6 +20020,12 @@ async function priceLoad(scan) {
 const priceCash = c => lbCash(c / 100);
 const priceNum = w => (/^\d/.test(String(w.inv || "")) ? `#${w.inv}` : String(w.inv || ""));   // a ServiceTitan project: "Project 1501"
 const priceLink = w => hcpLink("job", w.link || w.job, priceNum(w));   // ServiceTitan's: its latest job, in ServiceTitan
+/** The job as a Calendar visit, to open its page here (ServiceTitan's: its latest job; Housecall Pro's: the job). */
+function priceHubEv(w) {
+  const id = String(w.link || w.job || ""), st = /^st-(\d{1,15})/.exec(id), num = String(w.inv || "").replace(/^Project\s*/i, "");
+  if (st) return ["st", "", st[1], "", "", "", w.client || "", "", [], "", "j", "", num];
+  return id && !/^st-/.test(id) ? ["hc", id, id, "", "", "", w.client || "", "", [], "", "j", "", num] : null;
+}
 const priceChange = w => { const d = w.now - w.was; return `${d < 0 ? "−" : "+"}${lbCash(Math.abs(d) / 100)}${w.was ? ` (${d < 0 ? "−" : "+"}${Math.abs(Math.round(d / w.was * 1000) / 10)}%)` : ""}`; };
 const priceWhen = iso => (iso ? `${fmtWhen(iso).replace(/, \d{4}$/, "")}, ${fmtTime(new Date(iso))}` : "");
 const priceNotesOpen = new Map();                      // warning id → 1 (its newest notes open) or 2 (every note); this window only
@@ -20043,7 +20049,9 @@ function priceCard(w, may) {
     h("div", { class: "price-amt" }, h("span", null, h("span", { class: "was", text: priceCash(w.was) }), h("span", { class: "arrow", text: " → " }), h("b", { class: "now", text: priceCash(w.now) })),
       h("span", { class: "price-diff", text: d === 0 ? "back to the first amount" : `${priceChange(w)} ${d < 0 ? "lower" : "higher"}` })),
     h("div", { class: "price-tag" }, tag),
-    h("div", { class: "price-acts" }, may ? h("button", { class: "btn small", type: "button", "data-check": w.id, onclick: () => priceCheckDlg([w]) }, "✓ Checked") : null),
+    h("div", { class: "price-acts" },
+      calCan() && priceHubEv(w) ? h("button", { class: "btn small price-hub", type: "button", "data-hub": w.id, title: "Open the job's page in VODA Hub (as on the Calendar)", onclick: () => calJobOpen(priceHubEv(w)) }, calIco("c"), "Hub job") : null,
+      may ? h("button", { class: "btn small", type: "button", "data-check": w.id, onclick: () => priceCheckDlg([w]) }, "✓ Checked") : null),
     h("div", { class: "price-notes" + (open ? " open" : "") },
       h("button", { class: "price-nt", type: "button", "aria-expanded": String(!!open), onclick: toggle },
         h("i", { class: "price-chev", "aria-hidden": "true", text: "▸" }), notes.length ? `Notes (${notes.length})` : "Details",
@@ -31156,7 +31164,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 523;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 524;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
