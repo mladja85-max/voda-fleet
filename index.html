@@ -1750,7 +1750,15 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
   gap: 4px 16px; align-items: center; padding: 10px 14px 8px; border-top: 1px solid var(--line); border-left: 4px solid var(--due); }
 .price-card:first-child { border-top: 0; }
 .price-card.up { border-left-color: var(--ok); }
-.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } #jpProd .lb-card { margin: 8px 0 0; box-shadow: none; } #jpProd .jp-prod-foot { margin: 8px 0 0; font-size: 12px; }
+.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } #jpProd { --pv: #534AB7; padding: 0; overflow: hidden; border: 2px solid var(--pv); border-radius: 14px; display: block; gap: 0; }
+.jp-prod-band { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; background: var(--pv); color: #fff; padding: 10px 16px; }
+.jp-prod-band .jp-h { color: #fff; margin: 0; display: flex; align-items: center; gap: 8px; } .jp-prod-band .jp-h small { color: rgba(255,255,255,.85); font-weight: 400; font-size: 13px; }
+.jp-prod-band .jp-prod-t { letter-spacing: .06em; text-transform: uppercase; } #jpProd .jp-prod-band .ce-ico { width: 18px; height: 18px; flex: 0 0 18px; display: inline-grid; color: #fff; } .jp-prod-band .ce-ico svg { width: 100%; height: 100%; }
+.jp-prod-band .jp-prec-bar { margin: 0 0 0 auto; } .jp-prod-band .jp-prec-bar .meta { color: rgba(255,255,255,.9); }
+.jp-prod-band #jpPrecSave { background: #fff; color: var(--pv); border-color: #fff; } .jp-prod-band #jpImport { background: transparent; color: #fff; border-color: rgba(255,255,255,.7); }
+.jp-prod-band .jp-imp-done { color: #fff; }
+.jp-prod-body { background: color-mix(in srgb, var(--pv) 7%, var(--card, #fff)); padding: 10px 16px 12px; }
+#jpProd .lb-card { margin: 8px 0 0; box-shadow: none; background: var(--card, #fff); } #jpProd .jp-prod-foot { margin: 8px 0 0; font-size: 12px; }
 @media (max-width: 560px) { #jpProd .lb-boxes { grid-template-columns: 1fr 1fr !important; } }
 .ch-hold { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--soon) 18%, transparent); color: var(--soon); vertical-align: 1px; }
 .ce-hold { display: block; width: fit-content; margin-top: 2px; padding: 0 4px; border-radius: 3px; font-size: 9px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; background: var(--soon); color: #fff; }
@@ -10444,6 +10452,7 @@ const CAL_PAL = ["#4f8fe6", "#2fbf71", "#f5a524", "#8b5cf6", "#ef5350", "#14b8a6
 const CAL_BLUE = "#3f51b5";   // Housecall Pro's own colour for someone without one
 /** Housecall Pro's line icons: a job's wrench, an estimate's clipboard, the drive's truck, a break. */
 const CAL_SVG = {
+  k: '<path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-9"/>',
   j: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   e: '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
   t: '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.62l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
@@ -10809,8 +10818,11 @@ function precImport(ctx) {
 function calJobProd(z, more) {
   const day = z && z.day;
   if (!day) return null;
-  const box = (...kids) => h("section", { class: "jp-card jp-prod", id: "jpProd" },
-    h("h3", { class: "jp-h" }, "Production ", h("small", { class: "meta", text: ` · ${lbDayText(day)} · as on the Leaderboard` })), ...kids);
+  // a colored panel, so it's easy to find under a long invoice: a band on top (its name, the day, Save and Import), the rest under it
+  const box = (...kids) => { const bar = kids[0] && kids[0].classList && kids[0].classList.contains("jp-prec-bar") ? kids.shift() : null;
+    return h("section", { class: "jp-card jp-prod", id: "jpProd" },
+      h("div", { class: "jp-prod-band" }, h("h3", { class: "jp-h" }, calIco("k"), h("span", { class: "jp-prod-t", text: "Production" }), h("small", { text: ` · ${lbDayText(day)} · as on the Leaderboard` })), bar),
+      h("div", { class: "jp-prod-body" }, ...kids)); };
   if (!lbData) { setTimeout(() => lbLoad(), 0); return box(h("p", { class: "meta", text: "Reading the Leaderboard…" })); }
   if (String(lbYear()) !== day.slice(0, 4)) return box(h("p", { class: "meta", text: `This visit is in ${day.slice(0, 4)}: type its numbers on the Leaderboard, with ${day.slice(0, 4)} picked.` }));
   const cfg = lbCfg(), roster = cfg.teams.concat(cfg.reviewers || []), teams = lbTruckTeams(day), seen = new Set();
@@ -31357,7 +31369,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 531;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 532;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
