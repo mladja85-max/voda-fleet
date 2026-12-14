@@ -12692,6 +12692,10 @@ function titanTDays(d, today, nowMin) {
       if (Math.abs(stTotal - total) > 5) o.st = stTotal;
       o.idle = Math.max(0, o.span - o.job - o.drive - o.nj - o.meal);
       if (!o.forgot && o.span > TITAN_LONG_DAY) o.forgot = "long";
+      // a technician's day (with visits) clocked out hours after the last thing done: forgot, clocked out later from
+      // home? (an office day, no visits, isn't checked: its work isn't in ServiceTitan)
+      const lastOut = Math.max(-1, ...o.clk.map(([, b]) => (b == null ? -1 : b)));
+      if (!o.forgot && o.visits > 0 && !o.carried && o.cutOut == null && lastOut >= 0 && o.aEnd != null && lastOut - o.aEnd > TITAN_LATE_OUT) { o.forgot = "late"; o.lateBy = lastOut - o.aEnd; }
       // still clocked in today well after the day ends
       if (!o.forgot && o.clocked && nowMin >= TITAN_STILL_IN) o.forgot = "now";
     } else {
@@ -12705,12 +12709,13 @@ function titanTDays(d, today, nowMin) {
 }
 const TITAN_MIDNIGHT = [23 * 60 + 58, 2];   // a clock-out this late and the next day's clock-in this early: one shift cut at midnight
 const TITAN_LONG_DAY = 14 * 60;             // more than this on the clock in a day: forgot to clock out?
+const TITAN_LATE_OUT = 3 * 60;              // a technician clocked out this long after the last thing done: forgot to clock out?
 const TITAN_STILL_IN = 19 * 60;             // still clocked in today at 7 PM: forgot to clock out?
 const titanMainDept = c => Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
-const TITAN_FORGOT_TIP = "Probably forgot to clock out: the shift ran past midnight (ServiceTitan clocked it out at 11:59 PM and back in at 12:00 AM), a meal was never ended, more than 14 hours on the clock, or still clocked in at 7 PM. The Hub counts to the last thing done that day; fix the timesheet in ServiceTitan, then Read again.";
+const TITAN_FORGOT_TIP = "Probably forgot to clock out: the shift ran past midnight (ServiceTitan clocked it out at 11:59 PM and back in at 12:00 AM), a meal was never ended, more than 14 hours on the clock, a technician clocked out 3+ hours after their last job or non-job time, or still clocked in at 7 PM. The Hub counts to the last thing done that day; fix the timesheet in ServiceTitan, then Read again.";
 const TITAN_FORGOT_TXT = { night: ["⚠ Never clocked out", "⚠ No out"], meal: ["⚠ Never clocked out (meal left open)", "⚠ No out"], long: ["⚠ Forgot to clock out?", "⚠ Out?"],
-  now: ["⚠ Still clocked in", "⚠ Still in"] };
-const titanForgotEl = o => (o.forgot ? h("span", { class: "titan-est-st d titan-nc titan-forgot", title: TITAN_FORGOT_TIP }, h("span", { class: "t-long", text: TITAN_FORGOT_TXT[o.forgot][0] }), h("span", { class: "t-short", text: TITAN_FORGOT_TXT[o.forgot][1] })) : null);
+  late: ["⚠ Clocked out late?", "⚠ Late out?"], now: ["⚠ Still clocked in", "⚠ Still in"] };
+const titanForgotEl = o => (o.forgot ? [h("span", { class: "titan-est-st d titan-nc titan-forgot", title: TITAN_FORGOT_TIP }, h("span", { class: "t-long", text: TITAN_FORGOT_TXT[o.forgot][0] }), h("span", { class: "t-short", text: TITAN_FORGOT_TXT[o.forgot][1] })) , o.forgot === "late" && o.lateBy ? titanStSmall(`${titanDur(o.lateBy)} after the last thing done`, "Clocked out this long after the last visit or non-job time that day") : null] : null);
 const TITAN_CARRIED_TIP = "ServiceTitan shows a clock-in at 12:00 AM: the night before was never clocked out, so it carried the shift past midnight. The Hub starts this day at the first thing done.";
 const titanStSmall = (t, tip) => h("small", { class: "titan-stv", title: tip || "ServiceTitan's own number", text: t });
 function titanTCsv(days, r) {
@@ -31117,7 +31122,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 519;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 520;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
