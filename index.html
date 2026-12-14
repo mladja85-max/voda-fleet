@@ -3363,7 +3363,11 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 /* BDM */
 .u-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 4px; font-size: 14px; } .u-contact .grid3 { flex: 1 1 100%; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; } @media (max-width: 600px) { .grid3 { grid-template-columns: 1fr; } }
-.u-ct-title { font-weight: 700; } .ul-ct { font-weight: 600; } .u-contact-f { margin-top: 8px; }
+.u-ct-title { font-weight: 700; } .ul-ct { font-weight: 600; }
+.u-tabs { margin: 10px 0 4px; } .u-pers { display: grid; gap: 12px; } .u-sec { border-top: 1px solid var(--line); padding-top: 10px; } .u-sec-h { display: flex; justify-content: space-between; align-items: center; } .u-sec-h h4 { margin: 0 0 8px; font-size: 15px; }
+.u-av-row { display: flex; align-items: center; gap: 16px; } .u-av { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 22px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); flex: none; }
+.u-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; } .u-tag { padding: 3px 10px; border-radius: 999px; font-size: 13px; background: color-mix(in srgb, var(--muted) 14%, transparent); } .u-tag.job { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
+.u-grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; align-items: start; } .u-fld { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; } @media (max-width: 420px) { .u-grid4 { grid-template-columns: 1fr; } } .u-contact-f { margin-top: 8px; }
 .bdm { display: grid; gap: 12px; } .bdm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .bdm-nav { display: flex; align-items: center; gap: 8px; } .bdm-label { min-width: 120px; text-align: center; }
 .bdm-dates { display: flex; gap: 8px; flex-wrap: wrap; } .bdm-bar #bdmRead { margin-left: auto; }
 .bdm-kpis { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); } .bdm-kpi.w b { color: var(--ok); } .bdm-kpi.o b { color: var(--soon, #b45309); } .bdm-kpi.x b { color: var(--muted); }
@@ -13199,7 +13203,7 @@ async function openUsers(opts = {}) {
     const me = session && u.id === session.id, job = jobOf(u);
     const tag = u.status === "invited" ? h("span", { class: "pill", text: "Invited" }) : u.status === "disabled" ? h("span", { class: "pill", text: "Off" })
       : h("span", { class: "u-job", text: job === "custom" && u.role === "csr" ? "CSR · custom" : (USER_JOBS.find(x => x[0] === job) || [, ""])[1] });
-    return h("button", { class: "user-row ul-row" + (u.status === "disabled" ? " off" : ""), type: "button", "data-user": u.username || u.name, onclick: () => { jobAsk = ""; openOne(u.id); } },
+    return h("button", { class: "user-row ul-row" + (u.status === "disabled" ? " off" : ""), type: "button", "data-user": u.username || u.name, onclick: () => { jobAsk = ""; personTab = "personal"; contacting = ""; openOne(u.id); } },
       h("span", { class: "ul-av", "aria-hidden": "true", text: String(u.name || "?").split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase() }),
       h("span", { class: "ul-main" },
         h("span", { class: "ul-top" }, h("strong", { text: u.name }), me ? h("span", { class: "tag", text: "You" }) : null, tag,
@@ -13211,6 +13215,7 @@ async function openUsers(opts = {}) {
   };
   let naming = "";   // the person whose name is being changed (its box open)
   let contacting = "";   // ... whose title, phone and email (its boxes open)
+  let personTab = "personal";   // a person's page: Personal details or Permissions
   /** A person's window: Job (sets what a job sees, after a yes), then what they see by area, then the buttons. */
   const openOne = id => {
     const u = users.find(x => x.id === id);
@@ -13248,12 +13253,7 @@ async function openUsers(opts = {}) {
             if (out) { contacting = ""; dlgNoPush = true; try { openOne(u.id); } finally { dlgNoPush = false; } } else b.disabled = false;
           } }, "Save"),
           h("button", { class: "btn small ghost", type: "button", onclick: () => { contacting = ""; openOne(u.id); } }, "Cancel")));
-    })() : h("div", { class: "u-contact", id: "uContact" },
-      u.title ? h("b", { class: "u-ct-title", text: u.title }) : null,
-      u.phone ? h("a", { href: `tel:${u.phone.replace(/[^0-9+]/g, "")}`, text: u.phone }) : null,
-      u.email ? h("a", { href: `mailto:${u.email}`, text: u.email }) : null,
-      !u.title && !u.phone && !u.email ? h("span", { class: "meta", text: "No title, phone or email yet." }) : null,
-      canCt ? h("button", { class: "btn small ghost", type: "button", id: "uCtEdit", onclick: () => { contacting = u.id; openOne(u.id); } }, u.title || u.phone || u.email ? "Edit" : "+ Add title, phone, email") : null);
+    })() : null;
     const st = apiLevel < ST_API || !owner || u.status === "invited" ? null
       : isOwner ? h("span", { class: "tag st-owner", text: "Owns Settings" })
       : session.id === owner ? h("button", { class: "chip-btn sm", type: "button", "data-acc": "settings", id: "st-" + (u.username || u.id), "aria-pressed": String(hasSt),
@@ -13348,6 +13348,25 @@ async function openUsers(opts = {}) {
             : null,
            h("button", { class: "btn small ghost" + (u.status === "active" ? " danger" : ""), type: "button", text: u.status === "active" ? "Turn off" : "Turn on",
              onclick: () => quick(u, { status: u.status === "active" ? "disabled" : "active" }, u.status === "active" ? `${u.name} can't sign in now` : `${u.name} can sign in again`) })]);
+    // as Housecall Pro's team member: Personal details (picture, title, name, phone, email) and Permissions (job, what they see)
+    const tabbed = apiLevel >= CONTACT_API;
+    if (contacting === u.id) personTab = "personal";   // (its boxes are there)
+    const fld = (label, val, id) => h("div", { class: "u-fld", id }, h("small", { class: "meta", text: label }), val || h("span", { class: "meta", text: "–" }));
+    const personal = !tabbed ? null : h("div", { class: "u-pers", id: "uPersonal" },
+      h("section", { class: "u-sec" }, h("div", { class: "u-sec-h" }, h("h4", { text: "Avatar and tags" })),
+        h("div", { class: "u-av-row" }, h("span", { class: "u-av", "aria-hidden": "true", text: String(u.name || "?").split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase() }),
+          h("div", { class: "u-fld" }, h("small", { class: "meta", text: "Title and job" }),
+            h("div", { class: "u-tags", id: "uTags" }, u.title ? h("span", { class: "u-tag", text: u.title }) : null, h("span", { class: "u-tag job", text: u.role === "admin" ? "Admin" : jobName(job) }))))),
+      h("section", { class: "u-sec" }, h("div", { class: "u-sec-h" }, h("h4", { text: "Personal" }),
+          canCt && contacting !== u.id ? h("button", { class: "linkish", type: "button", id: "uCtEdit", onclick: () => { contacting = u.id; openOne(u.id); } }, "Edit") : null),
+        contact || h("div", { class: "u-grid4", id: "uContact" },
+          fld("Name", u.name), fld("Title", u.title),
+          fld("Mobile phone", u.phone ? h("a", { href: `tel:${u.phone.replace(/[^0-9+]/g, "")}`, text: u.phone }) : null),
+          fld("Email", u.email ? h("a", { href: `mailto:${u.email}`, text: u.email }) : null))));
+    const perms = [u.role === "admin" && off ? null : h("label", { class: "u-jobl" }, h("span", { text: "Job" }), jobSel),
+      !off && !asking ? h("p", { class: "hint", text: "A job sets what they see. Change any of it below." }) : null, ask, sees];
+    const tabs = !tabbed ? null : h("div", { class: "seg u-tabs", role: "tablist", id: "uTabs" }, [["personal", "Personal details"], ["perm", "Permissions"]].map(([k, t]) =>
+      h("button", { type: "button", class: "seg-btn", role: "tab", "data-tab": k, "aria-selected": String(personTab === k), onclick: () => { personTab = k; contacting = ""; dlgNoPush = true; try { openOne(u.id); } finally { dlgNoPush = false; } } }, t)));
     openDialog(
       h("div", { class: "u-title" }, h("h3", { id: "dlgTitle", text: u.name }),
         canName && naming !== u.id ? h("button", { class: "btn small u-rename", type: "button", id: "uRename", title: "Change the name", "aria-label": `Change ${u.name}'s name`,
@@ -13358,12 +13377,10 @@ async function openUsers(opts = {}) {
           u.status === "disabled" ? h("span", { class: "pill", text: "Off" }) : null, st,
           h("span", { class: "user-meta u-saving", id: "uSaving", role: "status", text: u.saving ? "Saving…" : "" })),
         h("span", { class: "user-meta", text: status }),
-        contact,
-        u.role === "admin" && off ? null : h("label", { class: "u-jobl" }, h("span", { text: "Job" }), jobSel),
-        !off && !asking ? h("p", { class: "hint", text: "A job sets what they see. Change any of it below." }) : null,
-        ask,
-        sees,
-        acts),
+        tabbed ? acts : null,
+        tabs,
+        ...(!tabbed ? perms : personTab === "perm" ? perms : [personal]),
+        tabbed ? null : acts),
       codeBox, err);
   };
   let payAny = false, payMe = false, pcAny = false, pcMe = false;   // does any admin see Payroll (check price changes) yet; do I
