@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 275;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 276;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -4208,10 +4208,13 @@ function ghTick_(until) {
   const now = tmNow_().getTime(), cut = now - GH_LAG, limit = now - GH_YEARS * 365 * 864e5;
   devs.forEach(function (d) { if (!mark[d.device]) mark[d.device] = { up: cut, back: cut }; mark[d.device].truck = d.truck; });
   let reads = 0;
+  const done = {};   // read up to now this run (or a stop still going holds it): not again till the next run
   while (Date.now() < until) {
-    // the newest days first (any device more than 6 hours behind), then the one furthest from 3 years ago
+    // the newest days first (the device furthest behind, more than 6 hours), then the one furthest from 3 years ago
     let job = null;
-    devs.forEach(function (d) { const m = mark[d.device]; if (!job && !m.stop && cut - m.up > 6 * 3600000) job = { d: d, fw: true, a: m.up, b: Math.min(m.up + GH_STEP, cut) }; });
+    devs.filter(function (d) { const m = mark[d.device]; return !m.stop && !done[d.device] && cut - m.up > 6 * 3600000; })
+      .sort(function (x, y) { return mark[x.device].up - mark[y.device].up; })
+      .slice(0, 1).forEach(function (d) { const m = mark[d.device]; job = { d: d, fw: true, a: m.up, b: Math.min(m.up + GH_STEP, cut) }; });
     if (!job) devs.filter(function (d) { const m = mark[d.device]; return !m.done && !m.stop && m.back > limit; })
       .sort(function (x, y) { return mark[y.device].back - mark[x.device].back; })
       .slice(0, 1).forEach(function (d) { const m = mark[d.device]; job = { d: d, fw: false, a: Math.max(m.back - GH_STEP, limit), b: m.back }; });
@@ -4225,11 +4228,17 @@ function ghTick_(until) {
       if (/too many requests/i.test(msg)) { ghMarkSave_(mark); break; }   // One Step asks to wait: the next run
       m.fails = (m.fails || 0) + 1;
       if (m.fails >= 3) { if (job.fw) m.up = job.b; else m.back = job.a; m.fails = 0; }   // the same month fails 3 times: past it
+      if (job.fw) done[job.d.device] = true;
       ghMarkSave_(mark);
       continue;
     }
     if (got.rows.length) sh.getRange(sh.getLastRow() + 1, 1, got.rows.length, GH_COLS.length).setValues(got.rows);
-    if (job.fw) m.up = Math.max(m.up, got.next); else { m.back = job.a; if (m.back <= limit) m.done = true; }
+    if (job.fw) {
+      // read through job.b; a stop still going (a truck parked for days) is read again from its start next time
+      const was = m.up;
+      m.up = Math.max(m.up, got.next); m.seen = Math.max(m.seen || 0, job.b);
+      if (job.b >= cut || m.up <= was) done[job.d.device] = true;
+    } else { m.back = job.a; if (m.back <= limit) m.done = true; }
     m.fails = 0; delete m.err;
     reads++;
     ghMarkSave_(mark);
@@ -4246,7 +4255,8 @@ function ghCover_() {
     if (!m) return;
     if (m.done) done++;
     from = Math.max(from, m.back);          // every truck read back at least to here
-    to = to ? Math.min(to, m.up) : m.up;
+    const upTo = Math.max(m.up, m.seen || 0);   // (a truck parked: read past its stop that's still going)
+    to = to ? Math.min(to, upTo) : upTo;
   });
   return { trucks: devs.length, done: done, from: from, to: to, started: Object.keys(mark).length > 0 };
 }
