@@ -3360,7 +3360,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .gh-body { max-width: 980px; width: 100%; margin: 0 auto; box-sizing: border-box; padding-top: 16px; display: grid; gap: 12px; align-content: start; }
 .gh-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .gh-opts { margin-top: 10px; }
 .gh-q { flex: 1; min-width: 220px; font: inherit; font-size: 15px; padding: 10px 12px; border: 1px solid #dadce0; border-radius: 8px; background: #fff; color: inherit; }
-.gh-bands { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; } .gh-band { display: inline-block; padding: 1px 8px; border-radius: 5px; font-size: 12.5px; white-space: nowrap; justify-self: end; }
+.gh-bands { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; } .gh-drv { color: #5f6368; } .gh-band { display: inline-block; padding: 1px 8px; border-radius: 5px; font-size: 12.5px; white-space: nowrap; justify-self: end; }
 .gh-band.at { background: var(--ok-bg); color: var(--ok); } .gh-band.next { background: color-mix(in srgb, #1d4ed8 12%, transparent); color: #1d4ed8; } .gh-band.near { background: color-mix(in srgb, #e0a100 18%, transparent); color: #9a6b00; } .gh-band.none { opacity: .55; }
 :root[data-theme="dark"] .gh-band.next { color: #8ab4f8; } :root[data-theme="dark"] .gh-band.near { color: #f0b54d; }
 .gh-seg { display: inline-flex; border: 1px solid #dadce0; border-radius: 8px; overflow: hidden; }
@@ -10290,6 +10290,8 @@ async function ghSearch() {
   if ($("addrPg")) ghDraw();
 }
 const ghTruck = id => trucks.find(t => String(t.id) === String(id));
+// a truck in Address history: its name and its tag ("Harry · VODA 16"); no tag: its driver
+const ghName = t => (t ? (t.plate ? [t.unit, t.plate].filter(Boolean).join(" · ") : label(t)) : "A truck no longer listed");
 const ghDayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const ghDayText = ms => { const d = new Date(ms); return `${LB_WD[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; };
 const ghDur = ms => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
@@ -10324,7 +10326,7 @@ function ghDraw() {
       Object.keys(per).length > 1 ? h("div", { class: "gh-chips", id: "ghChips" },
         h("button", { type: "button", class: "chip-btn", "aria-pressed": String(!gh.truck), onclick: () => { gh.truck = ""; ghDraw(); } }, `All trucks · ${hits.length}`),
         Object.keys(per).sort((a, b) => per[b] - per[a]).map(id => { const t = ghTruck(id);
-          return h("button", { type: "button", class: "chip-btn", "aria-pressed": String(gh.truck === id), onclick: () => { gh.truck = id; ghDraw(); } }, `${t ? label(t) : "A truck no longer listed"} · ${per[id]}`); })) : null));
+          return h("button", { type: "button", class: "chip-btn", "aria-pressed": String(gh.truck === id), onclick: () => { gh.truck = id; ghDraw(); } }, `${ghName(t)} · ${per[id]}`); })) : null));
     if (shown.length) {
       const byDay = [];
       shown.forEach(x => { const d = ghDayOf(x[1]); const g = byDay[byDay.length - 1]; if (g && g.d === d) g.xs.push(x); else byDay.push({ d, xs: [x] }); });
@@ -10334,7 +10336,8 @@ function ghDraw() {
           return h("div", { class: "gh-hit" },
             h("span", { class: "gh-t", text: `${fmtTime(new Date(x[1]))} – ${fmtTime(new Date(x[2]))}${ghDayOf(x[2]) !== g.d ? ` (${ghDayText(x[2]).replace(/, \d{4}$/, "")})` : ""}` }),
             h("span", { class: "gh-dur", text: ghDur(x[2] - x[1]) }),
-            h("span", { class: "gh-who" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), t ? label(t) : "A truck no longer listed"),
+            h("span", { class: "gh-who" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), ghName(t),
+              t && t.plate && t.driver ? h("span", { class: "gh-drv", text: ` · ${t.driver}` }) : null),
             h("span", { class: `gh-band ${GH_BANDS[ghBand(x[3])][2]}`, title: ghAway(x[3]), text: `${GH_BANDS[ghBand(x[3])][1]}${ghBand(x[3]) ? ` · ${ghAway(x[3])}` : ""}` }),
             x[4] ? h("span", { class: "gh-a", text: x[4] }) : null); })))));
     }
@@ -30795,7 +30798,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 500;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 501;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
