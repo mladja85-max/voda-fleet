@@ -3364,7 +3364,8 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .u-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 4px; font-size: 14px; } .u-contact .grid3 { flex: 1 1 100%; }
 .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; } @media (max-width: 600px) { .grid3 { grid-template-columns: 1fr; } }
 .u-ct-title { font-weight: 700; } .ul-ct { font-weight: 600; }
-.u-tabs { margin: 10px 0 4px; } .u-pers { display: grid; gap: 12px; } .u-sec { border-top: 1px solid var(--line); padding-top: 10px; } .u-sec-h { display: flex; justify-content: space-between; align-items: center; } .u-sec-h h4 { margin: 0 0 8px; font-size: 15px; }
+.u-tabs { margin: 10px 0 4px; } .u-sec-acts { display: flex; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
+.u-crm { display: grid; gap: 6px; margin-bottom: 8px; } .u-crm-hit { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; } .u-crm-hit small { display: block; overflow-wrap: anywhere; } .u-pers { display: grid; gap: 12px; } .u-sec { border-top: 1px solid var(--line); padding-top: 10px; } .u-sec-h { display: flex; justify-content: space-between; align-items: center; } .u-sec-h h4 { margin: 0 0 8px; font-size: 15px; }
 .u-av-row { display: flex; align-items: center; gap: 16px; } .u-av { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 22px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); flex: none; }
 .u-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; } .u-tag { padding: 3px 10px; border-radius: 999px; font-size: 13px; background: color-mix(in srgb, var(--muted) 14%, transparent); } .u-tag.job { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .u-grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; align-items: start; } .u-fld { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; } @media (max-width: 420px) { .u-grid4 { grid-template-columns: 1fr; } } .u-contact-f { margin-top: 8px; }
@@ -10179,7 +10180,8 @@ const titanCan = () => !!session && isAdmin() && (!apiLevel || apiLevel >= TITAN
    won rate, and what the won leads brought in (the customer's invoices for 12 months from the job booked). Follow-ups:
    the open leads to call, today's and the late ones first. Admins, and whoever has BDM ticked. */
 const BDM_API = 277;
-const CONTACT_API = 278;                                   // the Google script that keeps a person's title, phone and email
+const CONTACT_API = 278;
+const CRM_FILL_API = 279;                                  // ... that finds a person's phone, email and title in Housecall Pro and ServiceTitan                                   // the Google script that keeps a person's title, phone and email
 const bdmCan = () => !!session && (isAdmin() || userAccess().includes("bdm")) && (!apiLevel || apiLevel >= BDM_API);
 const bdm = { per: store.get("voda.bdmPer") || "month", off: 0, from: "", to: "", sub: store.get("voda.bdmSub") || "type", data: {}, err: {}, busy: new Set(), open: "" };
 const BDM_NONE = "Not tagged yet";
@@ -13203,7 +13205,7 @@ async function openUsers(opts = {}) {
     const me = session && u.id === session.id, job = jobOf(u);
     const tag = u.status === "invited" ? h("span", { class: "pill", text: "Invited" }) : u.status === "disabled" ? h("span", { class: "pill", text: "Off" })
       : h("span", { class: "u-job", text: job === "custom" && u.role === "csr" ? "CSR · custom" : (USER_JOBS.find(x => x[0] === job) || [, ""])[1] });
-    return h("button", { class: "user-row ul-row" + (u.status === "disabled" ? " off" : ""), type: "button", "data-user": u.username || u.name, onclick: () => { jobAsk = ""; personTab = "personal"; contacting = ""; openOne(u.id); } },
+    return h("button", { class: "user-row ul-row" + (u.status === "disabled" ? " off" : ""), type: "button", "data-user": u.username || u.name, onclick: () => { jobAsk = ""; personTab = "personal"; contacting = ""; crm = null; openOne(u.id); } },
       h("span", { class: "ul-av", "aria-hidden": "true", text: String(u.name || "?").split(/\s+/).map(w => w[0] || "").join("").slice(0, 2).toUpperCase() }),
       h("span", { class: "ul-main" },
         h("span", { class: "ul-top" }, h("strong", { text: u.name }), me ? h("span", { class: "tag", text: "You" }) : null, tag,
@@ -13216,6 +13218,7 @@ async function openUsers(opts = {}) {
   let naming = "";   // the person whose name is being changed (its box open)
   let contacting = "";   // ... whose title, phone and email (its boxes open)
   let personTab = "personal";   // a person's page: Personal details or Permissions
+  let crm = null;   // their phone, email and title as the CRMs have them: { id, busy, err, hits, pick }
   /** A person's window: Job (sets what a job sees, after a yes), then what they see by area, then the buttons. */
   const openOne = id => {
     const u = users.find(x => x.id === id);
@@ -13243,16 +13246,18 @@ async function openUsers(opts = {}) {
     // their title, phone and email: anyone who changes Settings (one's own too; the owner's only by himself)
     const canCt = can && apiLevel >= CONTACT_API && (!isOwner || me);
     const contact = apiLevel < CONTACT_API ? null : contacting === u.id ? (() => {
+      const pk = crm && crm.id === u.id && crm.pick ? crm.pick : {};
       const f = (id, label, type, val, ph, max) => h("div", { class: "field" }, h("label", { for: id, text: label }), h("input", { id, type, maxlength: max, value: val, placeholder: ph, autocomplete: "off", "data-nodirty": "1" }));
       return h("div", { class: "u-contact", id: "uContactEdit" }, h("div", { class: "grid3" },
-          f("uCtTitle", "Title (role)", "text", u.title || "", "Business Development Manager", "60"), f("uCtPhone", "Phone", "tel", u.phone || "", "(703) 555-0100", "30"), f("uCtEmail", "Email", "email", u.email || "", "name@myvoda.com", "80")),
+          f("uCtTitle", "Title (role)", "text", pk.title || u.title || "", "Business Development Manager", "60"), f("uCtPhone", "Phone", "tel", pk.phone || u.phone || "", "(703) 555-0100", "30"), f("uCtEmail", "Email", "email", pk.email || u.email || "", "name@myvoda.com", "80")),
+        crm && crm.id === u.id && crm.pick ? h("p", { class: "hint", text: `Filled from ${crm.pick.sys === "hc" ? "Housecall Pro" : "ServiceTitan"}: check it, then Save.` }) : null,
         h("div", { class: "user-acts" },
           h("button", { class: "btn small primary", type: "button", id: "uCtSave", onclick: async ev => {
             const b = ev.currentTarget; b.disabled = true;
             const out = await call("saveUser", { id: u.id, contact: { title: $("uCtTitle").value, phone: $("uCtPhone").value, email: $("uCtEmail").value } }, `${u.name}'s contact saved`);
-            if (out) { contacting = ""; dlgNoPush = true; try { openOne(u.id); } finally { dlgNoPush = false; } } else b.disabled = false;
+            if (out) { contacting = ""; crm = null; dlgNoPush = true; try { openOne(u.id); } finally { dlgNoPush = false; } } else b.disabled = false;
           } }, "Save"),
-          h("button", { class: "btn small ghost", type: "button", onclick: () => { contacting = ""; openOne(u.id); } }, "Cancel")));
+          h("button", { class: "btn small ghost", type: "button", onclick: () => { contacting = ""; if (crm) crm.pick = null; openOne(u.id); } }, "Cancel")));
     })() : null;
     const st = apiLevel < ST_API || !owner || u.status === "invited" ? null
       : isOwner ? h("span", { class: "tag st-owner", text: "Owns Settings" })
@@ -13358,7 +13363,20 @@ async function openUsers(opts = {}) {
           h("div", { class: "u-fld" }, h("small", { class: "meta", text: "Title and job" }),
             h("div", { class: "u-tags", id: "uTags" }, u.title ? h("span", { class: "u-tag", text: u.title }) : null, h("span", { class: "u-tag job", text: u.role === "admin" ? "Admin" : jobName(job) }))))),
       h("section", { class: "u-sec" }, h("div", { class: "u-sec-h" }, h("h4", { text: "Personal" }),
-          canCt && contacting !== u.id ? h("button", { class: "linkish", type: "button", id: "uCtEdit", onclick: () => { contacting = u.id; openOne(u.id); } }, "Edit") : null),
+          canCt && contacting !== u.id ? h("span", { class: "u-sec-acts" },
+            apiLevel >= CRM_FILL_API ? h("button", { class: "linkish", type: "button", id: "uCrm", disabled: !!(crm && crm.id === u.id && crm.busy), onclick: async () => {
+              crm = { id: u.id, busy: true, err: "", hits: null, pick: null }; openOne(u.id);
+              try { const r = await api("userCrm", { name: u.name }); if (crm && crm.id === u.id) { crm.hits = r.hits || []; crm.errs = r.errs || []; } }
+              catch (e) { if (crm && crm.id === u.id) crm.err = errText(e, "Couldn't look them up"); }
+              if (crm && crm.id === u.id) { crm.busy = false; if ($("uEdit") && $("uEdit").dataset.id === u.id) { dlgNoPush = true; try { openOne(u.id); } finally { dlgNoPush = false; } } }
+            } }, crm && crm.id === u.id && crm.busy ? "Looking…" : "Fill from Housecall Pro / ServiceTitan") : null,
+            h("button", { class: "linkish", type: "button", id: "uCtEdit", onclick: () => { contacting = u.id; openOne(u.id); } }, "Edit")) : null),
+        crm && crm.id === u.id && !crm.busy && contacting !== u.id && (crm.hits || crm.err) ? h("div", { class: "u-crm", id: "uCrmHits" },
+          crm.err ? h("p", { class: "dlg-err", text: crm.err })
+          : !crm.hits.length ? h("p", { class: "meta", text: `No "${u.name}" in Housecall Pro's or ServiceTitan's team.${(crm.errs || []).length ? " (Not read: " + crm.errs.map(x => x === "hc" ? "Housecall Pro" : "ServiceTitan").join(", ") + ".)" : ""} Check the name matches there, or type them with Edit.` })
+          : crm.hits.map((x, i) => h("div", { class: "u-crm-hit" },
+              h("div", null, h("b", { text: `${x.sys === "hc" ? "Housecall Pro" : "ServiceTitan"} · ${x.name}` }), h("small", { class: "meta", text: [x.title, x.phone, x.email].filter(Boolean).join(" · ") || "No phone or email there" })),
+              h("button", { class: "btn small", type: "button", "data-hit": String(i), onclick: () => { crm.pick = x; contacting = u.id; openOne(u.id); } }, "Use this")))) : null,
         contact || h("div", { class: "u-grid4", id: "uContact" },
           fld("Name", u.name), fld("Title", u.title),
           fld("Mobile phone", u.phone ? h("a", { href: `tel:${u.phone.replace(/[^0-9+]/g, "")}`, text: u.phone }) : null),
@@ -31000,7 +31018,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 503;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 504;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
