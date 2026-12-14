@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 284;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 285;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6735,7 +6735,7 @@ function finderStClient_(id, tz, hasHc, top) {
     if (!v || v.id == null || (v.customer && v.customer.id != null && String(v.customer.id) !== id)) return;
     if (imported(v)) { top.imported++; return; }
     const jid = v.job && v.job.id != null ? String(v.job.id) : "";
-    out.inv.push(["st", String(v.id), String(v.referenceNumber || (v.job && v.job.number) || v.id), visit[jid] || findDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)),
+    out.inv.push(["st", String(v.id), String(v.referenceNumber || (v.job && v.job.number) || v.id), visit[jid] || stDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)),
       "", stText_(v.summary).slice(0, 120), jid, (v.location && v.location.id != null && street[String(v.location.id)]) || (v.location && v.location.address && String(v.location.address.street || "").slice(0, 80)) || jobLoc[jid] || ""]);
   });
   // estimates: on each of their jobs (the newest FIND_ST_JOBS)
@@ -6815,7 +6815,7 @@ function finderStInvoice_(id, tz) {
     const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + job.id, {}, k);
     if (!jr.error && jr.data) { PRE_["stjob"] = jr.data; if (jr.data.projectId != null) project = String(jr.data.projectId); const nm = titanNames_(k, false); type = nm.error ? "" : String(nm.jt[String(jr.data.jobTypeId || "")] || ""); if (!summary) summary = stText_(jr.data.summary).slice(0, 600); }
   }
-  return { ok: true, sys: "st", id: id, job: job.id != null ? String(job.id) : "", project: project, num: String(v.referenceNumber || job.number || id), day: findDay_(v.invoiceDate || v.createdOn, tz),
+  return { ok: true, sys: "st", id: id, job: job.id != null ? String(job.id) : "", project: project, num: String(v.referenceNumber || job.number || id), day: stDay_(v.invoiceDate || v.createdOn, tz),
     client: stText_(cu.name).slice(0, 120), custId: cu.id != null ? String(cu.id) : "", address: fxAddr_(loc), phone: "", email: "",
     type: type, summary: summary, status: String((v.status && (v.status.name || v.status)) || v.syncStatus || ""), cents: Math.round((Number(v.total) || 0) * 100),
     due: Math.max(0, Math.round((Number(v.balance) || 0) * 100)), terms: String((v.paymentTerm && v.paymentTerm.name) || ""), visits: visits, lines: lines, linesErr: "" };
@@ -6854,7 +6854,7 @@ function calPays_(out, tz) {
     if (r.error) { out.paysErr = r.error; return; }
     r.list.forEach(function (p) {
       if (!p || p.active === false || /void|fail|declin|cancel/i.test(String(p.status || p.transactionStatus || ""))) return;
-      const type = how(p.type || (p.paymentType && p.paymentType.name)), day = findDay_(p.paidOn || p.date || p.createdOn, tz);
+      const type = how(p.type || (p.paymentType && p.paymentType.name)), day = stDay_(p.paidOn || p.date || p.createdOn, tz);
       const ref = p.checkNumber ? "Check #" + clean(p.checkNumber) : "";
       (Array.isArray(p.appliedTo) ? p.appliedTo : []).forEach(function (a) {
         const to = String((a && (a.appliedTo != null ? a.appliedTo : a.invoiceId)) || "");
@@ -7622,7 +7622,7 @@ function calSalesRead_(job) {
         const code = String(it.skuName || ""), nm = stText_(it.displayName || "") || code, kd = saleKind_((code && nm !== code ? code + " - " : "") + nm);
         return kd ? { kind: kd[0], label: kd[1], areas: saleAreas_(nm, findDesc_(it.description)) } : null;
       }).filter(Boolean);
-      past.push({ sys: "st", id: String(v.id), job: v.job && v.job.id != null ? String(v.job.id) : "", num: String(v.referenceNumber || (v.job && v.job.number) || v.id), day: findDay_(v.invoiceDate || v.createdOn, tz),
+      past.push({ sys: "st", id: String(v.id), job: v.job && v.job.id != null ? String(v.job.id) : "", num: String(v.referenceNumber || (v.job && v.job.number) || v.id), day: stDay_(v.invoiceDate || v.createdOn, tz),
         cents: Math.round((Number(v.total) || 0) * 100), items: items });
       read.st++;
     });
@@ -8940,7 +8940,7 @@ function cashSync_(req) {
    payment, or one paid before ST_PAY_FROM (Housecall Pro's history brought into ServiceTitan), isn't counted. Each line
    is the job Operations has (its id "st-<job>i<invoice>", its day and department); a job not on Operations' days yet:
    its invoice's (an old Housecall Pro job carried on: Housecall Pro's department). ---- */
-const CASH_ST_SHEET = "Payments ST", CASH_ST_AT = "CASH_ST_AT", CASH_ST_VER = "CASH_ST_VER", CASH_ST_V = "1", CASH_ST_EVERY_S = 300, CASH_ST_FROM = "2026-12-04";
+const CASH_ST_SHEET = "Payments ST", CASH_ST_AT = "CASH_ST_AT", CASH_ST_VER = "CASH_ST_VER", CASH_ST_V = "2", CASH_ST_EVERY_S = 300, CASH_ST_FROM = "2026-12-04";
 const CASH_ST_COLS = ["Payment id", "Paid", "Cents", "Invoice id", "Line id", "Job #", "Department", "Job day", "Client", "Type"];
 function cashStFrom_() {
   const v = String(PropertiesService.getScriptProperties().getProperty("ST_PAY_FROM") || "").trim();
@@ -8968,6 +8968,15 @@ function cashStJobs_(rows) {
   });
   return out;
 }
+/** A ServiceTitan day: a date with no time ("2026-12-14T00:00:00Z", as a payment's date and an invoice's date come) is
+ *  that calendar day, not midnight in London (which is 7 PM the day before here: today's payments landed on yesterday);
+ *  a real time: its day here. */
+function stDay_(v, tz) {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.0+)?(?:Z|[+-]00:?00)?)?$/.exec(String(v == null ? "" : v).trim());
+  if (m) return m[1];
+  const t = v ? new Date(v) : null;
+  return t && !isNaN(t) ? Utilities.formatDate(t, tz, "yyyy-MM-dd") : "";
+}
 function cashSyncSt_(force) {
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
@@ -8976,7 +8985,7 @@ function cashSyncSt_(force) {
   try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
   if (!force && cache && cache.get("CASH_ST_RAN")) return { ok: true, read: 0, kept: true };
   const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
-  const dayOf = function (v) { const t = v ? new Date(v) : null; return t && !isNaN(t) ? Utilities.formatDate(t, tz, "yyyy-MM-dd") : ""; };
+  const dayOf = function (v) { return stDay_(v, tz); };
   const ver = P.getProperty(CASH_ST_VER) !== CASH_ST_V, last = ver ? 0 : Number(P.getProperty(CASH_ST_AT)) || 0;
   const q = last ? { modifiedOnOrAfter: new Date(last - 15 * 60e3).toISOString(), pageSize: 500, active: "Any" } : { createdOnOrAfter: titanUtc_(from), pageSize: 500, active: "Any" };
   const got = titanAll_("/accounting/v2/tenant/{tenant}/payments", q, k, 40);
