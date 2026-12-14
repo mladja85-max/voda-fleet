@@ -10801,7 +10801,7 @@ function precCompare(ctx, rec) {
  *  before: only the change (a new price), or all of it again when its numbers were deleted. Everything else (a tech's part of a shared job, sales, help) is typed by hand. */
 function precImport(ctx) {
   const recs = prec.recs[ctx.k] || [], prev = recs.find(r => (r.imp || []).length), was = new Map((prev ? prev.imp : []).map(x => [x[0].toLowerCase(), x]));
-  const n = ctx.teams.length, imp = [], key = ctx.day.slice(0, 7), patch = {};
+  const n = Math.max(ctx.n || 0, ctx.teams.length), imp = [], key = ctx.day.slice(0, 7), patch = {};
   const d = lbDayDoc(ctx.day);
   for (const team of ctx.teams) {
     const e = lbEntry((d.t || {})[team], LB_TRUCK.length).slice(0, 4), o = was.get(team.toLowerCase());
@@ -10828,20 +10828,26 @@ function calJobProd(z, more) {
   if (!lbData) { setTimeout(() => lbLoad(), 0); return box(h("p", { class: "meta", text: "Reading the Leaderboard…" })); }
   if (String(lbYear()) !== day.slice(0, 4)) return box(h("p", { class: "meta", text: `This visit is in ${day.slice(0, 4)}: type its numbers on the Leaderboard, with ${day.slice(0, 4)} picked.` }));
   const cfg = lbCfg(), roster = cfg.teams.concat(cfg.reviewers || []), teams = lbTruckTeams(day), seen = new Set();
+  // a card only for the technicians on the Leaderboard that month (the others aren't shown); # of techs and "alone on it"
+  // still count everyone on the visit
+  const all = new Set();
   const cards = (z.techs || []).filter(t => !JP_NOT_TECH.test(t[0] || "")).map(t => {
     const lb = titanLbName(t[0], roster) || t[0];
-    if (!lb || seen.has(lb.toLowerCase())) return null;
+    if (!lb) return null;
+    all.add(lb.toLowerCase());
+    const team = teams.find(x => x.name.toLowerCase() === lb.toLowerCase());
+    if (!team || seen.has(lb.toLowerCase())) return null;
     seen.add(lb.toLowerCase());
-    return lbTotalCard(teams.find(x => x.name.toLowerCase() === lb.toLowerCase()) || { name: lb, unit: "", off: true }, day);
+    return lbTotalCard(team, day);
   }).filter(Boolean);
-  const ctx = more ? { k: precKey(z), sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean) } : null;
+  const ctx = more ? { k: precKey(z), sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean), n: all.size } : null;
   if (ctx && prec.ctx && prec.ctx.k !== ctx.k) precSave(prec.ctx, true);   // another visit's tab: the one left is kept
   prec.ctx = ctx;
   const canRec = ctx && ctx.job && (!apiLevel || apiLevel >= PREC_API);
   if (canRec && !prec.recs[ctx.k] && !prec.err[ctx.k]) setTimeout(() => precLoad(ctx.k, ctx.sys, ctx.job), 0);
   const recs = canRec ? prec.recs[ctx.k] : null, last = recs && recs[0];
   const lastImp = recs && recs.find(r => (r.imp || []).length);
-  const solo = ctx && ctx.teams.length === 1, impRev = solo ? Math.round(ctx.cents) / 100 : 0;
+  const nT = ctx ? Math.max(ctx.n || 0, ctx.teams.length) : 0, solo = ctx && nT === 1, impRev = solo ? Math.round(ctx.cents) / 100 : 0;
   const impSame = lastImp && lastImp.imp.length === ctx.teams.length && lastImp.imp.every(x => ctx.teams.some(t => t.toLowerCase() === x[0].toLowerCase()) && (x[2] || 0) === impRev);
   // the Import button always stays. "✓ Imported" beside it only while the day still shows what was imported (deleted: import it all again)
   const dayT = lbDayDoc(day).t || {};
@@ -10850,14 +10856,14 @@ function calJobProd(z, more) {
   const impOk = canRec && recs && ctx.teams.length && (!apiLevel || apiLevel >= PREC_IMP_API);
   const impBtn = !impOk ? [] : [impThere && impSame ? h("span", { class: "jp-imp-done", id: "jpImpDone", text: `✓ Imported ${lbDayText(lastImp.at.slice(0, 10))}, ${fmtTime(new Date(lastImp.at))}` }) : null,
     h("button", { class: "btn small", type: "button", id: "jpImport", disabled: prec.saving, onclick: () => precImport(prec.ctx),
-      title: `Adds this job to ${solo ? "the technician's" : "each technician's"} day: 1 job, Work day 1 (never more than 1 a day), # of techs ${ctx.teams.length}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Imported before: only what's missing or changed.` },
+      title: `Adds this job to ${solo ? "the technician's" : "each technician's"} day: 1 job, Work day 1 (never more than 1 a day), # of techs ${nT}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Imported before: only what's missing or changed.` },
       !impThere ? `Import this job${solo ? ` · ${precMoney(ctx.cents)}` : ""}`
         : impSame ? "Import again" : `Import again${solo ? `: ${precMoney(((lastImp.imp[0] || [])[2] || 0) * 100)} → ${precMoney(ctx.cents)}` : ""}`)];
   return box(canRec ? h("div", { class: "jp-prec-bar" },
       h("button", { class: "btn small primary", type: "button", id: "jpPrecSave", disabled: prec.saving, onclick: () => precSave(prec.ctx, false) }, prec.saving ? "Saving…" : "Save"), ...impBtn,
       h("span", { class: "meta", text: prec.err[ctx.k] ? prec.err[ctx.k] : !recs ? "Reading what was saved…" : last ? `Last saved ${lbDayText(last.at.slice(0, 10))}, ${fmtTime(new Date(last.at))}${last.by ? ` by ${last.by}` : ""}${recs.length > 1 ? ` · ${recs.length} saves` : ""}` : "Not saved yet · it saves by itself when you leave the job" })) : null,
     last ? precCompare(ctx, last) : null,
-    cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", text: "No technician on this visit." }),
+    cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", id: "jpProdNone", text: all.size ? "None of this visit's technicians is on the Leaderboard this month." : "No technician on this visit." }),
     h("p", { class: "meta jp-prod-foot", text: "The numbers save to the Leaderboard as you type. Save keeps a record of them with the invoice as it is now (leaving the job saves it too)." }));
 }
 /** The job page's photos and files: this visit's (its job's), by the day each was taken (added); "Whole project": every
@@ -31401,7 +31407,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 535;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 536;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
