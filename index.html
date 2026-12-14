@@ -1752,6 +1752,8 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .price-card.up { border-left-color: var(--ok); }
 .price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } #jpProd .lb-card { margin: 8px 0 0; box-shadow: none; } #jpProd .jp-prod-foot { margin: 8px 0 0; font-size: 12px; }
 @media (max-width: 560px) { #jpProd .lb-boxes { grid-template-columns: 1fr 1fr !important; } }
+.ch-hold { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 5px; font-size: 11px; font-weight: 700; background: color-mix(in srgb, var(--soon) 18%, transparent); color: var(--soon); vertical-align: 1px; }
+.ce-hold { display: block; width: fit-content; margin-top: 2px; padding: 0 4px; border-radius: 3px; font-size: 9px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; background: var(--soon); color: #fff; }
 .jp-imp-done { font-size: 13px; font-weight: 700; color: var(--ok); }
 .jp-prec-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 4px; }
 .jp-prec { margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--muted) 6%, transparent); font-size: 13px; }
@@ -10646,7 +10648,8 @@ function calBlock(d, x, hStart) {
     h("span", { class: "ce-1" }, calIco(nj ? "n" : calIsEst(ev) ? "e" : "j"), h("b", { text: ev[6] || (ev[10] === "e" ? "Estimate" : "–") }), nj ? null : h("span", { class: "ce-avs" }, av)),
     nj ? null : h("span", { class: "ce-2" }, calIco("t"), h("em", { text: calSpan(x.s, x.e) })),
     ev[7] && !nj ? h("span", { class: "ce-3", text: ev[7] }) : null,
-    ev[14] ? h("span", { class: "ce-4", text: calMoney(ev[14]) }) : null);
+    ev[14] ? h("span", { class: "ce-4", text: calMoney(ev[14]) }) : null,
+    ev[25] === "h" ? h("span", { class: "ce-hold", title: "On hold", text: "On hold" }) : null);
 }
 /** A grid of columns (days, or technicians on a day) with the hours down the side. */
 function calGrid(d, cols, list, hStart, hEnd) {
@@ -11192,7 +11195,8 @@ function calHoverOn(d, ev, el) {
       h("div", { class: "ch-row ch-top" }, calIco(nj ? "n" : calIsEst(ev) ? "e" : "j"),
         h("div", { class: "ch-v" }, nj || !calCrmUrl(ev) ? h("b", { text: nj ? (ev[6] || "Event") : `${kind} #${ev[12] || "–"}` })
           : h("a", { class: "ch-link ch-num", href: calCrmUrl(ev), target: ev[0] === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", title: `Open in ${ev[0] === "hc" ? "Housecall Pro" : "ServiceTitan"}`, text: `${kind} #${ev[12] || "–"}` }),
-          ev[24] && calIsEst(ev) ? h("span", { class: "ch-type", id: "calHovType", text: ev[24] }) : null,   // the estimate's own name in ServiceTitan ("Water damage estimate")
+          ev[24] && calIsEst(ev) ? h("span", { class: "ch-type", id: "calHovType", text: ev[24] }) : null,
+          ev[25] === "h" ? h("span", { class: "ch-hold", id: "calHovHold", title: "The job is on hold in ServiceTitan", text: "On hold" }) : null,   // the estimate's own name in ServiceTitan ("Water damage estimate")
           h("small", { text: when }))),
       what ? row("c", h("span", { text: what })) : null,
       ev[14] ? h("div", { class: "ch-row" }, h("span", { class: "ch-usd", text: "$" }), h("div", { class: "ch-v", text: lbCash(ev[14] / 100).replace(/^\$/, "") })) : null,
@@ -11238,6 +11242,7 @@ function calPop(d, ev) {
       titanCal.plan.has(calKey(ev)) ? h("p", { class: "cal-planned", text: `Planned here (not saved yet): ${calTechs(ev).join(", ") || "no one"} · now in ${ev[0] === "hc" ? "Housecall Pro" : "ServiceTitan"}: ${(ev[8] || []).join(", ") || "no one"}` }) : null,
       calTechs(ev).length ? h("div", { class: "cal-ctechs" }, calTechs(ev).map(t => h("span", null, h("i", { class: "cal-dot", style: `background:${(d.colors || {})[t] || CAL_BLUE}` }), t))) : h("p", { class: "meta", text: "No technician assigned" }),
       ev[12] || ev[14] ? h("p", { class: "meta", text: [ev[12] ? `${ev[10] === "e" ? "Estimate" : ev[0] === "hc" ? "Invoice" : "Job"} #${ev[12]}` : "", ev[14] ? calMoney(ev[14]) : "", ev[10] === "p" ? "part of a project" : "", ev[15] || ""].filter(Boolean).join(" · ") }) : null,
+      ev[25] === "h" ? h("p", null, h("span", { class: "ch-hold", id: "calPopHold", text: "On hold" })) : null,
       h("div", { class: "cal-cbtns" }, ev[10] !== "n" ? h("button", { class: "btn small primary", type: "button", id: "calOpenJob", onclick: () => { close(); calJobOpen(ev); } }, ev[10] === "e" ? "Open the estimate" : "Open the job") : null,
         ev[3] && titanCan() ? h("button", { class: "btn small", type: "button", id: "calOpenClient", onclick: openClient }, "Open the client") : null, crm))));
 }
@@ -31352,7 +31357,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 530;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 531;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
