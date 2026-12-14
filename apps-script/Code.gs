@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 280;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 281;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -16338,6 +16338,7 @@ function atConfig_(c) {
     const person = { name: name, from: spans[0][0], to: spans[spans.length - 1][1] };
     if (spans.length > 1) person.spans = spans;
     if (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(p.start || ""))) person.start = String(p.start);   // when their day starts (blank: 8:00am)
+    if (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(p.end || ""))) person.end = String(p.end);         // ... and ends (blank: 5:00pm)
     out.people.push(person);
   });
   return out;
