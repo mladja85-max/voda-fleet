@@ -3361,6 +3361,9 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .gh-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .gh-opts { margin-top: 10px; }
 .gh-q { flex: 1; min-width: 220px; font: inherit; font-size: 15px; padding: 10px 12px; border: 1px solid #dadce0; border-radius: 8px; background: #fff; color: inherit; }
 /* BDM */
+.u-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 4px; font-size: 14px; } .u-contact .grid3 { flex: 1 1 100%; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; } @media (max-width: 600px) { .grid3 { grid-template-columns: 1fr; } }
+.u-ct-title { font-weight: 700; } .ul-ct { font-weight: 600; } .u-contact-f { margin-top: 8px; }
 .bdm { display: grid; gap: 12px; } .bdm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .bdm-nav { display: flex; align-items: center; gap: 8px; } .bdm-label { min-width: 120px; text-align: center; }
 .bdm-dates { display: flex; gap: 8px; flex-wrap: wrap; } .bdm-bar #bdmRead { margin-left: auto; }
 .bdm-kpis { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); } .bdm-kpi.w b { color: var(--ok); } .bdm-kpi.o b { color: var(--soon, #b45309); } .bdm-kpi.x b { color: var(--muted); }
@@ -10172,6 +10175,7 @@ const titanCan = () => !!session && isAdmin() && (!apiLevel || apiLevel >= TITAN
    won rate, and what the won leads brought in (the customer's invoices for 12 months from the job booked). Follow-ups:
    the open leads to call, today's and the late ones first. Admins, and whoever has BDM ticked. */
 const BDM_API = 277;
+const CONTACT_API = 278;                                   // the Google script that keeps a person's title, phone and email
 const bdmCan = () => !!session && (isAdmin() || userAccess().includes("bdm")) && (!apiLevel || apiLevel >= BDM_API);
 const bdm = { per: store.get("voda.bdmPer") || "month", off: 0, from: "", to: "", sub: store.get("voda.bdmSub") || "type", data: {}, err: {}, busy: new Set(), open: "" };
 const BDM_NONE = "Not tagged yet";
@@ -13138,6 +13142,7 @@ async function openUsers(opts = {}) {
     err.textContent = "";
     try { const out = await api(action, data); if (okMsg) toast(okMsg); await load(true); return out; }
     catch (e) { err.textContent = e && e.error === "name_taken" ? "Someone else already has that name. Add a last name or an initial." : e && e.error === "bad_name" ? "Type a name (up to 40 letters)."
+      : e && e.error === "bad_contact" ? "Check the phone (digits, up to 30) and the email (name@company.com)."
       : e && e.error === "self" ? "You can't change your own account here." : e && e.error === "owner" ? "Only the owner of Settings changes their own account."
       : e && e.error === "not_allowed" && action === "setPriceBulk" ? "Only the owner of Settings can switch Check now and Mark all checked."
       : e && e.error === "not_allowed" && action === "setDocs" ? (data && data.flag === "vendors" ? "Only the owner of Settings can switch Vendor invoices." : "Only the owner of Settings can switch Documents.")
@@ -13199,11 +13204,13 @@ async function openUsers(opts = {}) {
       h("span", { class: "ul-main" },
         h("span", { class: "ul-top" }, h("strong", { text: u.name }), me ? h("span", { class: "tag", text: "You" }) : null, tag,
           owner && u.id === owner ? h("span", { class: "tag st-owner", text: "Owns Settings" }) : null),
+        u.title || u.phone || u.email ? h("small", { class: "ul-ct", text: [u.title, u.phone, u.email].filter(Boolean).join(" · ") }) : null,
         h("small", { class: "ul-sum", text: accessSummary(u) }),
         h("small", { class: "user-meta", text: u.status === "invited" ? `Invite not used yet (until ${fmtWhen(u.inviteUntil)})` : u.status === "disabled" ? "Turned off" : `Last sign-in: ${fmtAt(u.lastLogin)}` })),
       h("span", { class: "ul-go", "aria-hidden": "true", text: "›" }));
   };
   let naming = "";   // the person whose name is being changed (its box open)
+  let contacting = "";   // ... whose title, phone and email (its boxes open)
   /** A person's window: Job (sets what a job sees, after a yes), then what they see by area, then the buttons. */
   const openOne = id => {
     const u = users.find(x => x.id === id);
@@ -13228,6 +13235,25 @@ async function openUsers(opts = {}) {
         h("p", { class: "hint", text: "Their sign-in name, passcode and what they see stay the same. Past records keep the name they had; Approved by on the pay stubs takes the new one." }));
     })() : null;
     const off = !can || me || isOwner;
+    // their title, phone and email: anyone who changes Settings (one's own too; the owner's only by himself)
+    const canCt = can && apiLevel >= CONTACT_API && (!isOwner || me);
+    const contact = apiLevel < CONTACT_API ? null : contacting === u.id ? (() => {
+      const f = (id, label, type, val, ph, max) => h("div", { class: "field" }, h("label", { for: id, text: label }), h("input", { id, type, maxlength: max, value: val, placeholder: ph, autocomplete: "off", "data-nodirty": "1" }));
+      return h("div", { class: "u-contact", id: "uContactEdit" }, h("div", { class: "grid3" },
+          f("uCtTitle", "Title (role)", "text", u.title || "", "Business Development Manager", "60"), f("uCtPhone", "Phone", "tel", u.phone || "", "(703) 555-0100", "30"), f("uCtEmail", "Email", "email", u.email || "", "name@myvoda.com", "80")),
+        h("div", { class: "user-acts" },
+          h("button", { class: "btn small primary", type: "button", id: "uCtSave", onclick: async ev => {
+            const b = ev.currentTarget; b.disabled = true;
+            const out = await call("saveUser", { id: u.id, contact: { title: $("uCtTitle").value, phone: $("uCtPhone").value, email: $("uCtEmail").value } }, `${u.name}'s contact saved`);
+            if (out) { contacting = ""; dlgNoPush = true; try { openOne(u.id); } finally { dlgNoPush = false; } } else b.disabled = false;
+          } }, "Save"),
+          h("button", { class: "btn small ghost", type: "button", onclick: () => { contacting = ""; openOne(u.id); } }, "Cancel")));
+    })() : h("div", { class: "u-contact", id: "uContact" },
+      u.title ? h("b", { class: "u-ct-title", text: u.title }) : null,
+      u.phone ? h("a", { href: `tel:${u.phone.replace(/[^0-9+]/g, "")}`, text: u.phone }) : null,
+      u.email ? h("a", { href: `mailto:${u.email}`, text: u.email }) : null,
+      !u.title && !u.phone && !u.email ? h("span", { class: "meta", text: "No title, phone or email yet." }) : null,
+      canCt ? h("button", { class: "btn small ghost", type: "button", id: "uCtEdit", onclick: () => { contacting = u.id; openOne(u.id); } }, u.title || u.phone || u.email ? "Edit" : "+ Add title, phone, email") : null);
     const st = apiLevel < ST_API || !owner || u.status === "invited" ? null
       : isOwner ? h("span", { class: "tag st-owner", text: "Owns Settings" })
       : session.id === owner ? h("button", { class: "chip-btn sm", type: "button", "data-acc": "settings", id: "st-" + (u.username || u.id), "aria-pressed": String(hasSt),
@@ -13262,7 +13288,7 @@ async function openUsers(opts = {}) {
     const job = jobOf(u), jobName = k => (USER_JOBS.find(x => x[0] === k) || [, ""])[1];
     const jobSel = h("select", { id: "uJob", "aria-label": `Job for ${u.name}`, disabled: off,
       onchange: ev => { jobAsk = ev.target.value; openOne(u.id); } },
-      USER_JOBS.filter(([k]) => k !== "csr" || apiLevel >= CSR_API || u.role === "csr").map(([k, t]) => h("option", { value: k, text: t })));
+      USER_JOBS.filter(([k]) => (k !== "csr" || apiLevel >= CSR_API || u.role === "csr") && (k !== "bdm" || apiLevel >= BDM_API)).map(([k, t]) => h("option", { value: k, text: t })));
     jobSel.value = jobAsk || job;
     const asking = jobAsk && jobAsk !== job && jobAsk !== "custom";
     const ask = asking ? h("div", { class: "u-ask", id: "uJobAsk" },
@@ -13332,6 +13358,7 @@ async function openUsers(opts = {}) {
           u.status === "disabled" ? h("span", { class: "pill", text: "Off" }) : null, st,
           h("span", { class: "user-meta u-saving", id: "uSaving", role: "status", text: u.saving ? "Saving…" : "" })),
         h("span", { class: "user-meta", text: status }),
+        contact,
         u.role === "admin" && off ? null : h("label", { class: "u-jobl" }, h("span", { text: "Job" }), jobSel),
         !off && !asking ? h("p", { class: "hint", text: "A job sets what they see. Change any of it below." }) : null,
         ask,
@@ -13374,10 +13401,10 @@ async function openUsers(opts = {}) {
   let drawn = false;
   const stBox = h("div", { class: "st-own", id: "stOwn" });
   const openInvite = nm => {
-    const state = { name: typeof nm === "string" ? nm : "", job: "tech", role: "tech", access: jobSet("tech").access.slice() };
+    const state = { name: typeof nm === "string" ? nm : "", job: "tech", role: "tech", access: jobSet("tech").access.slice(), title: "", phone: "", email: "" };
     const draw2 = () => {
       const jobSel = h("select", { id: "u-job", "aria-label": "Job", onchange: ev => { state.job = ev.target.value; const j = jobSet(state.job); if (j) { state.role = j.role; state.access = j.access.slice(); } draw2(); } },
-        USER_JOBS.filter(([k]) => k !== "csr" || apiLevel >= CSR_API).map(([k, t]) => h("option", { value: k, text: t })));
+        USER_JOBS.filter(([k]) => (k !== "csr" || apiLevel >= CSR_API) && (k !== "bdm" || apiLevel >= BDM_API)).map(([k, t]) => h("option", { value: k, text: t })));
       jobSel.value = state.job;
       const name = h("input", { id: "u-name", type: "text", maxlength: "40", autocomplete: "off", placeholder: "Joe", value: state.name, oninput: ev => { state.name = ev.target.value; } });
       openDialog(
@@ -13386,18 +13413,23 @@ async function openUsers(opts = {}) {
           h("div", { class: "grid2" },
             h("div", { class: "field" }, h("label", { for: "u-name", text: "Their name" }), name),
             h("div", { class: "field" }, h("label", { for: "u-job", text: "Job" }), jobSel)),
+          apiLevel >= CONTACT_API ? h("div", { class: "grid3 u-contact-f" },
+            h("div", { class: "field" }, h("label", { for: "u-title", text: "Title (role)" }), h("input", { id: "u-title", type: "text", maxlength: "60", autocomplete: "off", placeholder: "Business Development Manager", value: state.title, oninput: ev => { state.title = ev.target.value; } })),
+            h("div", { class: "field" }, h("label", { for: "u-phone", text: "Phone" }), h("input", { id: "u-phone", type: "tel", maxlength: "30", autocomplete: "off", placeholder: "(703) 555-0100", value: state.phone, oninput: ev => { state.phone = ev.target.value; } })),
+            h("div", { class: "field" }, h("label", { for: "u-email", text: "Email" }), h("input", { id: "u-email", type: "email", maxlength: "80", autocomplete: "off", placeholder: "name@myvoda.com", value: state.email, oninput: ev => { state.email = ev.target.value; } }))) : null,
           state.role === "admin" ? h("p", { class: "meta", text: "Admins see and change everything." })
             : apiLevel >= SUP_API ? h("div", { class: "acc-ed", id: "uInvAcc" }, ...accessEditor(state.access, next => { state.access = next; const k = jobOf({ role: state.role, access: next }); state.job = k; if (k === "custom") state.role = state.role === "csr" ? "csr" : "tech"; draw2(); }, false, "u-acc").filter(Boolean)) : null,
           h("div", null, h("button", { class: "btn primary", type: "button", id: "u-invite", text: "Create invite code", onclick: async () => {
             const nm = String(state.name || "").trim();
             if (!nm) { err.textContent = "Enter their name."; return; }
             const data = { name: nm, role: state.role };
+            if (apiLevel >= CONTACT_API) data.contact = { title: state.title, phone: state.phone, email: state.email };
             if (state.role !== "admin" && apiLevel >= SUP_API) {
               if (!state.access.length) { err.textContent = "Pick at least one thing they'll see (Trucks, a checklist or the Leaderboard)."; return; }
               data.access = state.access.slice();
             }
             const out = await call("invite", data);
-            if (out) { state.name = ""; $("u-name").value = ""; dlgDirty = false; showCode(nm, out.code, false); }
+            if (out) { state.name = ""; state.title = state.phone = state.email = ""; $("u-name").value = ""; ["u-title", "u-phone", "u-email"].forEach(id => { if ($(id)) $(id).value = ""; }); dlgDirty = false; showCode(nm, out.code, false); }
           } })),
           codeBox),
         err);
@@ -14529,7 +14561,7 @@ function accessItems() {
 /* Jobs: a Job sets someone's role and what he sees in one go (after a yes); his ticks can still be changed one by one.
    A person's job is the one whose role and ticks are exactly his, else Custom. Checks price changes, VODA Payroll and
    Changes settings are switched on their own (not part of a job). */
-const USER_JOBS = [["tech", "Technician"], ["sup", "Supervisor"], ["csr", "Office / CSR"], ["mgr", "Manager"], ["admin", "Admin"], ["custom", "Custom"]];
+const USER_JOBS = [["tech", "Technician"], ["sup", "Supervisor"], ["csr", "Office / CSR"], ["mgr", "Manager"], ["bdm", "BDM (business development)"], ["admin", "Admin"], ["custom", "Custom"]];
 const ACC_EXTRA = ["pricecheck", "payroll", "settings", "documents", "documents-own", "vendors", "pricebulk"];
 function jobSet(k) {
   const have = accessItems().map(x => x[0]), lists = (supplies && supplies.lists) || [];
@@ -14539,12 +14571,13 @@ function jobSet(k) {
   if (k === "sup") return { role: "tech", access: pick(["trucks", "leaderboard", "estimates"].concat(like(/water|mold|hvac/i))) };
   if (k === "csr") return { role: apiLevel >= CSR_API ? "csr" : "tech", access: pick(CSR_SEES.concat(["kpi", "leaderboard-reviews"])) };
   if (k === "mgr") return { role: "tech", access: pick(["estimates-all", "revenue", "office", "office-edit", "attendance", "leaderboard", "leaderboard-import"]) };
+  if (k === "bdm") return { role: "tech", access: pick(["bdm"]) };   // BDM: the leads (more can be ticked below)
   return null;
 }
 function jobOf(u) {
   if (u.role === "admin") return "admin";
   const mine = (u.access || []).filter(a => !ACC_EXTRA.includes(a)).slice().sort().join();
-  return ["tech", "sup", "csr", "mgr"].find(k => { const j = jobSet(k); return (j.role === "csr") === (u.role === "csr") && j.access.slice().sort().join() === mine; }) || "custom";
+  return ["tech", "sup", "csr", "mgr", "bdm"].find(k => { const j = jobSet(k); if (!j.access.length) return false; return (j.role === "csr") === (u.role === "csr") && j.access.slice().sort().join() === mine; }) || "custom";
 }
 /** What someone sees, in a line: "Estimates (own) · Trucks · Leaderboard". */
 function accessSummary(u) {
@@ -30950,7 +30983,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 502;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 503;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
