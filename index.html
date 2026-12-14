@@ -1750,7 +1750,8 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
   gap: 4px 16px; align-items: center; padding: 10px 14px 8px; border-top: 1px solid var(--line); border-left: 4px solid var(--due); }
 .price-card:first-child { border-top: 0; }
 .price-card.up { border-left-color: var(--ok); }
-.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } .jp-moneyat { display: block; width: 100%; text-align: left; margin: 6px 0 2px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--soon) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--soon) 10%, transparent); color: var(--soon); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } #jpProd .lb-card { margin: 8px 0 0; box-shadow: none; } #jpProd .lb-boxes { grid-template-columns: 1fr 1fr !important; } #jpProd .jp-prod-foot { margin: 8px 0 0; font-size: 12px; }
+.jp-moneyat { display: block; width: 100%; text-align: left; margin: 6px 0 2px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--soon) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--soon) 10%, transparent); color: var(--soon); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .price-acts { grid-area: act; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; } .price-hub .ce-ico { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; } .price-hub .ce-ico svg { width: 100%; height: 100%; }
 .price-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .price-inv { font-size: 1rem; } .price-client { font-weight: 700; overflow-wrap: anywhere; }
@@ -3510,7 +3511,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
   .jp-left, .jp-mid { display: contents; }
   .jp-left > *, .jp-mid > * { order: 7; }
   .jp-mid > .jp-toprow, .jp-mid > #jpSteps { order: 1; }
-  #jpCust { order: 2; } #jpTechs { order: 3; } #jpSummary { order: 4; } #jpTags { order: 5; } #jpBooked, #jpSalesCard { order: 6; }
+  #jpCust { order: 2; } #jpTechs { order: 3; } #jpSummary { order: 4; } #jpTags, #jpProd { order: 5; } #jpBooked, #jpSalesCard { order: 6; }
   #jpNotes { order: 8; } #jpFiles { order: 9; } #jpAct { order: 10; }
 }
 @media (max-width: 760px) { .jp-grid { grid-template-columns: 1fr; } .jp-top { padding: 10px 12px; } .jp-body { padding: 0 12px 24px; } .jp-tabs { margin: 0 -12px 12px; padding: 0 12px; }
@@ -10712,6 +10713,28 @@ async function calJobOpen(ev, fresh) {
   calJob.busy = "";
   if (calJob.key === key) calJobDraw();
 }
+/* ---- Production on a job's page: each technician on the visit, their Leaderboard card for its day (Jobs, Work day,
+   Revenue, # of techs, + Sale, + Help), the same numbers as Leaderboard › Production, saved as they're typed. Only who the
+   owner of Settings switched on (Users › Production on job pages). ---- */
+const JOB_PROD = "jobprod", JOB_PROD_API = 286;
+const jobProdOn = () => !!session && userAccess().includes(JOB_PROD) && (!apiLevel || apiLevel >= JOB_PROD_API);
+function calJobProd(z) {
+  const day = z && z.day;
+  if (!day) return null;
+  const box = (...kids) => h("section", { class: "jp-card jp-prod", id: "jpProd" },
+    h("h3", { class: "jp-h" }, "Production ", h("small", { class: "meta", text: `${lbDayText(day)} · as on the Leaderboard` })), ...kids);
+  if (!lbData) { setTimeout(() => lbLoad(), 0); return box(h("p", { class: "meta", text: "Reading the Leaderboard…" })); }
+  if (String(lbYear()) !== day.slice(0, 4)) return box(h("p", { class: "meta", text: `This visit is in ${day.slice(0, 4)}: type its numbers on the Leaderboard, with ${day.slice(0, 4)} picked.` }));
+  const cfg = lbCfg(), roster = cfg.teams.concat(cfg.reviewers || []), teams = lbTruckTeams(day), seen = new Set();
+  const cards = (z.techs || []).map(t => {
+    const lb = titanLbName(t[0], roster) || t[0];
+    if (!lb || seen.has(lb.toLowerCase())) return null;
+    seen.add(lb.toLowerCase());
+    return lbTotalCard(teams.find(x => x.name.toLowerCase() === lb.toLowerCase()) || { name: lb, unit: "", off: true }, day);
+  }).filter(Boolean);
+  return box(cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", text: "No technician on this visit." }),
+    h("p", { class: "meta jp-prod-foot", text: "Saves as you type, the same as Leaderboard › Production." }));
+}
 /** The job page's photos and files: this visit's (its job's), by the day each was taken (added); "Whole project": every
  *  visit's, by day, each day with the visit it's from. A file on the project but on none of its jobs: on the visit of its day. */
 function calJobFiles(d, z, V, key) {
@@ -10883,7 +10906,7 @@ function calActEl(sys, job) {
     a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
       h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item (or what changed), or when the invoice was emailed and to whom: only its History screen does.` })) : null);
 }
-function calJobClose() { const x = $("jobPg"); if (x) x.remove(); calJob.moneyFirst = ""; }
+function calJobClose() { const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) lbFlush(); x.remove(); } calJob.moneyFirst = ""; }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 function calJobDraw() {
   const ev = calJob.ev, key = calJob.key;
@@ -11028,8 +11051,9 @@ function calJobDraw() {
         (d.tags || []).length ? h("div", { class: "ch-tags" }, d.tags.map(t => h("i", { text: t }))) : h("p", { class: "meta", text: "None." })),
       h("div", { class: "jp-info-i", id: "jpBu" }, h("h3", { class: "jp-h", text: "Business unit" }), h("span", { text: d.bu || ev[15] || "–" })));
     const files = d.job && (!est || d.estJob) ? calJobFiles(d, z, V, key) : null;
+    const prod = !est && jobProdOn() ? calJobProd(z) : null;
     body = h("div", { class: "jp-body" }, tabs,
-      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, who, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
+      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, who, summary, tags, prod, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
         bookCard, ...[].concat(work), notes,
         calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || "")))));
   }
@@ -13458,6 +13482,13 @@ async function openUsers(opts = {}) {
           title: hasCp ? "Tap to take it away" : "Tap to let them mark a closed day (Christmas…) paid or not paid in Attendance (nobody else can)",
           onclick: () => call("setDocs", { id: u.id, flag: "closedpay", on: !hasCp }, `${me ? "You" : u.name} ${hasCp ? "no longer mark" + (me ? "" : "s") : "now mark" + (me ? "" : "s")} closed days paid or not`) }, "Closed days paid")
       : hasCp ? h("span", { class: "user-meta", text: "Marks closed days paid" }) : null;
+    // Production on job pages (typing the Leaderboard's day numbers there): only the owner of Settings switches it, for anyone
+    const hasJp = Array.isArray(u.access) && u.access.includes(JOB_PROD);
+    const jp = apiLevel < JOB_PROD_API || !owner || u.status === "invited" ? null
+      : session.id === owner ? h("button", { class: "chip-btn sm", type: "button", "data-acc": JOB_PROD, id: "jp-" + (u.username || u.id), "aria-pressed": String(hasJp),
+          title: hasJp ? "Tap to take it away" : "Tap to let them type Production (the Leaderboard's Jobs, Work day, Revenue, # of techs, sales, help) on each job's page",
+          onclick: () => call("setDocs", { id: u.id, flag: JOB_PROD, on: !hasJp }, `${me ? "You" : u.name} ${hasJp ? "no longer type" + (me ? "" : "s") : "now type" + (me ? "" : "s")} Production on job pages`) }, "Production on job pages")
+      : hasJp ? h("span", { class: "user-meta", text: "Types Production on job pages" }) : null;
     const hasVen = Array.isArray(u.access) && u.access.includes("vendors");
     const dv = u.role !== "admin" || apiLevel < VEN_API || !owner || u.status === "invited" ? null
       : isOwner ? h("span", { class: "user-meta", id: "ven-owner", text: "Sees Vendor invoices (owns Settings)" })
@@ -13467,11 +13498,12 @@ async function openUsers(opts = {}) {
       : h("span", { class: "user-meta", text: hasVen ? "Sees Vendor invoices" : "No Vendor invoices" });
     const sees = u.role === "admin"
       ? h("div", { class: "acc-sec" }, h("p", { class: "acc-h", text: "Sees" }), h("p", { class: "meta", text: "Admin: sees everything" + (apiLevel >= PAY_API ? `, VODA Payroll${dc ? " and Documents" : ""} only when on.` : ".") }),
-          h("div", { class: "acc" }, can ? pay : null, can ? pc : null, pb, dc, dco, dv, cp))
+          h("div", { class: "acc" }, can ? pay : null, can ? pc : null, pb, dc, dco, dv, cp, jp))
       : apiLevel >= SUP_API ? h("div", { class: "acc-ed", id: "uAcc" }, ...accessEditor(access, save, off, "acc-" + (u.username || u.id)).filter(Boolean),
           pc ? h("div", { class: "acc acc-pc" }, h("span", { class: "acc-lbl", text: "Price changes:" }), can ? pc : h("span", { class: "user-meta", text: (u.access || []).includes("pricecheck") ? "Checks price changes" : "Doesn't check price changes" }), pb,
             (u.access || []).includes("pricecheck") && !access.includes("revenue") ? h("span", { class: "user-meta warn", text: "Tick Operations too, so they see them." }) : null) : null,
-          cp ? h("div", { class: "acc acc-cp" }, h("span", { class: "acc-lbl", text: "Attendance:" }), cp) : null) : null;
+          cp ? h("div", { class: "acc acc-cp" }, h("span", { class: "acc-lbl", text: "Attendance:" }), cp) : null,
+          jp ? h("div", { class: "acc acc-jp" }, h("span", { class: "acc-lbl", text: "Job pages:" }), jp) : null) : null;
     const acts = me || !can || isOwner ? null : h("div", { class: "user-acts u-acts" },
       u.status === "invited"
         ? [h("button", { class: "btn small", type: "button", text: "New code", onclick: async () => { const out = await call("resetUser", { id: u.id }); if (out) showCode(u.name, out.code, false); } }),
@@ -14994,7 +15026,7 @@ const lbCanAskSince = () => apiLevel >= LB_FAST_API && lbFresh && !!lbData && lb
 /** Load the Leaderboard. whole: everything for the year (Update, the first load); otherwise only what changed since
  *  the last answer when the sheet can say so, which is small and quick enough to ask every few seconds. */
 async function lbLoad(whole) {
-  if (lbLoading || !session || !canSeeLb() || !retryDue("lb")) return;
+  if (lbLoading || !session || !(canSeeLb() || jobProdOn()) || !retryDue("lb")) return;
   const want = lbYear(), kept = lbYearCache[want];
   if (kept && lbData !== kept) { lbData = kept; lbCache = null; if (view.tab === "leaderboard" && !lbTyping()) renderLeaderboard(); }
   if (kept && want < lbNowYear()) return;   // this year is shown at once and then loaded fresh
@@ -15045,6 +15077,9 @@ async function lbLoad(whole) {
     lbLoading = false;
     if (since) { if (changed) lbShowFresh(); }   // nothing new: nothing is drawn again
     else if (view.tab === "leaderboard" && !lbTyping()) renderLeaderboard();
+    // a job's page waiting for the Leaderboard (its Production box): drawn now
+    const pg = document.getElementById("jobPg");
+    if (lbData && pg && pg.querySelector("#jpProd") && !pg.querySelector("#jpProd .lb-card")) calJobDraw();
   }
 }
 /* While the Leaderboard is on screen it keeps itself current: it asks the sheet for what changed every 20 seconds
@@ -15474,7 +15509,7 @@ function lbCard(t, part, day, fields, arr, foot, extra, skip) {
 }
 /** A box changed: save that team's day (blank boxes are saved as blank). */
 function lbTyped(day, part, team, n) {
-  const card = document.querySelector(`.lb-card[data-team="${CSS.escape(team)}"][data-part="${part}"]`);
+  const card = lbCardQ(`.lb-card[data-team="${CSS.escape(team)}"][data-part="${part}"]`);
   if (!card) return;
   // each box says which number it is; a number with no box that day (rugs in plant after its last sale) keeps what's saved
   const was = lbEntry((lbDayDoc(day)[part] || {})[team], n), vals = Array.from({ length: n }, (_, i) => (was[i] == null ? "" : String(was[i])));
@@ -15557,7 +15592,9 @@ function lbTruckCard(t, day) {
 const lbDayHelpOf = (day, team) => lbCleanHelp((lbDayDoc(day).h || {})[team], team);
 /** "up sale $50 · add-on $75" for the kinds that have something (sales: [4]). */
 const lbKindsText = sales => LB_JOB_SALES.map((label, k) => (sales[k] ? `${label.toLowerCase()} ${lbCash(sales[k])}` : "")).filter(Boolean).join(" · ");
-const lbTotalEl = team => document.querySelector(`.lb-card.lb-total[data-team="${CSS.escape(team)}"][data-part="t"]`);
+const lbTotalEl = team => lbCardQ(`.lb-card.lb-total[data-team="${CSS.escape(team)}"][data-part="t"]`);
+/** A Leaderboard card: the one on an open job's page first (Production there), else the Leaderboard's. */
+function lbCardQ(sel) { const pg = document.getElementById("jobPg"); return (pg && pg.querySelector(sel)) || document.querySelector(sel); }
 const lbSaleOpen = {};    // "2026-11-10|John": + Sale was tapped, so his sales row is open (a row with numbers always is)
 const lbHelpOpen = {};    // "2026-11-10|John" → on a phone, the helper whose boxes are open ("" = the new line, nobody picked yet)
 const lbHelpDraft = {};   // "2026-11-10|John": + Help was tapped, a new line is there with nobody picked yet
@@ -15982,7 +16019,7 @@ function lbJobsCard(t, day) {
     jobs.push(first && first.length ? { v: null, s: first } : { v: null });
     lbJobOpen[openKey] = jobs.length - 1;
     save();
-    const i = document.querySelector(`.lb-card[data-team="${CSS.escape(team)}"][data-part="t"] .lbj-v`);
+    const i = lbCardQ(`.lb-card[data-team="${CSS.escape(team)}"][data-part="t"] .lbj-v`);
     if (i) i.focus();
   };
   // Day total: back to the day's number of jobs and its revenue in one go. Offered while there's no job with anything
@@ -15991,7 +16028,7 @@ function lbJobsCard(t, day) {
     if (!jobs.every(lbJobBlank)) { lbRedrawJobs(day, team); return; }   // a job got numbers meanwhile: it stays
     if (jobs.length) { jobs.length = 0; save(false); }
     lbRedrawJobs(day, team);
-    const i = document.querySelector(`.lb-card[data-team="${CSS.escape(team)}"][data-part="t"] .lb-boxes input`);
+    const i = lbCardQ(`.lb-card[data-team="${CSS.escape(team)}"][data-part="t"] .lb-boxes input`);
     if (i) i.focus();
   };
   const jobRow = (job, i) => {
@@ -31182,7 +31219,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 526;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 527;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 285;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 286;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -368,11 +368,11 @@ function doPost(e) {
       case "mergeChecklist":
         supTouch_(); { const out = withLock_(function () { return mergeChecklist_(req); }); supTouch_(); return json_(out); }
       case "leaderboard":
-        if (!canLb_(user)) return json_({ ok: false, error: "not_allowed" });
+        if (!canLb_(user) && !canJobProd_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(lbRead_(user, req.year, req.since));
-      case "lbPut":
-        if (!canLbReviews_(user)) return json_({ ok: false, error: "not_allowed" });
-        return json_(withLock_(function () { return lbPut_(req, !canLbEdit_(user), lbRvOnly_(user)); }));
+      case "lbPut":       // (Production on a job's page: whoever the owner of Settings switched on types the day's numbers too)
+        if (!canLbReviews_(user) && !canJobProd_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withLock_(function () { return lbPut_(req, !canLbEdit_(user) && !canJobProd_(user), lbRvOnly_(user) && !canJobProd_(user)); }));
       case "lbRename":
         if (!canLbEdit_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return lbRename_(req); }));
@@ -1713,6 +1713,8 @@ function canDocs_(user) {
   return !owner || user.id === owner || parseAccess_(user.access).indexOf(DOCS) !== -1;
 }
 const CLOSED_PAY = "closedpay";   // the one who marks a closed day (Christmas…) paid or not in Attendance (switched on by the owner of Settings)
+const JOB_PROD = "jobprod";   // types Production (the Leaderboard's day numbers) on a job's page (switched on by the owner of Settings)
+const canJobProd_ = user => !!user && parseAccess_(user.access).indexOf(JOB_PROD) !== -1;
 const canClosedPay_ = user => !!user && parseAccess_(user.access).indexOf(CLOSED_PAY) !== -1;   // (not every admin: only whoever has it)
 const DOCS_OWN = "documents-own";   // an admin with documents of his own: only he sees them (switched on by the owner of Settings)
 /** Has documents of his own (his own space in Documents, that only he sees). */
@@ -1724,8 +1726,8 @@ function docAccessPut_(req) {
   if (!owner || req.user.id !== owner) return { ok: false, error: "not_allowed" };
   const s = usersSheet_(), x = readUsers_(s).filter(function (y) { return y.u.id === String(req.id || ""); })[0];
   if (!x) return { ok: false, error: "gone" };
-  const FLAG = req.flag === "closedpay" ? CLOSED_PAY : req.flag === "vendors" ? VEN : req.own === true ? DOCS_OWN : DOCS;   // Closed days paid, Documents, his own documents, or Vendor costs
-  if (x.u.role !== "admin" && FLAG !== CLOSED_PAY) return { ok: false, error: "bad_request" };
+  const FLAG = req.flag === "closedpay" ? CLOSED_PAY : req.flag === "jobprod" ? JOB_PROD : req.flag === "vendors" ? VEN : req.own === true ? DOCS_OWN : DOCS;   // Closed days paid, Documents, his own documents, or Vendor costs
+  if (x.u.role !== "admin" && FLAG !== CLOSED_PAY && FLAG !== JOB_PROD) return { ok: false, error: "bad_request" };
   if (x.u.id === owner && (FLAG === DOCS || FLAG === VEN)) return { ok: true, user: publicUser_(x.u) };
   const access = parseAccess_(x.u.access).filter(function (a) { return a !== FLAG; });
   if (req.on) access.push(FLAG);
