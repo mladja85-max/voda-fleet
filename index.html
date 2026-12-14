@@ -187,6 +187,7 @@ button { font: inherit; color: inherit; }
 .kpi.doc.clear::after { background: var(--ok); }
 .kpi.doc.clear .num { color: var(--ok); }
 .kpi.engine .num { color: var(--due); }
+.kpi.gpsx::after { background: var(--soon); } .kpi.gpsx .num { color: var(--soon); } .kpi.gpsx.clear::after { background: var(--ok); } .kpi.gpsx.clear .num { color: var(--ok); }
 .kpi .num { font-family: var(--font-display); font-size: 2.1rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .kpi.due .num { color: var(--due); }
 .kpi.soon .num { color: var(--soon); }
@@ -7581,9 +7582,29 @@ function gpsAlerts(t) {
   if (!g) return out;
   if (g.check === "on") out.push({ status: "due", kind: "gps", short: "Check engine", text: `check engine light on${g.codes && g.codes.length ? ": " + g.codes.join(", ") : ""}` });
   if (g.vinMismatch) out.push({ status: "soon", kind: "gps", short: "VIN mismatch", text: "GPS tracker reports a different VIN (moved to another truck?)" });
-  if (g.offline) out.push({ status: "soon", kind: "gps", short: "GPS offline", text: `GPS hasn't reported since ${fmtWhen(g.at)}` });
+  return out.concat(gpsFaults(t));
+}
+/* The tracker itself not working: unplugged, lost power or signal, stuck, or its miles not coming in. */
+const GPS_QUIET_H = 24, GPS_ON_GAP_M = 60, GPS_IDLE_H = 3, GPS_DRIVE_H = 5, GPS_MILES_DAYS = 5;
+function gpsFaults(t) {
+  const g = t.gps, out = [];
+  if (!g || !g.at) return out;
+  const now = Date.now(), ageH = (now - new Date(g.at).getTime()) / 36e5, sinceH = g.since ? (now - new Date(g.since).getTime()) / 36e5 : NaN;
+  const add = (status, short, text) => out.push({ status, kind: "gps", short, text });
+  if (!Number.isFinite(ageH)) return out;
+  if (g.offline) add("due", "GPS offline", `GPS hasn't reported since ${fmtWhen(g.at)}: check it's plugged in`);
+  else if (ageH > GPS_QUIET_H) add("soon", "GPS not reporting", `no GPS report for ${agoText(g.at).replace(/ ago$/, "")} (last ${fmtWhen(g.at)}): check it's plugged in`);
+  else if (/driv|idl/i.test(g.status || "") && ageH * 60 > GPS_ON_GAP_M) add("soon", "GPS not reporting", `GPS says ${g.status.toLowerCase()} but hasn't reported for ${agoText(g.at).replace(/ ago$/, "")}: it may have lost power or signal`);
+  else if (/idl/i.test(g.status || "") && sinceH > GPS_IDLE_H) add("soon", `Idling ${sinceText(g.since)}`, `engine idling for ${sinceText(g.since)}, or the GPS is stuck: check the truck`);
+  else if (/driv/i.test(g.status || "") && sinceH > GPS_DRIVE_H) add("soon", "GPS stuck?", `GPS says driving for ${sinceText(g.since)} without a stop: check the tracker`);
+  // its miles: the sync's own note when something's wrong, or no new miles for days while the tracker still reports
+  const bad = g.syncing && /jumped|below the sheet|can't tell|another ticked/i.test(g.note || "");
+  const readDays = t.readingBy === "GPS" && t.readingAt ? (now - new Date(t.readingAt).getTime()) / 864e5 : NaN;
+  if (bad) add("soon", "GPS miles not syncing", g.note);
+  else if (g.syncing && readDays > GPS_MILES_DAYS && ageH < GPS_QUIET_H) add("soon", "GPS miles stuck", `miles last came from GPS ${fmtWhen(t.readingAt)} while the tracker still reports: check the odometer${g.note && !/^OK$/.test(g.note) ? ` (${g.note})` : ""}`);
   return out;
 }
+const gpsIssue = t => !!t.gps && (gpsFaults(t).length > 0 || !!t.gps.vinMismatch);
 const alertRank = t => gpsAlerts(t).reduce((m, a) => Math.max(m, RANK[a.status]), 0);
 function agoText(iso) {
   const ms = Date.now() - new Date(iso).getTime();
@@ -7685,6 +7706,7 @@ const HOW = [
   ["TM service", "from the 100 / 400 / 500 / 1000 / 2000-hr charts. Yellow within 20 hrs. A bigger service includes the smaller one's items."],
   ["Miles", "come from One Step GPS every 15 minutes for trucks set up in the GPS tab."],
   ["Check engine and GPS offline", "also come from One Step GPS. They move a truck up the list but don't change its oil or service countdowns."],
+  ["GPS issues", "the tracker itself: no report for a day (yellow) or 3 days (red, offline); says driving or idling but no report for an hour; idling over 3 hrs or driving 5 hrs without a stop (stuck?); or its miles not coming in for 5 days while it still reports. Tap the GPS issues box to see those trucks."],
   ["Van engine hours", "from One Step GPS are shown for reference only. TM hours are always the ones you type in."],
   ["After an oil change or service", "open the truck and tap Log oil change / service so the countdown restarts. It's added to the truck's service history too."],
   ["Service history", "everything done to a truck, in its details. Add tires, brakes, repairs and the like with + Add record; tap a record to fix it."],
@@ -7843,6 +7865,7 @@ function visibleTrucks() {
   if (view.filter === "paper") list = list.filter(x => x.e.pwBad.length);
   for (const [key, lbl] of PAPER_KPIS) if (view.filter === key) list = list.filter(x => x.e.pw.some(p => p.label === lbl && p.status !== "ok"));
   if (view.filter === "engine") list = list.filter(x => x.t.gps && x.t.gps.check === "on");
+  if (view.filter === "gpsx") list = list.filter(x => gpsIssue(x.t));
   if (view.filter === "tmcheck") list = list.filter(x => checkDue(x.t));
   if (view.sort === "urgent") list.sort(byUrgency);
   return list;
@@ -7873,7 +7896,7 @@ function renderAll() {
 const PAPER_KPIS = [["insp", "Safety inspection"], ["reg", "Registration"]];
 function renderKpis() {
   if (!loaded) { $("kpis").replaceChildren(); return; }
-  let nDue = 0, nSoon = 0, nEngine = 0, nTm = 0, tmMissed = false;
+  let nDue = 0, nSoon = 0, nEngine = 0, nGps = 0, nTm = 0, tmMissed = false;
   const doc = { insp: { due: 0, soon: 0 }, reg: { due: 0, soon: 0 } };
   const inUnit = scoped();
   for (const t of inUnit) {
@@ -7881,15 +7904,16 @@ function renderKpis() {
     if (!e.r.empty) { if (e.r.worst === "due") nDue++; else if (e.r.worst === "soon") nSoon++; }
     for (const [key, lbl] of PAPER_KPIS) { const p = e.pw.find(x => x.label === lbl); if (p && p.status !== "ok") doc[key][p.status]++; }
     if (t.gps && t.gps.check === "on") nEngine++;
+    if (gpsIssue(t)) nGps++;
     const c = tmCheck(t);
     if (c && (c.state === "today" || c.state === "missed")) { nTm++; if (c.state === "missed" || c.weeks >= 1 || !c.last) tmMissed = true; }
   }
   const showEngine = gpsOn();
   const showTm = apiLevel >= 10 && trucks.some(t => progOf(t));
-  if (!showEngine && view.filter === "engine") view.filter = "all";
+  if (!showEngine && (view.filter === "engine" || view.filter === "gpsx")) view.filter = "all";
   if (!showTm && view.filter === "tmcheck") view.filter = "all";
   if (view.filter === "ok" || view.filter === "paper") view.filter = "all";   // those boxes are gone
-  const extra = (showEngine ? 1 : 0) + (showTm ? 1 : 0);
+  const extra = (showEngine ? 2 : 0) + (showTm ? 1 : 0);
   $("kpis").style.setProperty("--kpis", 5 + extra);
   $("kpis").style.setProperty("--kpis-phone", 3);   // phones: rows of three (All trucks is hidden there)
   const docKpi = (key, lbl, short) => {
@@ -7909,6 +7933,7 @@ function renderKpis() {
     docKpi("insp", "Safety inspection", "Safety inspection"),
     docKpi("reg", "Registration", "Registration"),
     showEngine ? kpi("engine", "engine", nEngine, "Check engine", "Engine") : null,
+    showEngine ? kpi("gpsx", "gpsx" + (nGps ? "" : " clear"), nGps, "GPS issues", "GPS") : null,
     showTm ? kpi("tmcheck", "tmchk" + (tmMissed ? " missed" : nTm ? "" : " clear"), nTm, "TM hrs not checked", "TM hrs") : null].filter(Boolean));
 }
 
@@ -8151,7 +8176,7 @@ function gpsLine(t) {
   if (!g) return [];
   const flags = gpsAlerts(t).map(a => h("span", { class: "flag " + a.status, title: a.text, text: a.short }));
   const bits = [];
-  if (g.offline) bits.push(`Last report ${agoText(g.at)}`);
+  if (g.offline || gpsFaults(t).some(a => a.short === "GPS not reporting")) bits.push(`Last report ${agoText(g.at)}`);
   else if (g.status) bits.push(g.status + (g.status !== "Driving" && g.since ? " " + sinceText(g.since) : ""));
   if (atShop(t)) bits.push("At shop");
   else if (!g.offline && g.address) bits.push(g.address.split(",")[0]);
@@ -31075,7 +31100,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 516;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 517;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
