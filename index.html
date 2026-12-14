@@ -11349,6 +11349,10 @@ const calRevTxt = c => lbMoney(c / 100);
 function calWhoEl(d, techs, tcol, rev) {
   rev = rev || {};
   const who = titanCal.who, grp = t => (d && d.grp && d.grp[t]) || "";
+  // a group clicked: the list shows only its people (the others hidden until All, or the group unticked)
+  const gOn = titanCal.whoG || (titanCal.whoG = new Set());
+  if (!who.size) gOn.clear();
+  const shown = gOn.size ? techs.filter(t => gOn.has(grp(t))) : techs;
   const label = !who.size ? "All employees" : (() => {
     const g = CAL_GRPS.find(([k]) => { const m = techs.filter(t => grp(t) === k); return m.length && m.length === who.size && m.every(t => who.has(t)); });
     if (g) return g[1];
@@ -11361,17 +11365,17 @@ function calWhoEl(d, techs, tcol, rev) {
     if (sel) { const x = document.querySelector(sel); if (x) x.focus({ preventScroll: true }); }
   };
   const box = titanCal.whoOpen ? h("div", { class: "cal-wbox", id: "calWhoBox", role: "group", "aria-label": "Who's shown", onclick: e => e.stopPropagation() },
-    h("label", { class: "cal-wopt cal-wall" }, h("input", { type: "checkbox", id: "calWhoAll", checked: !who.size, onchange: () => { who.clear(); redraw(); } }), h("b", { text: "All" })),
+    h("label", { class: "cal-wopt cal-wall" }, h("input", { type: "checkbox", id: "calWhoAll", checked: !who.size, onchange: () => { who.clear(); gOn.clear(); redraw(); } }), h("b", { text: "All" })),
     CAL_GRPS.map(([k, name]) => {
       const m = techs.filter(t => grp(t) === k);
       return h("label", { class: "cal-wopt cal-wgrp" + (m.length ? "" : " none") }, h("input", { type: "checkbox", id: `calWho${k.toUpperCase()}`, "data-g": k, disabled: !m.length, checked: !!m.length && m.every(t => who.has(t)),
-        onchange: e => { m.forEach(t => (e.target.checked ? who.add(t) : who.delete(t))); redraw(); } }), h("b", { text: name }), h("small", { class: "meta", text: ` ${m.length}` }));
+        onchange: e => { m.forEach(t => (e.target.checked ? who.add(t) : who.delete(t))); if (e.target.checked) gOn.add(k); else gOn.delete(k); redraw(); } }), h("b", { text: name }), h("small", { class: "meta", text: ` ${m.length}` }));
     }),
     !d || !d.grp ? h("p", { class: "meta cal-whint", id: "calWhoHint", text: "The groups need the newest Google script: paste the latest Code.gs, then New version > Deploy, then ↻." })
       : h("p", { class: "meta cal-whint", text: "From each person's Role in Employees; else ServiceTitan's (Technicians when it doesn't say)." }),
     h("p", { class: "meta cal-whint", id: "calWhoRevHint", text: "$ = production in these dates: finished jobs' invoices (no estimates, no jobs on hold); a shared job split evenly." }),
     h("div", { class: "cal-wsep" }),
-    techs.map(t => h("label", { class: "cal-wopt", title: d && d.grp && d.grp[t] ? `${({ t: "Technician", a: "Assistant", s: "Supervisor" })[d.grp[t]]}${d.grpFrom && d.grpFrom[t] ? " (from ServiceTitan)" : " (Employees)"}` : "" }, h("input", { type: "checkbox", "data-t": t, checked: who.has(t), onchange: e => { if (e.target.checked) who.add(t); else who.delete(t); redraw(); } }),
+    shown.map(t => h("label", { class: "cal-wopt", title: d && d.grp && d.grp[t] ? `${({ t: "Technician", a: "Assistant", s: "Supervisor" })[d.grp[t]]}${d.grpFrom && d.grpFrom[t] ? " (from ServiceTitan)" : " (Employees)"}` : "" }, h("input", { type: "checkbox", "data-t": t, checked: who.has(t), onchange: e => { if (e.target.checked) who.add(t); else who.delete(t); redraw(); } }),
       h("i", { class: "cal-dot", style: `background:${tcol(t)}` }), h("span", { text: t }),
       h("b", { class: "cal-wrev", "data-rev": t, title: rev[t] ? `${rev[t].n} visit${rev[t].n === 1 ? "" : "s"} done · alone ${calRevTxt(rev[t].a)} · shared (split evenly) ${calRevTxt(rev[t].s)}` : "No finished job with an invoice in these dates",
         text: calRevTxt((rev[t] || {}).c || 0) })))) : null;
@@ -31397,7 +31401,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 534;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 535;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
