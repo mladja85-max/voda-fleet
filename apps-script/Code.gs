@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 287;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 288;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7739,7 +7739,7 @@ function bdm_(req) {
 /* ---------- Production records: each Save of a job's Production (or leaving the job with numbers typed) is kept: who, when,
    the visit's invoice and its line items then, the project's total then, and each technician's numbers (Jobs, Work day,
    Revenue, # of techs; sales; help). A later price change shows what was saved, so it can be fixed again. ---------- */
-const PREC_SHEET = "Production records", PREC_COLS = ["Id", "System", "Job", "Project jobs", "Day", "Visit $", "Project $", "Line items", "Technicians", "By", "At"];
+const PREC_SHEET = "Production records", PREC_COLS = ["Id", "System", "Job", "Project jobs", "Day", "Visit $", "Project $", "Line items", "Technicians", "By", "At", "Imported"];
 const precTxt_ = function (v, n) { return String(v == null ? "" : v).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n); };
 /** { sys, job, jobs: [ids], day, cents, proj, lines: [[name, qty, cents]], techs: [[name, t[4], s[5], help[[name, jobs, $]]]] }. */
 function prodRecSave_(req, user) {
@@ -7755,7 +7755,9 @@ function prodRecSave_(req, user) {
       (Array.isArray(t && t[3]) ? t[3] : []).slice(0, 8).map(function (x) { return [precTxt_(x && x[0], 60), num(x && x[1]), num(x && x[2])]; })];
   }).filter(function (t) { return t[0]; });
   const at = new Date(), id = Utilities.getUuid().slice(0, 12);
-  const row = [id, sys, job, jobs.join(","), day, Math.round(Number(req.cents) || 0), Math.round(Number(req.proj) || 0), JSON.stringify(lines), JSON.stringify(techs), String(user.name || user.username || ""), at.toISOString()];
+  // Import this job: what it added to each technician's day [name, jobs, revenue $] (so importing again adds only the change)
+  const imp = (Array.isArray(req.imp) ? req.imp : []).slice(0, 10).map(function (x) { return [precTxt_(x && x[0], 60), num(x && x[1]), num(x && x[2])]; }).filter(function (x) { return x[0]; });
+  const row = [id, sys, job, jobs.join(","), day, Math.round(Number(req.cents) || 0), Math.round(Number(req.proj) || 0), JSON.stringify(lines), JSON.stringify(techs), String(user.name || user.username || ""), at.toISOString(), imp.length ? JSON.stringify(imp) : ""];
   const sh = pcSheet_(PREC_SHEET, PREC_COLS);
   sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setNumberFormat("@").setValues([row]);
   try { CacheService.getScriptCache().remove("prec_idx"); } catch (e) { /* only a speed-up */ }
@@ -7764,7 +7766,7 @@ function prodRecSave_(req, user) {
 function precOut_(r) {
   const js = function (v) { try { const x = JSON.parse(String(v || "")); return Array.isArray(x) ? x : []; } catch (e) { return []; } };
   return { id: String(r[0]), sys: String(r[1]), job: String(r[2]), jobs: String(r[3] || "").split(",").filter(String), day: String(r[4]), cents: Number(r[5]) || 0, proj: Number(r[6]) || 0,
-    lines: js(r[7]), techs: js(r[8]), by: String(r[9] || ""), at: r[10] instanceof Date ? r[10].toISOString() : String(r[10] || "") };
+    lines: js(r[7]), techs: js(r[8]), by: String(r[9] || ""), at: r[10] instanceof Date ? r[10].toISOString() : String(r[10] || ""), imp: js(r[11]) };
 }
 /** { sys, job }: that job's records, newest first (any of the project's jobs: one record covers its project's visit). No job: an
  *  index of the latest record of each job id { "st|123": [at, by] } (every job of the record's project). */
