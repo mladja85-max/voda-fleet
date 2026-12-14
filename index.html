@@ -1485,7 +1485,7 @@ dialog#dlg:has(.at-rep-dlg) { width: min(760px, calc(100% - 24px)); }
 .rev-avg-pill { display: inline-flex; align-items: center; gap: 3px; justify-self: start; width: fit-content; margin-top: 6px; padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); border-radius: 999px;
   background: var(--surface); color: var(--ink); font: 700 .76rem var(--font-body); font-variant-numeric: tabular-nums; cursor: pointer; }
 .rev-avg-pill:hover, .rev-avg-pill:focus-visible { border-color: var(--accent); outline: none; } .rev-avg-pill.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.rev-avg-pill.sm { margin-top: 3px; padding: 1px 6px; font-size: .64rem; }
+.rev-avg-pill.sm { margin-top: 3px; padding: 1px 6px; font-size: .64rem; } .rev-avg-pill.was { opacity: .85; }
 .rev-avg-strip { --tint: var(--accent); display: grid; gap: 6px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--tint) 30%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--tint) 8%, var(--surface)); }
 .rev-avg-strip.c { --tint: var(--clean); } .rev-avg-strip.p { --tint: var(--soon); } .rev-avg-strip.o { --tint: var(--muted); }
 .rev-avg-strip.w { --tint: var(--jk-w); } .rev-avg-strip.m { --tint: var(--jk-m); } .rev-avg-strip.f { --tint: var(--jk-f); }
@@ -19004,7 +19004,8 @@ function renderRevenue() {
   // Average job: a badge on each department's tile (Restoration on its own: each kind's); tapped, the strip under the
   // tiles opens with its average job (Restoration's kinds too), the average of every job, and the year compared
   const avgOf = v => (v && v[1] ? v[0] / v[1] : 0);
-  const avgPill = (k, x, small) => h("button", { class: "rev-avg-pill" + (small ? " sm" : "") + (revAvgOpen === k ? " on" : ""), type: "button", "data-avg": k, "aria-expanded": String(revAvgOpen === k),
+  // (the year compared's tiles have one too: its own average; tapped, the same strip, which shows both years)
+  const avgPill = (k, x, small, was) => h("button", { class: "rev-avg-pill" + (small ? " sm" : "") + (was ? " was" : "") + (revAvgOpen === k && !was ? " on" : ""), type: "button", "data-avg": k, "aria-expanded": String(revAvgOpen === k),
     title: revAvgOpen === k ? "Hide the average job" : "Average job", onkeydown: e => e.stopPropagation(),
     onclick: e => { e.stopPropagation(); revAvgOpen = revAvgOpen === k ? "" : k; store.set("voda.revAvgOpen", revAvgOpen); renderRevenue(); } },
     `${small ? "" : "avg "}${x[k][1] ? lbMoney(avgOf(x[k]) / 100) : "–"} ${revAvgOpen === k ? "▾" : "▸"}`);
@@ -19016,7 +19017,7 @@ function renderRevenue() {
     shown.map(([k, name]) => h("div", Object.assign({ class: "pay-kpi rev-open", "data-k": k }, opener(k, a, b)), h("small", null, h("i", { class: "rev-dot " + k }), name, h("b", { class: "rev-ytag rev-tyear", text: yName })), h("b", { text: lbMoney(x[k][0] / 100) }),
       h("span", { text: `${revJobs(x[k][1])} · ${revPct(x[k][0], x.cents)}` }),
       chg ? h("span", { class: "rev-chg" }, vs(x[k][0], C[k][0]), ` vs ${cmpName}`) : null,
-      id === "revTiles" ? avgPill(k, x) : null)));
+      id === "revTiles" ? avgPill(k, x) : id === "revTilesWas" && r.from <= last ? avgPill(k, x, false, true) : null)));
   const tiles = tileRow(S, nowName, "revTiles", !!C, r.from, to), tilesWas = C ? tileRow(C, cmpName, "revTilesWas", false, cf, ct) : null;
   const strip = h("div", { class: "rev-strip", id: "revStrip" },
     [["total", focus ? "Rest." : "Total", S.cents, S.jobs, C && C.cents]].concat((focus ? JK_KINDS : REV_DEPTS.slice(0, 3)).map(([k, , short]) => [k, short, S[k][0], S[k][1], C && C[k][0]])).map(([k, t, cents, j, was]) =>
@@ -30794,7 +30795,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 499;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 500;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
