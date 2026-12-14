@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 281;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 282;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6598,7 +6598,7 @@ function finderClient_(req) {
   const ok = function (v) { return /^[A-Za-z0-9_-]{1,80}$/.test(String(v || "")); };
   const hc = ok(req.hc) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
   if (!hc && !st) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "find_" + hc + "_" + st;
+  const cache = CacheService.getScriptCache(), ck = "find2_" + hc + "_" + st;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), imported: 0 };
@@ -6666,7 +6666,7 @@ function finderHcClient_(id, tz) {
     if (!j || !j.id || !mine(j)) return;
     const day = findDay_((j.schedule && j.schedule.scheduled_start) || j.created_at, tz);
     out.inv.push(["hc", String(j.id), String(j.invoice_number || ""), day, Math.round(Number(j.total_amount) || 0), Math.max(0, Math.round(Number(j.outstanding_balance) || 0)),
-      String(j.work_status || "").replace(/_/g, " ").slice(0, 30), stText_(j.description).slice(0, 120), String(j.id)]);
+      String(j.work_status || "").replace(/_/g, " ").slice(0, 30), stText_(j.description).slice(0, 120), String(j.id), String((j.address && j.address.street) || "").slice(0, 80)]);
   });
   ((got[2] && !got[2].error && got[2].data && got[2].data.estimates) || []).forEach(function (e) {
     if (!e || !e.id || !mine(e)) return;
@@ -6675,7 +6675,7 @@ function finderHcClient_(id, tz) {
     const cents = Math.max.apply(null, [0].concat((ap.length ? ap : opts).map(function (o) { return Math.round(Number(o && o.total_amount) || 0); })));
     const can = /cancel/i.test(String(e.work_status || ""));
     out.est.push(["hc", String(e.id), String(e.estimate_number || ""), findDay_((e.schedule && e.schedule.scheduled_start) || e.created_at, tz), cents,
-      can ? "x" : ap.length ? "s" : dec ? "d" : "o", opts.map(function (o) { return stText_(o && o.name); }).filter(Boolean).join(" · ").slice(0, 120), "", ""]);
+      can ? "x" : ap.length ? "s" : dec ? "d" : "o", opts.map(function (o) { return stText_(o && o.name); }).filter(Boolean).join(" · ").slice(0, 120), "", "", String((e.address && e.address.street) || "").slice(0, 80)]);
   });
   return out;
 }
@@ -6713,6 +6713,11 @@ function finderStClient_(id, tz, hasHc, top) {
       ap.list.forEach(function (a) { const j = a && (a.jobId != null ? String(a.jobId) : jobOf[String(a.id)]), d = a && findDay_(a.start, tz); if (j && d) visit[j] = d; });
     }
   }
+  // each place's street (a client with many properties: the app can show one address's jobs)
+  const street = {}, jobLoc = {};
+  const lr = titanAll_("/crm/v2/tenant/{tenant}/locations", { customerId: id, pageSize: 200, active: "Any" }, k, 2);
+  if (!lr.error) lr.list.forEach(function (l) { if (l && l.id != null) street[String(l.id)] = String((l.address && l.address.street) || "").slice(0, 80); });
+  all.forEach(function (j) { if (j.locationId != null) jobLoc[String(j.id)] = street[String(j.locationId)] || ""; });
   // invoices
   const iq = findStInvQ_(id, hasHc); delete iq.page;
   const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", iq, k, hasHc ? 5 : 10);
@@ -6722,7 +6727,7 @@ function finderStClient_(id, tz, hasHc, top) {
     if (imported(v)) { top.imported++; return; }
     const jid = v.job && v.job.id != null ? String(v.job.id) : "";
     out.inv.push(["st", String(v.id), String(v.referenceNumber || (v.job && v.job.number) || v.id), visit[jid] || findDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)),
-      "", stText_(v.summary).slice(0, 120), jid]);
+      "", stText_(v.summary).slice(0, 120), jid, (v.location && v.location.id != null && street[String(v.location.id)]) || (v.location && v.location.address && String(v.location.address.street || "").slice(0, 80)) || jobLoc[jid] || ""]);
   });
   // estimates: on each of their jobs (the newest FIND_ST_JOBS)
   if (!jr.error) {
@@ -6735,7 +6740,7 @@ function finderStClient_(id, tz, hasHc, top) {
         if (imported(e) || imported(j)) { top.imported++; return; }
         const st = e.active === false ? "x" : titanEstSt_(e);
         out.est.push(["st", String(e.id), num[String(j.id)] || "", visit[String(j.id)] || findDay_(e.createdOn, tz), Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100),
-          st, stText_(e.name || e.summary).slice(0, 120), String(j.id), findDay_(e.soldOn, tz)]);
+          st, stText_(e.name || e.summary).slice(0, 120), String(j.id), findDay_(e.soldOn, tz), jobLoc[String(j.id)] || street[String(e.locationId)] || ""]);
       });
     });
     if (all.length > FIND_ST_JOBS) out.more = all.length;
