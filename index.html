@@ -1750,7 +1750,8 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
   gap: 4px 16px; align-items: center; padding: 10px 14px 8px; border-top: 1px solid var(--line); border-left: 4px solid var(--due); }
 .price-card:first-child { border-top: 0; }
 .price-card.up { border-left-color: var(--ok); }
-.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } .price-acts { grid-area: act; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; } .price-hub .ce-ico { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; } .price-hub .ce-ico svg { width: 100%; height: 100%; }
+.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } .jp-moneyat { display: block; width: 100%; text-align: left; margin: 6px 0 2px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--soon) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--soon) 10%, transparent); color: var(--soon); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.price-acts { grid-area: act; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; } .price-hub .ce-ico { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; } .price-hub .ce-ico svg { width: 100%; height: 100%; }
 .price-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .price-inv { font-size: 1rem; } .price-client { font-weight: 700; overflow-wrap: anywhere; }
 .price-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: .78rem; color: var(--muted); }
@@ -10873,7 +10874,7 @@ function calActEl(sys, job) {
     a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
       h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item (or what changed), or when the invoice was emailed and to whom: only its History screen does.` })) : null);
 }
-function calJobClose() { const x = $("jobPg"); if (x) x.remove(); }
+function calJobClose() { const x = $("jobPg"); if (x) x.remove(); calJob.moneyFirst = ""; }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 function calJobDraw() {
   const ev = calJob.ev, key = calJob.key;
@@ -10894,7 +10895,12 @@ function calJobDraw() {
     : h("p", { class: "loading", text: `Reading the ${word.toLowerCase()}, its visits and line items…` }));
   else {
     const P = d.proj && Array.isArray(d.proj.visits) && d.proj.visits.length ? d.proj : { visits: [{ sys: d.sys, job: d.job, num: d.num, inv: d.id, invNum: d.num, day: d.day, days: d.visits || [], st: d.status, win: "", omw: "", arr: "", done: "", on: 0, techs: [], cents: d.cents, due: d.due, lines: d.lines, cur: true }] };
-    const V = P.visits, cur = Math.max(0, V.findIndex(z => z.cur)), vi = Math.min(V.length - 1, calJob.vi[key] == null ? cur : calJob.vi[key]), z = V[vi];
+    const V = P.visits, cur0 = Math.max(0, V.findIndex(z => z.cur));
+    // the visit whose invoice carries the most money (a project's line items are often on one of its jobs only)
+    const mi = V.length > 1 ? V.reduce((b, x, i) => ((x.cents || 0) > (V[b].cents || 0) ? i : b), 0) : -1, mHas = mi > -1 && (V[mi].cents || 0) > 0;
+    // opened from Price changes to check: on the visit with the money when the one opened has none
+    const cur = calJob.moneyFirst === key && mHas && !(V[cur0].cents || 0) ? mi : cur0;
+    const vi = Math.min(V.length - 1, calJob.vi[key] == null ? cur : calJob.vi[key]), z = V[vi];
     // technicians' sales: ServiceTitan's Cleaning jobs (Restoration and Repairs aren't checked: the page as it was)
     const saleOn = !!(z && z.sys === "st" && z.job && !est && !(apiLevel && apiLevel < SALE_API) && !/restor|reconstr|repair|water|mold/i.test(d.bu || "")), sd = saleOn ? calSalesOf(z, est) : null, salePan = saleOn ? salePanelEl(sd, z) : null;
     // a visit picked: the title and "Open in …" are that visit's job (not the one opened from the Calendar)
@@ -10997,6 +11003,8 @@ function calJobDraw() {
       : [h("section", { class: "jp-card", id: "jpInv" }, h("h3", { class: "jp-h" }, "Invoice ", z.inv ? h("a", { href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", class: "jp-inum", text: `#${z.invNum || z.num}` }) : h("span", { class: "meta", text: "not yet" }),
             z.due > 0 ? h("span", { class: "jp-pill d", text: `Due ${money(z.due)}` }) : z.inv && z.cents ? h("span", { class: "jp-pill ok", text: "Paid" }) : null,
             sentKnown && !sent ? h("span", { class: "jp-pill x", id: "jpNotSent", text: "Not sent" }) : null),
+          mHas && mi !== vi && !(z.cents || sub) ? h("button", { type: "button", class: "jp-moneyat", id: "jpMoneyAt", onclick: () => { calJob.vi[key] = mi; calJobDraw(); } },
+            `This visit's invoice is $0 · ${money(V[mi].cents)} is on #${V[mi].num || V[mi].invNum || "–"} (${mmddyy(V[mi].day)}) ›`) : null,
           h("h4", { class: "jp-sub", text: "Line items" }), linesEl(ls, saleFor),
           h("div", { class: "jp-sums" }, money3("Subtotal", money(sub)), z.cents && Math.abs(z.cents - sub) > 1 ? money3("Tax & discounts", money(z.cents - sub)) : null, money3("Total", money(z.cents || sub), "jp-tot"), z.inv ? money3("Amount due", money(z.due), z.due > 0 ? "jp-due" : "") : null)),
         V.length > 1 ? h("p", { class: "meta jp-proj", text: `All ${V.length} visits: ${money(P.cents)}${P.due ? ` · due ${money(P.due)}` : ""}` }) : null];
@@ -20050,7 +20058,8 @@ function priceCard(w, may) {
       h("span", { class: "price-diff", text: d === 0 ? "back to the first amount" : `${priceChange(w)} ${d < 0 ? "lower" : "higher"}` })),
     h("div", { class: "price-tag" }, tag),
     h("div", { class: "price-acts" },
-      calCan() && priceHubEv(w) ? h("button", { class: "btn small price-hub", type: "button", "data-hub": w.id, title: "Open the job's page in VODA Hub (as on the Calendar)", onclick: () => calJobOpen(priceHubEv(w)) }, calIco("c"), "Hub job") : null,
+      calCan() && priceHubEv(w) ? h("button", { class: "btn small price-hub", type: "button", "data-hub": w.id, title: "Open the job's page in VODA Hub (as on the Calendar)",
+        onclick: () => { const ev = priceHubEv(w); calJob.moneyFirst = `${ev[0]}j_${ev[0] === "hc" ? ev[1] : ev[2]}`; calJobOpen(ev); } }, calIco("c"), "Hub job") : null,
       may ? h("button", { class: "btn small", type: "button", "data-check": w.id, onclick: () => priceCheckDlg([w]) }, "✓ Checked") : null),
     h("div", { class: "price-notes" + (open ? " open" : "") },
       h("button", { class: "price-nt", type: "button", "aria-expanded": String(!!open), onclick: toggle },
@@ -31164,7 +31173,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 524;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 525;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
