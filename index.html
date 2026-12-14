@@ -3369,6 +3369,9 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .u-av-row { display: flex; align-items: center; gap: 16px; } .u-av { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 22px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); flex: none; }
 .u-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; } .u-tag { padding: 3px 10px; border-radius: 999px; font-size: 13px; background: color-mix(in srgb, var(--muted) 14%, transparent); } .u-tag.job { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .u-grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; align-items: start; } .u-fld { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; } @media (max-width: 420px) { .u-grid4 { grid-template-columns: 1fr; } } .u-contact-f { margin-top: 8px; }
+.at-rep-tot button.at-rep-k { font: inherit; color: inherit; text-align: left; cursor: pointer; } .at-rep-tot button.at-rep-k:disabled { cursor: default; }
+.at-rep-tot button.at-rep-k:not(:disabled):hover { border-color: var(--accent); } .at-rep-tot button.at-rep-k[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.at-rep-only { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 .bdm { display: grid; gap: 12px; } .bdm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .bdm-nav { display: flex; align-items: center; gap: 8px; } .bdm-label { min-width: 120px; text-align: center; }
 .bdm-dates { display: flex; gap: 8px; flex-wrap: wrap; } .bdm-bar #bdmRead { margin-left: auto; }
 .bdm-kpis { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); } .bdm-kpi.w b { color: var(--ok); } .bdm-kpi.o b { color: var(--soon, #b45309); } .bdm-kpi.x b { color: var(--muted); }
@@ -29548,10 +29551,14 @@ async function atLoad(year) {
   if (view.tab === "attendance" && !dlg.open) renderAttendance();
 }
 // when someone's day starts ("08:00" unless set in People): a "came in at" with no minutes typed is late from it
-const AT_START = "08:00", AT_START_API = 280;
-const atStartOf = name => { const p = atCfg().people.find(x => x.name.toLowerCase() === String(name || "").toLowerCase()); return (p && p.start) || AT_START; };
+const AT_START = "08:00", AT_START_API = 280, AT_END = "17:00", AT_END_API = 281;
+const atPersonOf = name => atCfg().people.find(x => x.name.toLowerCase() === String(name || "").toLowerCase());
+const atStartOf = name => { const p = atPersonOf(name); return (p && p.start) || AT_START; };
+const atEndOf = name => { const p = atPersonOf(name); return (p && p.end) || AT_END; };
 const atHm = t => { const [hh, mm] = String(t || "").split(":").map(Number); return isFinite(hh) ? hh * 60 + (mm || 0) : NaN; };
 /** A late day's minutes: as typed, else from when their day starts to when they came in (0 when on time or nothing). */
+/** A left-early day's minutes: from when they left to when their day ends (5pm unless set); 0 without a time. */
+const atLeftM = (e, name) => (e.k !== "left" || !e.t ? 0 : Math.max(0, atHm(atEndOf(name)) - atHm(e.t)) || 0);
 const atLateM = (e, name) => (e.k !== "late" ? 0 : e.m ? e.m : e.t ? Math.max(0, atHm(e.t) - atHm(atStartOf(name))) || 0 : 0);
 /** "15:00" → "3pm", "08:30" → "8:30am". */
 const atClock = t => { if (!t) return ""; const [hh, mm] = t.split(":").map(Number); return `${hh % 12 || 12}${mm ? `:${String(mm).padStart(2, "0")}` : ""}${hh < 12 ? "am" : "pm"}`; };
@@ -29567,7 +29574,7 @@ function atShort(e, name) {
   return AT_KINDS[e.k];
 }
 /** The whole of it, for its title. */
-const atLong = (e, name) => [AT_KINDS[e.k] + (e.k === "late" && atLateM(e, name) ? ` ${atMins(atLateM(e, name))}` : "") + (e.k === "late" && e.t ? `, came in at ${atClock(e.t)}${!e.m ? ` (starts ${atClock(atStartOf(name))})` : ""}` : "") + (e.k === "left" && e.t ? ` at ${atClock(e.t)}` : ""),
+const atLong = (e, name) => [AT_KINDS[e.k] + (e.k === "late" && atLateM(e, name) ? ` ${atMins(atLateM(e, name))}` : "") + (e.k === "late" && e.t ? `, came in at ${atClock(e.t)}${!e.m ? ` (starts ${atClock(atStartOf(name))})` : ""}` : "") + (e.k === "left" && e.t ? ` at ${atClock(e.t)}${atLeftM(e, name) ? `, ${atMins(atLeftM(e, name))} early (ends ${atClock(atEndOf(name))})` : ""}` : ""),
   e.n || "", e.by ? `${e.by}${e.at ? `, ${lbDayText(lbDayKey(new Date(e.at)))}` : ""}` : ""].filter(Boolean).join(" · ");
 
 /** The days on screen: Day, Week, Month, Year (‹ ›; ahead too, for vacations planned) or Dates (From – To). */
@@ -29613,9 +29620,10 @@ function atPeopleFor(from, to, days) {
 function atTotalsOf(days) {
   const t = {};
   for (const x of Object.values(days || {})) for (const [n, e] of Object.entries(x)) {
-    const s = t[n] || (t[n] = { late: 0, lateM: 0, left: 0, sick: 0, vac: 0, off: 0, noshow: 0, closed: 0, note: 0 });
+    const s = t[n] || (t[n] = { late: 0, lateM: 0, left: 0, leftM: 0, sick: 0, vac: 0, off: 0, noshow: 0, closed: 0, note: 0 });
     s[e.k] = (s[e.k] || 0) + 1;
     if (e.k === "late") s.lateM += atLateM(e, n);
+    if (e.k === "left") s.leftM += atLeftM(e, n);
   }
   return t;
 }
@@ -29746,12 +29754,22 @@ function openAtPerson(name) {
   const mine = Object.keys(days).filter(d => days[d][name]).sort().reverse().map(d => [d, days[d][name]]);
   const t = atTotalsOf(Object.fromEntries(mine.map(([d, e]) => [d, { [name]: e }])))[name] || {};
   const p = atCfg().people.find(x => x.name.toLowerCase() === name.toLowerCase());
-  const detail = e => (e.k === "late" ? [atLateM(e, name) ? atMins(atLateM(e, name)) : "", e.t ? `came in at ${atClock(e.t)}${!e.m ? ` (starts ${atClock(atStartOf(name))})` : ""}` : ""] : e.k === "left" ? [e.t ? `at ${atClock(e.t)}` : ""] : []).filter(Boolean).join(", ");
-  const chips = h("div", { class: "at-rep-tot", id: "atRepTot" }, AT_COLS.concat([["note", "Notes"]]).map(([k, label]) => h("div", { class: `at-rep-k k-${k}` + (t[k] ? " has" : ""), "data-k": k },
-    h("b", { text: t[k] ? String(t[k]) : "0" }), h("span", { text: label }), k === "late" && t.lateM ? h("small", { text: atMins(t.lateM) }) : null)));
+  const detail = e => (e.k === "late" ? [atLateM(e, name) ? atMins(atLateM(e, name)) : "", e.t ? `came in at ${atClock(e.t)}${!e.m ? ` (starts ${atClock(atStartOf(name))})` : ""}` : ""] : e.k === "left" ? [atLeftM(e, name) ? `${atMins(atLeftM(e, name))} early` : "", e.t ? `left at ${atClock(e.t)} (ends ${atClock(atEndOf(name))})` : ""] : []).filter(Boolean).join(", ");
+  // a tile tapped: only those days in the list under it (tapped again: every day)
+  let only = "";
+  const showOnly = k => {
+    only = only === k ? "" : k;
+    document.querySelectorAll("#atRepTot .at-rep-k").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === only)));
+    document.querySelectorAll("#atRepList tbody tr").forEach(tr => { tr.hidden = !!only && tr.dataset.k !== only; });
+    const f = $("atRepOnly");
+    if (f) { f.hidden = !only; f.replaceChildren(...(only ? [h("span", { text: `Showing ${AT_KINDS[only] || only} only · ${t[only] || 0} ` }), h("button", { class: "linkish", type: "button", onclick: () => showOnly(only) }, "Show all")] : [])); }
+  };
+  const chips = h("div", { class: "at-rep-tot", id: "atRepTot" }, AT_COLS.concat([["note", "Notes"]]).map(([k, label]) => h("button", { type: "button", class: `at-rep-k k-${k}` + (t[k] ? " has" : ""), "data-k": k,
+      "aria-pressed": "false", disabled: !t[k], title: t[k] ? `Only the ${label.toLowerCase()} days (tap again: all)` : `No ${label.toLowerCase()} days`, onclick: () => showOnly(k) },
+    h("b", { text: t[k] ? String(t[k]) : "0" }), h("span", { text: label }), k === "late" && t.lateM ? h("small", { text: atMins(t.lateM) }) : k === "left" && t.leftM ? h("small", { text: atMins(t.leftM) }) : null)));
   const list = mine.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table at-rep", id: "atRepList" },
     h("thead", null, h("tr", null, ["Day", "What", "", "Note", "Typed by"].map((c, i) => h("th", { class: "l", text: c, "aria-label": i === 2 ? "Minutes or time" : null })))),
-    h("tbody", null, mine.map(([d, e]) => h("tr", { "data-day": d, tabindex: "0", title: "Tap to change it", onclick: () => { closeDialog(); openAtDay(d, name); }, onkeydown: ev => { if (ev.key === "Enter") { closeDialog(); openAtDay(d, name); } } },
+    h("tbody", null, mine.map(([d, e]) => h("tr", { "data-day": d, "data-k": e.k, tabindex: "0", title: "Tap to change it", onclick: () => { closeDialog(); openAtDay(d, name); }, onkeydown: ev => { if (ev.key === "Enter") { closeDialog(); openAtDay(d, name); } } },
       h("td", { class: "l nowrap", text: `${lbDayText(d)}${d.slice(0, 4) !== lbToday().slice(0, 4) ? `, ${d.slice(0, 4)}` : ""}` }),
       h("td", { class: "l" }, h("span", { class: `at-key k-${e.k}`, text: AT_KINDS[e.k] })),
       h("td", { class: "l nowrap", text: detail(e) }),
@@ -29760,7 +29778,7 @@ function openAtPerson(name) {
   openDialog(h("div", { class: "at-rep-dlg" },
     h("h3", { id: "dlgTitle", text: name }),
     h("p", { class: "hint", id: "atRepWhen", text: `${r.label}${now && r.per !== "day" ? " (so far)" : ""}${p ? ` · here ${atSpans(p).map(atSpanText).join(", ")}` : ""}. Change the days with Day, Week, Month, Year or Dates on the page.` }),
-    chips, list,
+    chips, h("p", { class: "at-rep-only meta", id: "atRepOnly", hidden: true }), list,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", text: "Close", onclick: () => closeDialog() })))));
 }
 
@@ -29904,6 +29922,7 @@ function openAtPeople() {
       h("label", { class: "of-mo" }, h("span", { text: "From" }), from),
       h("label", { class: "of-mo" }, h("span", { text: "To (blank = now)" }), to),
       apiLevel >= AT_START_API ? h("label", { class: "of-mo at-start" }, h("span", { text: "Day starts" }), h("input", { type: "time", class: "p-start", value: p.start || AT_START, "aria-label": "Their day starts at" })) : null,
+      apiLevel >= AT_END_API ? h("label", { class: "of-mo at-start" }, h("span", { text: "Day ends" }), h("input", { type: "time", class: "p-end", value: p.end || AT_END, "aria-label": "Their day ends at" })) : null,
       h("div", { class: "at-pbtns" },
         h("button", { class: "btn ghost small", type: "button", "aria-label": "Up", text: "↑", onclick: ev => { const r = ev.currentTarget.closest(".at-person"); if (r.previousElementSibling) r.parentNode.insertBefore(r, r.previousElementSibling); } }),
         h("button", { class: "btn ghost small", type: "button", "aria-label": "Down", text: "↓", onclick: ev => { const r = ev.currentTarget.closest(".at-person"); if (r.nextElementSibling) r.parentNode.insertBefore(r.nextElementSibling, r); } }),
@@ -29938,7 +29957,8 @@ function openAtPeople() {
           const spans = el._spans(), lastS = spans[spans.length - 1];
           if (spans.length > 1 && lastS[0] && spans.slice(0, -1).some(x => x[1] && x[1] >= lastS[0])) { err.textContent = `${name}: From has to be after their earlier time here (${spans.slice(0, -1).map(atSpanText).join(", ")}).`; return; }
           const stEl = el.querySelector(".p-start"), start = stEl && /^\d\d:\d\d$/.test(stEl.value) && stEl.value !== AT_START ? stEl.value : "";
-          people.push(Object.assign({ name, from: spans[0][0], to: lastS[1] }, spans.length > 1 ? { spans } : {}, start ? { start } : {}));
+          const enEl = el.querySelector(".p-end"), end = enEl && /^\d\d:\d\d$/.test(enEl.value) && enEl.value !== AT_END ? enEl.value : "";
+          people.push(Object.assign({ name, from: spans[0][0], to: lastS[1] }, spans.length > 1 ? { spans } : {}, start ? { start } : {}, end ? { end } : {}));
         }
         const b = ev.currentTarget; b.disabled = true; b.textContent = "Saving…";
         try {
@@ -31026,7 +31046,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 505;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 507;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
