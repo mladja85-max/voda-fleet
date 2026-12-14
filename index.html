@@ -11025,14 +11025,14 @@ function calOpenClient(ev) {
   window.scrollTo(0, 0);
 }
 /** The visit in its CRM: ServiceTitan's job, Housecall Pro's job or estimate. */
-const calCrmUrl = ev => (ev[10] === "n" ? "" : ev[0] === "hc" ? findHcUrl(ev[10] === "e" ? "estimates" : "jobs", ev[1]) : ev[2] ? titanJobUrl(ev[2]) : "");
+const calCrmUrl = ev => (ev[10] === "n" ? "" : ev[0] === "hc" ? findHcUrl(ev[10] === "e" ? "estimates" : "jobs", (ev[10] === "e" && ev[22]) || ev[1]) : ev[2] ? titanJobUrl(ev[2]) : "");
 /** A visit tapped: what it is, when, who, where; the client in the Hub, or it in its CRM. */
 function calPop(d, ev) {
   const old = $("calPop"); if (old) old.remove();
   const close = () => { const p = $("calPop"); if (p) p.remove(); };
   const s = calMin(ev[4]), e = calEnd(ev), col = calColor(d, ev), st = { s: "Scheduled", d: "Dispatched", w: "Working", c: "Done" }[ev[9]] || "";
   const openClient = () => { close(); calOpenClient(ev); };
-  const crm = ev[10] === "n" ? null : ev[0] === "hc" ? h("a", { class: "btn small", href: findHcUrl(ev[10] === "e" ? "estimates" : "jobs", ev[1]), target: "_blank", rel: "noopener noreferrer" }, "Open in Housecall Pro ↗")
+  const crm = ev[10] === "n" ? null : ev[0] === "hc" ? h("a", { class: "btn small", href: findHcUrl(ev[10] === "e" ? "estimates" : "jobs", (ev[10] === "e" && ev[22]) || ev[1]), target: "_blank", rel: "noopener noreferrer" }, "Open in Housecall Pro ↗")
     : h("a", { class: "btn small", href: titanJobUrl(ev[2]), target: titanTarget(), rel: "noopener noreferrer" }, "Open in ServiceTitan ↗");
   document.body.appendChild(h("div", { class: "cal-pop hub-ov", id: "calPop", onclick: e2 => { if (e2.target.id === "calPop") close(); } },
     h("div", { class: "cal-card", role: "dialog", "aria-label": ev[6] || "Visit" },
@@ -11512,7 +11512,8 @@ const findHcUrl = (kind, id) => `${HCP_WEB}${kind}/${encodeURIComponent(id)}`;
 /** Where a line opens: Housecall Pro's job (its invoice) or estimate; ServiceTitan's invoice or estimate. */
 function findLink(kind, row, text) {
   const [sys, id] = row;
-  const href = sys === "hc" ? findHcUrl(kind === "inv" ? "jobs" : "estimates", id) : titanHref(kind === "inv" ? `EditInvoice/${id}` : `estimate/${id}`);
+  // a Housecall Pro estimate opens by one of its options (est_…): its own id (csr_…) opens a blank page
+  const href = sys === "hc" ? findHcUrl(kind === "inv" ? "jobs" : "estimates", kind === "est" && row[10] ? row[10] : id) : titanHref(kind === "inv" ? `EditInvoice/${id}` : `estimate/${id}`);
   return h("a", { class: "titan-job", href, target: sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", title: `Open in ${FIND_SYS[sys]}` }, `${text} ↗`);
 }
 const FIND_EST = { s: ["Sold", "s"], d: ["Declined", "d"], o: ["Open", "o"], x: ["Canceled", "x"] };
@@ -31062,7 +31063,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 508;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 509;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
