@@ -3384,6 +3384,8 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .bdm-tbl td { padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; } .bdm-tbl .n { text-align: right; white-space: nowrap; }
 .bdm-type { cursor: pointer; } .bdm-type:hover, .bdm-type.on { background: color-mix(in srgb, var(--accent) 6%, transparent); } .bdm-open > td { padding: 4px 0 10px 18px; background: color-mix(in srgb, var(--accent) 3%, transparent); }
 .bdm-lead-a { color: inherit; text-decoration: none; } .bdm-num { white-space: nowrap; } .bdm-id { font-variant-numeric: tabular-nums; } .bdm-lead-a:hover b, .bdm-lead-a:focus-visible b { text-decoration: underline; }
+button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inherit; } button.bdm-kpi:hover { border-color: var(--accent); } button.bdm-kpi[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.bdm-only { margin: 0 0 10px; font-size: 13px; color: var(--muted); } .bdm-only .link { font-weight: 700; }
 .bdm-tag { display: inline-block; margin: 0 4px 2px 0; padding: 1px 7px; border-radius: 5px; font-size: 12px; background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); white-space: nowrap; } .bdm-tag.none { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
 .bdm-rate { display: flex; align-items: center; gap: 8px; min-width: 130px; } .bdm-barx { flex: 1; height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 15%, transparent); overflow: hidden; min-width: 60px; } .bdm-barx i { display: block; height: 100%; background: var(--ok); }
 .bdm-st { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 12px; } .bdm-st.o { background: color-mix(in srgb, #e0a100 18%, transparent); color: #9a6b00; } .bdm-st.w { background: var(--ok-bg); color: var(--ok); } .bdm-st.x { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
@@ -10236,7 +10238,7 @@ const BDM_API = 277;
 const CONTACT_API = 278;
 const CRM_FILL_API = 279;                                  // ... that finds a person's phone, email and title in Housecall Pro and ServiceTitan                                   // the Google script that keeps a person's title, phone and email
 const bdmCan = () => !!session && (isAdmin() || userAccess().includes("bdm")) && (!apiLevel || apiLevel >= BDM_API);
-const bdm = { per: store.get("voda.bdmPer") || "month", off: 0, from: "", to: "", sub: store.get("voda.bdmSub") || "type", data: {}, err: {}, busy: new Set(), open: "" };
+const bdm = { only: "", per: store.get("voda.bdmPer") || "month", off: 0, from: "", to: "", sub: store.get("voda.bdmSub") || "type", data: {}, err: {}, busy: new Set(), open: "" };
 const BDM_NONE = "Not tagged yet";
 function bdmRange() {
   // Follow-ups: every open lead made in the past 12 months (whatever's picked), so a lead due today is never left out
@@ -10308,17 +10310,24 @@ function renderBdm() {
   if (!d.ok) { out.push(h("p", { class: "dlg-err", text: `Couldn't read the leads: ${titanErr(d)}` })); box.replaceChildren(...out); return; }
   const L = d.leads || [], won = L.filter(l => l.st === "won"), open = L.filter(l => l.st === "open"), dis = L.filter(l => l.st === "dismissed");
   const dueL = open.filter(l => l.fu && l.fu <= today), wonC = won.reduce((a, l) => a + (l.cents || 0), 0);
+  // a tile tapped: only those leads (Converted and Won revenue: the won ones; Leads: all of them again)
+  const only = ["won", "open", "dismissed"].includes(bdm.only) ? bdm.only : "", Lf = only ? L.filter(l => l.st === only) : L;
   // by type: a lead with two tags counts under both
   const types = {};
-  L.forEach(l => bdmTypes(l).forEach(t => { const x = types[t] = types[t] || { n: 0, notes: 0, won: 0, dis: 0, cents: 0, list: [] }; x.n++; x.notes += l.notes || 0; if (l.st === "won") { x.won++; x.cents += l.cents || 0; } if (l.st === "dismissed") x.dis++; x.list.push(l); }));
+  Lf.forEach(l => bdmTypes(l).forEach(t => { const x = types[t] = types[t] || { n: 0, notes: 0, won: 0, dis: 0, cents: 0, list: [] }; x.n++; x.notes += l.notes || 0; if (l.st === "won") { x.won++; x.cents += l.cents || 0; } if (l.st === "dismissed") x.dis++; x.list.push(l); }));
   const rows = Object.entries(types).sort((a, b) => (a[0] === BDM_NONE) - (b[0] === BDM_NONE) || b[1].n - a[1].n || a[0].localeCompare(b[0]));
-  const tile = (t, v, sub, cls) => h("div", { class: "pay-kpi bdm-kpi" + (cls ? " " + cls : "") }, h("small", { text: t }), h("b", { text: v }), h("span", { text: sub }));
+  const pickOnly = k => { bdm.only = k === "all" || bdm.only === k ? "" : k; bdm.open = ""; if (bdm.sub === "fu") { bdm.sub = "type"; store.set("voda.bdmSub", "type"); } renderBdm(); };
+  const tile = (k, t, v, sub, cls) => h("button", { type: "button", class: "pay-kpi bdm-kpi" + (cls ? " " + cls : ""), "data-k": k, "aria-pressed": String(bdm.sub !== "fu" && k !== "all" && only === k),
+      title: k === "all" ? "Every lead" : `Only the ${k === "won" ? "converted (won)" : k} leads`, onclick: () => pickOnly(k) },
+    h("small", { text: t }), h("b", { text: v }), h("span", { text: sub }));
   const tiles = h("div", { class: "pay-kpis bdm-kpis", id: "bdmTiles", style: "--n:4" },
-    tile("Leads", fmt(L.length), `${r.label}${d.more ? ` · ${d.more} more not read` : ""}`),
-    tile("Converted · won", fmt(won.length), `${bdmPct(won.length, L.length)} won rate`, "w"),
-    tile("Open", fmt(open.length), `${dueL.length} follow-up${dueL.length === 1 ? "" : "s"} due`, "o"),
-    tile("Dismissed", fmt(dis.length), bdmPct(dis.length, L.length), "x"),
-    tile("Won revenue", bdmMoney(wonC), won.length ? `avg ${bdmMoney(wonC / won.length)} a won lead` : "12 months from the job booked", "w"));
+    tile("all", "Leads", fmt(L.length), `${r.label}${d.more ? ` · ${d.more} more not read` : ""}`),
+    tile("won", "Converted · won", fmt(won.length), `${bdmPct(won.length, L.length)} won rate`, "w"),
+    tile("open", "Open", fmt(open.length), `${dueL.length} follow-up${dueL.length === 1 ? "" : "s"} due`, "o"),
+    tile("dismissed", "Dismissed", fmt(dis.length), bdmPct(dis.length, L.length), "x"),
+    tile("won", "Won revenue", bdmMoney(wonC), won.length ? `avg ${bdmMoney(wonC / won.length)} a won lead` : "12 months from the job booked", "w"));
+  const onlyEl = only && bdm.sub !== "fu" ? h("p", { class: "bdm-only", id: "bdmOnly" }, `Showing only the ${only === "won" ? "converted (won)" : only} leads · ${fmt(Lf.length)} `,
+    h("button", { type: "button", class: "link", onclick: () => pickOnly("all") }, "Show all")) : null;
   const scorecard = () => h("section", { class: "panel bdm-score", id: "bdmScore" }, h("h3", { class: "jp-h", text: `Won rate by type · ${r.label}` }),
     rows.length ? rows.map(([t, x]) => h("div", { class: "bdm-sc" }, h("div", { class: "bdm-sc-h" }, h("span", { text: t }), h("b", { text: bdmPct(x.won, x.n) })),
       h("div", { class: "bdm-barx" }, h("i", { style: `width:${x.n ? Math.round(x.won / x.n * 100) : 0}%` })))) : h("p", { class: "meta", text: "No leads." }),
@@ -10345,9 +10354,9 @@ function renderBdm() {
           h("td", { class: "n", text: x.won ? bdmMoney(x.cents) : "–" }), h("td", { class: "n", text: x.won ? bdmMoney(x.cents / x.won) : "–" }));
         return on ? [tr, h("tr", { class: "bdm-open" }, h("td", { colspan: "7" }, bdmLeadTable(x.list, today)))] : [tr];
       })))),
-      L.length ? null : h("p", { class: "meta", text: "No leads made in these days." }),
+      L.length ? (Lf.length ? null : h("p", { class: "meta", text: "None of these leads." })) : h("p", { class: "meta", text: "No leads made in these days." }),
       L.some(l => (l.tags || []).length > 1) ? h("p", { class: "meta bdm-note", text: "A lead with two tags counts under each." }) : null);
-    out.push(tiles, tbl);
+    out.push(tiles, onlyEl, tbl);
   }
   if (isAdmin() && d.seen && d.seen.length) out.push(h("details", { class: "meta bdm-seen" }, h("summary", { text: "What ServiceTitan sends for a lead" }), h("p", { text: d.seen.join(", ") })));
   out.push(h("p", { class: "meta bdm-foot", text: `Leads made ${revSpanText(r.from, r.to > today ? today : r.to)} (ServiceTitan › Follow Up › Leads). Type: the lead's tags. Won: converted (a job booked from it); its money: the customer's invoices for 12 months from that job. Read ${d.at ? fmtTime(new Date(d.at)) : ""}.` }));
@@ -31173,7 +31182,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 525;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 526;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
