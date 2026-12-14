@@ -3173,7 +3173,9 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .titan-est-st.s { background: color-mix(in srgb, var(--ok) 16%, var(--surface)); color: var(--ok); } .titan-est-st.o { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); color: var(--accent); }
 .titan-est-st.d { background: color-mix(in srgb, var(--due) 13%, var(--surface)); color: var(--due); } .titan-est-st.x { background: color-mix(in srgb, var(--muted) 15%, var(--surface)); color: var(--muted); }
 .titan-visits { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
-.titan-nj { font-size: .8rem; color: var(--muted); font-weight: 700; } .titan-open-flag { color: var(--due); font-weight: 700; }
+.titan-nj { font-size: .8rem; color: var(--muted); font-weight: 700; } .titan-forgot-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 10px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--due) 8%, transparent); border: 1px solid color-mix(in srgb, var(--due) 30%, transparent); }
+.titan-forgot-h { font-weight: 700; color: var(--due); font-size: 13px; margin-right: 4px; } .titan-forgot-c { font-size: 12px; }
+.titan-open-flag { color: var(--due); font-weight: 700; }
 #titanTDays .dash-head { flex-wrap: wrap; gap: 6px 12px; } #titanTCsv { margin-left: auto; }
 .titan-two.titan-tt { grid-template-columns: minmax(0, 1fr); }
 .titan-two.titan-c2 { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
@@ -4507,7 +4509,7 @@ dialog#dlg .dlg-foot.lb-emp-foot { position: sticky; bottom: 0; z-index: 3; back
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 14.5l2 2 4-4.5"/></svg>Documents<span class="vbadge doc-badge" id="docBadge" hidden></span>
       </button>
       <button type="button" class="view-btn" id="viewWarehouse" aria-pressed="false" hidden>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8"/><path d="M7 17h10"/></svg>Warehouse<span class="vbadge tm" id="tmBadge" hidden></span><span class="vbadge" id="supBadge" hidden></span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8"/><path d="M7 17h10"/></svg>Warehouse<span class="vbadge tm" id="tmBadge" hidden></span><span class="vbadge tm" id="gpsBadge" hidden></span>
       </button>
       <button type="button" class="view-btn view-titan" id="viewTitan" aria-pressed="false" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6.5L4.8 18.4A1.8 1.8 0 0 0 6.4 21h11.2a1.8 1.8 0 0 0 1.6-2.6L14 9.5V3"/><path d="M7.2 15h9.6"/></svg>ServiceTitan
@@ -4515,7 +4517,7 @@ dialog#dlg .dlg-foot.lb-emp-foot { position: sticky; bottom: 0; z-index: 3; back
     </nav>
     <!-- Warehouse: Trucks and Checklists, as a row like the Leaderboard's (only for whoever sees both) -->
     <div class="seg wh-tabs" id="whTabs" role="tablist" aria-label="Warehouse" hidden>
-      <button type="button" class="seg-btn" role="tab" id="viewTrucks" aria-selected="false">Trucks<span class="vbadge tm" id="tmBadgeSub" hidden></span></button>
+      <button type="button" class="seg-btn" role="tab" id="viewTrucks" aria-selected="false">Trucks<span class="vbadge tm" id="tmBadgeSub" hidden></span><span class="vbadge tm" id="gpsBadgeSub" hidden></span></button>
       <button type="button" class="seg-btn" role="tab" id="viewSupplies" aria-selected="false">Checklists<span class="vbadge" id="supBadgeSub" hidden></span></button>
     </div>
     <div id="fleetView">
@@ -7882,6 +7884,7 @@ function renderAll() {
   renderKpis();
   renderCheck();
   renderTmBadge();
+  renderGpsBadge();
   renderGrid();
   renderAside();
   renderSupplies();
@@ -7974,6 +7977,17 @@ function renderTmBadge() {
   }
 }
 
+/** A red number on Warehouse and on Trucks: the trucks whose GPS isn't reporting (offline, or no report when it should). */
+function renderGpsBadge() {
+  const bad = loaded ? trucks.filter(t => gpsFaults(t).some(a => a.short === "GPS offline" || a.short === "GPS not reporting")) : [];
+  const n = bad.length;
+  for (const b of [$("gpsBadge"), $("gpsBadgeSub")]) {
+    if (!b) continue;
+    b.hidden = !n; b.textContent = String(n);
+    b.title = n ? `GPS not reporting: ${bad.map(t => t.unit || label(t)).join(", ")}` : "";
+    b.setAttribute("aria-label", n ? `${n} GPS not reporting` : "");
+  }
+}
 const GROUPS = [["Restoration", "restoration"], ["Cleaning", "cleaning"], ["", "none"]];
 const groupOf = t => DIVISIONS.includes(t.division) ? t.division : "";
 /** Each department heading shows how many of its trucks are overdue or due soon (kept current while typing). */
@@ -12680,6 +12694,11 @@ function titanTDays(d, today, nowMin) {
       if (Math.abs(stTotal - total) > 5) o.st = stTotal;
       o.idle = Math.max(0, o.span - o.job - o.drive - o.nj - o.meal);
       if (!o.forgot && o.span > TITAN_LONG_DAY) o.forgot = "long";
+      // clocked out hours after the last thing done (a visit or non-job time): forgot, clocked out later from home?
+      const lastOut = Math.max(-1, ...o.clk.map(([, b]) => (b == null ? -1 : b)));
+      if (!o.forgot && !o.carried && o.cutOut == null && lastOut >= 0 && o.aEnd != null && lastOut - o.aEnd > TITAN_LATE_OUT) { o.forgot = "late"; o.lateBy = lastOut - o.aEnd; }
+      // still clocked in today well after the day ends
+      if (!o.forgot && o.clocked && nowMin >= TITAN_STILL_IN) o.forgot = "now";
     } else {
       o.start = o.aStart; o.end = o.live ? hi(o.aEnd, nowMin) : o.aEnd;
       o.span = 0; o.idle = 0;
@@ -12691,9 +12710,12 @@ function titanTDays(d, today, nowMin) {
 }
 const TITAN_MIDNIGHT = [23 * 60 + 58, 2];   // a clock-out this late and the next day's clock-in this early: one shift cut at midnight
 const TITAN_LONG_DAY = 14 * 60;             // more than this on the clock in a day: forgot to clock out?
+const TITAN_LATE_OUT = 3 * 60;              // clocked out this long after the last thing done: forgot to clock out?
+const TITAN_STILL_IN = 19 * 60;             // still clocked in today at 7 PM: forgot to clock out?
 const titanMainDept = c => Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
-const TITAN_FORGOT_TIP = "Probably never clocked out: the shift ran past midnight (ServiceTitan clocked it out at 11:59 PM and back in at 12:00 AM), a meal was never ended, or more than 14 hours on the clock. The Hub counts to the last thing done that day; fix the timesheet in ServiceTitan, then Read again.";
-const TITAN_FORGOT_TXT = { night: ["⚠ Never clocked out", "⚠ No out"], meal: ["⚠ Never clocked out (meal left open)", "⚠ No out"], long: ["⚠ Forgot to clock out?", "⚠ Out?"] };
+const TITAN_FORGOT_TIP = "Probably forgot to clock out: the shift ran past midnight (ServiceTitan clocked it out at 11:59 PM and back in at 12:00 AM), a meal was never ended, more than 14 hours on the clock, clocked out 3+ hours after the last thing done, or still clocked in at 7 PM. The Hub counts to the last thing done that day; fix the timesheet in ServiceTitan, then Read again.";
+const TITAN_FORGOT_TXT = { night: ["⚠ Never clocked out", "⚠ No out"], meal: ["⚠ Never clocked out (meal left open)", "⚠ No out"], long: ["⚠ Forgot to clock out?", "⚠ Out?"],
+  late: ["⚠ Clocked out late?", "⚠ Late out?"], now: ["⚠ Still clocked in", "⚠ Still in"] };
 const titanForgotEl = o => (o.forgot ? h("span", { class: "titan-est-st d titan-nc titan-forgot", title: TITAN_FORGOT_TIP }, h("span", { class: "t-long", text: TITAN_FORGOT_TXT[o.forgot][0] }), h("span", { class: "t-short", text: TITAN_FORGOT_TXT[o.forgot][1] })) : null);
 const TITAN_CARRIED_TIP = "ServiceTitan shows a clock-in at 12:00 AM: the night before was never clocked out, so it carried the shift past midnight. The Hub starts this day at the first thing done.";
 const titanStSmall = (t, tip) => h("small", { class: "titan-stv", title: tip || "ServiceTitan's own number", text: t });
@@ -12791,11 +12813,18 @@ function renderTitanTime(box) {
       h("button", { class: "btn small", type: "button", onclick: () => { titanT.pick = null; titanT.skipErr = ""; renderTitan(); } }, "Cancel"),
       titanT.skipErr ? h("span", { class: "dlg-err", text: titanT.skipErr }) : null));
   const skipped = [...skip].sort((a, b) => a.localeCompare(b));
+  // forgot to clock out: each day flagged (or never clocked out), for the people shown; tap one for that person's days
+  const fdays = shown.flatMap(x => x.l.filter(o => o.forgot || o.noOut)).sort((a, b) => b.day.localeCompare(a.day) || a.who.localeCompare(b.who));
+  const forgotEl = fdays.length ? h("div", { class: "titan-forgot-box", id: "titanTForgot", title: TITAN_FORGOT_TIP },
+    h("span", { class: "titan-forgot-h", text: `⚠ Forgot to clock out? ${fdays.length}` }),
+    fdays.map(o => h("button", { type: "button", class: "rps-chip titan-forgot-c", "data-who": o.who, onclick: () => { titanT.who = o.who; go(); } },
+      `${o.who} · ${lbDayText(o.day).replace(/, \d{4}$/, "")} · ${(o.forgot ? TITAN_FORGOT_TXT[o.forgot][0] : "No clock-out").replace("⚠ ", "")}${o.forgot === "late" && o.lateBy ? ` (${titanDur(o.lateBy)} after the last job)` : ""}`))) : null;
   const peopleCard = h("section", { class: "dash-card titan-card" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "People" }), h("small", { class: "meta", text: "tap one for their days" }),
       canSkip ? h("button", { class: "btn small", type: "button", id: "titanTWhoBtn", "aria-expanded": String(!!pick), onclick: () => { titanT.pick = pick ? null : new Set(everyone.filter(n => !skip.has(n))); renderTitan(); } }, "Who's counted") : null),
     whoPanel,
     skipped.length && !pick ? h("p", { class: "meta", id: "titanTSkipped", text: `Not counted: ${skipped.join(", ")}` }) : null,
+    forgotEl,
     grpChips,
     shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanTPeople" },
       h("thead", null, h("tr", null, h("th", { text: "Technician" }), h("th", { class: "n", text: "Days" }), h("th", { class: "n", text: "Hours" }), hasPaid ? h("th", { class: "n", text: "Paid" }) : null, h("th", { class: "n ph-no", text: "On jobs" }),
@@ -12805,7 +12834,7 @@ function renderTitanTime(box) {
         h("td", null, x.dept ? h("i", { class: "rev-dot " + x.dept }) : null, x.who, x.open ? h("small", { class: "titan-open-flag", title: "Visits never closed (no Done or Canceled)", text: ` ${x.open} not closed` }) : null,
           x.noIn ? h("small", { class: "titan-open-flag", title: "Days with visits and no clock-in: not counted", text: ` ${x.noIn} no clock-in` }) : null,
           x.noOut ? h("small", { class: "titan-open-flag", title: "Days never clocked out: counted to the last thing done", text: ` ${x.noOut} no clock-out` }) : null,
-          x.forgot ? h("small", { class: "titan-open-flag titan-forgot", title: TITAN_FORGOT_TIP, text: ` ⚠ ${x.forgot} never clocked out` }) : null),
+          x.forgot ? h("small", { class: "titan-open-flag titan-forgot", title: TITAN_FORGOT_TIP, text: ` ⚠ ${x.forgot} forgot to clock out?` }) : null),
         h("td", { class: "n", text: fmt(x.days) }), h("td", { class: "n" }, h("b", { text: titanDur(x.span) })), hasPaid ? h("td", { class: "n", text: x.paid == null ? "–" : titanDur(x.paid) }) : null, h("td", { class: "n ph-no", text: titanDur(x.job) }),
         h("td", { class: "n ph-no", text: titanDur(x.drive) }), h("td", { class: "n ph-no", text: titanDur(x.idle + x.nj) }), h("td", { class: "n ph-no", text: fmt(x.visits) }),
         h("td", { class: "n", text: titanClock(x.start == null ? null : Math.round(x.start)) }), h("td", { class: "n", text: titanClock(x.end == null ? null : Math.round(x.end)) })))))) : h("p", { class: "meta", id: "titanTNone", text: "No timesheets in these days. They come from clocking in and out, and tapping Dispatch, Arrive and Done, in ServiceTitan's app." }));
@@ -14063,7 +14092,8 @@ function renderSupBadge() {
   const s = supOk() ? supNow() : null;
   const mine = new Set(visLists(s).map(l => l.id));
   const n = s ? s.requests.filter(r => r.status === "To order" && mine.has(r.list)).length : 0;
-  for (const b of [$("supBadge"), $("supBadgeSub")]) { b.hidden = !n; b.textContent = String(n); b.title = n ? `${n} to order` : ""; }
+  // (not on Warehouse itself: only GPS and the TM hrs check mark it)
+  for (const b of [$("supBadgeSub")]) { b.hidden = !n; b.textContent = String(n); b.title = n ? `${n} to order` : ""; }
   $("viewSupplies").setAttribute("aria-label", n ? `Checklists, ${n} to order` : "Checklists");
   $("viewWarehouse").setAttribute("aria-label", n ? `Warehouse, ${n} to order in Checklists` : "Warehouse");
 }
@@ -31100,7 +31130,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 517;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 518;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
