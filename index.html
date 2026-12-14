@@ -29547,13 +29547,19 @@ async function atLoad(year) {
   atLoading = false;
   if (view.tab === "attendance" && !dlg.open) renderAttendance();
 }
+// when someone's day starts ("08:00" unless set in People): a "came in at" with no minutes typed is late from it
+const AT_START = "08:00", AT_START_API = 280;
+const atStartOf = name => { const p = atCfg().people.find(x => x.name.toLowerCase() === String(name || "").toLowerCase()); return (p && p.start) || AT_START; };
+const atHm = t => { const [hh, mm] = String(t || "").split(":").map(Number); return isFinite(hh) ? hh * 60 + (mm || 0) : NaN; };
+/** A late day's minutes: as typed, else from when their day starts to when they came in (0 when on time or nothing). */
+const atLateM = (e, name) => (e.k !== "late" ? 0 : e.m ? e.m : e.t ? Math.max(0, atHm(e.t) - atHm(atStartOf(name))) || 0 : 0);
 /** "15:00" → "3pm", "08:30" → "8:30am". */
 const atClock = t => { if (!t) return ""; const [hh, mm] = t.split(":").map(Number); return `${hh % 12 || 12}${mm ? `:${String(mm).padStart(2, "0")}` : ""}${hh < 12 ? "am" : "pm"}`; };
 /** 75 → "1h 15m", 10 → "10m". */
 const atMins = m => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `${m}m`);
 /** What a day's box says. */
-function atShort(e) {
-  if (e.k === "late") return e.m ? `Late ${atMins(e.m)}` : e.t ? `In ${atClock(e.t)}` : "Late";
+function atShort(e, name) {
+  if (e.k === "late") return e.m ? `Late ${atMins(e.m)}` : e.t ? `In ${atClock(e.t)}` : "Late";   // (its minutes: in the title and the totals)
   if (e.k === "left") return e.t ? `Left ${atClock(e.t)}` : "Left early";
   if (e.k === "noshow") return "No show";
   if (e.k === "closed") return "Closed";
@@ -29561,7 +29567,7 @@ function atShort(e) {
   return AT_KINDS[e.k];
 }
 /** The whole of it, for its title. */
-const atLong = e => [AT_KINDS[e.k] + (e.k === "late" && e.m ? ` ${atMins(e.m)}` : "") + (e.k === "late" && e.t ? `, came in at ${atClock(e.t)}` : "") + (e.k === "left" && e.t ? ` at ${atClock(e.t)}` : ""),
+const atLong = (e, name) => [AT_KINDS[e.k] + (e.k === "late" && atLateM(e, name) ? ` ${atMins(atLateM(e, name))}` : "") + (e.k === "late" && e.t ? `, came in at ${atClock(e.t)}${!e.m ? ` (starts ${atClock(atStartOf(name))})` : ""}` : "") + (e.k === "left" && e.t ? ` at ${atClock(e.t)}` : ""),
   e.n || "", e.by ? `${e.by}${e.at ? `, ${lbDayText(lbDayKey(new Date(e.at)))}` : ""}` : ""].filter(Boolean).join(" · ");
 
 /** The days on screen: Day, Week, Month, Year (‹ ›; ahead too, for vacations planned) or Dates (From – To). */
@@ -29609,7 +29615,7 @@ function atTotalsOf(days) {
   for (const x of Object.values(days || {})) for (const [n, e] of Object.entries(x)) {
     const s = t[n] || (t[n] = { late: 0, lateM: 0, left: 0, sick: 0, vac: 0, off: 0, noshow: 0, closed: 0, note: 0 });
     s[e.k] = (s[e.k] || 0) + 1;
-    if (e.k === "late" && e.m) s.lateM += e.m;
+    if (e.k === "late") s.lateM += atLateM(e, n);
   }
   return t;
 }
@@ -29718,7 +29724,7 @@ function renderAttendance() {
         ppl.map(n => {
           const e = x[n];
           return h("td", null, h("button", { class: "at-cell" + (e ? ` k-${e.k}` : "") + (e && e._p ? " pending" : ""), type: "button", "data-who": n, "data-day": day,
-            title: e ? `${n}: ${atLong(e)}${e._p ? " · saving…" : ""}` : `${n}, ${lbDayText(day)}: tap to add`, onclick: () => openAtDay(day, n) }, e ? atShort(e) : ""));
+            title: e ? `${n}: ${atLong(e, n)}${e._p ? " · saving…" : ""}` : `${n}, ${lbDayText(day)}: tap to add`, onclick: () => openAtDay(day, n) }, e ? atShort(e, n) : ""));
         }));
     });
     return h("table", { class: "at-grid", "data-month": b.key },
@@ -29740,7 +29746,7 @@ function openAtPerson(name) {
   const mine = Object.keys(days).filter(d => days[d][name]).sort().reverse().map(d => [d, days[d][name]]);
   const t = atTotalsOf(Object.fromEntries(mine.map(([d, e]) => [d, { [name]: e }])))[name] || {};
   const p = atCfg().people.find(x => x.name.toLowerCase() === name.toLowerCase());
-  const detail = e => (e.k === "late" ? [e.m ? atMins(e.m) : "", e.t ? `came in at ${atClock(e.t)}` : ""] : e.k === "left" ? [e.t ? `at ${atClock(e.t)}` : ""] : []).filter(Boolean).join(", ");
+  const detail = e => (e.k === "late" ? [atLateM(e, name) ? atMins(atLateM(e, name)) : "", e.t ? `came in at ${atClock(e.t)}${!e.m ? ` (starts ${atClock(atStartOf(name))})` : ""}` : ""] : e.k === "left" ? [e.t ? `at ${atClock(e.t)}` : ""] : []).filter(Boolean).join(", ");
   const chips = h("div", { class: "at-rep-tot", id: "atRepTot" }, AT_COLS.concat([["note", "Notes"]]).map(([k, label]) => h("div", { class: `at-rep-k k-${k}` + (t[k] ? " has" : ""), "data-k": k },
     h("b", { text: t[k] ? String(t[k]) : "0" }), h("span", { text: label }), k === "late" && t.lateM ? h("small", { text: atMins(t.lateM) }) : null)));
   const list = mine.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table at-rep", id: "atRepList" },
@@ -29897,6 +29903,7 @@ function openAtPeople() {
       isNew ? h("input", { type: "text", class: "p-name", maxlength: "30", placeholder: "Name", "aria-label": "Name" }) : h("strong", { class: "p-name-fixed", text: p.name }),
       h("label", { class: "of-mo" }, h("span", { text: "From" }), from),
       h("label", { class: "of-mo" }, h("span", { text: "To (blank = now)" }), to),
+      apiLevel >= AT_START_API ? h("label", { class: "of-mo at-start" }, h("span", { text: "Day starts" }), h("input", { type: "time", class: "p-start", value: p.start || AT_START, "aria-label": "Their day starts at" })) : null,
       h("div", { class: "at-pbtns" },
         h("button", { class: "btn ghost small", type: "button", "aria-label": "Up", text: "↑", onclick: ev => { const r = ev.currentTarget.closest(".at-person"); if (r.previousElementSibling) r.parentNode.insertBefore(r, r.previousElementSibling); } }),
         h("button", { class: "btn ghost small", type: "button", "aria-label": "Down", text: "↓", onclick: ev => { const r = ev.currentTarget.closest(".at-person"); if (r.nextElementSibling) r.parentNode.insertBefore(r.nextElementSibling, r); } }),
@@ -29930,7 +29937,8 @@ function openAtPeople() {
           if (people.some(x => x.name.toLowerCase() === name.toLowerCase())) { err.textContent = `${name} is on the list twice.`; return; }
           const spans = el._spans(), lastS = spans[spans.length - 1];
           if (spans.length > 1 && lastS[0] && spans.slice(0, -1).some(x => x[1] && x[1] >= lastS[0])) { err.textContent = `${name}: From has to be after their earlier time here (${spans.slice(0, -1).map(atSpanText).join(", ")}).`; return; }
-          people.push(Object.assign({ name, from: spans[0][0], to: lastS[1] }, spans.length > 1 ? { spans } : {}));
+          const stEl = el.querySelector(".p-start"), start = stEl && /^\d\d:\d\d$/.test(stEl.value) && stEl.value !== AT_START ? stEl.value : "";
+          people.push(Object.assign({ name, from: spans[0][0], to: lastS[1] }, spans.length > 1 ? { spans } : {}, start ? { start } : {}));
         }
         const b = ev.currentTarget; b.disabled = true; b.textContent = "Saving…";
         try {
@@ -31018,7 +31026,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 504;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 505;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
