@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 277;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 279;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -292,6 +292,8 @@ function doPost(e) {
         return json_({ ok: true, owner: settingsOwner_(), users: readUsers_(usersSheet_()).map(function (x) { return publicUser_(x.u); }) });
       case "settingsOwner":
         return json_(withLock_(function () { return settingsOwnerPut_(req); }));
+      case "userCrm":     // Users › a person's Personal details: their phone, email and title as Housecall Pro and ServiceTitan have them
+        return json_(userCrm_(req));
       case "invite":
         return json_(withLock_(function () { return invite_(req); }));
       case "saveUser":
@@ -874,9 +876,9 @@ function appendRows_(sheet, width, rows) {
 /* ---------------- accounts ---------------- */
 
 const USER_CACHE_SEC = 300;
-const USER_COLS = ["id", "username", "name", "role", "status", "salt", "hash", "ver", "inviteHash", "inviteUntil", "created", "lastLogin", "access"];
+const USER_COLS = ["id", "username", "name", "role", "status", "salt", "hash", "ver", "inviteHash", "inviteUntil", "created", "lastLogin", "access", "phone", "email", "title"];
 const ROLES = ["admin", "tech", "csr"];   // csr: a Non-admin in the office (sees what's ticked, like a Non-admin)
-const ADMIN_ACTIONS = ["hcpTest", "estProbe", "deleteTruck", "saveService", "deleteService", "users", "invite", "saveUser", "resetUser", "setPayroll", "setPriceCheck", "setShop",
+const ADMIN_ACTIONS = ["hcpTest", "estProbe", "deleteTruck", "saveService", "deleteService", "users", "invite", "saveUser", "resetUser", "userCrm", "setPayroll", "setPriceCheck", "setShop",
   "supplyStatus", "saveChecklist", "deleteChecklist", "mergeChecklist", "backupInfo", "backupSet", "speedRead"];
 const TRUCK_ACTIONS = ["saveTruck", "tmSkip", "history", "services"];   // technicians need Trucks ticked for these
 const SESSION_DAYS = 90;     // stays signed in on a phone this long
@@ -893,11 +895,17 @@ function usersSheet_() {
     s.getRange(1, 1, 1, USER_COLS.length).setValues([USER_COLS]).setFontWeight("bold");
     s.getRange(2, 1, Math.max(s.getMaxRows() - 1, 1), USER_COLS.length).setNumberFormat("@");
     s.setFrozenRows(1);
-  } else if (String(s.getRange(1, USER_COLS.length).getValue()) !== USER_COLS[USER_COLS.length - 1]) {
-    // Users tabs from before "who sees what" end at lastLogin: add the access heading (column M) once.
+  } else if (String(s.getRange(1, Math.min(USER_COLS.length, s.getMaxColumns())).getValue()) !== USER_COLS[USER_COLS.length - 1]) {
+    // a Users tab from before a column was added (access; then phone, email, title): its headings added once, each
+    // missing one at the end (the columns before them are as they were)
     if (s.getMaxColumns() < USER_COLS.length) s.insertColumnsAfter(s.getMaxColumns(), USER_COLS.length - s.getMaxColumns());
-    s.getRange(1, USER_COLS.length).setValue(USER_COLS[USER_COLS.length - 1]).setFontWeight("bold");
-    s.getRange(2, USER_COLS.length, Math.max(s.getMaxRows() - 1, 1), 1).setNumberFormat("@");
+    const head = s.getRange(1, 1, 1, USER_COLS.length).getValues()[0];
+    USER_COLS.forEach(function (c, i) {
+      if (String(head[i] || "") === c) return;
+      if (String(head[i] || "") !== "") return;   // (something else there: left alone)
+      s.getRange(1, i + 1).setValue(c).setFontWeight("bold");
+      s.getRange(2, i + 1, Math.max(s.getMaxRows() - 1, 1), 1).setNumberFormat("@");
+    });
   }
   return s;
 }
@@ -922,7 +930,18 @@ function writeUser_(s, rowIndex, u) {
 
 function publicUser_(u) {
   return { id: u.id, username: u.username, name: u.name, role: u.role, status: u.status, access: parseAccess_(u.access),
-    created: u.created, lastLogin: u.lastLogin, inviteUntil: u.status === "invited" || u.inviteHash ? u.inviteUntil : "" };
+    created: u.created, lastLogin: u.lastLogin, inviteUntil: u.status === "invited" || u.inviteHash ? u.inviteUntil : "",
+    phone: u.phone || "", email: u.email || "", title: u.title || "" };
+}
+/** A person's phone, email and title (their role at VODA: "Business Development Manager"), checked: { phone, email,
+ *  title } or null (one that isn't one). Each may be empty. */
+function userContact_(c) {
+  c = c && typeof c === "object" ? c : {};
+  const phone = String(c.phone || "").replace(/\s+/g, " ").trim(), email = String(c.email || "").trim().toLowerCase(), title = String(c.title || "").replace(/\s+/g, " ").trim();
+  if (phone && (phone.length > 30 || !/^[0-9+().\-\sxext]{7,30}$/i.test(phone))) return null;
+  if (email && (email.length > 80 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return null;
+  if (title.length > 60 || /[<>]/.test(title)) return null;
+  return { phone: phone, email: email, title: title };
 }
 
 function secret_() {
@@ -1073,9 +1092,11 @@ function invite_(req) {
   const s = usersSheet_();
   const access = req.access === undefined ? ACCESS_DEFAULT.slice() : cleanAccess_(req.access);
   if (!access) return { ok: false, error: "bad_request" };
+  const ct = userContact_(req.contact);
+  if (!ct) return { ok: false, error: "bad_contact" };
   const u = { id: "u-" + Utilities.getUuid().replace(/-/g, "").slice(0, 10), username: "", name: name,
     role: ROLES.indexOf(req.role) !== -1 ? req.role : "tech", status: "invited", salt: "", hash: "", ver: 1, created: new Date().toISOString(), lastLogin: "",
-    access: accessText_(access) };
+    access: accessText_(access), phone: ct.phone, email: ct.email, title: ct.title };
   const code = newInvite_(u);
   writeUser_(s, 0, u);
   return { ok: true, code: code, user: publicUser_(u) };
@@ -1097,6 +1118,15 @@ function saveUser_(req) {
     if (all.some(function (y) { return y.u.id !== x.u.id && y.u.status !== "disabled" && String(y.u.name || "").toLowerCase() === nm.toLowerCase(); })) return { ok: false, error: "name_taken" };
     const old = String(x.u.name || "");
     if (nm !== old) { x.u.name = nm; writeUser_(s, x.rowIndex, x.u); cpRenameApprover_(old, nm); }
+    return { ok: true, user: publicUser_(x.u) };
+  }
+  // phone, email and title ({ id, contact }): anyone's (one's own too), the owner of Settings' only by himself
+  if (req.contact !== undefined) {
+    const ct = userContact_(req.contact);
+    if (!ct) return { ok: false, error: "bad_contact" };
+    if (x.u.id === settingsOwner_() && req.user.id !== x.u.id) return { ok: false, error: "owner" };
+    x.u.phone = ct.phone; x.u.email = ct.email; x.u.title = ct.title;
+    writeUser_(s, x.rowIndex, x.u);
     return { ok: true, user: publicUser_(x.u) };
   }
   if (x.u.id === req.user.id) return { ok: false, error: "self" };
@@ -9485,7 +9515,7 @@ function unsentItem_(i, j) {
 }
 /* ---- Team members (Settings): Housecall Pro's team, read only — each person's name, email and mobile phone, so the app
    can offer them for Personal details (Employees) where they're missing or different. Kept 10 minutes. ---- */
-const TEAM_HCP_CACHE = "team_hcp_v1";
+const TEAM_HCP_CACHE = "team_hcp_v2";
 function teamHcp_(req) {
   let C = null;
   try { C = CacheService.getScriptCache(); } catch (e) { C = null; }
@@ -9497,11 +9527,46 @@ function teamHcp_(req) {
   const people = got.items.map(function (e) {
     e = e || {};
     return { name: t([t(e.first_name, 30), t(e.last_name, 30)].filter(String).join(" "), 60), email: t(e.email, 120).toLowerCase(), phone: t(e.mobile_number || e.phone_number || e.phone, 30),
-      role: t(e.role, 30) };
+      role: t(e.role, 30), tags: t((Array.isArray(e.tags) ? e.tags : []).map(function (g) { return typeof g === "object" && g ? g.name : g; }).filter(Boolean).join(", "), 60) };
   }).filter(function (x) { return x.name; });
   const out = { ok: true, people: people, at: new Date().toISOString() };
   if (C) { try { C.put(TEAM_HCP_CACHE, JSON.stringify(out), 600); } catch (e) { /* read again next time */ } }
   return out;
+}
+
+/** A person in the app, found by name among Housecall Pro's employees and ServiceTitan's technicians and employees:
+ *  { ok, hits: [{ sys, name, phone, email, title }], errs } (the same first name and the same last name or its initial). */
+function userCrm_(req) {
+  const words = function (v) { return String(v || "").toLowerCase().replace(/[^a-z\s'-]/g, " ").split(/\s+/).filter(Boolean); };
+  const want = words(req.name);
+  if (!want.length) return { ok: false, error: "bad_request" };
+  const like = function (nm) {
+    const w = words(nm);
+    if (!w.length || w[0] !== want[0]) return false;
+    if (want.length < 2 || w.length < 2) return true;
+    const a = want[want.length - 1], b = w[w.length - 1];
+    return a === b || (a.length === 1 && b[0] === a) || (b.length === 1 && a[0] === b);
+  };
+  const t = function (v, n) { return String(v || "").replace(/\s+/g, " ").trim().slice(0, n); };
+  const hits = [], errs = [];
+  try {
+    const hc = teamHcp_({});
+    if (hc.ok) hc.people.filter(function (x) { return like(x.name); }).forEach(function (x) { hits.push({ sys: "hc", name: x.name, phone: x.phone, email: x.email, title: x.tags || x.role || "" }); });
+    else if (hc.error !== "no_key") errs.push("hc");
+  } catch (e) { errs.push("hc"); }
+  try {
+    const k = titanKeys_();
+    if (!k.missing.length) {
+      [["technicians", "Technician"], ["employees", ""]].forEach(function (p) {
+        const r = titanAll_("/settings/v2/tenant/{tenant}/" + p[0], { pageSize: 200, active: "True" }, k, 3);
+        if (r.error) { errs.push("st"); return; }
+        r.list.filter(function (x) { return x && like(x.name); }).forEach(function (x) {
+          hits.push({ sys: "st", name: t(x.name, 60), phone: t(x.mobileNumber || x.phoneNumber || x.phone, 30), email: t(x.email, 120).toLowerCase(), title: t(x.role || p[1], 60) });
+        });
+      });
+    }
+  } catch (e) { errs.push("st"); }
+  return { ok: true, hits: hits.slice(0, 10), errs: errs.filter(function (v, i, a) { return a.indexOf(v) === i; }) };
 }
 
 /* ---- Equipment to pick up (Operations, Restoration): every Restoration job in Housecall Pro, its visits ("26519-1",
