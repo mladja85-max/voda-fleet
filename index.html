@@ -3344,7 +3344,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .cal-who { position: relative; display: inline-flex; } .cal-wbtn { border: 1px solid #dadce0; background: var(--surface); border-radius: 4px; min-height: 30px; min-width: 170px; padding: 3px 10px; font: inherit; font-size: .8rem; display: inline-flex; justify-content: space-between; gap: 10px; align-items: center; cursor: pointer; color: #202124; }
 .cal-wbox { position: absolute; top: calc(100% + 4px); left: 0; z-index: 60; background: #fff; border: 1px solid #dadce0; border-radius: 6px; box-shadow: 0 4px 16px rgba(60,64,67,.25); padding: 6px; min-width: 240px; max-height: 70vh; overflow: auto; display: grid; gap: 1px; }
 .cal-wopt { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; cursor: pointer; font-size: .82rem; white-space: nowrap; } .cal-wopt:hover { background: #f1f3f4; } .cal-wopt.none { opacity: .45; cursor: default; }
-.cal-wopt input { margin: 0; accent-color: #1d4ed8; } .cal-wopt .cal-dot { width: 9px; height: 9px; } .cal-wsep { border-top: 1px solid #e3e5e8; margin: 4px 0; } .cal-whint { margin: 2px 8px 0; font-size: .72rem; max-width: 260px; white-space: normal; } .cal-depts { display: inline-flex; gap: 6px; }
+.cal-wopt input { margin: 0; accent-color: #1d4ed8; } .cal-wrev { margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; font-weight: 600; } .cal-wopt .cal-dot { width: 9px; height: 9px; } .cal-wsep { border-top: 1px solid #e3e5e8; margin: 4px 0; } .cal-whint { margin: 2px 8px 0; font-size: .72rem; max-width: 260px; white-space: normal; } .cal-depts { display: inline-flex; gap: 6px; }
 .cal-open { border: 1px solid #dadce0; background: var(--surface); color: #3c4043; border-radius: 4px; min-height: 30px; padding: 3px 10px; font: inherit; font-size: .8rem; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
 .cal-open:hover:not(:disabled) { background: #f1f3f4; } .cal-open:disabled { opacity: .5; cursor: default; }
 .cal-opn { font-style: normal; font-size: .7rem; font-weight: 600; background: #d93025; color: #fff; border-radius: 999px; min-width: 18px; padding: 0 5px; line-height: 18px; text-align: center; }
@@ -11331,11 +11331,29 @@ function calEdit(d) {
 /** Who's shown: All; Technicians, Assistants, Supervisors (their role in Employees); each person — one, several or all
  *  ticked (none ticked: all). A group ticks or unticks its people; it's ticked when all of them are. */
 const CAL_GRPS = [["t", "Technicians"], ["a", "Assistants"], ["s", "Supervisors"]];
-function calWhoEl(d, techs, tcol) {
+/** Each technician's production in the dates shown: the jobs' invoices (not estimates, meals or time off; not jobs on hold),
+ *  only visits that are done; a visit with more than one technician: split evenly. { name: { c: cents, a: alone, s: shared, n: visits } } */
+function calProdRev(all, r) {
+  const out = {}, inDays = ev => { const x = calDayOf(ev[4]);
+    if (r.month ? x.slice(0, 7) !== r.month.slice(0, 7) : x < r.from || x > r.to) return false;
+    return !r.mf || ![0, 6].includes(new Date(`${x}T12:00:00`).getDay()); };
+  for (const ev of all) {
+    if (ev[10] === "n" || calIsEst(ev) || ev[25] === "h" || ev[9] !== "c" || !inDays(ev)) continue;
+    const ts = calTechs(ev), c = Number(ev[14]) || 0;
+    if (!ts.length) continue;
+    for (const t of ts) { const o = out[t] || (out[t] = { c: 0, a: 0, s: 0, n: 0 }), part = c / ts.length; o.c += part; o.n++; if (ts.length === 1) o.a += part; else o.s += part; }
+  }
+  return out;
+}
+const calRevTxt = c => lbMoney(c / 100);
+function calWhoEl(d, techs, tcol, rev) {
+  rev = rev || {};
   const who = titanCal.who, grp = t => (d && d.grp && d.grp[t]) || "";
   const label = !who.size ? "All employees" : (() => {
     const g = CAL_GRPS.find(([k]) => { const m = techs.filter(t => grp(t) === k); return m.length && m.length === who.size && m.every(t => who.has(t)); });
-    return g ? g[1] : who.size === 1 ? [...who][0] : `${who.size} people`;
+    if (g) return g[1];
+    const sum = [...who].reduce((a, t) => a + ((rev[t] || {}).c || 0), 0);
+    return `${who.size === 1 ? [...who][0] : `${who.size} people`} · ${calRevTxt(sum)}`;
   })();
   const redraw = () => {   // (drawn again: the box stays open, the same box ticked keeps the focus)
     const f = document.activeElement, sel = f && f.closest && f.closest("#calWhoBox") ? (f.id ? `#${f.id}` : f.dataset.t ? `#calWhoBox input[data-t="${CSS.escape(f.dataset.t)}"]` : "") : "";
@@ -11351,9 +11369,12 @@ function calWhoEl(d, techs, tcol) {
     }),
     !d || !d.grp ? h("p", { class: "meta cal-whint", id: "calWhoHint", text: "The groups need the newest Google script: paste the latest Code.gs, then New version > Deploy, then ↻." })
       : h("p", { class: "meta cal-whint", text: "From each person's Role in Employees; else ServiceTitan's (Technicians when it doesn't say)." }),
+    h("p", { class: "meta cal-whint", id: "calWhoRevHint", text: "$ = production in these dates: finished jobs' invoices (no estimates, no jobs on hold); a shared job split evenly." }),
     h("div", { class: "cal-wsep" }),
     techs.map(t => h("label", { class: "cal-wopt", title: d && d.grp && d.grp[t] ? `${({ t: "Technician", a: "Assistant", s: "Supervisor" })[d.grp[t]]}${d.grpFrom && d.grpFrom[t] ? " (from ServiceTitan)" : " (Employees)"}` : "" }, h("input", { type: "checkbox", "data-t": t, checked: who.has(t), onchange: e => { if (e.target.checked) who.add(t); else who.delete(t); redraw(); } }),
-      h("i", { class: "cal-dot", style: `background:${tcol(t)}` }), h("span", { text: t })))) : null;
+      h("i", { class: "cal-dot", style: `background:${tcol(t)}` }), h("span", { text: t }),
+      h("b", { class: "cal-wrev", "data-rev": t, title: rev[t] ? `${rev[t].n} visit${rev[t].n === 1 ? "" : "s"} done · alone ${calRevTxt(rev[t].a)} · shared (split evenly) ${calRevTxt(rev[t].s)}` : "No finished job with an invoice in these dates",
+        text: calRevTxt((rev[t] || {}).c || 0) })))) : null;
   return h("span", { class: "cal-who", id: "calWhoWrap" },
     h("button", { type: "button", class: "cal-wbtn", id: "calWhoBtn", "aria-expanded": String(!!titanCal.whoOpen), "aria-haspopup": "true",
       onclick: e => { e.stopPropagation(); titanCal.whoOpen = !titanCal.whoOpen; renderTitan(); } }, h("span", { text: label }), h("i", { class: "cal-caret", text: "▾" })), box);
@@ -11422,7 +11443,7 @@ function renderTitanCal(box) {
         d ? h("button", { class: "cal-open" + (titanCal.open ? " on" : ""), type: "button", id: "calOpen", "aria-pressed": String(!!titanCal.open), disabled: !nOpen && !titanCal.open,
           title: nOpen ? "Only the visits with no technician" : "Every visit has a technician",
           onclick: () => { titanCal.open = !titanCal.open; if (titanCal.open) { titanCal.who.clear(); titanCal.ns = ""; } titanCal.err = ""; renderTitan(); } }, "Unassigned", h("i", { class: "cal-opn", text: String(nOpen) })) : null,
-        techs.length ? calWhoEl(d, techs, tcol) : null,
+        techs.length ? calWhoEl(d, techs, tcol, calProdRev(all, r)) : null,
         sel("calView", "", CAL_VIEWS, titanCal.view, v => { titanCal.view = v; save(); titanCal.err = ""; renderTitan(); }),
         h("button", { class: "cal-icon", type: "button", id: "calFresh", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: () => titanCalLoad(r, true) }, busy ? "…" : "↻"),
         h("button", { class: "cal-icon" + (titanCal.gear ? " on" : ""), type: "button", id: "calGear", title: "Calendar settings", "aria-label": "Calendar settings", "aria-expanded": String(!!titanCal.gear), onclick: () => { titanCal.gear = !titanCal.gear; renderTitan(); } }, calIco("g")),
@@ -31376,7 +31397,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 533;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 534;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
