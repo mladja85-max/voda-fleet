@@ -3369,6 +3369,9 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .u-av-row { display: flex; align-items: center; gap: 16px; } .u-av { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 22px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); flex: none; }
 .u-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; } .u-tag { padding: 3px 10px; border-radius: 999px; font-size: 13px; background: color-mix(in srgb, var(--muted) 14%, transparent); } .u-tag.job { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
 .u-grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; align-items: start; } .u-fld { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; } @media (max-width: 420px) { .u-grid4 { grid-template-columns: 1fr; } } .u-contact-f { margin-top: 8px; }
+.at-rep-tot button.at-rep-k { font: inherit; color: inherit; text-align: left; cursor: pointer; } .at-rep-tot button.at-rep-k:disabled { cursor: default; }
+.at-rep-tot button.at-rep-k:not(:disabled):hover { border-color: var(--accent); } .at-rep-tot button.at-rep-k[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.at-rep-only { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 .bdm { display: grid; gap: 12px; } .bdm-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .bdm-nav { display: flex; align-items: center; gap: 8px; } .bdm-label { min-width: 120px; text-align: center; }
 .bdm-dates { display: flex; gap: 8px; flex-wrap: wrap; } .bdm-bar #bdmRead { margin-left: auto; }
 .bdm-kpis { display: grid !important; grid-template-columns: repeat(5, minmax(0, 1fr)); } .bdm-kpi.w b { color: var(--ok); } .bdm-kpi.o b { color: var(--soon, #b45309); } .bdm-kpi.x b { color: var(--muted); }
@@ -29747,11 +29750,21 @@ function openAtPerson(name) {
   const t = atTotalsOf(Object.fromEntries(mine.map(([d, e]) => [d, { [name]: e }])))[name] || {};
   const p = atCfg().people.find(x => x.name.toLowerCase() === name.toLowerCase());
   const detail = e => (e.k === "late" ? [atLateM(e, name) ? atMins(atLateM(e, name)) : "", e.t ? `came in at ${atClock(e.t)}${!e.m ? ` (starts ${atClock(atStartOf(name))})` : ""}` : ""] : e.k === "left" ? [e.t ? `at ${atClock(e.t)}` : ""] : []).filter(Boolean).join(", ");
-  const chips = h("div", { class: "at-rep-tot", id: "atRepTot" }, AT_COLS.concat([["note", "Notes"]]).map(([k, label]) => h("div", { class: `at-rep-k k-${k}` + (t[k] ? " has" : ""), "data-k": k },
+  // a tile tapped: only those days in the list under it (tapped again: every day)
+  let only = "";
+  const showOnly = k => {
+    only = only === k ? "" : k;
+    document.querySelectorAll("#atRepTot .at-rep-k").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.k === only)));
+    document.querySelectorAll("#atRepList tbody tr").forEach(tr => { tr.hidden = !!only && tr.dataset.k !== only; });
+    const f = $("atRepOnly");
+    if (f) { f.hidden = !only; f.replaceChildren(...(only ? [h("span", { text: `Showing ${AT_KINDS[only] || only} only · ${t[only] || 0} ` }), h("button", { class: "linkish", type: "button", onclick: () => showOnly(only) }, "Show all")] : [])); }
+  };
+  const chips = h("div", { class: "at-rep-tot", id: "atRepTot" }, AT_COLS.concat([["note", "Notes"]]).map(([k, label]) => h("button", { type: "button", class: `at-rep-k k-${k}` + (t[k] ? " has" : ""), "data-k": k,
+      "aria-pressed": "false", disabled: !t[k], title: t[k] ? `Only the ${label.toLowerCase()} days (tap again: all)` : `No ${label.toLowerCase()} days`, onclick: () => showOnly(k) },
     h("b", { text: t[k] ? String(t[k]) : "0" }), h("span", { text: label }), k === "late" && t.lateM ? h("small", { text: atMins(t.lateM) }) : null)));
   const list = mine.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table at-rep", id: "atRepList" },
     h("thead", null, h("tr", null, ["Day", "What", "", "Note", "Typed by"].map((c, i) => h("th", { class: "l", text: c, "aria-label": i === 2 ? "Minutes or time" : null })))),
-    h("tbody", null, mine.map(([d, e]) => h("tr", { "data-day": d, tabindex: "0", title: "Tap to change it", onclick: () => { closeDialog(); openAtDay(d, name); }, onkeydown: ev => { if (ev.key === "Enter") { closeDialog(); openAtDay(d, name); } } },
+    h("tbody", null, mine.map(([d, e]) => h("tr", { "data-day": d, "data-k": e.k, tabindex: "0", title: "Tap to change it", onclick: () => { closeDialog(); openAtDay(d, name); }, onkeydown: ev => { if (ev.key === "Enter") { closeDialog(); openAtDay(d, name); } } },
       h("td", { class: "l nowrap", text: `${lbDayText(d)}${d.slice(0, 4) !== lbToday().slice(0, 4) ? `, ${d.slice(0, 4)}` : ""}` }),
       h("td", { class: "l" }, h("span", { class: `at-key k-${e.k}`, text: AT_KINDS[e.k] })),
       h("td", { class: "l nowrap", text: detail(e) }),
@@ -29760,7 +29773,7 @@ function openAtPerson(name) {
   openDialog(h("div", { class: "at-rep-dlg" },
     h("h3", { id: "dlgTitle", text: name }),
     h("p", { class: "hint", id: "atRepWhen", text: `${r.label}${now && r.per !== "day" ? " (so far)" : ""}${p ? ` · here ${atSpans(p).map(atSpanText).join(", ")}` : ""}. Change the days with Day, Week, Month, Year or Dates on the page.` }),
-    chips, list,
+    chips, h("p", { class: "at-rep-only meta", id: "atRepOnly", hidden: true }), list,
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", text: "Close", onclick: () => closeDialog() })))));
 }
 
@@ -31026,7 +31039,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 505;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 506;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
