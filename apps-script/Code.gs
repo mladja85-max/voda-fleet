@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 283;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 284;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7663,7 +7663,7 @@ function bdm_(req) {
   const from = String(req.from || ""), to0 = String(req.to || "");
   if (!okDay(from) || !okDay(to0) || to0 < from || (Date.parse(to0) - Date.parse(from)) / 864e5 > BDM_DAYS) return { ok: false, error: "bad_request" };
   const to = to0 > today ? today : to0;
-  const cache = CacheService.getScriptCache(), ck = "bdm1_" + from + "_" + to;
+  const cache = CacheService.getScriptCache(), ck = "bdm2_" + from + "_" + to;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys" };
@@ -7675,7 +7675,7 @@ function bdm_(req) {
   raw.sort(function (a, b) { return String(b.createdOn).localeCompare(String(a.createdOn)); });
   const more = Math.max(0, raw.length - BDM_MAX);
   raw = raw.slice(0, BDM_MAX);
-  const names = titanNames_(k, false), mkt = titanMktNames_(k, false);
+  const names = titanNames_(k, false), mkt = titanMktNames_(k, !!req.fresh);   // (Read again: a tag made just now is named)
   let ppl = {}; try { ppl = titanPeople_(k, false); } catch (e) { ppl = {}; }
   const who = function (v) { return v == null || v === "" ? "" : ppl["u" + v] || ppl[String(v)] || ""; };
   // the customers' names (50 at a time), each lead's notes (its follow-ups), asked for together
@@ -7684,10 +7684,10 @@ function bdm_(req) {
   for (let i = 0; i < custIds.length; i += 50) reqs.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/customers", query: { ids: custIds.slice(i, i + 50).join(","), pageSize: 50, active: "Any", page: 1 } });
   raw.forEach(function (x) { reqs.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/leads/" + x.id + "/notes", query: { pageSize: 50, page: 1 } }); });
   fetchMix_(reqs, k);
-  const cust = {};
+  const cust = {}, ctag = {};   // (a lead's page can't be tagged: Carrie tags the customer — Edit Customer › Tags)
   for (let i = 0; i < custIds.length; i += 50) {
     const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { ids: custIds.slice(i, i + 50).join(","), pageSize: 50, active: "Any" }, k, 1);
-    if (!cr.error) cr.list.forEach(function (c) { if (c && c.id != null) cust[String(c.id)] = stText_(c.name).slice(0, 80); });
+    if (!cr.error) cr.list.forEach(function (c) { if (c && c.id != null) { cust[String(c.id)] = stText_(c.name).slice(0, 80); ctag[String(c.id)] = Array.isArray(c.tagTypeIds) ? c.tagTypeIds : []; } });
   }
   // won: the job booked from it (the customer's first job made on or after the lead), and the money it brought in
   const won = raw.filter(function (x) { return /convert/i.test(String(x.status || "")) && x.customerId != null; });
@@ -7708,7 +7708,9 @@ function bdm_(req) {
     const notes = nr.error ? null : nr.list.filter(Boolean).map(function (n) { return [String(n.createdOn || n.modifiedOn || ""), who(n.createdById), stText_(n.text || n.note || "").slice(0, 160)]; })
       .sort(function (a, b) { return b[0].localeCompare(a[0]); });
     const st = /convert/i.test(String(x.status || "")) ? "won" : /dismiss/i.test(String(x.status || "")) ? "dismissed" : "open";
-    const tags = (Array.isArray(x.tagTypeIds) ? x.tagTypeIds : []).map(function (t) { return mkt.tag[String(t)] || ""; }).filter(Boolean);
+    // its kind: the lead's tags and its customer's tags (the lead page has no way to tag it)
+    const tags = (Array.isArray(x.tagTypeIds) ? x.tagTypeIds : []).concat(ctag[String(x.customerId)] || []).map(function (t) { return mkt.tag[String(t)] || ""; })
+      .filter(function (t, i, a) { return t && a.indexOf(t) === i; });
     const out = { id: String(x.id), st: st, day: findDay_(x.createdOn, tz), by: who(x.createdById), cust: cust[String(x.customerId)] || stText_(x.summary || "").slice(0, 60),
       camp: mkt.camp[String(x.campaignId)] || "", bu: (names.bu || {})[String(x.businessUnitId)] || "", jt: (names.jt || {})[String(x.jobTypeId)] || "",
       tags: tags, fu: findDay_(x.followUpDate, tz), notes: notes ? notes.length : null, last: notes && notes[0] ? [findDay_(notes[0][0], tz), notes[0][1], notes[0][2]] : null, job: null, cents: 0 };
