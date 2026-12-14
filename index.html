@@ -1752,6 +1752,12 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .price-card.up { border-left-color: var(--ok); }
 .price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } #jpProd .lb-card { margin: 8px 0 0; box-shadow: none; } #jpProd .jp-prod-foot { margin: 8px 0 0; font-size: 12px; }
 @media (max-width: 560px) { #jpProd .lb-boxes { grid-template-columns: 1fr 1fr !important; } }
+.jp-prec-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 4px; }
+.jp-prec { margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--muted) 6%, transparent); font-size: 13px; }
+.jp-prec.moved { border-color: color-mix(in srgb, var(--soon) 50%, transparent); background: color-mix(in srgb, var(--soon) 10%, transparent); }
+.jp-prec p { margin: 2px 0; } .jp-prec-chg { color: var(--soon); font-weight: 700; } .jp-prec-lines { margin: 4px 0; padding-left: 18px; }
+.jp-prec-lines .add { color: var(--ok); } .jp-prec-lines .del { color: var(--due); } .jp-prec-lines .chg { color: var(--soon); }
+.price-chip.prec { background: color-mix(in srgb, var(--soon) 14%, transparent); color: var(--soon); margin-left: 6px; }
 .jp-moneyat { display: block; width: 100%; text-align: left; margin: 6px 0 2px; padding: 7px 10px; border: 1px solid color-mix(in srgb, var(--soon) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--soon) 10%, transparent); color: var(--soon); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .price-acts { grid-area: act; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; } .price-hub .ce-ico { width: 14px; height: 14px; display: inline-block; vertical-align: -2px; margin-right: 4px; } .price-hub .ce-ico svg { width: 100%; height: 100%; }
 .price-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
@@ -10719,7 +10725,64 @@ async function calJobOpen(ev, fresh) {
    owner of Settings switched on (Users › Production on job pages). ---- */
 const JOB_PROD = "jobprod", JOB_PROD_API = 286;
 const jobProdOn = () => !!session && userAccess().includes(JOB_PROD) && (!apiLevel || apiLevel >= JOB_PROD_API);
-function calJobProd(z) {
+/* Production records: Save (or leaving the job with numbers typed) keeps what was typed with the invoice as it was then;
+   the latest one shows here, next to the invoice now, so a later price change can be fixed again. */
+const PREC_API = 287;
+const prec = { recs: {}, busy: new Set(), err: {}, ctx: null, saving: false, idx: null, idxAt: 0, idxBusy: false };
+const precKey = z => `${z.sys}|${z.job}`;
+async function precLoad(k, sys, job) {
+  if (prec.busy.has(k) || (apiLevel && apiLevel < PREC_API)) return;
+  prec.busy.add(k); delete prec.err[k];
+  try { const r = await api("prodRecs", { sys, job }); prec.recs[k] = r.recs || []; }
+  catch (e) { prec.err[k] = errText(e, "Couldn't read the saved records"); }
+  prec.busy.delete(k);
+  if (document.getElementById("jobPg") && calJob.key) calJobDraw();
+}
+/** What's typed now for the technicians in the box: [name, [jobs, work day, revenue, techs], sales, help [[name, jobs, $]]]. */
+function precSnap(ctx) {
+  const d = lbDayDoc(ctx.day), r2 = v => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
+  return ctx.teams.map(t => [t, lbEntry((d.t || {})[t], LB_TRUCK.length).slice(0, 4).map(r2), lbEntry((d.s || {})[t], LB_SALE.length).slice(0, 5).map(r2),
+    lbDayHelpOf(ctx.day, t).map(x => [x.n, r2(x.j), r2(x.a)])]);
+}
+const precNorm = list => JSON.stringify((list || []).map(t => [t[0], (t[1] || []).map(v => v ?? null).join(","), (t[2] || []).map(v => v ?? null).join(","), JSON.stringify(t[3] || [])]));
+const precHas = list => (list || []).some(t => (t[1] || []).some(v => v != null) || (t[2] || []).some(v => v != null) || (t[3] || []).length);
+/** Save a record (auto: only when something changed since the last one, and something is typed). */
+async function precSave(ctx, auto) {
+  if (!ctx || prec.saving || (apiLevel && apiLevel < PREC_API)) return;
+  try { await lbFlush(); } catch (e) { /* saved with the next save */ }
+  if (auto && !Array.isArray(prec.recs[ctx.k])) return;   // what was saved before isn't known yet: nothing to compare with
+  const techs = precSnap(ctx), last = (prec.recs[ctx.k] || [])[0];
+  if (auto && (!precHas(techs) && !last || (last && precNorm(last.techs) === precNorm(techs) && last.proj === ctx.proj && last.cents === ctx.cents))) return;
+  prec.saving = true;
+  if (!auto) calJobDraw();
+  try {
+    const r = await api("prodRecSave", { sys: ctx.sys, job: ctx.job, jobs: ctx.jobs, day: ctx.day, cents: ctx.cents, proj: ctx.proj, lines: ctx.lines, techs });
+    if (r && r.rec) { prec.recs[ctx.k] = [r.rec].concat(prec.recs[ctx.k] || []); prec.idx = null; }
+    if (!auto) toast("Production saved");
+  } catch (e) { if (!auto) toast(errText(e, "Couldn't save the production")); }
+  prec.saving = false;
+  if (!auto && document.getElementById("jobPg")) calJobDraw();
+}
+const precMoney = c => lbCash((c || 0) / 100);
+/** The latest record next to now: the invoice then and now, its line items added, gone or changed, what was typed. */
+function precCompare(ctx, rec) {
+  const when = `${lbDayText(rec.at.slice(0, 10))}, ${fmtTime(new Date(rec.at))}`;
+  const pd = ctx.proj - rec.proj, vd = ctx.cents - rec.cents;
+  const was = new Map(rec.lines.map(l => [l[0], l])), now = new Map(ctx.lines.map(l => [l[0], l]));
+  const diff = [];
+  for (const [k, l] of now) { const o = was.get(k); if (!o) diff.push(["add", `+ ${k} ${precMoney(l[2])}`]); else if (o[2] !== l[2] || o[1] !== l[1]) diff.push(["chg", `${k}: ${precMoney(o[2])} → ${precMoney(l[2])}`]); }
+  for (const [k, l] of was) if (!now.has(k)) diff.push(["del", `− ${k} ${precMoney(l[2])}`]);
+  const moved = pd !== 0 || vd !== 0 || diff.length;
+  const sign = c => `${c < 0 ? "−" : "+"}${precMoney(Math.abs(c))}`;
+  const tline = t => `${t[0]}: ${[t[1][0] != null ? `${fmt(t[1][0])} job${t[1][0] === 1 ? "" : "s"}` : "", t[1][1] != null ? `${fmt(t[1][1])} day` : "", t[1][2] != null ? precMoney(t[1][2] * 100) : "", t[1][3] != null ? `${fmt(t[1][3])} tech${t[1][3] === 1 ? "" : "s"}` : "",
+    (t[2] || []).slice(0, 4).some(v => v) ? `sales ${precMoney((t[2] || []).slice(0, 4).reduce((a, v) => a + (v || 0), 0) * 100)}` : "", (t[3] || []).length ? `helped by ${t[3].map(x => x[0]).join(", ")}` : ""].filter(Boolean).join(" · ") || "nothing typed"}`;
+  return h("div", { class: "jp-prec" + (moved ? " moved" : ""), id: "jpPrec" },
+    h("p", { class: "jp-prec-h" }, h("b", { text: `Saved ${when}${rec.by ? ` by ${rec.by}` : ""}` }),
+      moved ? h("span", { class: "jp-prec-chg", text: ` · the invoice changed since: ${ctx.proj !== ctx.cents || rec.proj !== rec.cents ? `project ${precMoney(rec.proj)} → ${precMoney(ctx.proj)}${pd ? ` (${sign(pd)})` : ""}` : ""}${vd ? `${ctx.proj !== ctx.cents ? " · " : ""}this visit ${precMoney(rec.cents)} → ${precMoney(ctx.cents)} (${sign(vd)})` : ""}` }) : h("span", { class: "meta", text: " · the invoice hasn't changed since" })),
+    diff.length ? h("ul", { class: "jp-prec-lines" }, diff.slice(0, 12).map(([k, t]) => h("li", { class: k, text: t }))) : null,
+    h("p", { class: "jp-prec-was" }, h("span", { class: "meta", text: "What was typed then: " }), rec.techs.map(tline).join(" — ")));
+}
+function calJobProd(z, more) {
   const day = z && z.day;
   if (!day) return null;
   const box = (...kids) => h("section", { class: "jp-card jp-prod", id: "jpProd" },
@@ -10733,8 +10796,18 @@ function calJobProd(z) {
     seen.add(lb.toLowerCase());
     return lbTotalCard(teams.find(x => x.name.toLowerCase() === lb.toLowerCase()) || { name: lb, unit: "", off: true }, day);
   }).filter(Boolean);
-  return box(cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", text: "No technician on this visit." }),
-    h("p", { class: "meta jp-prod-foot", text: "Saves as you type, the same as Leaderboard › Production." }));
+  const ctx = more ? { k: precKey(z), sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean) } : null;
+  if (ctx && prec.ctx && prec.ctx.k !== ctx.k) precSave(prec.ctx, true);   // another visit's tab: the one left is kept
+  prec.ctx = ctx;
+  const canRec = ctx && ctx.job && (!apiLevel || apiLevel >= PREC_API);
+  if (canRec && !prec.recs[ctx.k] && !prec.err[ctx.k]) setTimeout(() => precLoad(ctx.k, ctx.sys, ctx.job), 0);
+  const recs = canRec ? prec.recs[ctx.k] : null, last = recs && recs[0];
+  return box(canRec ? h("div", { class: "jp-prec-bar" },
+      h("button", { class: "btn small primary", type: "button", id: "jpPrecSave", disabled: prec.saving, onclick: () => precSave(prec.ctx, false) }, prec.saving ? "Saving…" : "Save"),
+      h("span", { class: "meta", text: prec.err[ctx.k] ? prec.err[ctx.k] : !recs ? "Reading what was saved…" : last ? `Last saved ${lbDayText(last.at.slice(0, 10))}, ${fmtTime(new Date(last.at))}${last.by ? ` by ${last.by}` : ""}${recs.length > 1 ? ` · ${recs.length} saves` : ""}` : "Not saved yet · it saves by itself when you leave the job" })) : null,
+    last ? precCompare(ctx, last) : null,
+    cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", text: "No technician on this visit." }),
+    h("p", { class: "meta jp-prod-foot", text: "The numbers save to the Leaderboard as you type. Save keeps a record of them with the invoice as it is now (leaving the job saves it too)." }));
 }
 /** The job page's photos and files: this visit's (its job's), by the day each was taken (added); "Whole project": every
  *  visit's, by day, each day with the visit it's from. A file on the project but on none of its jobs: on the visit of its day. */
@@ -10907,7 +10980,7 @@ function calActEl(sys, job) {
     a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
       h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item (or what changed), or when the invoice was emailed and to whom: only its History screen does.` })) : null);
 }
-function calJobClose() { const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) lbFlush(); x.remove(); } calJob.moneyFirst = ""; }
+function calJobClose() { const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 function calJobDraw() {
   const ev = calJob.ev, key = calJob.key;
@@ -11052,7 +11125,8 @@ function calJobDraw() {
         (d.tags || []).length ? h("div", { class: "ch-tags" }, d.tags.map(t => h("i", { text: t }))) : h("p", { class: "meta", text: "None." })),
       h("div", { class: "jp-info-i", id: "jpBu" }, h("h3", { class: "jp-h", text: "Business unit" }), h("span", { text: d.bu || ev[15] || "–" })));
     const files = d.job && (!est || d.estJob) ? calJobFiles(d, z, V, key) : null;
-    const prod = !est && jobProdOn() ? calJobProd(z) : null;
+    const prod = !est && jobProdOn() ? calJobProd(z, { jobs: V.map(x => String(x.job || "")).filter(Boolean), cents: z.cents || sub, proj: P.cents || z.cents || sub,
+      lines: ls.map(l => [`${l.code ? l.code + " " : ""}${l.name || ""}`.trim().slice(0, 120), l.qty == null || l.qty === "" ? null : Number(l.qty), Math.round(l.c || 0)]) }) : null;
     body = h("div", { class: "jp-body" }, tabs,
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, who, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
         bookCard, ...[].concat(work), prod, notes,
@@ -20086,7 +20160,30 @@ const priceWhen = iso => (iso ? `${fmtWhen(iso).replace(/, \d{4}$/, "")}, ${fmtT
 const priceNotesOpen = new Map();                      // warning id → 1 (its newest notes open) or 2 (every note); this window only
 /** One warning, one line: the job, old → new, whether a note explains it, Checked; under it its notes, folded (the
  *  newest one's start showing), tapped open: the newest three (Show all: every one) and the details. */
+/** The index of saved Production records ({ "st|123": [at, by] }), read for Price changes to check (10 minutes). */
+function precIdxGet() {
+  if ((apiLevel && apiLevel < PREC_API) || !(jobProdOn() || isAdmin())) return null;
+  if ((!prec.idx || Date.now() - prec.idxAt > 600000) && !prec.idxBusy) {
+    prec.idxBusy = true;
+    api("prodRecs", {}).then(r => { prec.idx = (r && r.idx) || {}; prec.idxAt = Date.now(); }).catch(() => { prec.idx = prec.idx || {}; prec.idxAt = Date.now(); })
+      .finally(() => { prec.idxBusy = false; if (view.tab === "revenue") renderRevenue(); });
+  }
+  return prec.idx;
+}
+/** A price change on a job whose Production was saved before it: [at, by] of that save, else null. */
+function pricePrec(w) {
+  const idx = prec.idx;
+  if (!idx) return null;
+  const when = w.last || w.noticed || "";
+  for (const id of [w.job, w.link]) {
+    const st = /^st-(\d{1,15})/.exec(String(id || "")), k = st ? `st|${st[1]}` : id && !/^st-/.test(String(id)) ? `hc|${id}` : "";
+    const r = k && idx[k];
+    if (r && (!when || r[0] < when)) return r;
+  }
+  return null;
+}
 function priceCard(w, may) {
+  const pr = pricePrec(w);
   const d = w.now - w.was, dep = REV_DEPTS.find(x => x[0] === w.dept) || REV_DEPTS[3];
   const notes = w.notes.slice().reverse(), open = priceNotesOpen.get(w.id) || 0;   // newest first
   const toggle = () => { if (open) priceNotesOpen.delete(w.id); else priceNotesOpen.set(w.id, 1); renderRevenue(); };
@@ -20103,7 +20200,8 @@ function priceCard(w, may) {
         h("span", { class: "price-day", text: `Noticed ${priceWhen(w.noticed)}` }))),
     h("div", { class: "price-amt" }, h("span", null, h("span", { class: "was", text: priceCash(w.was) }), h("span", { class: "arrow", text: " → " }), h("b", { class: "now", text: priceCash(w.now) })),
       h("span", { class: "price-diff", text: d === 0 ? "back to the first amount" : `${priceChange(w)} ${d < 0 ? "lower" : "higher"}` })),
-    h("div", { class: "price-tag" }, tag),
+    h("div", { class: "price-tag" }, tag, pr ? h("span", { class: "price-chip prec", title: "Its Production was saved before the price changed: open the job (Hub job) and save it again",
+      text: `Production saved ${fmtWhen(pr[0]).replace(/, \d{4}$/, "")}${pr[1] ? ` by ${pr[1].split(" ")[0]}` : ""} · update it` }) : null),
     h("div", { class: "price-acts" },
       calCan() && priceHubEv(w) ? h("button", { class: "btn small price-hub", type: "button", "data-hub": w.id, title: "Open the job's page in VODA Hub (as on the Calendar)",
         onclick: () => { const ev = priceHubEv(w); calJob.moneyFirst = `${ev[0]}j_${ev[0] === "hc" ? ev[1] : ev[2]}`; calJobOpen(ev); } }, calIco("c"), "Hub job") : null,
@@ -20226,7 +20324,10 @@ function revPriceEl() {
   const err = P.err || P.stErr ? [P.err ? h("p", { class: "price-sub bad", text: `Housecall Pro: ${revErrText({ error: P.err })}` }) : null,
     P.stErr ? h("p", { class: "price-sub bad", id: "priceStErr", text: `ServiceTitan: ${titanDayErr(Object.assign({ area: "invoices" }, P.stErr))}` }) : null] : null;
   if (!P.open.length) return h("div", { class: "price-ok", id: "priceOk" }, h("span", { text: `✓ No price changes to check · ${when}` }), ...tools, setup, err);
-  const n = P.open.length, shown = priceMore ? P.open : P.open.slice(0, 3);
+  precIdxGet();
+  // a price change on a job whose Production was saved before it: first (it has numbers to fix)
+  const open = P.open.slice().sort((a, b) => (pricePrec(b) ? 1 : 0) - (pricePrec(a) ? 1 : 0));
+  const n = open.length, shown = priceMore ? open : open.slice(0, 3);
   const toggle = () => { priceOpen = !priceOpen; store.set("voda.priceOpen", priceOpen); renderRevenue(); };
   // the red header opens and closes the list (closed: one line with how many)
   return h("section", { class: "price-warn" + (priceOpen ? " open" : ""), id: "priceWarn", role: "alert" },
@@ -31220,7 +31321,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 528;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 529;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
