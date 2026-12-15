@@ -19241,9 +19241,12 @@ async function revLoad(y) {
   if (!session || !(canSee("revenue") || canSee("marketing")) || revLoading[y] || !retryDue(`rev:${y}`)) return;
   revLoading[y] = true;
   try {
-    const out = await api("revenue", { year: y });
-    const doc = { year: y, days: out.days || {}, years: out.years || [], connected: out.connected !== false, stFrom: out.stFrom || "" };
-    // a day this window read after the sheet was loaded stays (not a Housecall Pro day from after the switch to ServiceTitan)
+    // the days this device already has: only the ones read since are asked for (the whole year is about 1 MB)
+    const had0 = revDoc(y), since = had0 && had0.year === y && had0.srcAt ? Math.max(0, ...Object.values(had0.days || {}).map(v => Number(v && v[9]) || 0)) : 0;
+    const out = await api("revenue", Object.assign({ year: y }, since ? { since, srcAt: had0.srcAt, stFrom: had0.stFrom || "" } : {}));
+    const doc = { year: y, days: out.days || {}, years: out.years || [], connected: out.connected !== false, stFrom: out.stFrom || "", srcAt: Number(out.srcAt) || 0 };
+    // a day this window read after the sheet was loaded stays (not a Housecall Pro day from after the switch to ServiceTitan);
+    // an answer with only the days read since (delta): every other day as this device has it
     const had = revDoc(y);
     if (had && had.year === y) for (const [d, v] of Object.entries(had.days || {})) {
       if (doc.stFrom && d >= doc.stFrom && had.stFrom !== doc.stFrom) continue;
@@ -31451,7 +31454,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 540;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 541;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
