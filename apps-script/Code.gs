@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 302;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 303;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9271,7 +9271,7 @@ function cashRead_(req) {
   const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
   const from = String(req.from || ""), to = String(req.to || "");
   if (!ok(from) || !ok(to) || to < from) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cashr2_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+  const C = CacheService.getScriptCache(), ck = "cashr3_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
     [cashStamp_(), hcpAmAt_(), from, to, String(req.jf || ""), String(req.jt || "")].join("|"))).slice(0, 22);
   // (a year's answer is often over the cache's 100 KB a key: zipped, in parts)
   const out = pickCacheGet_(C, ck) || (function () { const o = cashReadNow_(req, from, to); pickCachePut_(C, o, ck, 1800); return o; })();
@@ -9285,12 +9285,15 @@ function cashRead_(req) {
 function cashReadNow_(req, from, to) {
   const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
   const jf = String(req.jf || ""), jt = String(req.jt || ""), cmp = ok(jf) && ok(jt) && jt >= jf;
-  const have = cashRows_(cashSheet_(false)), rows = revJobCol_(), jobs = cashJobs_(rows), items = [];
+  const have = cashRows_(cashSheet_(false)), rows = revJobCol_(), jobs = cashJobs_(rows);
+  let items = [];
   let at = 0;
+  // read a few days wider, so a payment recorded in both systems on days either side of from or to is found once
+  const wf = tmAddDays_(from, -CASH_DUP_DAYS), wt = tmAddDays_(to, CASH_DUP_DAYS);
   Object.keys(have).forEach(function (id) {
     const h = have[id], j = jobs[id] || h;   // the job as the Revenue tab has it now (its day, if it moved)
     if (h.at > at) at = h.at;
-    h.pays.forEach(function (p) { if (p[0] >= from && p[0] <= to) items.push([p[0], p[1], j.dep, j.day, h.inv, h.client, id]); });
+    h.pays.forEach(function (p) { if (p[0] >= wf && p[0] <= wt) items.push([p[0], p[1], j.dep, j.day, h.inv, h.client, id]); });
   });
   // ServiceTitan's: each line as Operations has its job now (its day, its department), from ST_PAY_FROM on
   const P = PropertiesService.getScriptProperties(), stAt = Number(P.getProperty(CASH_ST_AT)) || 0, stOn = !!stAt;
@@ -9300,11 +9303,14 @@ function cashReadNow_(req, from, to) {
     if (l.day < stFromNow) return;
     // its job as Operations has it now: by its id, else by its invoice (a job read onto Operations after the payment)
     const v = !stJobs[l.id] && l.inv && byInv[l.inv] ? byInv[l.inv].id : l.id, j = stJobs[v], dep = j ? j.dep : l.dep, day = j ? j.day : l.jobDay;
-    if (l.day >= from && l.day <= to) items.push([l.day, l.cents, dep, day, j ? j.inv : l.num, (j && j.client) || l.client, v]);
+    if (l.day >= wf && l.day <= wt) items.push([l.day, l.cents, dep, day, j ? j.inv : l.num, (j && j.client) || l.client, v]);
     (stHave[v] || (stHave[v] = { pays: [] })).pays.push([l.day, l.cents]);
   });
+  // a payment recorded in both systems (while payments go into both, to close what's owed in each): counted once
+  const dd = stOn ? cashDedup_(items, cut) : { items: items, dups: [] };
+  items = dd.items.filter(function (x) { return x[0] >= from && x[0] <= to; });
   items.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : b[1] - a[1]; });
-  const out = { ok: true, items: items, left: cashToRead_(jobs, have, Date.now(), false).length, at: at ? new Date(at).toISOString() : "",
+  const out = { ok: true, items: items, dups: dd.dups.filter(function (x) { return x[0] >= from && x[0] <= to; }), left: cashToRead_(jobs, have, Date.now(), false).length, at: at ? new Date(at).toISOString() : "",
     stAt: stAt ? new Date(stAt).toISOString() : "", stFrom: stFromNow,
     // ServiceTitan's due a read (connected, not read for a few minutes): the app asks for one
     stDue: !titanKeys_().missing.length && Date.now() - stAt > CASH_ST_EVERY_S * 1000 };
@@ -9319,6 +9325,104 @@ function cashReadNow_(req, from, to) {
     out.cmp = cashCmp_(all, allHave, items, from, to, jf, jt);
   }
   return out;
+}
+/* ---- A payment recorded in both systems: while payments are recorded in Housecall Pro and in ServiceTitan (to close
+   what's owed in each), the same payment is there twice. A Housecall Pro payment and a ServiceTitan one are the same
+   when they came in within CASH_DUP_DAYS of each other, for the same amount (a cent either way), and for the same job:
+   the same invoice #, the same client (spelled a little differently is fine: "Admiraal" / "Admiral") or the same
+   address (house number and street, read from each system when the invoice and the name don't tell). The same invoice,
+   the same client, the same day and amounts within 5% (a card fee on one): the same payment too. It's counted once: in
+   Housecall Pro's for a job dated before the switch, ServiceTitan's from it. ---- */
+const CASH_DUP_DAYS = 3;
+/** Two clients' names the same: the same words (LLC, Inc… aside), one inside the other, or the same first name and a
+ *  last name a letter or two apart. */
+function cashSameName_(a, b) {
+  const w = function (t) { return String(t || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9 ]+/g, " ").split(/\s+/)
+    .filter(function (x) { return x && ["llc", "inc", "co", "corp", "ltd", "the", "and", "of", "pllc", "lp"].indexOf(x) === -1; }); };
+  const x = w(a), y = w(b);
+  if (!x.length || !y.length) return false;
+  if (x.join(" ") === y.join(" ")) return true;
+  const inside = function (p, q) { return p.filter(function (t) { return t.length >= 3; }).length > 0 && p.every(function (t) { return q.indexOf(t) !== -1; }); };
+  if ((x.length >= 2 || y.length >= 2) && (inside(x, y) || inside(y, x))) return true;
+  const lev = function (s, t) {
+    const d = []; for (let i = 0; i <= s.length; i++) { d[i] = [i]; }
+    for (let j = 1; j <= t.length; j++) d[0][j] = j;
+    for (let i = 1; i <= s.length; i++) for (let j = 1; j <= t.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (s[i - 1] === t[j - 1] ? 0 : 1));
+    return d[s.length][t.length];
+  };
+  return x.length >= 2 && y.length >= 2 && x[0] === y[0] && x[x.length - 1].length >= 4 && y[y.length - 1].length >= 4 && lev(x[x.length - 1], y[y.length - 1]) <= 2;
+}
+/** The address of each payment's job: { id: { n, c, z } | null } (kept 6 hours). Housecall Pro's job, ServiceTitan's job's
+ *  location. A few at a time (the rest: name and invoice only). */
+function cashAddrs_(ids) {
+  const out = {}, C = CacheService.getScriptCache(), need = [];
+  ids.forEach(function (id) {
+    let v = null;
+    try { v = C.get("cadr_" + id); } catch (e) { v = null; }
+    if (v != null) { try { out[id] = JSON.parse(v); } catch (e) { out[id] = null; } } else need.push(id);
+  });
+  const put = function (id, a) { out[id] = a; try { C.put("cadr_" + id, JSON.stringify(a), 21600); } catch (e) { /* read again */ } };
+  const key = function (ad) { const k = ad && ad.street ? stopAddrKey_(ad.street, ad.zip) : null; return k && k.n && k.c ? { n: k.n, c: k.c, z: k.z } : null; };
+  const hc = need.filter(function (id) { return !/^st-/.test(id) && /^[A-Za-z0-9_-]{4,80}$/.test(id); }).slice(0, 25);
+  if (hc.length && hcpKey_()) {
+    try { hcpGetAll_(hc.map(function (id) { return { path: "/jobs/" + encodeURIComponent(id), query: {} }; })).forEach(function (r, i) { if (!r.error) put(hc[i], key(r.data && r.data.address)); }); } catch (e) { /* no addresses */ }
+  }
+  const st = need.map(function (id) { const m = /^st-(\d{1,15})(?:i\d{1,15})?$/.exec(id); return m ? [id, m[1]] : null; }).filter(Boolean).slice(0, 25), k = titanKeys_();
+  if (st.length && !k.missing.length) {
+    try {
+      const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", st.map(function (x) { return x[1]; }), k), loc = {};
+      if (!jr.error) {
+        jr.list.forEach(function (j) { if (j && j.id != null && j.locationId != null) loc[String(j.id)] = String(j.locationId); });
+        const lids = Object.keys(loc).map(function (j) { return loc[j]; }).filter(function (x, i, a) { return a.indexOf(x) === i; });
+        const lr = lids.length ? titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", lids, k) : { list: [] }, ad = {};
+        if (!lr.error) {
+          lr.list.forEach(function (l) { if (l && l.id != null) ad[String(l.id)] = l.address || null; });
+          st.forEach(function (x) { put(x[0], key(ad[loc[x[1]]])); });
+        }
+      }
+    } catch (e) { /* no addresses */ }
+  }
+  return out;
+}
+/** items [day paid, cents, department, job day, invoice #, client, job id] → { items: each payment once, dups: the ones
+ *  left out, [...item, the system kept ("hc"/"st"), the cents kept, its invoice #, why ("invoice", "name", "address")] }. */
+function cashDedup_(items, cut) {
+  const H = [], S = [];
+  items.forEach(function (x, i) { if (x[1] > 0) (/^st-/.test(String(x[6])) ? S : H).push(i); });
+  if (!H.length || !S.length) return { items: items, dups: [] };
+  const inv = function (v) { return String(v || "").replace(/^#/, "").trim().toLowerCase(); };
+  const gap = function (a, b) { return Math.abs(Date.parse(a) - Date.parse(b)) / 864e5; };
+  const pairs = [], ask = {};
+  S.forEach(function (si) {
+    const s = items[si];
+    H.forEach(function (hi) {
+      const x = items[hi], g = gap(s[0], x[0]);
+      if (!(g <= CASH_DUP_DAYS)) return;
+      const same = Math.abs(s[1] - x[1]) <= 1, sameInv = !!inv(s[4]) && inv(s[4]) === inv(x[4]), nm = cashSameName_(s[5], x[5]);
+      const close = !same && g === 0 && sameInv && nm && Math.abs(s[1] - x[1]) <= Math.max(s[1], x[1]) * 0.05;
+      if (!same && !close) return;
+      const why = sameInv ? "invoice" : nm ? "name" : "";
+      pairs.push({ si: si, hi: hi, g: g, why: why, close: close, tier: close ? 3 : why ? 1 : 2 });
+      if (!why) { ask[String(s[6])] = true; ask[String(x[6])] = true; }
+    });
+  });
+  if (!pairs.length) return { items: items, dups: [] };
+  const ad = Object.keys(ask).length ? cashAddrs_(Object.keys(ask)) : {};
+  const used = {}, drop = {}, dups = [];
+  pairs.filter(function (p) {
+    if (p.why) return true;
+    const a = ad[String(items[p.si][6])], b = ad[String(items[p.hi][6])];
+    if (a && b && a.n === b.n && (a.c === b.c || (a.z && a.z === b.z))) { p.why = "address"; return true; }
+    return false;
+  }).sort(function (a, b) { return a.tier - b.tier || a.g - b.g; }).forEach(function (p) {
+    if (used["s" + p.si] || used["h" + p.hi]) return;
+    used["s" + p.si] = used["h" + p.hi] = true;
+    const s = items[p.si], x = items[p.hi], jobDay = x[3] || s[3], keepH = !cut || !jobDay || jobDay < cut;
+    const gone = keepH ? s : x, kept = keepH ? x : s;
+    drop[keepH ? p.si : p.hi] = true;
+    dups.push(gone.concat([keepH ? "hc" : "st", kept[1], kept[4], p.why]));
+  });
+  return { items: items.filter(function (x, i) { return !drop[i]; }), dups: dups };
 }
 /* ---- Accounts receivable › Match a payment: a payment that came in (Zelle, a check) with no job to go with it. The app
    matches its amount to what's owed (it has that); this reads what only the script can: the same amount already recorded
