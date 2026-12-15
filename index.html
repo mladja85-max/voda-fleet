@@ -12219,13 +12219,15 @@ async function findFilesLoad(g, fresh, jobs) {
 /** A file's address in the app: Housecall Pro's own link; ServiceTitan's read once through the script (a blob kept
  *  while the app is open). → { url, mime } or { big } / { error }. */
 const findFileReads = new Map();
+const DOC_INLINE_API = 308;
 function findFileUrl(f) {
   if (f[0] === "hc") return Promise.resolve({ url: f[4] });
+  const doc = f[3] === "pdf" || f[3] === "file" || /\.pdf$/i.test(String(f[2] || ""));   // a document: its bytes, to show here (its link downloads it)
   const k = `st_${f[1]}`;
   const had = titanF.fileUrl.get(k);
-  if (had && !(had.link && Date.now() - had.at > 30 * 60e3)) return Promise.resolve(had);   // a link: asked for again after 30 minutes
+  if (had && !(had.link && (Date.now() - had.at > 30 * 60e3 || (doc && apiLevel >= DOC_INLINE_API)))) return Promise.resolve(had);   // a link: asked for again after 30 minutes
   if (findFileReads.has(k)) return findFileReads.get(k);
-  const p = api("finderFile", { id: f[1], name: f[2] }, 240000).then(r => {
+  const p = api("finderFile", Object.assign({ id: f[1], name: f[2] }, doc && apiLevel >= DOC_INLINE_API ? { inline: true } : {}), 240000).then(r => {
     let out;
     if (!r || !r.ok) out = { error: r && r.error ? titanErr(r) : "It couldn't be read." };
     else if (r.url) out = { url: r.url, link: true, at: Date.now() };   // ServiceTitan's own short-lived link: any size, straight from there
@@ -12487,6 +12489,7 @@ function findViewShow() {
       return;
     }
     body.replaceChildren(kind === "vid" ? null
+      : kind === "pdf" && r.link ? h("p", { class: "ffv-msg" }, "This document can't be shown here. ", h("a", { href: r.url, target: "_blank", rel: "noopener noreferrer", text: "Open it" }))
       : kind === "pdf" ? h("iframe", { src: /#/.test(r.url) ? r.url : `${r.url}#view=Fit`, title: f[2] })   // (the whole page in view, not its width)
       : h("p", { class: "ffv-msg" }, "This file can't be shown here. ", h("a", { href: r.url, download: f[2], text: "Download it" })));
   };
@@ -31743,7 +31746,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 554;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 555;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

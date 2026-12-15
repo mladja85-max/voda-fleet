@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 307;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 308;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8180,8 +8180,15 @@ function finderFile_(req) {
     if (code >= 300 && code < 400) {   // the file's own short-lived link: shown from there
       const hd = res.getAllHeaders ? res.getAllHeaders() : res.getHeaders(), loc = hd && (hd.Location || hd.location);
       const url = String(Array.isArray(loc) ? loc[0] : loc || "");
-      if (/^https:\/\//.test(url)) return { ok: true, url: url, name: String(req.name || "").slice(0, 160) };
-      return { ok: false, error: "st_unreachable", status: code };
+      if (!/^https:\/\//.test(url)) return { ok: false, error: "st_unreachable", status: code };
+      // a document (a PDF): its bytes, so the app shows it in its own window (its own link downloads it instead)
+      if (req.inline) {
+        let r2 = null;
+        try { r2 = UrlFetchApp.fetch(url, { method: "get", muteHttpExceptions: true, followRedirects: true }); }
+        catch (e) { return /exceed|too large|limit/i.test(String(e && e.message || e)) ? { ok: true, big: true, size: 0 } : { ok: true, url: url, name: String(req.name || "").slice(0, 160) }; }
+        if (r2.getResponseCode() < 300) { res = r2; break; }
+      }
+      return { ok: true, url: url, name: String(req.name || "").slice(0, 160) };
     }
     if (code >= 300) return { ok: false, error: code === 403 ? "st_forbidden" : code === 404 ? "st_not_found" : "st_unreachable", status: code };
     break;
