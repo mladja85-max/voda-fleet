@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 296;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 297;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -527,7 +527,7 @@ function doPost(e) {
       case "revenue":
         if (!canSee_(user, "revenue") && !canSee_(user, "marketing")) return json_({ ok: false, error: "not_allowed" });
         hcpAmTrigger_();   // Housecall Pro read each morning by itself (set up the first time)
-        return json_(revPrivate_(revRead_(req.year), user));
+        return json_(revPrivate_(revRead_(req.year, req), user));
       case "revBooked": {
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
         const out = revBooked_(req);
@@ -10797,16 +10797,23 @@ function revStSrcAt_() {
   P.setProperty(REV_ST_SRC, REV_ST_SRC_V + "|" + now);
   return now;
 }
-function revRead_(year) {
+/** A year's days. q.since (ms, the newest read the app already has, with the same stFrom and srcAt): only the days read
+ *  since (delta: true), so the app doesn't get the whole year (about 1 MB) each time Operations opens. */
+function revRead_(year, q) {
+  q = q || {};
   const y = /^\d{4}$/.test(String(year || "")) ? String(year) : String(new Date().getFullYear());
-  const rows = revRowsAll_(), days = {}, years = {}, cut = stFrom_(), srcAt = revStSrcAt_();
+  const cut = stFrom_(), srcAt = revStSrcAt_(), days = {}, years = {};
+  const since = Number(q.since) > 0 && String(q.stFrom || "") === cut && Number(q.srcAt) === srcAt ? Number(q.since) - 5 * 60e3 : 0;   // (5 minutes' slack)
+  const rows = since ? revRowsSince_(since, cut, years) : revRowsAll_();
   Object.keys(rows).forEach(function (d) {
     years[d.slice(0, 4)] = true;
     if (d.indexOf(y + "-") !== 0) return;
     days[d] = revOut_(rows[d]);
     if (d >= cut && (Date.parse(rows[d][10]) || 0) < srcAt) { days[d][11] = null; days[d][14] = null; }   // (read before: again)
   });
-  return { ok: true, year: Number(y), days: days, years: Object.keys(years).map(Number).sort(), connected: !!hcpKey_(), stFrom: stFrom_() };
+  const out = { ok: true, year: Number(y), days: days, years: Object.keys(years).map(Number).sort(), connected: !!hcpKey_(), stFrom: cut, srcAt: srcAt };
+  if (since) out.delta = true;
+  return out;
 }
 /** Everyone with Revenue: reads from..to (up to 31 days) from Housecall Pro again and saves each day's totals. Days
  *  read in the last minute aren't asked for again (unless Read again was pressed: force). { ok, days } like revRead_, or { error } like the connection check. */
@@ -10938,6 +10945,30 @@ function revRowsAll_() {
   const cut = stFrom_(), h = revRows_(revSheet_(false)), st = revRows_(revStSheet_(false)), out = {};
   Object.keys(h).forEach(function (d) { if (d < cut) out[d] = h[d]; });
   Object.keys(st).forEach(function (d) { if (d >= cut) out[d] = st[d]; });
+  return out;
+}
+/** The days read since (ms): only their rows are read whole (the day and "read at" columns first, then the rows from the
+ *  first one needed down). years: filled with every year either tab has. */
+function revRowsSince_(since, cut, years) {
+  const out = {};
+  [[revSheet_(false), function (d) { return d < cut; }], [revStSheet_(false), function (d) { return d >= cut; }]].forEach(function (x) {
+    const s = x[0];
+    if (!s || s.getLastRow() < 2) return;
+    const n = s.getLastRow() - 1, dd = s.getRange(2, 1, n, 1).getValues(), at = s.getRange(2, 11, n, 1).getValues();
+    let first = -1;
+    dd.forEach(function (r, i) {
+      const d = revDayKey_(r[0]);
+      if (!d || !x[1](d)) return;
+      years[d.slice(0, 4)] = true;
+      const t = at[i][0] instanceof Date ? at[i][0].getTime() : Date.parse(String(at[i][0] || "")) || 0;
+      if (t >= since && (first < 0 || i < first)) first = i;
+    });
+    if (first < 0) return;
+    const part = { getLastRow: function () { return n + 1; } };   // (revRows_ on the rows from the first one needed)
+    part.getRange = function (r, c, nr, nc) { return s.getRange(first + 2, c, n - first, nc); };
+    const got = revRows_(part);
+    Object.keys(got).forEach(function (d) { if (x[1](d) && (Date.parse(got[d][10]) || 0) >= since) out[d] = got[d]; });
+  });
   return out;
 }
 /** Housecall Pro's jobs counted before the switch, by job #: { "26427-2": { k, c (¢), client, type, ck, state, city, zip } }. */
