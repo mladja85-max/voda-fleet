@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 309;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 310;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -494,6 +494,9 @@ function doPost(e) {
       case "finderFile":     // ServiceTitan › Clients: one of ServiceTitan's files, to see in the app
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(finderFile_(req));
+      case "finderZip":      // a job's photos & files: the ones picked, in a zip to download
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(finderZip_(req));
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
@@ -8255,6 +8258,49 @@ function finderFile_(req) {
   if (!mime || /octet-stream/.test(mime)) { const kd = fileKind_(name, ""), ext = (/\.([a-z0-9]+)$/i.exec(name) || ["", ""])[1].toLowerCase();
     mime = kd === "img" ? "image/" + (ext === "jpg" ? "jpeg" : ext || "jpeg") : kd === "vid" ? (ext === "mov" ? "video/quicktime" : "video/" + (ext || "mp4")) : kd === "pdf" ? "application/pdf" : "application/octet-stream"; }
   return { ok: true, mime: mime, name: name, size: bytes.length, data: Utilities.base64Encode(bytes) };
+}
+/* ---- Photos & files › Download: the files picked (a job's page), read here (ServiceTitan's through its API, Housecall
+   Pro's from their own link) and zipped. Up to ZIP_PART_MAX of files a zip and ZIP_TIME_MS of reading: the rest are
+   "left" and the app asks again for them (a second zip). ---- */
+const ZIP_PART_MAX = 30 * 1024 * 1024, ZIP_TIME_MS = 240000, ZIP_FILES_MAX = 200;
+/** { files: [[sys, id, name, url]] } → { ok, data (the zip, base64), name, n, done: [i], left: [i], skipped: [[i, why]] }. */
+function finderZip_(req) {
+  const list = (Array.isArray(req.files) ? req.files : []).slice(0, ZIP_FILES_MAX);
+  if (!list.length) return { ok: false, error: "bad_request" };
+  const t0 = Date.now(), blobs = [], done = [], left = [], skipped = [], used = {};
+  let size = 0;
+  const nameOf = function (n) {   // safe and once: "photo.jpg", "photo (2).jpg"
+    let x = String(n || "file").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 120) || "file";
+    if (used[x.toLowerCase()]) { const m = /^(.*?)(\.[^.]*)?$/.exec(x); let i = 2; while (used[(m[1] + " (" + i + ")" + (m[2] || "")).toLowerCase()]) i++; x = m[1] + " (" + i + ")" + (m[2] || ""); }
+    used[x.toLowerCase()] = true;
+    return x;
+  };
+  for (let i = 0; i < list.length; i++) {
+    const f = Array.isArray(list[i]) ? list[i] : [];
+    if (Date.now() - t0 > ZIP_TIME_MS && blobs.length) { left.push(i); continue; }
+    let bytes = null, mime = "application/octet-stream";
+    try {
+      if (f[0] === "st" && /^\d{1,15}$/.test(String(f[1] || ""))) {
+        const r = finderFile_({ id: String(f[1]), name: String(f[2] || ""), inline: true });
+        if (!r.ok) { skipped.push([i, r.error || "read"]); continue; }
+        if (r.big) { skipped.push([i, "too_big"]); continue; }
+        if (!r.data) { skipped.push([i, "read"]); continue; }
+        bytes = Utilities.base64Decode(r.data); mime = r.mime || mime;
+      } else if (f[0] === "hc" && /^https:\/\/[^\s]+$/.test(String(f[3] || "")) && !/(^https:\/\/[^/]*google)/i.test(String(f[3]))) {
+        const r = UrlFetchApp.fetch(String(f[3]), { muteHttpExceptions: true, followRedirects: true });
+        if (r.getResponseCode() >= 300) { skipped.push([i, "read"]); continue; }
+        const b = r.getBlob(); bytes = b.getBytes(); mime = String(b.getContentType() || mime).split(";")[0];
+      } else { skipped.push([i, "bad"]); continue; }
+    } catch (e) { skipped.push([i, /exceed|too large|limit/i.test(String(e && e.message || e)) ? "too_big" : "read"]); continue; }
+    if (bytes.length > ZIP_PART_MAX) { skipped.push([i, "too_big"]); continue; }
+    if (size + bytes.length > ZIP_PART_MAX && blobs.length) { left.push(i); continue; }   // the next zip
+    size += bytes.length;
+    blobs.push(Utilities.newBlob(bytes, mime, nameOf(f[2])));
+    done.push(i);
+  }
+  if (!blobs.length) return { ok: true, n: 0, done: done, left: left, skipped: skipped };
+  const zip = Utilities.zip(blobs, "files.zip");
+  return { ok: true, n: blobs.length, data: Utilities.base64Encode(zip.getBytes()), done: done, left: left, skipped: skipped };
 }
 /* ---------- Client search index: everything searchable about a client, from both systems, in one private file in
    the app's Drive folder (gzip): names, companies, every address and location, phones, emails (and contacts' memos),

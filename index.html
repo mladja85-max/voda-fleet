@@ -3245,7 +3245,13 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .ff-wrap { display: grid; gap: 12px; } .ff-again { justify-self: start; } .ff-group { display: grid; gap: 6px; } .ff-where { margin: 0; font-size: .85rem; }
 .ff-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
 .ff-tile { position: relative; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; padding: 0; background: color-mix(in srgb, var(--muted) 8%, var(--surface)); cursor: pointer; display: grid; place-items: center; font: inherit; color: var(--ink); }
-.ff-tile img { width: 100%; height: 100%; object-fit: cover; } .ff-tile.ff-none img { display: none; }
+.ff-tile img { width: 100%; height: 100%; object-fit: cover; }
+/* a job's page: pick photos to download (a box at the top left: on hover, or once any is picked) */
+.jp-fchk { position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; border-radius: 5px; border: 2px solid #fff; background: rgba(0,0,0,.35); color: #fff; font-size: 14px; font-weight: 900; line-height: 18px; text-align: center; opacity: 0; transition: opacity .12s; z-index: 2; cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+.ff-tile:hover .jp-fchk, .jp-picking .jp-fchk, .jp-fchk:focus-visible { opacity: 1; } .jp-fchk.on { background: #1d4ed8; border-color: #1d4ed8; }
+.ff-tile.jp-picked { outline: 3px solid #1d4ed8; outline-offset: -3px; }
+@media (hover: none) { .jp-fchk { opacity: 1; } }
+.jp-fbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: .85rem; } .jp-fbar #jpFilesDl { margin-left: auto; } .ff-tile.ff-none img { display: none; }
 .ff-icon { font-weight: 900; font-size: 1.3rem; color: var(--muted); } .ff-vid .ff-icon { font-size: 2rem; color: var(--accent); }
 .ff-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: .68rem; background: rgba(0,0,0,.55); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .ffv { zoom: calc(1 / var(--uiz, 1)); }
@@ -11164,6 +11170,11 @@ function calJobFiles(d, z, V, key) {
   const byDay = new Map();
   list.slice().sort((a, b) => String(a[5] || "").localeCompare(String(b[5] || ""))).forEach(f => { const k = f[5] || ""; if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(f); });
   const order = [...byDay.values()].flat();   // (the viewer goes through them in this order)
+  // picked to download: this page's, of the ones shown (another kind or visit: not picked)
+  const pick = calJob.fpick && calJob.fpick.key === key ? calJob.fpick.set : new Set();
+  const shown = new Set(list.map(jpFileKey));
+  [...pick].forEach(k2 => { if (!shown.has(k2)) pick.delete(k2); });
+  calJob.fpick = { key, set: pick };
   const noForms = all && all.ok && d.sys === "st" && (all.errs || []).includes("st_forms");
   const toggle = proj.length > mine.length || whole ? h("button", { class: "btn small", type: "button", id: "jpFilesWhole", "aria-pressed": String(whole),
     onclick: () => { calJob.allFiles = calJob.allFiles || new Set(); if (whole) calJob.allFiles.delete(key); else calJob.allFiles.add(key); calJobDraw(); } }, whole ? "This visit" : `Whole project · ${proj.length}`) : null;
@@ -11176,8 +11187,55 @@ function calJobFiles(d, z, V, key) {
       : !list.length ? h("p", { class: "meta", id: "jpNoFiles", text: every.length ? "None of these." : proj.length ? "None from this visit." : "None on this job or its project." })
       : [...byDay.entries()].map(([day, fs]) => h("div", { class: "jp-fday", "data-day": day },
           h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length}${whole ? ` · ${[...new Set(fs.map(f => { const v = visitOf(f); return v ? `#${v.num || v.invNum}` : ""; }).filter(Boolean))].join(", ")}` : ""}` })),
-          h("div", { class: "ff-grid" }, fs.map(f => findTile(f, order))))),
+          h("div", { class: "ff-grid" + (pick.size ? " jp-picking" : "") }, fs.map(f => jpFileTile(f, order, pick))))),
+    list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? jpFilesBar(list, pick, d) : null,
     !titanCan() ? null : h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›"));
+}
+/* ---- Photos & files on a job's page: pick some (the box on each, as Housecall Pro) or none, then Download: the ones
+   picked, or all of them shown, in a zip (read by the script; more than 30 MB: a second zip). ---- */
+const ZIP_API = 310;
+const jpFileKey = f => `${f[0]}:${f[1]}`;
+function jpFileTile(f, order, pick) {
+  const t = findTile(f, order), k = jpFileKey(f), on = pick.has(k);
+  t.classList.toggle("jp-picked", on);
+  if (!apiLevel || apiLevel >= ZIP_API) t.append(h("span", { class: "jp-fchk" + (on ? " on" : ""), role: "checkbox", "aria-checked": String(on), "aria-label": `Pick ${f[2]}`, tabindex: "0", title: on ? "Picked" : "Pick to download",
+    onclick: e => { e.preventDefault(); e.stopPropagation(); if (pick.has(k)) pick.delete(k); else pick.add(k); calJobDraw(); },
+    onkeydown: e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); e.currentTarget.click(); } } }, on ? "✓" : ""));
+  return t;
+}
+function jpFilesBar(list, pick, d) {
+  const n = list.filter(f => pick.has(jpFileKey(f))).length, busy = calJob.zipBusy;
+  const go = () => jpFilesZip(n ? list.filter(f => pick.has(jpFileKey(f))) : list, d);
+  return h("div", { class: "jp-fbar", id: "jpFilesBar" },
+    n ? h("span", { class: "jp-fn" }, h("b", { text: `${n} of ${list.length} selected` })) : h("span", { class: "meta", text: "Tick the box on a photo to pick it" }),
+    h("button", { class: "linkish", type: "button", id: "jpFilesAll", onclick: () => { if (n === list.length) pick.clear(); else list.forEach(f => pick.add(jpFileKey(f))); calJobDraw(); } }, n === list.length ? "Unselect all" : "Select all"),
+    h("button", { class: "btn small primary", type: "button", id: "jpFilesDl", disabled: !!busy, onclick: go }, busy || (n ? `⬇ Download ${n}` : `⬇ Download all ${list.length}`)));
+}
+/** The files in a zip (or a few: 30 MB each), downloaded: "<client> - #<job> - files.zip". */
+async function jpFilesZip(files, d) {
+  if (calJob.zipBusy || !files.length) return;
+  let rest = files.map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]), part = 0, got = 0, skipped = 0;
+  const base = `${String((d && d.client) || "files").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60)} - #${(d && (d.jobNum || d.num)) || ""} - files`;
+  try {
+    while (rest.length) {
+      part++;
+      calJob.zipBusy = `Preparing ${rest.length} file${rest.length === 1 ? "" : "s"}…${part > 1 ? ` (zip ${part})` : ""}`; calJobDraw();
+      const r = await api("finderZip", { files: rest }, 330000);
+      if (!r || !r.ok) throw new Error(titanErr(r || {}));
+      skipped += (r.skipped || []).length;
+      if (r.data && r.n) {
+        const b = atob(r.data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+        downloadFile(`${base}${part > 1 || (r.left || []).length ? ` (${part})` : ""}.zip`, a, "application/zip");
+        got += r.n;
+      }
+      const left = (r.left || []).map(i => rest[i]).filter(Boolean);
+      if (!left.length || !r.n) break;
+      rest = left;
+    }
+    toast(`${got} file${got === 1 ? "" : "s"} downloaded${part > 1 ? ` in ${part} zips` : ""}${skipped ? ` · ${skipped} couldn't be (too big or not read: open them in ServiceTitan)` : ""}`);
+  } catch (e) { toast(`Couldn't download them: ${e.message || e}`); }
+  calJob.zipBusy = "";
+  if ($("jobPg")) calJobDraw();
 }
 /** The job page's Activity: everything that happened on the job, newest first (ServiceTitan's History as near as its API
  *  has it; Housecall Pro: what its API has). Read when the page opens; tabs by kind. */
@@ -31793,7 +31851,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 557;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 558;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
