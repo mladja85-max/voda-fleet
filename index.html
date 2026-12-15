@@ -22610,6 +22610,8 @@ function repPayTag(j, today) {
 }
 
 /* ---- the screen ---- */
+/** Where a Repairs job comes from: ServiceTitan (its id "st-…", from Dec 7 on) or Housecall Pro. */
+const repSys = j => (/^st-/.test(String((j && j.id) || "")) ? "ServiceTitan" : "Housecall Pro");
 function renderRepairs(box) {
   const title = secTitle("Repairs Payroll");
   const top = repInLb() ? h("div", { class: "lb-tabrow" }, lbTabsEl("repairs")) : title ? h("div", { class: "lb-top" }, title) : null;
@@ -22659,7 +22661,7 @@ function renderRepairs(box) {
         h("button", { class: "btn small", type: "button", id: "repPrev", "aria-label": "Earlier", onclick: () => step(-1) }, "‹"),
         h("strong", { id: "repRangeLabel", text: label }),
         h("button", { class: "btn small", type: "button", id: "repNext", "aria-label": "Later", disabled: off >= ahead, onclick: () => step(1) }, "›")),
-    h("button", { class: "btn small", type: "button", id: "repReadBtn", disabled: repSync.busy, title: "Read these jobs and payments from Housecall Pro again",
+    h("button", { class: "btn small", type: "button", id: "repReadBtn", disabled: repSync.busy, title: "Read these jobs and payments again (Housecall Pro before Dec 7, ServiceTitan from it)",
       onclick: () => { repSync.err = ""; repEnsure(months, true); } }, "Read again"));
   // a year kept on this device is shown at once, then taken from the Repairs tab again (once each time the app is open)
   for (let y = Number(r.from.slice(0, 4)); y <= Number(until.slice(0, 4)); y++) if (!repFresh[y] && repDoc(y)) { repFresh[y] = true; repLoad(y); }
@@ -22668,8 +22670,8 @@ function renderRepairs(box) {
   const live = jobs.filter(j => !j.gone), gone = jobs.filter(j => j.gone), counted = jobs.filter(j => j.day <= upTo), later = live.filter(j => j.day > upTo), s = repSum(counted);
   const readAt = Math.max(0, ...months.map(m => ((repDoc(Number(m.slice(0, 4))) || { read: {} }).read[m]) || 0));
   const status = h("p", { class: "lb-sub rev-status" + (repSync.busy ? " busy" : ""), id: "repStatus", role: "status" },
-    repSync.busy ? `Reading Housecall Pro: ${repSync.what}${repSync.n > 1 ? ` (${repSync.done + 1} of ${repSync.n})` : ""}…`
-      : readAt ? `Repair jobs and client payments from Housecall Pro · read ${revReadText(readAt)} · vendor costs typed here` : "Not read from Housecall Pro yet.");
+    repSync.busy ? `Reading: ${repSync.what}${repSync.n > 1 ? ` (${repSync.done + 1} of ${repSync.n})` : ""}…`
+      : readAt ? `Repair jobs and client payments from Housecall Pro and ServiceTitan · read ${revReadText(readAt)} · vendor costs typed here` : "Not read yet.");
   const err = repSync.err ? h("p", { class: "dlg-err", id: "repErr" }, repSync.err, " ",
     h("button", { class: "btn small", type: "button", onclick: () => { repSync.err = ""; renderRevenue(); } }, "Try again")) : null;
   const kp = (k, cls, label, v, subt) => h("div", { class: "pay-kpi " + cls, "data-k": k }, h("small", { text: label }), h("b", { text: v }), h("span", { text: subt }));
@@ -22696,7 +22698,7 @@ function renderRepairs(box) {
     const row = j => {
       const x = repSplit(j);
       return h("tr", { class: (j.gone ? "gone " : "") + (j.day > today ? "future" : ""), "data-job": j.id, tabindex: "0", onclick: () => openRepJob(j.id) },
-        h("th", null, j.client || repStreetText(j.addr).split(",")[0] || "(no name)", h("small", { text: `${dt(j.day)}${j.addr ? ` · ${repTown(j.addr)}` : ""}${j.inv ? ` · #${j.inv}${repNewJob(j) ? "" : " (a later visit)"}` : ""}${j.gone ? " · not in Housecall Pro any more" : ""}` })),
+        h("th", null, j.client || repStreetText(j.addr).split(",")[0] || "(no name)", h("small", { text: `${dt(j.day)}${j.addr ? ` · ${repTown(j.addr)}` : ""}${j.inv ? ` · #${j.inv}${repNewJob(j) ? "" : " (a later visit)"}` : ""}${j.gone ? ` · not in ${repSys(j)} any more` : ""}` })),
         h("td", null, lbCash(j.c / 100), x.fee && !x.feeIn ? h("small", { text: `${lbCash(x.fee / 100)} card fee not split` }) : null),
         h("td", null, repPayTag(j, today), j.owes > 0 ? h("small", { text: `${lbCash(j.owes / 100)} ${j.paid > 0 ? "left" : "owed"}` }) : null),
         h("td", { class: "cc" }, lbCash((j.c - x.fee) / 100), x.fee ? h("small", { text: `− ${lbCash(x.fee / 100)} card fee` }) : null),
@@ -22709,7 +22711,7 @@ function renderRepairs(box) {
         h("td", { class: "vd" }, lbCash(x.voda / 100), h("small", { text: x.mon ? (x.n ? "30% + 30% on materials" : "30%") + (x.x ? " − extra" : "") : "all of it" })));
     };
     const table = h("div", { class: "panel rp-tablewrap" }, h("div", { class: "lb-scroll" }, h("table", { class: "lb-table", id: "repTable" },
-      h("thead", null, h("tr", null, h("th", { text: "Job" }), h("th", { class: "cl" }, "Charged", h("small", { text: "Housecall Pro" })), h("th", { class: "cl" }, "Client paid", h("small", { text: "Housecall Pro" })),
+      h("thead", null, h("tr", null, h("th", { text: "Job" }), h("th", { class: "cl" }, "Charged", h("small", { text: "CRM" })), h("th", { class: "cl" }, "Client paid", h("small", { text: "CRM" })),
         h("th", { class: "cl cc" }, "Charged minus credit card", h("small", { text: "card fees off" })),
         h("th", { class: "vn" }, "Specialty", h("small", { text: "VODA pays" })), h("th", { class: "vn" }, "Monumental", h("small", { text: "their share" })),
         h("th", { class: "vn" }, "Mon. still owed", h("small", { text: "after deposits" })), h("th", { class: "vd" }, "VODA", h("small", { text: "our share" })))),
@@ -22776,7 +22778,7 @@ function openRepJob(id) {
     h("input", { id: `rp-${k}`, "data-k": k, type: kind === "day" ? "date" : "text", inputmode: kind === "money" ? "decimal" : null, value: kind === "money" ? money(t[k]) : (t[k] || ""), placeholder: ph || "", autocomplete: "off",
       oninput: ev => { t[k] = ev.target.value; draw(); dlgDirty = true; } }));
   const splitSel = h("select", { id: "rp-split", "aria-label": "Done by", onchange: ev => { t.split = ev.target.value; vendorBox.hidden = !repIsMon(Object.assign({}, j, { t })); draw(); dlgDirty = true; } },
-    h("option", { value: "auto", text: REP_MON_TAG.test(j.tags || "") ? "Monumental (tagged in Housecall Pro)" : "VODA (no Monumental tag)" }),
+    h("option", { value: "auto", text: REP_MON_TAG.test(j.tags || "") ? `Monumental (tagged in ${repSys(j)})` : "VODA (no Monumental tag)" }),
     h("option", { value: "mon", text: "Monumental" }), h("option", { value: "none", text: "VODA alone (no split)" }));
   splitSel.value = t.split || "auto";
   const line = (a, b, cls) => h("div", { class: "rp-line " + (cls || "") }, h("span", { text: a }), h("b", { text: b }));
@@ -22834,13 +22836,13 @@ function openRepJob(id) {
   vendorBox.hidden = !repIsMon(Object.assign({}, j, { t }));
   openDialog(h("div", { class: "rp-dlg" },
     h("h3", { id: "dlgTitle", text: `${j.client || repStreetText(j.addr).split(",")[0] || "Repair job"} · ${lbCash(j.c / 100)}` }),
-    h("p", { class: "meta", text: [lbDayText(j.day), j.addr, j.inv ? `Housecall Pro #${j.inv}` : "", j.type].filter(Boolean).join(" · ") }),
-    j.gone ? h("p", { class: "dlg-err", text: "This job isn't in Housecall Pro with the Monumental tag on that day any more (canceled, moved or untagged). It's kept because something was typed for it." }) : null,
-    h("h4", { text: "From Housecall Pro" }),
+    h("p", { class: "meta", text: [lbDayText(j.day), j.addr, j.inv ? `${repSys(j)} #${j.inv}` : "", j.type].filter(Boolean).join(" · ") }),
+    j.gone ? h("p", { class: "dlg-err", text: `This job isn't in ${repSys(j)} with the Monumental tag on that day any more (canceled, moved or untagged). It's kept because something was typed for it.` }) : null,
+    h("h4", { text: `From ${repSys(j)}` }),
     h("div", { class: "rp-hcp", id: "repHcp" }, line("Charged", lbCash(j.c / 100)),
       inv.map(i => line(`Invoice #${i.n}${i.at ? ` · paid ${repShortDay(i.at)}` : i.due > 0 ? " · open" : ""}`, `${lbCash((i.a - i.due) / 100)} of ${lbCash(i.a / 100)}`, "sub")),
       line("Client paid", lbCash(j.paid / 100)), line("Client still owes", lbCash(j.owes / 100), j.owes > 0 ? "owe" : "")),
-    h("div", { class: "field" }, h("label", { for: "rp-cName", text: j.hcpClient ? `Client name (Housecall Pro: ${j.hcpClient})` : j.hcpClient === "" ? "Client name (none in Housecall Pro)" : "Client name" }),
+    h("div", { class: "field" }, h("label", { for: "rp-cName", text: j.hcpClient ? `Client name (${repSys(j)}: ${j.hcpClient})` : j.hcpClient === "" ? `Client name (none in ${repSys(j)})` : "Client name" }),
       h("input", { id: "rp-cName", type: "text", value: t.cName || j.hcpClient || "", maxlength: "120", placeholder: "Name", oninput: ev => { t.cName = ev.target.value; dlgDirty = true; } })),
     h("h4", { text: "Done by" }), h("div", { class: "field" }, splitSel),
     h("h4", { text: "Specialty contractor (VODA pays)" }),
@@ -31418,7 +31420,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 537;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 538;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
