@@ -7071,7 +7071,7 @@ function themeSet(t) {
    to fill it (Auto), so it's never a narrow column you zoom by hand. Each window works it out from its own width, again
    when it's resized or moved to another screen. A size picked in Settings is kept for screens about that wide (rounded
    to UIZ_STEP), on this computer: a 40" and a 21" side by side each keep their own. Phones and tablets: as they are. */
-const K_UIZ = "voda.uiZoom", UIZ_BASE = 1700, UIZ_STEP = 160, UIZ_MAX = 2.5, UIZ_MIN_W = 1300;
+const K_UIZ = "voda.uiZoom", UIZ_BASE = 1840, UIZ_STEP = 160, UIZ_MAX = 2.5, UIZ_MIN_W = 1300;
 let UIZ = 1;
 const uiZBucket = w => String(Math.round(w / UIZ_STEP) * UIZ_STEP);
 const uiZAuto = w => (w <= UIZ_BASE ? 1 : Math.min(UIZ_MAX, w / UIZ_BASE));
@@ -7080,16 +7080,37 @@ function uiZoomApply() {
   let z = set ? set / 100 : uiZAuto(w);
   if (z > 1) z = Math.min(z, Math.max(1, w / UIZ_MIN_W));   // (never narrower inside than the computer layout)
   if (w < 900) z = 1;
-  z = Math.round(z * 100) / 100;
+  z = Math.floor(z * 100) / 100;   // (down: never wider inside than the window)
   if (z === UIZ) return;
   UIZ = z;
   document.documentElement.style.zoom = z === 1 ? "" : String(z);
   document.documentElement.style.setProperty("--uiz", String(z));
+  uiZoomMedia();
+}
+/** The page's layouts for a window so wide (min-width / max-width) go by the room inside, drawn bigger: a window 1911
+ *  wide at 110% has 1737 inside, so the layout for 1840 and wider isn't used there (it would run past the window's
+ *  right edge, cutting off the side panels). Each rule's own widths are kept, to work it out again on a resize. */
+const uiZMq = new Map();
+function uiZoomMedia() {
+  let n = 0;
+  const walk = (rules, path) => {
+    for (let i = 0; i < rules.length; i++) {
+      const r = rules[i], k = `${path}.${i}`;
+      if (r.media && r.type === 4) {
+        if (!uiZMq.has(k)) uiZMq.set(k, r.media.mediaText);
+        const was = uiZMq.get(k), t = was.replace(/(min|max)-width:\s*([\d.]+)px/g, (m, mm, v) => `${mm}-width: ${Math.round(Number(v) * UIZ * 100) / 100}px`);
+        if (t !== r.media.mediaText) { try { r.media.mediaText = t; n++; } catch (e) { /* left as it is */ } }
+      }
+      if (r.cssRules) walk(r.cssRules, k);
+    }
+  };
+  [...document.styleSheets].forEach((ss, i) => { let rules = null; try { rules = ss.cssRules; } catch (e) { rules = null; } if (rules) walk(rules, String(i)); });
+  return n;
 }
 uiZoomApply();
 { let t = 0; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(uiZoomApply, 120); }); }
 function uiZoomRow() {
-  const w = window.innerWidth, cur = Number((store.get(K_UIZ) || {})[uiZBucket(w)]) || 0, auto = Math.round(uiZAuto(w) * 100);
+  const w = window.innerWidth, cur = Number((store.get(K_UIZ) || {})[uiZBucket(w)]) || 0, auto = Math.floor(uiZAuto(w) * 100);
   const opts = [0, 90, 100, 110, 125, 150, 175, 200, 250];
   return h("div", { class: "st-row st-theme", id: "st-uiz", role: "group", "aria-label": "Screen size" },
     h("span", { class: "st-ttl" }, h("b", { text: "Screen size" }), h("small", { id: "st-uizw", text: `This screen (about ${w} wide) · Auto is ${auto}% · kept for screens this wide on this computer` })),
@@ -31686,7 +31707,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 549;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 550;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
