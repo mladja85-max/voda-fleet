@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 290;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 291;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -11954,8 +11954,21 @@ function estReportsPut_(req) {
  *  recently changed first; if Housecall Pro doesn't sort them that way, every estimate created in the last 120 days. */
 /** Estimates read: Housecall Pro's (page by page), then, on its last step, ServiceTitan's (from the switch on). A
  *  ServiceTitan failure doesn't stop Housecall Pro's: it comes back as stErr. */
+/** Housecall Pro's estimates aren't made any more (ServiceTitan from the switch): the background run (each hour, 2 AM to
+ *  10 PM) still reads what changed there (an estimate approved online), but a read from the app skips it when that was
+ *  done in the last EST_HCP_SKIP_MS: only ServiceTitan's (Read everything again, full: both). */
+const EST_HCP_SKIP_MS = 24 * 3600 * 1000;
+function estHcpSkip_(req, user) {
+  if (!user || req.full === true || Number(req.page) > 1) return false;
+  const P = PropertiesService.getScriptProperties();
+  if (P.getProperty(EST_DONE) !== "yes" || P.getProperty(EST_SCHEMA) !== EST_V) return false;
+  const at = Number(P.getProperty(EST_AT)) || 0;
+  return at > 0 && Date.now() - at < EST_HCP_SKIP_MS;
+}
 function estSync_(req, user) {
-  const r = estSyncHcp_(req, user);
+  const r = estHcpSkip_(req, user)
+    ? { ok: true, next: 0, read: 0, changed: 0, rechecked: 0, hcpSkipped: true, readAt: Number(PropertiesService.getScriptProperties().getProperty(EST_AT)) || 0, done: true }
+    : estSyncHcp_(req, user);
   if (r && r.ok && !r.next) {
     let st;
     try { st = estSyncSt_(req.full === true); } catch (e) { st = { ok: false, error: "st_unreachable", why: String(e && e.message || e).slice(0, 120) }; }
@@ -15368,10 +15381,13 @@ function repSync_(req) {
   if (days > HCP_MAX_DAYS) return { ok: false, error: "too_long" };
   const pick = function (rows) { return Object.keys(rows).filter(function (id) { const d = rows[id][1]; return d >= from && d <= to; }).map(function (id) { return repOut_(rows[id]); }); };
   const have = repRows_(repSheet_(false)), now = Date.now();
-  const inRange = Object.keys(have).filter(function (id) { return have[id][1] >= from && have[id][1] <= to && !have[id][13]; });
+  // Housecall Pro's days end the day before the switch (ServiceTitan from it): nothing of those days is asked of it
+  const cut = stFrom_(), hTo = to < cut ? to : new Date(new Date(cut + "T12:00:00Z").getTime() - 864e5).toISOString().slice(0, 10);
+  if (hTo < from) return { ok: true, jobs: pick(have), fresh: true, hcpDone: true };
+  const inRange = Object.keys(have).filter(function (id) { return have[id][1] >= from && have[id][1] <= hTo && !have[id][13]; });
   const props = PropertiesService.getScriptProperties(), seenKey = from + "_" + to, seen = Number(repReads_(props)[seenKey]) || 0;
   if (!req.force && now - seen < REV_FRESH_MS && inRange.every(function (id) { return now - (Date.parse(have[id][12]) || 0) < REV_FRESH_MS; })) return { ok: true, jobs: pick(have), fresh: true };
-  const got = hcpJobsIn_(from, to);
+  const got = hcpJobsIn_(from, hTo);
   if (got.error) return { ok: false, error: got.error, status: got.status || 0 };
   if (got.more) return { ok: false, error: "too_many" };
   const tz = Session.getScriptTimeZone(), at = new Date().toISOString(), fresh = {}, picked = [];
@@ -15386,7 +15402,7 @@ function repSync_(req) {
     const start = new Date((job.schedule && job.schedule.scheduled_start) || "");
     if (isNaN(start.getTime())) continue;
     const day = Utilities.formatDate(start, tz, "yyyy-MM-dd");
-    if (day < from || day > to) continue;
+    if (day < from || day > hTo) continue;
     picked.push({ job: job, known: known, tags: tagList, day: day });
   }
   // each job's invoices and card fee: read again only when the job changed (charged, still owed, status, invoice #) or
@@ -15430,7 +15446,7 @@ function repSync_(req) {
     // jobs on those days that Housecall Pro didn't send this time (canceled, moved to other days)
     Object.keys(rows).forEach(function (id) {
       const r = rows[id];
-      if (fresh[id] || r[1] < from || r[1] > to) return;
+      if (fresh[id] || r[1] < from || r[1] > hTo) return;
       const typed = REP_TYPED.some(function (d) { return d[0] !== "split" && r[d[1]] !== "" && r[d[1]] !== null && r[d[1]] !== 0; });
       if (typed) { if (!r[13]) r[13] = at; } else delete rows[id];
     });
