@@ -19688,8 +19688,8 @@ function renderRevenue() {
   // Restoration's kinds: sorted now when the days on screen have jobs never sorted (else every 10 minutes)
   if (jkOn() && !jk.busy && retryDue("jk")) {
     const wait = Date.now() - jk.tried, unk = r.from <= last ? jkSum(days, r.from, to).unk : 0;
-    if (wait > JK_EVERY || (unk && !jk.err && wait > 8e3)) setTimeout(jkLoad, 0);
-    else if (unk && !jk.err && !jk.timer) jk.timer = setTimeout(() => { jk.timer = 0; if (view.tab === "revenue") renderRevenue(); }, 8e3 - wait + 50);
+    if (wait > jkEvery() || (unk && !jk.err && jkMore() && wait > 8e3)) setTimeout(jkLoad, 0);
+    else if (unk && !jk.err && jkMore() && !jk.timer) jk.timer = setTimeout(() => { jk.timer = 0; if (view.tab === "revenue") renderRevenue(); }, 8e3 - wait + 50);
   }
   // after the days on screen are read (their jobs tell each invoice's department)
   if (canSee("revenue")) setTimeout(() => { if (!revSync.busy) { unsentLoad(false); pickLoad(false); } }, 0);
@@ -21952,9 +21952,14 @@ function revJobsDlg(dep, from, to0, kind) {
 const JK_API = 154;                                       // the Google script that sorts Restoration's jobs
 const JK_KINDS = [["w", "Water damage", "Water"], ["m", "Mold", "Mold"], ["f", "Fire and smoke", "Fire"]];
 const JK_NONE = ["u", "Not sorted", "Not sorted"];
-const JK_EVERY = 10 * 60e3;                               // the next sorting run, while Operations stays open
+const JK_EVERY = 10 * 60e3;                               // the next sorting run, while Operations stays open and jobs are left to sort
+const JK_IDLE = 60 * 60e3;                                // ... and once the script has none left it can sort: once an hour
+/** The script still sorting (jobs left, and the last run sorted some): ask again soon. Jobs on screen it can't sort
+ *  (none left for it, or none sorted last time) aren't asked about every few seconds. */
+const jkMore = () => jk.left > 0 && jk.progress;
+const jkEvery = () => (jkMore() ? JK_EVERY : JK_IDLE);
 const K_JK = "voda.jobKinds";
-const jk = { kinds: store.get(K_JK) || {}, busy: false, left: 0, err: "", tried: 0, timer: 0 };
+const jk = { kinds: store.get(K_JK) || {}, busy: false, left: 0, err: "", tried: 0, timer: 0, progress: true };
 const jkOn = () => !!session && apiLevel >= JK_API && canSee("revenue");
 const jkBase = x => String(x.inv || "").replace(/-\d+$/, "") || String(x.id || "");
 /** A job that's more than one kind (its type or tags name two, or its lines have money on two), not checked by an
@@ -21977,15 +21982,18 @@ async function jkLoad() {
   jk.busy = true; jk.tried = Date.now();
   const rps = () => view.tab === "office" && ofView.tab === "rps";
   const redraw = () => { if (view.tab === "revenue") renderRevenue(); else if (rps() && !ofTypingNow()) renderOffice(); if (revUnpaidRedraw && dlg.open) revUnpaidRedraw(); };
+  let got = 0;
   try {
     for (let n = 0; n < 80; n++) {
       const out = await api("jobKinds", { sort: true }, 120000);
       jk.kinds = out.kinds || {}; jk.left = Number(out.left) || 0; jk.err = out.err || "";
+      got += Number(out.sorted) || 0;
       store.set(K_JK, jk.kinds);
       redraw();
       if (!out.sorted || !jk.left || (view.tab !== "revenue" && !rps())) break;
     }
   } catch (e) { jk.err = (e && e.error) || "failed"; }
+  jk.progress = got > 0;
   // Housecall Pro or the script didn't answer: quietly again in a while (only "not connected" is said)
   if (jk.err && retryLater("jk", { error: jk.err }, () => { jk.tried = 0; if (view.tab === "revenue") renderRevenue(); })) jk.err = "";
   else if (!jk.err) retryOk("jk");
@@ -26543,7 +26551,7 @@ function rpsEl() {
   const cur = rpsLines(days, r.from, end), old = C ? rpsLines(cdays, C.from, C.to) : { lines: [], missing: 0 };
   const missing = cur.missing + old.missing;
   if (missing && !revSync.busy && !revSync.err) setTimeout(() => revEnsure([[r.from, end, true]].concat(C ? [[C.from, C.to, true]] : []), false, "rps"), 0);
-  if (jkOn() && !jk.busy && Date.now() - jk.tried > JK_EVERY) setTimeout(jkLoad, 0);   // Remediation's jobs sorted into Water, Mold, Fire
+  if (jkOn() && !jk.busy && Date.now() - jk.tried > jkEvery()) setTimeout(jkLoad, 0);   // Remediation's jobs sorted into Water, Mold, Fire
   const status = revSync.busy ? h("p", { class: "meta rev-status busy", id: "rpsReading", text: `Reading ${revSync.src || "Housecall Pro"}: ${revSync.what}${revSync.n > 1 ? ` (${revSync.done + 1} of ${revSync.n})` : ""}… ${missing > 60 ? "The first time, many days take a few minutes; after that they're kept." : ""}` })
     : revSync.err ? h("p", { class: "dlg-err", id: "rpsErr" }, revSync.err, " ", h("button", { class: "btn small", type: "button", onclick: () => { revSync.err = ""; renderOffice(); } }, "Try again"))
     : missing ? h("p", { class: "meta rev-status", id: "rpsReading", text: `${fmt(missing)} day${missing === 1 ? "" : "s"} still to read from Housecall Pro.` }) : null;
@@ -31420,7 +31428,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 538;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 539;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
