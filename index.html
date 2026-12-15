@@ -4338,6 +4338,8 @@ dialog#dlg .dlg-foot.lb-emp-foot { position: sticky; bottom: 0; z-index: 3; back
 .est-st { display: grid; } .est-st b { font-size: .84rem; } .est-st small { color: var(--muted); font-size: .74rem; white-space: nowrap; }
 .est-st.ok b { color: var(--ok); } .est-st.no b { color: var(--due); } .est-st.cx b { color: var(--muted); text-decoration: line-through; }
 .est-st .est-sent { color: var(--ok); font-style: normal; }
+.est-st small.est-vw { color: var(--soon); font-weight: 600; } .est-st small.est-vw.y { color: var(--ok); }
+.est-hdr span:nth-child(5) { text-align: right; }   /* Amount: over its numbers (right) */
 .est-st .est-marksent { justify-self: start; font-size: .74rem; padding: 2px 0; } .est-st .est-marksent.sure { color: var(--due); font-weight: 700; }
 .est-st.op b { color: var(--soon); } .est-st.op.slow small { color: var(--soon); font-weight: 600; } .est-st.op.late small { color: var(--due); font-weight: 700; }
 .est-in { min-width: 0; display: grid; } .est-in .muted { color: var(--muted); font-style: italic; }
@@ -25464,6 +25466,9 @@ function estWhoText(w) {
   return miss.length ? `The ServiceTitan report \u201cVODA Hub estimates\u201d is missing ${miss.join(", ")}: every estimate counts as sent until it's added (Edit Report, tick it, Apply, Save Changes).` : "";
 }
 /** Open and not sent to the client yet (an older Google script: its own word). */
+/** ServiceTitan's open estimate: "y" the client opened it (viewed online), "n" emailed and not opened yet, "" not known
+ *  (Housecall Pro's, or not emailed). */
+const estViewed = e => (!/^st-/.test(String(e.id)) || e.st !== "open" ? "" : /viewed online/i.test(e.hcpSt || "") ? "y" : /(^|,)\s*emailed/i.test(e.hcpSt || "") ? "n" : "");
 const estNotSent = e => e.st === "open" && !e.sentBy && (typeof e.hcpSt === "string" ? !estSentSt(e.hcpSt) : e.sent === false);
 let estData = store.get(K_EST);                         // this year's: { year, estimates, years, all, readAt, done, connected }
 let estOther = {};                                      // other years' (looked at in this window)
@@ -26112,6 +26117,7 @@ function estRowEl(e, today) {
     if (e.st === "declined") return h("span", { class: "est-st no" }, h("b", { text: "Declined" }), byDay());
     if (e.st === "canceled") return h("span", { class: "est-st cx" }, h("b", { text: "Canceled" }));
     const age = estAge(e.day, today);
+    const vw = estViewed(e);
     const ns = estNotSent(e), days = age === 0 ? [h("span", { class: "est-since", text: "since " }), "today"] : `${age} day${age === 1 ? "" : "s"}`, sb = e.st === "open" ? e.sentBy : null;
     const when = sb && sb.at ? lbDayText(lbDayKey(new Date(sb.at))) : "";
     const title = sb ? (sb.how === "marked" ? `Marked sent by ${sb.by || "an Admin"} ${when}` : `Read as sent ${when}`) + (e.hcpSt ? ` · In Housecall Pro now: ${e.hcpSt}` : "")
@@ -26127,7 +26133,9 @@ function estRowEl(e, today) {
       onclick: ev => { ev.preventDefault(); ev.stopPropagation(); estNotesDlg(e); } }, nm.length ? `Notes · ${nm.length}` : "Add a note") : null;
     return h("span", { class: "est-st op" + (age > 30 ? " late" : age > 14 ? " slow" : ""), title }, h("b", { text: "Open" }),
       h("small", null, ns ? h("i", { class: "est-ns", text: estSentSaving.has(e.id) ? "marking sent… · " : "not sent · " }) : sb ? h("i", { class: "est-sent", text: "sent · " })
-        : estStage(e) ? h("i", { class: "est-stage", text: `${estStage(e)} · ` }) : null, days), mark, notes);
+        : estStage(e) ? h("i", { class: "est-stage", text: `${estStage(e)} · ` }) : null, days),
+      vw ? h("small", { class: "est-vw" + (vw === "y" ? " y" : ""), title: vw === "y" ? "The client opened it (ServiceTitan: viewed online)" : "Emailed: the client hasn't opened it yet" }, vw === "y" ? "✓ Opened by the client" : "Not opened yet") : null,
+      mark, notes);
   };
   const row = e => {
     const opts = estOptsLive(e), gone = (Array.isArray(e.opts) ? e.opts.length : 0) - opts.length, others = String(e.emps || "").split(", ").filter(n => n && n !== e.inc);
@@ -31735,7 +31743,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 553;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 554;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
