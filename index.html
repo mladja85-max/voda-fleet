@@ -10484,6 +10484,21 @@ const titanSum = rows => rows.reduce((a, j) => [a[0] + (j[6] || 0), a[1] + 1], [
    the Hub, or it in its CRM. Read only. ---------- */
 const CAL_JOB_API = 251;   // the Google script that reads a job or an estimate as a page (calJob)
 const TITAN_CAL_API = 245, K_TITAN_CAL = "voda.titanCal", CAL_HPX = 46, CAL_STALE = 120000;
+/* The Calendar reads ServiceTitan again by itself every CAL_AUTO while it's on screen (any week shown, not only this
+   one): the office moves visits all day. Not while a job's page, a dialog, the hover card, the employee list or Bulk
+   actions is open, or the window is hidden (it catches up when shown). */
+const CAL_AUTO = 60000;
+function calAutoTick() {
+  if (!session || !titanOn() || view.tab !== "calendar" || document.visibilityState !== "visible" || !apiLevel) return;
+  if (dlg.open || $("jobPg") || $("calHov") || $("calPop") || titanCal.whoOpen || titanCal.bulk || titanCal.busy || titanCal.pre) return;
+  const r = calRange(), d = titanCal.data[r.key];
+  if (d && !d.stored && Date.now() - (d.got || 0) < CAL_AUTO) return;
+  if (Date.now() - (titanCal.autoAt || 0) < CAL_AUTO) return;   // (couldn't read: tried again a minute later)
+  titanCal.autoAt = Date.now();
+  titanCalLoad(r, false, true);
+}
+setInterval(calAutoTick, 10000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(calAutoTick, 300); });
 const CAL_PAL = ["#4f8fe6", "#2fbf71", "#f5a524", "#8b5cf6", "#ef5350", "#14b8a6", "#ec4899", "#f97316", "#6366f1", "#84cc16", "#06b6d4", "#a855f7", "#e11d48", "#0ea5e9"];
 const CAL_BLUE = "#3f51b5";   // Housecall Pro's own colour for someone without one
 /** Housecall Pro's line icons: a job's wrench, an estimate's clipboard, the drive's truck, a break. */
@@ -10544,11 +10559,13 @@ function calRange() {
   const d = new Date(`${titanCal.day}T12:00:00`), from = lbAddDays(titanCal.day, -d.getDay());   // Sunday to Saturday
   return { from, to: lbAddDays(from, 6), key: `${from}_${lbAddDays(from, 6)}`, mf: titanCal.view === "mf" };
 }
-async function titanCalLoad(r, fresh) {
+async function titanCalLoad(r, fresh, quiet) {
   titanCal.busy = r.key; titanCal.err = ""; renderTitan();
   let got = false;
-  try { const d = await api("titanCal", { from: r.from, to: r.to, fresh: !!fresh }, 120000); if (d && d.ok) { titanCal.data[r.key] = Object.assign(d, { got: Date.now() }); got = true; calKeep(); } else titanCal.err = titanErr(d); }
-  catch (e) { titanCal.err = titanDayErr(e); }
+  // quiet (read again by itself): it didn't work: the week stays as it was, tried again a minute later
+  const fail = msg => { if (!(quiet && titanCal.data[r.key])) titanCal.err = msg; };
+  try { const d = await api("titanCal", { from: r.from, to: r.to, fresh: !!fresh }, 120000); if (d && d.ok) { titanCal.data[r.key] = Object.assign(d, { got: Date.now() }); got = true; calKeep(); } else fail(titanErr(d)); }
+  catch (e) { fail(titanDayErr(e)); }
   titanCal.busy = "";
   if (titanOn()) renderTitan();
   if (got && !fresh) setTimeout(() => calReadAhead(r), 400);
@@ -31522,7 +31539,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 545;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 546;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
