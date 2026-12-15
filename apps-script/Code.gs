@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 299;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 300;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7000,7 +7000,7 @@ function finderHcProject_(cur, tz) {
    and its non-job events only (so nothing twice). Each in its first technician's colour, as ServiceTitan's Schedule Board
    does: the colour set in ServiceTitan (Settings › People › Technicians) when its API gives it, else the same person's
    colour in Housecall Pro, else none (the app gives them one of its own, the same each time). Read only. ---------- */
-const CAL_MAX_DAYS = 42, CAL_KEEP_S = 120;
+const CAL_MAX_DAYS = 42, CAL_KEEP_S = 45;   // (the app reads again every minute: a week kept 45 seconds for everyone looking at it)
 const CAL_ST_FROM = "2026-12-01";   // the days from it: ServiceTitan only; before it: Housecall Pro only
 const calHex_ = function (v) { const t = String(v || "").trim(); return /^#?[0-9a-f]{6}$/i.test(t) ? (t[0] === "#" ? t : "#" + t).toLowerCase() : ""; };
 const calColorOf_ = function (x) { return x ? calHex_(x.color) || calHex_(x.colorCode) || calHex_(x.hexColor) || calHex_(x.tagColor) || calHex_(x.badgeColor) || calHex_(x.dispatchColor) : ""; };
