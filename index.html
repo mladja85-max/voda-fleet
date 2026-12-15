@@ -3251,7 +3251,7 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .ff-tile:hover .jp-fchk, .jp-picking .jp-fchk, .jp-fchk:focus-visible { opacity: 1; } .jp-fchk.on { background: #1d4ed8; border-color: #1d4ed8; }
 .ff-tile.jp-picked { outline: 3px solid #1d4ed8; outline-offset: -3px; }
 @media (hover: none) { .jp-fchk { opacity: 1; } }
-.jp-fbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: .85rem; } .jp-fbar #jpFilesDl { margin-left: auto; } .ff-tile.ff-none img { display: none; }
+.jp-fbar.top { margin: 8px 0 4px; padding: 0 0 8px; border-top: 0; border-bottom: 1px solid var(--line); } .jp-fbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: .85rem; } .jp-fbar #jpFilesDl { margin-left: auto; } .ff-tile.ff-none img { display: none; }
 .ff-icon { font-weight: 900; font-size: 1.3rem; color: var(--muted); } .ff-vid .ff-icon { font-size: 2rem; color: var(--accent); }
 .ff-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: .68rem; background: rgba(0,0,0,.55); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .ffv { zoom: calc(1 / var(--uiz, 1)); }
@@ -3470,7 +3470,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-tab { border: 0; border-bottom: 3px solid transparent; background: none; font: inherit; padding: 8px 14px 6px; cursor: pointer; text-align: left; display: grid; gap: 1px; color: #3c4043; white-space: nowrap; }
 .jp-tab.on { border-bottom-color: #1d4ed8; }
 .jp-etab { border-right: 1px solid #e3e5e8; margin-right: 6px; } .jp-etab .jp-tday { font-weight: 700; color: #0f7b3e; } .jp-epill { font-style: normal; }
-.jp-efrom { margin-bottom: 16px; border-left: 4px solid #0f7b3e; } .jp-efhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .jp-efacts { margin-left: auto; display: flex; gap: 6px; }
+.jp-efwho { margin: 0 0 14px; padding: 8px 12px; background: #f0faf4; border-left: 4px solid #0f7b3e; border-radius: 6px; } .jp-efrom { margin-bottom: 16px; border-left: 4px solid #0f7b3e; } .jp-efhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .jp-efacts { margin-left: auto; display: flex; gap: 6px; }
 .jp-efwho { margin: 8px 0; } .jp-eftbl td { padding: 6px 8px; border-top: 1px solid #eceff1; } .jp-eftbl td.n { text-align: right; font-variant-numeric: tabular-nums; } .jp-tday { font-size: 12px; } .jp-tnum { font-size: 11px; color: #5f6368; display: flex; gap: 6px; align-items: center; }
 .jp-pill { font-size: 10px; font-weight: 500; border-radius: 3px; padding: 1px 6px; background: #e8f0fe; color: #1d4ed8; } .jp-pill.ok { background: #e6f4ea; color: #137333; } .jp-pill.x { background: #f1f3f4; color: #5f6368; }
 .jp-pill.hold { background: #fef7e0; color: #b06000; } .jp-pill.d { background: #fce8e6; color: #c5221f; }
@@ -10836,26 +10836,15 @@ function calNoteAt(v) {
   const t = new Date(/T\d/.test(x) && !/(Z|[+-]\d{2}:?\d{2})$/.test(x) ? x.replace(/(\.\d{3})\d+$/, "$1") + "Z" : x);
   return isNaN(t) ? null : t;
 }
-/** The estimate a job came from, opened from its tab: when and where it was, who went out to estimate it, each estimate
- *  on it (sold / open / dismissed, how much, who sold it and when); its own page here (another job) and ServiceTitan. */
-function jpEstFromEl(EF, d, ev) {
-  const stw = { s: "Sold", o: "Open", d: "Dismissed" }, cls = { s: "ok", o: "", d: "x" };
-  const where = EF.how === "here" ? "Built on this job" : EF.how === "project" ? "On another job of this project" : "Its own estimate visit";
-  const other = EF.job !== String(d.job || "");
-  return h("section", { class: "jp-card jp-efrom", id: "jpEstFrom" },
-    h("div", { class: "jp-efhead" }, h("h3", { class: "jp-h" }, calIco("e"), `Estimate · ${EF.day ? lbDayText(EF.day) : "–"}`),
-      h("span", { class: "meta", text: [`#${EF.num}`, EF.type, where].filter(Boolean).join(" · ") }),
-      h("span", { class: "jp-efacts" },
-        other ? h("button", { class: "btn small primary", type: "button", id: "jpEstOpen", onclick: () => calJobOpen(["st", "", EF.job, d.custId || ev[3] || "", "", "", d.client || ev[6] || "", EF.type || "Estimate", EF.techs || [], "", "j", ev[11] || "", EF.num]) }, "Open the estimate ›") : null,
-        h("a", { class: "btn small", href: titanJobUrl(EF.job), target: titanTarget(), rel: "noopener noreferrer" }, "Open in ServiceTitan ↗"))),
-    h("p", { class: "jp-efwho" }, h("b", { text: "On the estimate: " }), (EF.techs || []).length ? EF.techs.join(", ") : h("span", { class: "meta", text: "nobody assigned on its visit" })),
-    (EF.ests || []).length ? h("table", { class: "jp-tbl jp-eftbl" }, h("tbody", null, EF.ests.map(e => h("tr", null,
-      h("td", { text: e.name }), h("td", null, h("i", { class: "jp-pill " + (cls[e.st] || ""), text: stw[e.st] || e.st })),
-      h("td", { class: "n", text: lbCash((e.cents || 0) / 100) }),
-      h("td", { class: "meta", text: e.st === "s" ? `sold${e.soldBy ? ` by ${e.soldBy}` : ""}${e.soldAt ? ` · ${lbDayText(e.soldAt)}` : ""}` : e.made ? `made ${lbDayText(e.made)}` : "" }))))) : h("p", { class: "meta", text: "No estimate built on it." }));
+/** On the estimate's page (opened from a job's Estimate tab): who went out to estimate it, and what was sold. */
+function jpEstWhoEl(EF) {
+  const sold = (EF.ests || []).filter(e => e.st === "s");
+  return h("p", { class: "jp-efwho", id: "jpEstWho" }, h("b", { text: "On the estimate: " }), (EF.techs || []).length ? EF.techs.join(", ") : "nobody assigned on its visit",
+    sold.length ? h("span", { class: "meta", text: ` · sold: ${sold.map(e => `${e.name} ${lbCash((e.cents || 0) / 100)}${e.soldBy ? ` by ${e.soldBy}` : ""}${e.soldAt ? ` · ${lbDayText(e.soldAt)}` : ""}`).join("; ")}` }) : null);
 }
 async function calJobOpen(ev, fresh) {
   calHoverOff(true);
+  if (calJob.back && !(ev && ev[10] === "e" && String(ev[2] || "") === calJob.back.job) && !(ev && calJob.back.ev && ev[2] === calJob.back.ev[2])) calJob.back = null;   // (opened something else)
   if (!ev || ev[10] === "n") return;
   if (apiLevel && apiLevel < CAL_JOB_API) { toast("To open jobs here: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
   const sys = ev[0], kind = ev[10] === "e" ? "e" : "j", id = sys === "hc" ? ev[1] : ev[2];
@@ -11181,6 +11170,8 @@ function calJobFiles(d, z, V, key) {
   return h("section", { class: "jp-card", id: "jpFiles" },
     h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Photos & files${every.length ? ` · ${every.length}` : ""}` }), toggle),
     kinds,
+    // Download: on top too (a long list: no scrolling down for it)
+    list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? jpFilesBar(list, pick, d, true) : null,
     !all || (!list.length && findFilesBusy.has(fk)) ? h("p", { class: "loading", text: "Finding the photos, videos and files…" })
       : !all.ok ? h("p", { class: "dlg-err", text: all.error || "They couldn't be read." })
       : noForms ? h("p", { class: "dlg-err", text: "ServiceTitan's files couldn't be read: in the Developer Portal, tick Read for Forms (job attachments) in VODA Hub's API scopes, then approve the app again." })
@@ -11203,13 +11194,14 @@ function jpFileTile(f, order, pick) {
     onkeydown: e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); e.currentTarget.click(); } } }, on ? "✓" : ""));
   return t;
 }
-function jpFilesBar(list, pick, d) {
+function jpFilesBar(list, pick, d, top) {
   const n = list.filter(f => pick.has(jpFileKey(f))).length, busy = calJob.zipBusy;
   const go = () => jpFilesZip(n ? list.filter(f => pick.has(jpFileKey(f))) : list, d);
-  return h("div", { class: "jp-fbar", id: "jpFilesBar" },
+  const sfx = top ? "Top" : "";
+  return h("div", { class: "jp-fbar" + (top ? " top" : ""), id: `jpFilesBar${sfx}` },
     n ? h("span", { class: "jp-fn" }, h("b", { text: `${n} of ${list.length} selected` })) : h("span", { class: "meta", text: "Tick the box on a photo to pick it" }),
-    h("button", { class: "linkish", type: "button", id: "jpFilesAll", onclick: () => { if (n === list.length) pick.clear(); else list.forEach(f => pick.add(jpFileKey(f))); calJobDraw(); } }, n === list.length ? "Unselect all" : "Select all"),
-    h("button", { class: "btn small primary", type: "button", id: "jpFilesDl", disabled: !!busy, onclick: go }, busy || (n ? `⬇ Download ${n}` : `⬇ Download all ${list.length}`)));
+    h("button", { class: "linkish", type: "button", id: `jpFilesAll${sfx}`, onclick: () => { if (n === list.length) pick.clear(); else list.forEach(f => pick.add(jpFileKey(f))); calJobDraw(); } }, n === list.length ? "Unselect all" : "Select all"),
+    h("button", { class: "btn small primary", type: "button", id: `jpFilesDl${sfx}`, disabled: !!busy, onclick: go }, busy || (n ? `⬇ Download ${n}` : `⬇ Download all ${list.length}`)));
 }
 /** The files downloaded, each as itself (not zipped), read 30 MB at a time. An older script: in a zip. */
 async function jpFilesZip(files, d) {
@@ -11371,7 +11363,7 @@ function calActEl(sys, job) {
     a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
       h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item (or what changed), or when the invoice was emailed and to whom: only its History screen does.` })) : null);
 }
-function calJobClose() { const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; }
+function calJobClose() { const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 /** While a job's page is read: what the Calendar already knows of the visit, at once (its day and time, done or not,
  *  the client, address and phone, who's on it, its summary); the invoice, line items and the rest come in when read. */
@@ -11435,13 +11427,20 @@ function calJobDraw() {
     }
     const mmddyy = x => (x ? `${x.slice(5, 7)}/${x.slice(8, 10)}/${x.slice(2, 4)}` : "–");
     const pill = st => { const c = findVisitCls(st); return h("span", { class: `jp-pill ${c}`, text: findVisitWord(st).replace(/^✓ /, "") }); };
-    // the estimate it came from: a tab before the first visit; it opens a card (who went out, what was sold)
-    const EF = !est && d.estFrom && d.estFrom.job ? d.estFrom : null, efOpen = !!(EF && calJob.efOpen === key);
-    const efTab = EF ? h("button", { type: "button", class: "jp-tab jp-etab" + (efOpen ? " on" : ""), id: "jpEstTab", "aria-expanded": String(efOpen), title: "The estimate this job came from",
-      onclick: () => { calJob.efOpen = efOpen ? "" : key; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Estimate${EF.day ? ` · ${mmddyy(EF.day)}` : ""}` }),
+    // the estimate it came from: a tab before the first visit. It opens the estimate as its own page, with these same
+    // tabs on top (the Estimate tab on; a visit's tab: back to the job on that visit)
+    const back = est && calJob.back && calJob.back.job === String(ev[2] || "") ? calJob.back : null;   // the estimate's page, from a job's
+    const PD = back ? calJob.data[back.key] : null;
+    const EF = back ? back.EF : !est && d.estFrom && d.estFrom.job ? d.estFrom : null;
+    const PV = back ? (PD && PD.ok && PD.proj && Array.isArray(PD.proj.visits) && PD.proj.visits.length ? PD.proj.visits : back.V || []) : V;
+    const efTab = EF ? h("button", { type: "button", role: "tab", class: "jp-tab jp-etab" + (back ? " on" : ""), id: "jpEstTab", "aria-selected": String(!!back), title: "The estimate this job came from",
+      onclick: () => { if (back) return; calJob.back = { job: EF.job, key, ev, EF, V }; calJobOpen(["st", "", EF.job, d.custId || ev[3] || "", "", "", d.client || ev[6] || "", EF.type || "Estimate", EF.techs || [], "", "e", ev[11] || "", EF.num]); } },
+      h("span", { class: "jp-tday", text: `Estimate${EF.day ? ` · ${mmddyy(EF.day)}` : ""}` }),
       h("span", { class: "jp-tnum" }, `#${EF.num}`, " ", h("i", { class: "jp-pill ok jp-epill", text: (EF.ests || []).some(e => e.st === "s") ? "Sold" : "Estimate" }))) : null;
-    const efCard = efOpen ? jpEstFromEl(EF, d, ev) : null;
-    const tabs = V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, V.map((x, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
+    const efCard = back ? jpEstWhoEl(EF) : null;
+    const tabs = back ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, PV.map((x, i) => h("button", { type: "button", role: "tab", class: "jp-tab", "aria-selected": "false", "data-i": i,
+        onclick: () => { calJob.vi[back.key] = i; const b = back; calJob.back = null; calJobOpen(b.ev); } }, h("span", { class: "jp-tday", text: mmddyy(x.day) }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st)))))
+      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, V.map((x, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
       onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: mmddyy(x.day) }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
@@ -31859,7 +31858,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 559;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 560;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

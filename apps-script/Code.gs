@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 311;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 312;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7225,12 +7225,12 @@ function calJob_(req) {
   let out;
   if (sys === "hc" && kind === "e") out = calHcEstimate_(id, tz);
   else if (sys === "hc") out = finderInvoice_({ sys: "hc", id: id, fresh: !!req.fresh });
-  else out = calStJob_(id, tz, !!req.fresh);
+  else out = calStJob_(id, tz, !!req.fresh, kind === "e");
   if (out && out.ok && !(sys === "hc" && kind === "e")) { try { calPays_(out, tz); } catch (e) { out.paysErr = "read"; } }
   if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); pickCachePut_(cache, out, ck, FIND_KEEP_S); }
   return out;
 }
-function calStJob_(id, tz, fresh) {
+function calStJob_(id, tz, fresh, asEst) {
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys" };
   PRE_ = {};
@@ -7276,7 +7276,7 @@ function calStJob_(id, tz, fresh) {
   const er = titanAll_("/sales/v2/tenant/{tenant}/estimates", { jobId: id, pageSize: 50, active: "Any" }, k, 1);
   const ests = er.error ? [] : er.list.filter(function (e) { return e && e.id != null && (e.jobId == null || String(e.jobId) === id); });
   const billed = (out.lines || []).some(function (l) { return l[4]; }) || out.cents > 0;
-  if (ests.length && !billed) {
+  if (ests.length && (!billed || asEst)) {   // (asEst: opened as the estimate, from a job's Estimate tab)
     out.asEst = true; out.estJob = true;
     out.options = ests.map(function (e) {
       const st = e.active === false ? "d" : titanEstSt_(e), lines = findStEstLines_(e, tz);
