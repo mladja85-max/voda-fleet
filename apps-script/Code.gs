@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 291;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 292;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -15370,6 +15370,114 @@ function repReadNow_(props, key) {
   const all = props.getProperties();
   Object.keys(all).forEach(function (k) { if (k.indexOf("REP_READ_") === 0) props.deleteProperty(k); });
 }
+/* ---- Repairs from ServiceTitan (the days from the switch on): a project of a Repairs business unit (Reconstruction;
+   its department as set in Settings › ServiceTitan) with a visit in those days is one row ("st-<its first job>"), on the
+   day of its first visit: its jobs' invoices added up (charged, paid, still owed), the client and address, the job type
+   and status. Monumental's (70/30) as in Housecall Pro: a job tag with "Monumental" on any of its jobs, or switched to
+   Monumental in the app; only those are kept. A job in no project: a row of its own. What's typed in the app stays. ---- */
+function repSyncSt_(from, to, force) {
+  const props = PropertiesService.getScriptProperties(), seenKey = "st_" + from + "_" + to, now = Date.now();
+  if (!force && now - (Number(repReads_(props)[seenKey]) || 0) < REV_FRESH_MS) return { ok: true, fresh: true };
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
+  const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
+  const tz = Session.getScriptTimeZone(), next = new Date(Date.parse(to + "T12:00:00Z") + 864e5).toISOString().slice(0, 10);
+  const off = function (x) { return /cancel/i.test(String((x && (x.jobStatus || x.status)) || "")); };
+  const dayOf = function (v) { const t = new Date(v || ""); return isNaN(t) ? "" : Utilities.formatDate(t, tz, "yyyy-MM-dd"); };
+  const names = titanNames_(k, false);
+  if (names.error) return fail(names, "names");
+  const mk = titanMktNames_(k, false);
+  const appts = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(from), startsBefore: titanUtc_(next), pageSize: 300 }, k, 10);
+  if (appts.error) return fail(appts, "appts");
+  if (appts.more) return { ok: false, error: "too_many" };
+  const jobs = {}, isRep = function (j) { return j && !off(j) && titanDept_(names.bu[String(j.businessUnitId || "")] || "") === "p"; };
+  const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", appts.list.filter(function (a) { return a && !off(a) && a.jobId != null; }).map(function (a) { return String(a.jobId); }), k);
+  if (jr.error) return fail(jr, "jobs");
+  jr.list.forEach(function (j) { if (isRep(j)) jobs[String(j.id)] = j; });
+  // each project's other jobs (its invoices add up), read once
+  const pids = Object.keys(jobs).map(function (id) { return titanPid_(jobs[id]); }).filter(function (p, i, a) { return p && a.indexOf(p) === i; }), ofP = {};
+  if (pids.length) {
+    const pr = titanBatch_("/jpm/v2/tenant/{tenant}/projects", "ids", pids, k);
+    if (pr.error) return fail(pr, "projects");
+    const more = [];
+    pr.list.forEach(function (p) {
+      if (!p || p.id == null) return;
+      if (Array.isArray(p.jobIds)) { ofP[String(p.id)] = p.jobIds.map(String); p.jobIds.forEach(function (id) { if (!jobs[String(id)]) more.push(String(id)); }); return; }
+      const r = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { projectId: p.id, pageSize: 200 }, k, 2);
+      if (r.error) return;
+      ofP[String(p.id)] = r.list.filter(function (j) { return j && j.id != null; }).map(function (j) { if (!jobs[String(j.id)] && !off(j)) jobs[String(j.id)] = j; return String(j.id); });
+    });
+    if (more.length) {
+      const r = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", more, k);
+      if (r.error) return fail(r, "jobs");
+      r.list.forEach(function (j) { if (j && j.id != null && !off(j)) jobs[String(j.id)] = j; });
+    }
+  }
+  const groups = {};
+  Object.keys(jobs).forEach(function (id) { const j = jobs[id], p = titanPid_(j), g = p ? "p" + p : "j" + id; (groups[g] = groups[g] || []).push(j); });
+  const all = Object.keys(jobs).map(function (id) { return jobs[id]; });
+  // their first visits (the row's day) and invoices
+  const ap = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", all.map(function (j) { return String(j.firstAppointmentId || ""); }), k);
+  if (ap.error) return fail(ap, "appts");
+  const startOf = {};
+  ap.list.forEach(function (a) { if (a && a.id != null) startOf[String(a.id)] = String(a.start || ""); });
+  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", all.map(function (j) { return String(j.invoiceId || ""); }), k);
+  if (inv.error) return fail(inv, "invoices");
+  const invBy = {};
+  inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  const cuBy = {}, loBy = {};
+  const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", all.map(function (j) { return String(j.customerId || ""); }), k);
+  if (!cu.error) cu.list.forEach(function (x) { if (x && x.id != null) cuBy[String(x.id)] = x; });
+  const lo = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", all.map(function (j) { return String(j.locationId || ""); }), k);
+  if (!lo.error) lo.list.forEach(function (x) { if (x && x.id != null) loBy[String(x.id)] = x; });
+  const cents = function (v) { return Math.round((Number(v) || 0) * 100); };
+  const fresh = {};
+  Object.keys(groups).forEach(function (g) {
+    const js = groups[g].sort(function (a, b) { return String(startOf[String(a.firstAppointmentId || "")] || "9").localeCompare(String(startOf[String(b.firstAppointmentId || "")] || "9")) || Number(a.id) - Number(b.id); });
+    const first = js[0], day = dayOf(startOf[String(first.firstAppointmentId || "")]);
+    if (!day || day < from || day > to) return;   // (a project that began before these days: on its own day's read)
+    const tags = [];
+    js.forEach(function (j) { (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).forEach(function (t) { const n = mk.tag[String(t)] || ""; if (n && tags.indexOf(n) === -1) tags.push(n); }); });
+    let c = 0, owes = 0;
+    const list = [];
+    js.forEach(function (j) {
+      const x = invBy[String(j.invoiceId || "")];
+      if (!x) return;
+      const a = cents(x.total), due = Math.max(0, cents(x.balance));
+      c += a; owes += due;
+      list.push({ n: String(x.referenceNumber || x.number || x.id || ""), a: a, due: due, st: due > 0 ? "open" : "paid", at: due > 0 ? "" : dayOf(x.paidOn || ""), dc: "" });
+    });
+    const cust = cuBy[String(first.customerId || "")], loc = loBy[String(first.locationId || "")], ad = (loc && loc.address) || {};
+    const addr = [stText_(ad.street), stText_(ad.unit), stText_(ad.city), [stText_(ad.state), String(ad.zip || "").trim()].filter(String).join(" ")].filter(String).join(", ").slice(0, 200);
+    const open = js.filter(function (j) { return !/complete/i.test(String(j.jobStatus || "")); });
+    fresh["st-" + first.id] = { day: day, inv: String(first.jobNumber || first.id), client: stText_(cust && cust.name).slice(0, 120), addr: addr,
+      type: (names.jt[String(first.jobTypeId || "")] || "").slice(0, 80), tags: tags.join("; ").slice(0, 300),
+      ws: String(open.length ? open[0].jobStatus || "" : "Completed").slice(0, 30), c: c, owes: owes, invoices: list };
+  });
+  return withLock_(function () {
+    const s = repSheet_(true), rows = repRows_(s), at = new Date().toISOString();
+    Object.keys(fresh).forEach(function (id) {
+      const f = fresh[id], r = rows[id] || new Array(REP_COLS.length).fill("");
+      if (!REP_MON_TAG.test(f.tags) && String(r[14] || "") !== "mon") { delete fresh[id]; return; }   // not Monumental's (any more): as not sent, below
+      r[0] = id; r[1] = f.day; r[2] = f.inv; r[3] = f.client; r[4] = f.addr; r[5] = f.type; r[6] = f.tags; r[7] = f.ws;
+      r[8] = f.c / 100; r[9] = Math.max(0, f.c - f.owes) / 100; r[10] = f.owes / 100; r[11] = JSON.stringify(f.invoices).slice(0, 4000);
+      if (r[36] === "" || r[36] === null) r[36] = 0;   // (no card fee read from ServiceTitan)
+      r[12] = at; r[13] = "";
+      rows[id] = r;
+    });
+    // ServiceTitan's rows of those days it didn't send this time (canceled, moved): dropped, or kept and marked when typed
+    Object.keys(rows).forEach(function (id) {
+      const r = rows[id];
+      if (id.indexOf("st-") !== 0 || fresh[id] || r[1] < from || r[1] > to) return;
+      const typed = REP_TYPED.some(function (d) { return d[0] !== "split" && r[d[1]] !== "" && r[d[1]] !== null && r[d[1]] !== 0; });
+      if (typed) { if (!r[13]) r[13] = at; } else delete rows[id];
+    });
+    if (s.getLastRow() > 1) s.getRange(2, 1, s.getLastRow() - 1, REP_COLS.length).clearContent();
+    repWrite_(s, rows);
+    repReadNow_(props, seenKey);
+    return { ok: true };
+  });
+}
 /** Reads from..to (up to 31 days) from Housecall Pro again: the repair jobs scheduled on those days and their invoices.
  *  What's typed in the app stays. A job that isn't there any more is dropped, or kept (and marked) when something was
  *  typed for it. Days read in the last minute aren't asked again unless Read again was pressed. */
@@ -15380,9 +15488,13 @@ function repSync_(req) {
   const days = Math.round((new Date(to + "T12:00:00Z") - new Date(from + "T12:00:00Z")) / 864e5) + 1;
   if (days > HCP_MAX_DAYS) return { ok: false, error: "too_long" };
   const pick = function (rows) { return Object.keys(rows).filter(function (id) { const d = rows[id][1]; return d >= from && d <= to; }).map(function (id) { return repOut_(rows[id]); }); };
-  const have = repRows_(repSheet_(false)), now = Date.now();
-  // Housecall Pro's days end the day before the switch (ServiceTitan from it): nothing of those days is asked of it
+  // Housecall Pro's days end the day before the switch: those days from it on are ServiceTitan's (read first)
   const cut = stFrom_(), hTo = to < cut ? to : new Date(new Date(cut + "T12:00:00Z").getTime() - 864e5).toISOString().slice(0, 10);
+  if (to >= cut) {
+    const r = repSyncSt_(from < cut ? cut : from, to, !!req.force);
+    if (!r.ok) return r;
+  }
+  const have = repRows_(repSheet_(false)), now = Date.now();
   if (hTo < from) return { ok: true, jobs: pick(have), fresh: true, hcpDone: true };
   const inRange = Object.keys(have).filter(function (id) { return have[id][1] >= from && have[id][1] <= hTo && !have[id][13]; });
   const props = PropertiesService.getScriptProperties(), seenKey = from + "_" + to, seen = Number(repReads_(props)[seenKey]) || 0;
