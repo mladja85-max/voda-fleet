@@ -10839,7 +10839,7 @@ function calNoteAt(v) {
 /** On the estimate's page (opened from a job's Estimate tab): who went out to estimate it, and what was sold. */
 function jpEstWhoEl(EF) {
   const sold = (EF.ests || []).filter(e => e.st === "s");
-  return h("p", { class: "jp-efwho", id: "jpEstWho" }, h("b", { text: "On the estimate: " }), (EF.techs || []).length ? EF.techs.join(", ") : "nobody assigned on its visit",
+  return h("p", { class: "jp-efwho", id: "jpEstWho" }, h("b", { text: "On the estimate: " }), (EF.techs || []).length ? EF.techs.join(", ") : EF.how === "opp" ? "no visit (made at the address, in the office)" : "nobody assigned on its visit",
     sold.length ? h("span", { class: "meta", text: ` · sold: ${sold.map(e => `${e.name} ${lbCash((e.cents || 0) / 100)}${e.soldBy ? ` by ${e.soldBy}` : ""}${e.soldAt ? ` · ${lbDayText(e.soldAt)}` : ""}`).join("; ")}` }) : null);
 }
 async function calJobOpen(ev, fresh) {
@@ -10849,7 +10849,8 @@ async function calJobOpen(ev, fresh) {
   if (apiLevel && apiLevel < CAL_JOB_API) { toast("To open jobs here: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
   const sys = ev[0], kind = ev[10] === "e" ? "e" : "j", id = sys === "hc" ? ev[1] : ev[2];
   if (!id) return;
-  const key = `${sys}${kind}_${id}`;
+  const est = kind === "e" && /^[\d,]{1,90}$/.test(String(ev[13] || "")) ? String(ev[13]) : "";   // the estimate(s) by id (made at the address, not on the job)
+  const key = `${sys}${kind}_${id}${est ? `_${est}` : ""}`;
   calJob.ev = ev; calJob.key = key;
   if (ev[3]) {   // the client's photos and files (the same as Clients reads)
     const who = { sys, id: ev[3], name: ev[6], street: ev[11] || "" };
@@ -10859,7 +10860,7 @@ async function calJobOpen(ev, fresh) {
   calJobDraw();
   if (calJob.data[key] && !calJob.data[key].stored && !fresh) return;
   calJob.busy = key; delete calJob.err[key]; calJobDraw();
-  try { const d = await api("calJob", { sys, kind, id, fresh: !!fresh }, 120000); if (d && d.ok || !calJob.data[key]) calJob.data[key] = d; calJobKeep(key); }
+  try { const d = await api("calJob", Object.assign({ sys, kind, id, fresh: !!fresh }, est ? { est } : {}), 120000); if (d && d.ok || !calJob.data[key]) calJob.data[key] = d; calJobKeep(key); }
   catch (e) { if (!calJob.data[key]) calJob.err[key] = titanDayErr(e); }
   calJob.busy = "";
   if (calJob.key === key) calJobDraw();
@@ -11434,7 +11435,7 @@ function calJobDraw() {
     const EF = back ? back.EF : !est && d.estFrom && d.estFrom.job ? d.estFrom : null;
     const PV = back ? (PD && PD.ok && PD.proj && Array.isArray(PD.proj.visits) && PD.proj.visits.length ? PD.proj.visits : back.V || []) : V;
     const efTab = EF ? h("button", { type: "button", role: "tab", class: "jp-tab jp-etab" + (back ? " on" : ""), id: "jpEstTab", "aria-selected": String(!!back), title: "The estimate this job came from",
-      onclick: () => { if (back) return; calJob.back = { job: EF.job, key, ev, EF, V }; calJobOpen(["st", "", EF.job, d.custId || ev[3] || "", "", "", d.client || ev[6] || "", EF.type || "Estimate", EF.techs || [], "", "e", ev[11] || "", EF.num]); } },
+      onclick: () => { if (back) return; calJob.back = { job: EF.job, key, ev, EF, V }; calJobOpen(["st", "", EF.job, d.custId || ev[3] || "", "", "", d.client || ev[6] || "", EF.type || "Estimate", EF.techs || [], "", "e", ev[11] || "", EF.num, (EF.est || []).join(",")]); } },
       h("span", { class: "jp-tday", text: `Estimate${EF.day ? ` · ${mmddyy(EF.day)}` : ""}` }),
       h("span", { class: "jp-tnum" }, `#${EF.num}`, " ", h("i", { class: "jp-pill ok jp-epill", text: (EF.ests || []).some(e => e.st === "s") ? "Sold" : "Estimate" }))) : null;
     const efCard = back ? jpEstWhoEl(EF) : null;
@@ -31858,7 +31859,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 560;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 561;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
