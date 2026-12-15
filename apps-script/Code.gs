@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 294;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 295;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -15472,7 +15472,7 @@ function repSyncSt_(from, to, force) {
   const dayOf = function (v) { const t = new Date(v || ""); return isNaN(t) ? "" : Utilities.formatDate(t, tz, "yyyy-MM-dd"); };
   const names = titanNames_(k, false);
   if (names.error) return fail(names, "names");
-  const mk = titanMktNames_(k, false);
+  let mk = titanMktNames_(k, false);
   const appts = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(from), startsBefore: titanUtc_(next), pageSize: 300 }, k, 10);
   if (appts.error) return fail(appts, "appts");
   if (appts.more) return { ok: false, error: "too_many" };
@@ -15491,14 +15491,17 @@ function repSyncSt_(from, to, force) {
       if (Array.isArray(p.jobIds)) { ofP[String(p.id)] = p.jobIds.map(String); p.jobIds.forEach(function (id) { if (!jobs[String(id)]) more.push(String(id)); }); return; }
       const r = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { projectId: p.id, pageSize: 200 }, k, 2);
       if (r.error) return;
-      ofP[String(p.id)] = r.list.filter(function (j) { return j && j.id != null; }).map(function (j) { if (!jobs[String(j.id)] && !off(j)) jobs[String(j.id)] = j; return String(j.id); });
+      ofP[String(p.id)] = r.list.filter(function (j) { return j && j.id != null; }).map(function (j) { if (!jobs[String(j.id)] && isRep(j)) jobs[String(j.id)] = j; return String(j.id); });
     });
+    // (only the project's Repairs jobs: its water damage or mold jobs are Restoration's, not Monumental's)
     if (more.length) {
       const r = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", more, k);
       if (r.error) return fail(r, "jobs");
-      r.list.forEach(function (j) { if (j && j.id != null && !off(j)) jobs[String(j.id)] = j; });
+      r.list.forEach(function (j) { if (j && j.id != null && isRep(j)) jobs[String(j.id)] = j; });
     }
   }
+  // a tag made since the tags' names were kept (6 hours): read them again
+  if (Object.keys(jobs).some(function (id) { return (Array.isArray(jobs[id].tagTypeIds) ? jobs[id].tagTypeIds : []).some(function (t) { return !mk.tag[String(t)]; }); })) mk = titanMktNames_(k, true);
   const groups = {};
   Object.keys(jobs).forEach(function (id) { const j = jobs[id], p = titanPid_(j), g = p ? "p" + p : "j" + id; (groups[g] = groups[g] || []).push(j); });
   const all = Object.keys(jobs).map(function (id) { return jobs[id]; });
@@ -15520,7 +15523,8 @@ function repSyncSt_(from, to, force) {
   const fresh = {};
   Object.keys(groups).forEach(function (g) {
     const js = groups[g].sort(function (a, b) { return String(startOf[String(a.firstAppointmentId || "")] || "9").localeCompare(String(startOf[String(b.firstAppointmentId || "")] || "9")) || Number(a.id) - Number(b.id); });
-    const first = js[0], day = dayOf(startOf[String(first.firstAppointmentId || "")]);
+    // the day of its first Repairs visit (one before the switch: the switch's day, so it's read with ServiceTitan's days)
+    const first = js[0], d0 = dayOf(startOf[String(first.firstAppointmentId || "")]), cut = stFrom_(), day = d0 && d0 < cut ? cut : d0;
     if (!day || day < from || day > to) return;   // (a project that began before these days: on its own day's read)
     const tags = [];
     js.forEach(function (j) { (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).forEach(function (t) { const n = mk.tag[String(t)] || ""; if (n && tags.indexOf(n) === -1) tags.push(n); }); });
