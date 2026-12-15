@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 292;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 293;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8981,9 +8981,12 @@ function cashSync_(req) {
   }
   if (lines.length) withLock_(function () {   // written by job: its line again, else a new one (read again inside the lock)
     const now = cashRows_(s), adds = [];
+    // Money in's kept answers made again only when something it shows changed (a payment, the job's day or department)
+    const changed = lines.some(function (l) { const h = now[l[0]]; return !h || h.day !== l[1] || h.dep !== l[2] || JSON.stringify(h.pays) !== l[8]; });
     lines.forEach(function (l) { const h = now[l[0]]; if (h) s.getRange(h.row, 1, 1, CASH_COLS.length).setValues([l]); else { adds.push(l); now[l[0]] = { row: -1 }; } });
     if (adds.length) appendRows_(s, CASH_COLS.length, adds);
-    cashTouch_();
+    PropertiesService.getScriptProperties().setProperty(CASH_HCP_AT, String(Date.now()));
+    if (changed) cashTouch_();
   });
   invSentPut_(sentSeen);
   const left = Math.max(0, todo.length - read - failed);
@@ -9098,12 +9101,14 @@ function cashSyncSt_(force) {
   });
   return withTabLock_(function () {
     // the tab: every payment's lines as read now (one read again: its new lines; voided: none), the newest first
-    const W = CASH_ST_COLS.length, s = pcSheet_(CASH_ST_SHEET, CASH_ST_COLS), keep = [];
+    const W = CASH_ST_COLS.length, s = pcSheet_(CASH_ST_SHEET, CASH_ST_COLS), keep = [], was = [];
     pcRows_(CASH_ST_SHEET, W).forEach(function (r) {
       const row = r.map(function (v) { return v instanceof Date ? Utilities.formatDate(v, tz, "yyyy-MM-dd") : String(v); });
+      if (row[0]) was.push(row);
       if (row[0] && !fresh[row[0]] && row[1] >= from) keep.push(row);   // (paid before the day payments count from: off)
     });
     const all = keep.concat(lines).sort(function (a, b) { return String(a[1]) < String(b[1]) ? 1 : String(a[1]) > String(b[1]) ? -1 : String(a[0]) < String(b[0]) ? 1 : -1; });
+    const same = JSON.stringify(all.map(function (r) { return r.map(String); })) === JSON.stringify(was);   // nothing new: Money in's kept answers stay
     const n0 = Math.max(0, s.getLastRow() - 1);
     if (n0) s.getRange(2, 1, n0, W).clearContent();
     if (all.length) {
@@ -9113,7 +9118,7 @@ function cashSyncSt_(force) {
     P.setProperty(CASH_ST_AT, String(now));
     P.setProperty(CASH_ST_VER, CASH_ST_V);
     if (cache) { try { cache.put("CASH_ST_RAN", "1", CASH_ST_EVERY_S); } catch (e) { /* every time */ } }
-    cashTouch_();   // Money in's kept answers: made again (what came in, and when it was read)
+    if (!same) cashTouch_();   // Money in's kept answers: made again (what came in)
     return { ok: true, read: got.list.length, lines: all.length };
   });
 }
@@ -9125,14 +9130,20 @@ function cashSyncSt_(force) {
    morning's read (a job still owing is to be read again after 2 AM). */
 function cashStamp_() { try { return CacheService.getScriptCache().get("cash_stamp") || "0"; } catch (e) { return "0"; } }
 function cashTouch_() { try { CacheService.getScriptCache().put("cash_stamp", String(Date.now()) + Math.random().toString(36).slice(2, 6), 21600); } catch (e) { /* kept ones end in 30 minutes */ } }
+const CASH_HCP_AT = "CASH_HCP_AT";   // when Housecall Pro's payments were last read (Money in's "read at")
 function cashRead_(req) {
   const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
   const from = String(req.from || ""), to = String(req.to || "");
   if (!ok(from) || !ok(to) || to < from) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cashr_" + [cashStamp_(), hcpAmAt_(), from, to, String(req.jf || ""), String(req.jt || "")].join("|");
-  try { const c = C.get(ck); if (c) return JSON.parse(c); } catch (e) { /* worked out again */ }
-  const out = cashReadNow_(req, from, to);
-  try { const t = JSON.stringify(out); if (t.length < 95000) C.put(ck, t, 1800); } catch (e) { /* too big to keep */ }
+  const C = CacheService.getScriptCache(), ck = "cashr2_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+    [cashStamp_(), hcpAmAt_(), from, to, String(req.jf || ""), String(req.jt || "")].join("|"))).slice(0, 22);
+  // (a year's answer is often over the cache's 100 KB a key: zipped, in parts)
+  const out = pickCacheGet_(C, ck) || (function () { const o = cashReadNow_(req, from, to); pickCachePut_(C, o, ck, 1800); return o; })();
+  // when each was read, and whether ServiceTitan's are due a read: as they are now (a kept answer can be 30 minutes old)
+  const P = PropertiesService.getScriptProperties(), stAt = Number(P.getProperty(CASH_ST_AT)) || 0, hAt = Number(P.getProperty(CASH_HCP_AT)) || 0;
+  if (hAt && (!out.at || Date.parse(out.at) < hAt)) out.at = new Date(hAt).toISOString();
+  out.stAt = stAt ? new Date(stAt).toISOString() : "";
+  out.stDue = !titanKeys_().missing.length && Date.now() - stAt > CASH_ST_EVERY_S * 1000;
   return out;
 }
 function cashReadNow_(req, from, to) {
@@ -10812,7 +10823,7 @@ function revWrite_(sheetOf, list, fresh, pick) {
       appendRows_(s, REV_COLS.length, add);
       if (add.some(function (r) { return r[0] < lastDay; })) s.getRange(2, 1, n + add.length, REV_COLS.length).sort(1);
     }
-    cashTouch_();   // Money in's kept answers: made again
+    // (Money in's kept answers aren't made again for this: a payment read is what does that; they end in 30 minutes)
     return { ok: true, days: pick(fresh) };
   });
 }
