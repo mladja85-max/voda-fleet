@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 297;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 298;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7244,6 +7244,9 @@ function calStJob_(id, tz, fresh) {
     });
     out.cents = Math.max.apply(null, [0].concat(out.options.map(function (o) { return o.cents; })));
     out.type = out.type || "Estimate";
+    // sent to the client? As the Calendar and the Estimates tab tell it: sold, kept as sent before, emailed or viewed online
+    // (ServiceTitan's report "VODA Hub estimates"): sent; every one in the report and none emailed: not sent; else not known
+    try { calStEstSent_(out, id); } catch (e) { out.estSent = ""; }
   }
   const nm = titanNames_(k, false), tags = calStTags_(k, false);
   out.bu = nm.error ? "" : String((nm.bu || {})[String(j.businessUnitId || "")] || "");
@@ -7264,6 +7267,24 @@ function calStJob_(id, tz, fresh) {
     if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
   }
   return out;
+}
+/** An estimate's page: each option's o.sent ("y" | "n" | "") and o.how (sold, emailed, viewed online, marked sent); the
+ *  page's out.estSent and out.estHow (the first sent one's), out.estAt (the day it was kept as sent, if known). */
+function calStEstSent_(out, jobId) {
+  let who = {}, kept = {};
+  try { who = estWhoMap_(); } catch (e) { who = {}; }
+  try { kept = estSentMap_(); } catch (e) { kept = {}; }
+  const k = kept["st-" + jobId];
+  (out.options || []).forEach(function (o) {
+    const w = who[String(o.id)];
+    o.how = o.st === "s" ? "sold" : w && w.mail ? "emailed" : w && w.viewed ? "viewed online" : k ? "marked sent" : "";
+    o.sent = o.how ? "y" : w && w.mail === false ? "n" : "";
+  });
+  const live = (out.options || []).filter(function (o) { return o.st !== "d"; }), all = live.length ? live : out.options || [];
+  const yes = all.filter(function (o) { return o.sent === "y"; })[0];
+  out.estSent = yes || k ? "y" : all.length && all.every(function (o) { return o.sent === "n"; }) ? "n" : "";
+  out.estHow = yes ? yes.how : k ? "marked sent" : "";
+  out.estAt = k && k.at ? String(k.at).slice(0, 10) : "";
 }
 /* ---------- Calendar › a job's page › Activity (ServiceTitan's History, as near as its API has it) ----------
  * Every thing that happened on a job, newest first: [ISO time, who, what, kind] — kind "e" events (booked, assigned,
