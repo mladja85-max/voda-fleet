@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 295;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 296;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -15539,6 +15539,8 @@ function repSyncSt_(from, to, force) {
     });
     const cust = cuBy[String(first.customerId || "")], loc = loBy[String(first.locationId || "")], ad = (loc && loc.address) || {};
     const addr = [stText_(ad.street), stText_(ad.unit), stText_(ad.city), [stText_(ad.state), String(ad.zip || "").trim()].filter(String).join(" ")].filter(String).join(", ").slice(0, 200);
+    // an estimate visit with nothing charged isn't a job (as on Operations): left out
+    if (c <= 0 && js.every(function (j) { return /estimate/i.test(names.jt[String(j.jobTypeId || "")] || ""); })) return;
     const open = js.filter(function (j) { return !/complete/i.test(String(j.jobStatus || "")); });
     fresh["st-" + first.id] = { day: day, inv: String(first.jobNumber || first.id), client: stText_(cust && cust.name).slice(0, 120), addr: addr,
       type: (names.jt[String(first.jobTypeId || "")] || "").slice(0, 80), tags: tags.join("; ").slice(0, 300),
@@ -15555,10 +15557,12 @@ function repSyncSt_(from, to, force) {
       r[12] = at; r[13] = "";
       rows[id] = r;
     });
-    // ServiceTitan's rows of those days it didn't send this time (canceled, moved): dropped, or kept and marked when typed
+    // ServiceTitan's rows of those days it didn't send this time (canceled, moved), and Housecall Pro's rows of those
+    // days (read before the switch was kept apart: from it on, its days are ServiceTitan's, as on Operations): dropped,
+    // or kept and marked when typed
     Object.keys(rows).forEach(function (id) {
       const r = rows[id];
-      if (id.indexOf("st-") !== 0 || fresh[id] || r[1] < from || r[1] > to) return;
+      if (fresh[id] || r[1] < from || r[1] > to) return;
       const typed = REP_TYPED.some(function (d) { return d[0] !== "split" && r[d[1]] !== "" && r[d[1]] !== null && r[d[1]] !== 0; });
       if (typed) { if (!r[13]) r[13] = at; } else delete rows[id];
     });
