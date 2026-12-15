@@ -11482,10 +11482,18 @@ function calJobDraw() {
       h("span", { class: "jp-tday", text: `Estimate${EF.at && !isNaN(new Date(EF.at)) ? ` · ${mmddyy(calDayOf(EF.at))}` : EF.day ? ` · ${mmddyy(EF.day)}` : ""}` }),   // (its day here, Eastern)
       h("span", { class: "jp-tnum" }, `#${EF.num}`, " ", h("i", { class: "jp-pill ok jp-epill", text: (EF.ests || []).some(e => e.st === "s") ? "Sold" : "Estimate" }))) : null;
     const efCard = back ? jpEstWhoEl(EF) : null;
-    const tabs = back ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, PV.map((x, i) => h("button", { type: "button", role: "tab", class: "jp-tab", "aria-selected": "false", "data-i": i,
-        onclick: () => { calJob.vi[back.key] = i; const b = back; calJob.back = null; calJobOpen(b.ev); } }, h("span", { class: "jp-tday", text: `Visit ${i + 1} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st)))))
-      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, V.map((x, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
-      onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Visit ${i + 1} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
+    // the visit that was only there to make the estimate (the estimate's own job, no money, no line items): no tab of
+    // its own — the Estimate tab is it. Opened on it (from the Calendar): the estimate's page.
+    const estVisit = x => !!(EF && EF.how !== "opp" && x && String(x.job || "") === String(EF.job) && !(x.cents || 0) && !(x.lines || []).some(l => Number(l && l[4]) || 0));
+    if (!back && EF && estVisit(z) && !(calJob.efAuto || (calJob.efAuto = {}))[key]) {
+      calJob.efAuto[key] = 1;
+      setTimeout(() => { const t = $("jpEstTab"); if (t && calJob.key === key) t.click(); }, 0);
+    }
+    const shownV = list => { let n = 0; return list.map((x, i) => [x, i, estVisit(x) ? 0 : ++n]).filter(a => a[2]); };
+    const tabs = back ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, shownV(PV).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab", "aria-selected": "false", "data-i": i,
+        onclick: () => { calJob.vi[back.key] = i; const b = back; calJob.back = null; calJobOpen(b.ev); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st)))))
+      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, shownV(V).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
+      onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
     const cust = h("section", { class: "jp-card", id: "jpCust" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"),
@@ -31911,7 +31919,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 565;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 566;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
