@@ -5138,6 +5138,8 @@ function lbJobNorm(job) {
   const j = job && typeof job === "object" ? job : {};
   const out = { v: j.v == null ? null : j.v };
   if (Array.isArray(j.s)) out.s = j.s.slice();
+  if (j.jk) out.jk = j.jk;   // typed on that job's page (which job), and how many techs were on it
+  if (j.nt) out.nt = j.nt;
   const w = (Array.isArray(j.w) ? j.w : []).filter(h => h && h.n);
   if (!w.length) return out;
   const old = lbJobIsOld(j);
@@ -5238,6 +5240,8 @@ function lbCleanJobs(list, owner, format) {
     const old = format === "old" || (!format && lbJobIsOld(j0));
     const j = old ? (lbJobIsOld(j0) ? j0 : lbJobOld(j0)) : lbJobNorm(j0);
     const job = { v: money(j.v) };
+    if (typeof j0.jk === "string" && /^(st|hc):[\w.-]{1,40}$/.test(j0.jk)) job.jk = j0.jk;
+    if (Number(j0.nt) >= 1 && Number(j0.nt) <= 20) job.nt = Math.round(Number(j0.nt));
     const sales = [0, 1, 2, 3].map(i => money(Array.isArray(j.s) ? j.s[i] : null));
     while (sales.length && sales[sales.length - 1] == null) sales.pop();
     if (sales.length) job.s = sales;
@@ -5447,7 +5451,9 @@ function lbJobsTruck(jobs, workDay) {
   const crew = new Set();
   for (const j of jobs) for (const x of j.w || []) crew.add(x.n.toLowerCase());
   const rev = jobs.reduce((n, j) => n + (j.v || 0), 0);
-  return lbEntry([jobs.length || null, workDay, jobs.some(j => j.v != null) ? lbRound2(rev) : null, jobs.length ? 1 + crew.size : null], LB_TRUCK.length);
+  // # of techs: everyone who worked with him, or the most on any one job typed on its page (nt)
+  const nt = Math.max(1 + crew.size, ...jobs.map(j => Number(j.nt) || 0));
+  return lbEntry([jobs.length || null, workDay, jobs.some(j => j.v != null) ? lbRound2(rev) : null, jobs.length ? nt : null], LB_TRUCK.length);
 }
 
 /** Everything the screens show, from the roster and the month documents ({ "2026-11": doc, ... }).
@@ -10832,8 +10838,75 @@ async function precLoad(k, sys, job) {
 /** What's typed now for the technicians in the box: [name, [jobs, work day, revenue, techs], sales, help [[name, jobs, $]]]. */
 function precSnap(ctx) {
   const d = lbDayDoc(ctx.day), r2 = v => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
+  // by job (each tech's line for this job): that line; else, as before, his day
+  if (ctx.jk) return ctx.teams.map(t => { const l = jpLineOf(ctx.day, t, ctx.jk);
+    return [t, l ? [1, 1, r2(l.v), r2(l.nt || 1)] : [], l && l.s ? [0, 1, 2, 3].map(i => r2(l.s[i])).concat([lbJobSale(l) ? 1 : null]) : [], []]; });
   return ctx.teams.map(t => [t, lbEntry((d.t || {})[t], LB_TRUCK.length).slice(0, 4).map(r2), lbEntry((d.s || {})[t], LB_SALE.length).slice(0, 5).map(r2),
     lbDayHelpOf(ctx.day, t).map(x => [x.n, r2(x.j), r2(x.a)])]);
+}
+/* ---- Production on a job's page, by job: each technician's line for this job only (1 job, 1 work day, its revenue, its
+   # of techs, his sales on it), kept in his jobs that day on the Leaderboard ("jk": the job). Revenue & sales adds them
+   up for the day (one work day a day, however many jobs). ---- */
+const JP_JOB_API = 301;
+const jpByJob = () => !apiLevel || apiLevel >= JP_JOB_API;
+const jpLineOf = (day, team, jk) => lbJobsOf(day, team).find(j => j && j.jk === jk) || null;
+/** His jobs that day with this job's line changed by f (made when it isn't there). A day typed as one total (no jobs
+ *  yet) becomes jobs first, so nothing typed there is lost: its revenue, # of techs and sales on a first job, and a job
+ *  for each other job it counted. null: it can't be (helpers typed on the day total: Revenue & sales only). */
+function jpLineSave(day, team, jk, f) {
+  const d = lbDayDoc(day);
+  let jobs = lbJobsOf(day, team).map(lbJobNorm);
+  if (!jobs.length) {
+    const t = lbEntry((d.t || {})[team], LB_TRUCK.length);
+    if (t.length && lbDayHelpOf(day, team).length) return null;
+    if (t.length && (t[0] || t[2] != null)) {
+      const n = Math.max(1, t[0] || 1), sales = lbDaySales(day, team);
+      jobs = [Object.assign({ v: t[2] ?? null }, t[3] > 1 ? { nt: t[3] } : {}, sales.some(v => v != null) ? { s: sales } : {})];
+      for (let i = 1; i < n; i++) jobs.push({ v: null });
+    }
+  }
+  let i = jobs.findIndex(j => j.jk === jk);
+  if (i < 0) { jobs.push({ v: null, jk }); i = jobs.length - 1; }
+  f(jobs[i]);
+  lbSaveJobs(day, team, jobs, 1, false);
+  return jobs[i];
+}
+/** His line for this job: Jobs 1, Work day 1, Revenue $ (typed), # of techs (typed; the visit's when blank), + Sale. */
+function jpJobCard(t, day, jk, nAll) {
+  const team = t.name, line = jpLineOf(day, team, jk), blocked = !line && !lbJobsOf(day, team).length && lbDayHelpOf(day, team).length;
+  const open = !!(line && lbJobSale(line)) || !!lbSaleOpen[`${day}|${team}|${jk}`];
+  const foot = h("p", { class: "lb-card-foot" });
+  const footSet = () => { const l = jpLineOf(day, team, jk), e = lbEntry((lbDayDoc(day).t || {})[team], LB_TRUCK.length);
+    foot.textContent = `${l ? "This job: 1 job, 1 work day" + (lbVal(l.v) != null ? `, ${lbCash(l.v)}` : "") + (lbJobSale(l) ? ` · sales ${lbCash(lbJobSale(l))}` : "") : "Nothing typed for this job"}`
+      + (e.length ? ` · his day (all his jobs): ${fmt(e[0] || 0)} job${e[0] === 1 ? "" : "s"}, ${lbCash(e[2] || 0)}` : ""); };
+  const num = v => { const t2 = String(v).replace(/[$,\s]/g, ""); return t2 === "" ? null : Number.isFinite(Number(t2)) && Number(t2) >= 0 ? Number(t2) : NaN; };
+  const typed = () => {
+    const rev = num(card.querySelector(".jpj-rev").value), nt = num(card.querySelector(".jpj-nt").value);
+    const sales = [...card.querySelectorAll(".jpj-sale")].map(i => num(i.value));
+    const bad = [rev, nt, ...sales].some(v => Number.isNaN(v)) || (nt != null && (nt < 1 || nt > 20));
+    card.classList.toggle("bad", bad);
+    if (bad) return;
+    const l = jpLineSave(day, team, jk, j => {
+      j.v = rev == null ? null : lbRound2(rev);
+      if (nt != null) j.nt = Math.round(nt); else if (nAll > 1) j.nt = nAll; else delete j.nt;
+      if (sales.length) { const s2 = sales.map(v => (v == null ? null : lbRound2(v))); while (s2.length && s2[s2.length - 1] == null) s2.pop(); if (s2.length) j.s = s2; else delete j.s; }
+    });
+    if (!l) return;
+    footSet();
+  };
+  const box = (label, cls, value, ro) => h("label", { class: "lb-box" }, h("span", { text: label }),
+    h("input", Object.assign({ type: "text", inputmode: "decimal", autocomplete: "off", class: cls, value: value == null ? "" : String(value) }, ro ? { readonly: "", tabindex: "-1" } : { oninput: typed })));
+  const card = h("div", { class: "lb-card jpj-card" + (t.off ? " off" : ""), "data-team": team, "data-part": "jt", "data-jk": jk },
+    h("div", { class: "lb-card-head" }, h("span", { class: "lb-card-who" }, h("strong", { text: team }), t.unit ? h("span", { class: `lb-unit ${t.unit}`, text: t.unit }) : null),
+      blocked ? null : h("span", { class: "lbt-acts" }, h("button", { class: "btn small", type: "button", "aria-expanded": String(open), onclick: () => { lbSaleOpen[`${day}|${team}|${jk}`] = !open; calJobDraw(); } }, open ? "− Sale" : "+ Sale"))),
+    blocked ? h("p", { class: "meta", text: "His day was typed as one total with who helped on Revenue & sales: change it there (Go to Revenue & sales below)." })
+      : h("div", { class: "lb-boxes n4" }, box("Jobs", "jpj-jobs", line ? 1 : "", true), box("Work day", "jpj-wd", line ? 1 : "", true),
+        box("Revenue $", "jpj-rev", line ? line.v : null), box("# of techs", "jpj-nt", line ? line.nt || 1 : null)),
+    !blocked && open ? h("div", { class: "lb-boxes n4 jpj-sales" }, LB_JOB_SALES.map((label, k) => h("label", { class: "lb-box" }, h("span", { text: label + " $" }),
+      h("input", { type: "text", inputmode: "decimal", autocomplete: "off", class: "jpj-sale", value: line && line.s && line.s[k] != null ? String(line.s[k]) : "", oninput: typed })))) : null,
+    foot);
+  footSet();
+  return card;
 }
 const precNorm = list => JSON.stringify((list || []).map(t => [t[0], (t[1] || []).map(v => v ?? null).join(","), (t[2] || []).map(v => v ?? null).join(","), JSON.stringify(t[3] || [])]));
 const precHas = list => (list || []).some(t => (t[1] || []).some(v => v != null) || (t[2] || []).some(v => v != null) || (t[3] || []).length);
@@ -10877,6 +10950,17 @@ function precCompare(ctx, rec) {
  *  (the most on any of their jobs that day), and the invoice's total as revenue when they were alone on it. Imported
  *  before: only the change (a new price), or all of it again when its numbers were deleted. Everything else (a tech's part of a shared job, sales, help) is typed by hand. */
 function precImport(ctx) {
+  if (ctx.jk) {   // by job: each tech's line for this job: 1 job, 1 work day, # of techs, the invoice when he was alone on it
+    const n = Math.max(ctx.n || 0, ctx.teams.length), imp = [];
+    for (const team of ctx.teams) {
+      const rev = n === 1 ? Math.round(ctx.cents) / 100 : null;
+      const l = jpLineSave(ctx.day, team, ctx.jk, j => { if (rev != null) j.v = rev; if (n > 1) j.nt = n; else delete j.nt; });
+      if (l) imp.push([team, 1, rev || 0]);
+    }
+    calJobDraw();
+    precSave(ctx, false, imp);
+    return;
+  }
   const recs = prec.recs[ctx.k] || [], prev = recs.find(r => (r.imp || []).length), was = new Map((prev ? prev.imp : []).map(x => [x[0].toLowerCase(), x]));
   const n = Math.max(ctx.n || 0, ctx.teams.length), imp = [], key = ctx.day.slice(0, 7), patch = {};
   const d = lbDayDoc(ctx.day);
@@ -10905,6 +10989,7 @@ function calJobProd(z, more) {
   if (!lbData) { setTimeout(() => lbLoad(), 0); return box(h("p", { class: "meta", text: "Reading the Leaderboard…" })); }
   if (String(lbYear()) !== day.slice(0, 4)) return box(h("p", { class: "meta", text: `This visit is in ${day.slice(0, 4)}: type its numbers on the Leaderboard, with ${day.slice(0, 4)} picked.` }));
   const cfg = lbCfg(), roster = cfg.teams.concat(cfg.reviewers || []), teams = lbTruckTeams(day), seen = new Set();
+  const jk = jpByJob() && z.sys && z.job ? `${z.sys}:${z.job}` : "";   // by job: each tech's line for this job only
   // a card only for the technicians on the Leaderboard that month (the others aren't shown); # of techs and "alone on it"
   // still count everyone on the visit
   const all = new Set();
@@ -10915,9 +11000,9 @@ function calJobProd(z, more) {
     const team = teams.find(x => x.name.toLowerCase() === lb.toLowerCase());
     if (!team || seen.has(lb.toLowerCase())) return null;
     seen.add(lb.toLowerCase());
-    return lbTotalCard(team, day);
-  }).filter(Boolean);
-  const ctx = more ? { k: precKey(z), sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean), n: all.size } : null;
+    return team;
+  }).filter(Boolean).map(team => (jk ? jpJobCard(team, day, jk, Math.max(all.size, 1)) : lbTotalCard(team, day)));
+  const ctx = more ? { k: precKey(z), sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean), n: all.size, jk } : null;
   if (ctx && prec.ctx && prec.ctx.k !== ctx.k) precSave(prec.ctx, true);   // another visit's tab: the one left is kept
   prec.ctx = ctx;
   const canRec = ctx && ctx.job && (!apiLevel || apiLevel >= PREC_API);
@@ -10928,12 +11013,14 @@ function calJobProd(z, more) {
   const impSame = lastImp && lastImp.imp.length === ctx.teams.length && lastImp.imp.every(x => ctx.teams.some(t => t.toLowerCase() === x[0].toLowerCase()) && (x[2] || 0) === impRev);
   // the Import button always stays. "✓ Imported" beside it only while the day still shows what was imported (deleted: import it all again)
   const dayT = lbDayDoc(day).t || {};
-  const impThere = !!lastImp && lastImp.imp.every(x => { const t = ctx.teams.find(y => y.toLowerCase() === x[0].toLowerCase()) || x[0], e = lbEntry(dayT[t], LB_TRUCK.length);
+  const impThere = !!lastImp && lastImp.imp.every(x => { const t = ctx.teams.find(y => y.toLowerCase() === x[0].toLowerCase()) || x[0];
+    if (jk) { const l = jpLineOf(day, t, jk); return !!l && (x[2] ? Math.round((l.v || 0) * 100) === Math.round(x[2] * 100) : true); }   // by job: his line is there (with the imported revenue)
+    const e = lbEntry(dayT[t], LB_TRUCK.length);
     return (e[0] || 0) >= (x[1] || 0) && (e[2] || 0) >= (x[2] || 0); });
   const impOk = canRec && recs && ctx.teams.length && (!apiLevel || apiLevel >= PREC_IMP_API);
   const impBtn = !impOk ? [] : [impThere && impSame ? h("span", { class: "jp-imp-done", id: "jpImpDone", text: `✓ Imported ${lbDayText(lastImp.at.slice(0, 10))}, ${fmtTime(new Date(lastImp.at))}` }) : null,
     h("button", { class: "btn small", type: "button", id: "jpImport", disabled: prec.saving, onclick: () => precImport(prec.ctx),
-      title: `Adds this job to ${solo ? "the technician's" : "each technician's"} day: 1 job, Work day 1 (never more than 1 a day), # of techs ${nT}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Imported before: only what's missing or changed.` },
+      title: jk ? `Fills in this job's line for ${solo ? "the technician" : "each technician"}: 1 job, 1 work day, # of techs ${nT}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Again: the same line, with the invoice as it is now.` : `Adds this job to ${solo ? "the technician's" : "each technician's"} day: 1 job, Work day 1 (never more than 1 a day), # of techs ${nT}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Imported before: only what's missing or changed.` },
       !impThere ? `Import this job${solo ? ` · ${precMoney(ctx.cents)}` : ""}`
         : impSame ? "Import again" : `Import again${solo ? `: ${precMoney(((lastImp.imp[0] || [])[2] || 0) * 100)} → ${precMoney(ctx.cents)}` : ""}`)];
   return box(canRec ? h("div", { class: "jp-prec-bar" },
@@ -10942,7 +11029,7 @@ function calJobProd(z, more) {
     last ? precCompare(ctx, last) : null,
     cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", id: "jpProdNone", text: all.size ? "None of this visit's technicians is on the Leaderboard this month." : "No technician on this visit." }),
     h("div", { class: "jp-prod-footrow" },
-      h("p", { class: "meta jp-prod-foot", text: "The numbers save to the Leaderboard as you type. Save keeps a record of them with the invoice as it is now (leaving the job saves it too)." }),
+      h("p", { class: "meta jp-prod-foot", text: jk ? "This job only: each tech's line for it (1 job, 1 work day). Revenue & sales adds up his jobs for the day. The numbers save as you type; Save keeps a record with the invoice as it is now (leaving the job saves it too)." : "The numbers save to the Leaderboard as you type. Save keeps a record of them with the invoice as it is now (leaving the job saves it too)." }),
       jpCanGoRs() ? h("button", { class: "btn small", type: "button", id: "jpGoRs", title: `Leaderboard › Production › Revenue & sales, on ${lbDayText(day)}`, onclick: () => jpGoRs(day) }, "Go to Revenue & sales ›") : null));
 }
 /** Production's "Go to Revenue & sales": the Leaderboard's Revenue & sales on the job's day (the job is left: saved as
@@ -16214,7 +16301,7 @@ const lbJobOpen = {};   // "2026-11-09|Aaron" → the job shown on his card (the
 /** One line for a job in the card's list: "Job 2 · $300 · Add-on $450 · with Oscar (revenue 35% · sales $50)"; a job
  *  to check starts with a warning sign. */
 function lbJobLine(job, i, owner) {
-  const parts = [`${lbJobFlag(job) ? "⚠ " : ""}Job ${i + 1}`];
+  const parts = [`${lbJobFlag(job) ? "⚠ " : ""}Job ${i + 1}${job.jk ? ` (#${String(job.jk).slice(3)})` : ""}`];
   if (lbVal(job.v) != null) parts.push(lbMoney(job.v));
   LB_JOB_SALES.forEach((label, k) => { const v = job.s && lbVal(job.s[k]); if (v) parts.push(`${label} ${lbMoney(v)}`); });
   const p = lbJobParts(job, owner), crew = p.people.slice(1);
@@ -16271,7 +16358,7 @@ const lbDaySales = (day, team) => lbEntry((lbDayDoc(day).s || {})[team], LB_SALE
 const lbCardHead = t => h("div", { class: "lb-card-head" }, h("span", { class: "lb-card-who" }, h("strong", { text: t.name }), t.unit ? h("span", { class: `lb-unit ${t.unit}`, text: t.unit })
   : t.home ? h("span", { class: `lb-unit ${t.home}`, text: `${t.home} · not ranked` }) : h("span", { class: "lb-unit", text: "Not on the board this month" })));
 /** A job with nothing on it yet: no revenue, no sales, nobody who worked with him. */
-const lbJobBlank = j => !lbVal(j && j.v) && !lbJobSale(j) && !((j && j.w) || []).length;
+const lbJobBlank = j => !lbVal(j && j.v) && !lbJobSale(j) && !((j && j.w) || []).length && !(j && j.jk);   // (a job's page's line counts)
 const lbMoneyIn = v => { const t = String(v).replace(/[$,\s]/g, ""); return t === "" ? null : Number.isFinite(Number(t)) && Number(t) >= 0 ? Number(t) : NaN; };
 function lbJobsCard(t, day) {
   const team = t.name, key = day.slice(0, 7);
@@ -31539,7 +31626,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 546;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 547;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

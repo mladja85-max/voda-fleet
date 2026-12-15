@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 300;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 301;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -5354,7 +5354,8 @@ const LB_PARTS = { t: 4, s: 5, r: 1 };   // a truck's day: jobs, work day, reven
 // sales and crew) a busy month can pass 45,000, so the rest goes on in the cells after "by" (each starts with "~").
 const LB_CELL = 45000, LB_MORE = 3;
 const LB_MAX_JSON = LB_CELL * (1 + LB_MORE);
-// A truck's jobs that day ("j": { "Aaron": [job, ...] }), each { v: revenue, s: [up sale, add-on, rugs in plant,
+// A truck's jobs that day ("j": { "Aaron": [job, ...] }), each { v: revenue, jk: the job it's from (typed on that job's
+// page in the app: "st:148500830"), nt: how many techs were on it, s: [up sale, add-on, rugs in plant,
 // additional service] (his sales on that job), w: [{ n: name, r: "tech" | "assistant", p, a, q, b }] (who worked with
 // him), x: how its revenue is split ("e" equally, "p" by each helper's p %, "a" by each helper's a dollars; none: not
 // split), y: how its sales are split ("e", "p" by each helper's q %, "a" by each helper's b dollars of each kind) }.
@@ -5659,6 +5660,9 @@ function lbJobs_(list, owner) {
     const job = { v: money(j.v) };
     const sales = trim([0, 1, 2, 3].map(function (i) { return money(Array.isArray(j.s) ? j.s[i] : null); }));
     if (sales.length) job.s = sales;
+    // typed on a job's page: which job (jk: "st:148500830") and how many techs were on it (nt)
+    if (typeof j.jk === "string" && /^(st|hc):[\w.-]{1,40}$/.test(j.jk)) job.jk = j.jk;
+    if (typeof j.nt === "number" && isFinite(j.nt) && j.nt >= 1 && j.nt <= 20) job.nt = Math.round(j.nt);
     const x = mode(j.x), y = mode(j.y), now = !!(x || y);   // today's format; else the older marks (e, c, d, one p)
     const w = [];
     (Array.isArray(j.w) ? j.w : []).slice(0, LB_MAX_CREW).forEach(function (h) {
