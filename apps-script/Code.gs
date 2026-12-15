@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 289;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 290;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9678,26 +9678,28 @@ const pickHouse_ = v => (/^\s*(\d+)/.exec(String(v || "")) || [])[1] || "";
 const pickName_ = v => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const PICK_CACHE = "pick_out_v1", PICK_CACHE_PART = 90000, PICK_CACHE_MAX = 20;
 /** The last full answer, kept 5 minutes (zipped, in parts: the whole list can be over the cache's 100 KB a key). */
-function pickCacheGet_(C) {
+function pickCacheGet_(C, key) {
+  key = key || PICK_CACHE;
   try {
-    const n = Number(C.get(PICK_CACHE + ":n")) || 0;
+    const n = Number(C.get(key + ":n")) || 0;
     if (!(n > 0 && n <= PICK_CACHE_MAX)) return null;
     const ks = [];
-    for (let i = 0; i < n; i++) ks.push(PICK_CACHE + ":" + i);
+    for (let i = 0; i < n; i++) ks.push(key + ":" + i);
     const got = C.getAll(ks) || {};
     if (!ks.every(function (k) { return typeof got[k] === "string"; })) return null;
     return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(ks.map(function (k) { return got[k]; }).join("")), "application/x-gzip")).getDataAsString());
   } catch (e) { return null; }
 }
-function pickCachePut_(C, out) {
+function pickCachePut_(C, out, key, ttl) {
+  key = key || PICK_CACHE; ttl = ttl || 300;
   try {
     const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(out), "application/json")).getBytes());
     const parts = Math.ceil(b64.length / PICK_CACHE_PART);
     if (!(parts > 0 && parts <= PICK_CACHE_MAX)) return;
     const o = {};
-    for (let i = 0; i < parts; i++) o[PICK_CACHE + ":" + i] = b64.slice(i * PICK_CACHE_PART, (i + 1) * PICK_CACHE_PART);
-    C.putAll(o, 300);
-    C.put(PICK_CACHE + ":n", String(parts), 300);   // last: the parts are all there before it says how many
+    for (let i = 0; i < parts; i++) o[key + ":" + i] = b64.slice(i * PICK_CACHE_PART, (i + 1) * PICK_CACHE_PART);
+    C.putAll(o, ttl);
+    C.put(key + ":n", String(parts), ttl);   // last: the parts are all there before it says how many
   } catch (e) { /* not kept: read again next time */ }
 }
 // "pick up" / "pickup", not a pickup truck ("Haul debris - per pickup truck load": not an equipment pickup)
@@ -9925,6 +9927,106 @@ function pickRead_(req) {
     if (cache) pickCachePut_(cache, only);
     return only;
   }
+  const H = pickHcpSnap_(today, deadline);
+  if (!H.ok) return { ok: false, error: H.error };
+  // each job: picked up, its pickup scheduled, or none (unless cleared); a job not all read yet waits
+  const cl = pickCleared_(pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, false)), items = [], cleared = [], hcpPicked = {}, hcpAll = {};
+  let picked = 0;
+  H.recs.forEach(function (r) {
+    hcpAll[r.j] = r;
+    if (r.p) { picked++; hcpPicked[r.j] = true; return; }
+    if (r.w || !r.it) return;
+    const it = JSON.parse(JSON.stringify(r.it));   // (a copy: the snapshot stays as it is)
+    if (it.st === "sched") { items.push(it); return; }
+    if (cl[r.j]) { cleared.push(Object.assign(it, { st: "clear", by: cl[r.j].by, when: cl[r.j].at, note: cl[r.j].note })); return; }
+    items.push(it);
+  });
+  // ServiceTitan's: an old Housecall Pro job carried on is one job: by its # (kept in ServiceTitan), or moved with a new
+  // # (its last visit up to PICK_MOVED_DAYS before the switch: the same zip, and the same house number or client).
+  // Picked up in either: picked up; a pickup scheduled in either: scheduled (ServiceTitan's first); else ServiceTitan's
+  // line (the latest), with both systems' visits
+  let jobsN = H.recs.length;
+  if (st && !st.error) {
+    const hcpAt = {}, link = {}, taken = {}, info = st.info || {};
+    items.forEach(function (it, i) { hcpAt[it.job] = { list: items, i: i }; });
+    cleared.forEach(function (it, i) { hcpAt[it.job] = { list: cleared, i: i }; });
+    const drop = function (num) { const h = hcpAt[num]; if (h) { h.list[h.i] = null; delete hcpAt[num]; } };
+    const stKeys = st.picked.concat(st.items.map(function (it) { return it.job; }));
+    stKeys.forEach(function (k) { if (hcpAll[k]) { link[k] = k; taken[k] = true; } });
+    // (the zip, house number and client kept for the jobs whose last visit was near the switch: see pickHcp_)
+    H.recs.filter(function (r) { return !taken[r.j] && r.z; }).forEach(function (r) {
+      const zip = r.z, house = r.h || "", name = r.c || "";
+      const hit = stKeys.filter(function (k) {
+        const o = info[k];
+        return !link[k] && o && o.zip === zip && ((house && o.house === house) || (name && o.name === name));
+      }).sort(function (a, b) { return String(info[a].from).localeCompare(String(info[b].from)); })[0];
+      if (hit) { link[hit] = r.j; taken[r.j] = true; }
+    });
+    st.picked.forEach(function (k) { const num = link[k]; if (num) { drop(num); jobsN--; if (!hcpPicked[num]) picked++; } else picked++; });
+    st.items.forEach(function (it) {
+      const num = link[it.job], h = num ? hcpAt[num] : null;
+      if (num) jobsN--;
+      if (num && hcpPicked[num]) return;   // picked up in Housecall Pro
+      if (h && it.st === "none" && h.list[h.i].st === "sched") return;   // Housecall Pro's pickup on the calendar
+      if (h) { it.from = h.list[h.i].from < it.from ? h.list[h.i].from : it.from; it.n += h.list[h.i].n; if (num !== it.job) it.was = "#" + num; drop(num); }
+      if (it.st === "none" && cl[it.job]) cleared.push(Object.assign(it, { st: "clear", by: cl[it.job].by, when: cl[it.job].at, note: cl[it.job].note }));
+      else items.push(it);
+    });
+    for (let i = items.length - 1; i >= 0; i--) if (!items[i]) items.splice(i, 1);
+    for (let i = cleared.length - 1; i >= 0; i--) if (!cleared[i]) cleared.splice(i, 1);
+    items.sort(function (a, b) { return a.last < b.last ? 1 : a.last > b.last ? -1 : 0; });
+    jobsN += st.jobs;
+  }
+  const out = { ok: true, at: new Date().toISOString(), done: !H.fillLeft && !H.waiting, left: { days: H.fillLeft, jobs: H.waiting, visits: H.leftVisits },
+    items: items, cleared: cleared, jobs: jobsN, picked: picked };
+  if (H.fillError) out.fillError = H.fillError;
+  if (st && st.error) out.stErr = { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "jobs" };
+  else if (st) out.st = true;
+  if (out.done && cache) pickCachePut_(cache, out);
+  return out;
+}
+
+/** Housecall Pro's part, kept for the day: in the cache (6 hours) and on the Pickups snapshot tab (all day), so a look
+ *  reads only ServiceTitan's. Not kept or from another day: worked out again (kept only when it's all read). */
+const PICK_HCP_SHEET = "Pickups snapshot", PICK_HCP_CACHE = "pick_hcp_v1", PICK_HCP_CELL = 45000;
+function pickHcpSnap_(today, deadline) {
+  let C = null;
+  try { C = CacheService.getScriptCache(); } catch (e) { C = null; }
+  const key = PICK_HCP_CACHE + ":" + today;
+  if (C) { const c = pickCacheGet_(C, key); if (c && c.ok && c.day === today) return c; }
+  const ss = SpreadsheetApp.getActive(), s = ss.getSheetByName(PICK_HCP_SHEET);
+  if (s && s.getLastRow() >= 2) {
+    try {
+      const v = s.getRange(2, 1, s.getLastRow() - 1, 2).getValues();
+      if (v.every(function (r) { return String(r[0]) === "day " + today; })) {
+        const snap = JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(v.map(function (r) { return String(r[1]); }).join("")), "application/x-gzip")).getDataAsString());
+        if (snap && snap.ok && snap.day === today) { if (C) pickCachePut_(C, snap, key, 21600); return snap; }
+      }
+    } catch (e) { /* worked out again */ }
+  }
+  const h = pickHcp_(today, deadline);
+  if (h.ok && !h.fillLeft && !h.waiting) {
+    try {
+      const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(h), "application/json")).getBytes()), parts = [];
+      for (let i = 0; i < b64.length; i += PICK_HCP_CELL) parts.push(["day " + today, b64.slice(i, i + PICK_HCP_CELL)]);
+      withLock_(function () {
+        let t = ss.getSheetByName(PICK_HCP_SHEET);
+        if (!t) { t = ss.insertSheet(PICK_HCP_SHEET); t.getRange(1, 1, 1, 2).setValues([["Day", "Housecall Pro's part (zipped)"]]).setFontWeight("bold"); t.setFrozenRows(1); }
+        if (t.getLastRow() > 1) t.getRange(2, 1, t.getLastRow() - 1, 2).clearContent();
+        t.getRange(2, 1, parts.length, 2).setNumberFormat("@").setValues(parts);
+      });
+    } catch (e) { /* kept in the cache at least */ }
+    if (C) pickCachePut_(C, h, key, 21600);
+  }
+  return h;
+}
+/** Housecall Pro's part of Equipment to pick up: every Restoration job, read from the Revenue and Pickups tabs and Housecall
+ *  Pro (its line items, addresses). Housecall Pro isn't used any more (ServiceTitan from the switch on), so this is worked
+ *  out once a day (the morning run, or the first look) and kept (pickHcpSnap_). → { ok, day, recs: [{ j (job #), l (last
+ *  visit), p: 1 picked up | w: 1 not all read | it: { …its line, st: "sched" | "none" }, z, h, c (zip, house number,
+ *  client: to match a job moved to ServiceTitan) }], fillLeft, fillError, waiting, leftVisits } */
+function pickHcp_(today, deadline) {
+  const tz = Session.getScriptTimeZone();
   let V = pickVisits_();
   const fill = pickFill_(today, V.read, deadline - 60000);
   if (fill.error && fill.error !== "too_many" && !Object.keys(V.visits).length) return { ok: false, error: fill.error };
@@ -9985,78 +10087,39 @@ function pickRead_(req) {
     add.forEach(function (line, k) { rows[line[0]].row = start + k; });
   });
   if (failed && !put.length && want.length && !jobs.some(function (g) { return g.visits.every(function (v) { return rows[v.id]; }); })) return { ok: false, error: hcpErr };
-  // each job: picked up, its pickup scheduled, or none (unless cleared); a job not all read yet waits
-  const cl = pickCleared_(pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, false)), items = [], cleared = [], hcpPicked = {}, hcpAll = {};
-  let picked = 0, waiting = 0, leftVisits = 0;
+  // each job: picked up, its pickup scheduled, none (cleared or not: told when it's read), or not all read yet
+  const cut = stFrom_(), since = cut ? new Date(new Date(cut + "T12:00:00Z").getTime() - PICK_MOVED_DAYS * 864e5).toISOString().slice(0, 10) : "9999";
+  const recs = [];
+  let waiting = 0, leftVisits = 0;
   jobs.forEach(function (g) {
-    hcpAll[g.job] = g;
-    const first = g.visits[0], last = g.visits[g.visits.length - 1];
+    const first = g.visits[0], last = g.visits[g.visits.length - 1], rec = { j: g.job, l: g.last };
+    recs.push(rec);
     const it = { job: g.job, id: last.id, client: last.client || first.client, proj: first.proj, from: first.day, last: last.day, ws: last.ws, n: g.visits.length };
     const kept = g.visits.filter(function (v) { return rows[v.id]; });
-    Object.defineProperty(it, "aid", { value: (kept[kept.length - 1] || last).id, enumerable: false });   // whose address (a visit on the Pickups tab)
+    rec.a = (kept[kept.length - 1] || last).id;   // whose address (a visit on the Pickups tab)
+    rec.g = g;
     const pv = g.visits.filter(function (v) { return rows[v.id] && rows[v.id].p; });
     if (pv.length) {
       const pk = pv[pv.length - 1];
       // picked up: that visit finished, or its day went by (the pickup service on a visit gone by: it was picked up,
-      // whatever its status says: In progress, an invoice sent; Housecall Pro isn't kept up any more, and the days kept
-      // on the Revenue tab aren't read again)
-      if (unsentDone_(pk.ws) || (pk.day && pk.day < today)) { picked++; hcpPicked[g.job] = true; return; }
+      // whatever its status says: In progress, an invoice sent; Housecall Pro isn't kept up any more)
+      if (unsentDone_(pk.ws) || (pk.day && pk.day < today)) { rec.p = 1; return; }
       it.st = "sched"; it.pick = { day: pk.day, id: pk.id, inv: pk.inv, item: rows[pk.id].item, ws: pk.ws };
-      items.push(it); return;
+      rec.it = it; return;
     }
     const unread = g.visits.filter(function (v) { return !rows[v.id]; }).length;
-    if (unread) { waiting++; leftVisits += unread; return; }
-    if (cl[g.job]) { cleared.push(Object.assign(it, { st: "clear", by: cl[g.job].by, when: cl[g.job].at, note: cl[g.job].note })); return; }
-    it.st = "none"; items.push(it);
+    if (unread) { waiting++; leftVisits += unread; rec.w = 1; return; }
+    it.st = "none"; rec.it = it;
   });
-  // ServiceTitan's: an old Housecall Pro job carried on is one job: by its # (kept in ServiceTitan), or moved with a new
-  // # (its last visit up to PICK_MOVED_DAYS before the switch: the same zip, and the same house number or client).
-  // Picked up in either: picked up; a pickup scheduled in either: scheduled (ServiceTitan's first); else ServiceTitan's
-  // line (the latest), with both systems' visits
-  let jobsN = jobs.length;
-  if (st && !st.error) {
-    const hcpAt = {}, link = {}, taken = {}, info = st.info || {};
-    items.forEach(function (it, i) { hcpAt[it.job] = { list: items, i: i }; });
-    cleared.forEach(function (it, i) { hcpAt[it.job] = { list: cleared, i: i }; });
-    const drop = function (num) { const h = hcpAt[num]; if (h) { h.list[h.i] = null; delete hcpAt[num]; } };
-    const stKeys = st.picked.concat(st.items.map(function (it) { return it.job; }));
-    stKeys.forEach(function (k) { if (hcpAll[k]) { link[k] = k; taken[k] = true; } });
-    const since = (function (d) { return new Date(new Date(d + "T12:00:00Z").getTime() - PICK_MOVED_DAYS * 864e5).toISOString().slice(0, 10); })(stFrom_());
-    jobs.filter(function (g) { return !taken[g.job] && g.last >= since; }).forEach(function (g) {
-      const zips = g.visits.map(function (v) { return v.zip; }).filter(String), zip = zips[zips.length - 1] || "";
-      if (!zip) return;
-      const kv = g.visits.filter(function (v) { return rows[v.id] && rows[v.id].addr; }), house = kv.length ? pickHouse_(rows[kv[kv.length - 1].id].addr) : "";
-      const name = pickName_(g.visits[g.visits.length - 1].client || g.visits[0].client);
-      const hit = stKeys.filter(function (k) {
-        const o = info[k];
-        return !link[k] && o && o.zip === zip && ((house && o.house === house) || (name && o.name === name));
-      }).sort(function (a, b) { return String(info[a].from).localeCompare(String(info[b].from)); })[0];
-      if (hit) { link[hit] = g.job; taken[g.job] = true; }
-    });
-    st.picked.forEach(function (k) { const num = link[k]; if (num) { drop(num); jobsN--; if (!hcpPicked[num]) picked++; } else picked++; });
-    st.items.forEach(function (it) {
-      const num = link[it.job], h = num ? hcpAt[num] : null;
-      if (num) jobsN--;
-      if (num && hcpPicked[num]) return;   // picked up in Housecall Pro
-      if (h && it.st === "none" && h.list[h.i].st === "sched") return;   // Housecall Pro's pickup on the calendar
-      if (h) { it.from = h.list[h.i].from < it.from ? h.list[h.i].from : it.from; it.n += h.list[h.i].n; if (num !== it.job) it.was = "#" + num; drop(num); }
-      if (it.st === "none" && cl[it.job]) cleared.push(Object.assign(it, { st: "clear", by: cl[it.job].by, when: cl[it.job].at, note: cl[it.job].note }));
-      else items.push(it);
-    });
-    for (let i = items.length - 1; i >= 0; i--) if (!items[i]) items.splice(i, 1);
-    for (let i = cleared.length - 1; i >= 0; i--) if (!cleared[i]) cleared.splice(i, 1);
-    items.sort(function (a, b) { return a.last < b.last ? 1 : a.last > b.last ? -1 : 0; });
-    jobsN += st.jobs;
-  }
   // the listed jobs' addresses (their last visit's): read once, kept on the Pickups tab ("–": none in Housecall Pro)
-  const noAddr = items.concat(cleared).filter(function (it) { return rows[it.aid] && rows[it.aid].row && !rows[it.aid].addr; }).slice(0, PICK_ADDR_MAX), got = [];
+  const noAddr = recs.filter(function (r) { return r.it && rows[r.a] && rows[r.a].row && !rows[r.a].addr; }).slice(0, PICK_ADDR_MAX), got = [];
   for (let k = 0; k < noAddr.length && Date.now() < deadline + 20000; k += HCP_PAR * 6) {
     const part = noAddr.slice(k, k + HCP_PAR * 6);
-    hcpGetAll_(part.map(function (it) { return { path: "/jobs/" + encodeURIComponent(it.aid) }; })).forEach(function (r, j) {
+    hcpGetAll_(part.map(function (r) { return { path: "/jobs/" + encodeURIComponent(r.a) }; })).forEach(function (r, j) {
       if (!r || (r.error && r.status !== 404)) return;
       const job = r.error ? null : (r.data && (r.data.job || r.data)) || null;
-      rows[part[j].aid].addr = pickAddr_(job) || "–";
-      got.push(part[j].aid);
+      rows[part[j].a].addr = pickAddr_(job) || "–";
+      got.push(part[j].a);
     });
   }
   if (got.length) withLock_(function () {
@@ -10064,14 +10127,21 @@ function pickRead_(req) {
     if (String(s.getRange(1, PICK_COLS.length).getValue()) !== "Address") s.getRange(1, 1, 1, PICK_COLS.length).setValues([PICK_COLS]).setFontWeight("bold");   // a tab made before addresses
     got.forEach(function (id) { s.getRange(rows[id].row, PICK_COLS.length).setValue(rows[id].addr); });
   });
-  items.concat(cleared).forEach(function (it) { const a = rows[it.aid] && rows[it.aid].addr; if (a && a !== "–") it.addr = a; });
-  const out = { ok: true, at: new Date().toISOString(), done: !fill.left && !waiting, left: { days: fill.left, jobs: waiting, visits: leftVisits },
-    items: items, cleared: cleared, jobs: jobsN, picked: picked };
-  if (fill.error) out.fillError = fill.error;
-  if (st && st.error) out.stErr = { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "jobs" };
-  else if (st) out.st = true;
-  if (out.done && cache) pickCachePut_(cache, out);
-  return out;
+  // what's kept: its line's address; and to match a job moved to ServiceTitan with a new # (its last visit near the switch)
+  recs.forEach(function (r) {
+    const g = r.g, ad = rows[r.a] && rows[r.a].addr;
+    if (r.it && ad && ad !== "–") r.it.addr = ad;
+    if (g.last >= since) {
+      const zips = g.visits.map(function (v) { return v.zip; }).filter(String), zip = zips[zips.length - 1] || "";
+      if (zip) {
+        const kv = g.visits.filter(function (v) { return rows[v.id] && rows[v.id].addr; });
+        r.z = zip; r.h = kv.length ? pickHouse_(rows[kv[kv.length - 1].id].addr) : "";
+        r.c = pickName_(g.visits[g.visits.length - 1].client || g.visits[0].client);
+      }
+    }
+    delete r.g; delete r.a;
+  });
+  return { ok: true, day: today, recs: recs, fillLeft: fill.left, fillError: fill.error || "", waiting: waiting, leftVisits: leftVisits };
 }
 /** { jobs: ["26519"], on (No pickup needed) | off (back on the list), note } → { ok, cleared: [job #] }. */
 function pickClear_(req) {
@@ -10587,6 +10657,12 @@ function hcpMorning() {
       if (left() < 30e3) return { ok: true, stage: "pc" };
       try { pcBase_(tz); } catch (e) { /* built at the first look */ }
     }
+    st.stage = "pick"; delete st.err; save();
+  }
+  // Equipment to pick up: Housecall Pro's part worked out for the day, so the first look reads only ServiceTitan's
+  if (st.stage === "pick") {
+    if (left() < 120e3) return { ok: true, stage: "pick" };
+    try { pickHcpSnap_(today, Date.now() + Math.min(PICK_BUDGET_MS, left() - 80e3)); } catch (e) { /* worked out at the first look */ }
     st.stage = "done"; st.at = new Date().toISOString(); delete st.err; save();
   }
   return { ok: true, stage: st.stage, read: st.n };
