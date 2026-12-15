@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 303;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 304;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9271,7 +9271,7 @@ function cashRead_(req) {
   const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
   const from = String(req.from || ""), to = String(req.to || "");
   if (!ok(from) || !ok(to) || to < from) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cashr3_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
+  const C = CacheService.getScriptCache(), ck = "cashr4_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
     [cashStamp_(), hcpAmAt_(), from, to, String(req.jf || ""), String(req.jt || "")].join("|"))).slice(0, 22);
   // (a year's answer is often over the cache's 100 KB a key: zipped, in parts)
   const out = pickCacheGet_(C, ck) || (function () { const o = cashReadNow_(req, from, to); pickCachePut_(C, o, ck, 1800); return o; })();
@@ -9309,6 +9309,9 @@ function cashReadNow_(req, from, to) {
   // a payment recorded in both systems (while payments go into both, to close what's owed in each): counted once
   const dd = stOn ? cashDedup_(items, cut) : { items: items, dups: [] };
   items = dd.items.filter(function (x) { return x[0] >= from && x[0] <= to; });
+  // a Housecall Pro payment with no client (the job read before its name was there): the name from Housecall Pro now
+  const noName = items.filter(function (x) { return !x[5] && !/^st-/.test(String(x[6])); }).map(function (x) { return String(x[6]); });
+  if (noName.length) { const nm = cashNames_(noName); items.forEach(function (x) { if (!x[5] && nm[x[6]]) x[5] = nm[x[6]]; }); }
   items.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : b[1] - a[1]; });
   const out = { ok: true, items: items, dups: dd.dups.filter(function (x) { return x[0] >= from && x[0] <= to; }), left: cashToRead_(jobs, have, Date.now(), false).length, at: at ? new Date(at).toISOString() : "",
     stAt: stAt ? new Date(stAt).toISOString() : "", stFrom: stFromNow,
@@ -9384,6 +9387,27 @@ function cashAddrs_(ids) {
   }
   return out;
 }
+/** Housecall Pro jobs' clients ({ id: name }), for payments read with none: kept 6 hours; 25 at a time. */
+function cashNames_(ids) {
+  const out = {}, C = CacheService.getScriptCache(), need = [];
+  ids.filter(function (x, i, a) { return a.indexOf(x) === i; }).forEach(function (id) {
+    let v = null;
+    try { v = C.get("ccli_" + id); } catch (e) { v = null; }
+    if (v != null) out[id] = v; else if (/^[A-Za-z0-9_-]{4,80}$/.test(id)) need.push(id);
+  });
+  const ask = need.slice(0, 25);
+  if (ask.length && hcpKey_()) {
+    try {
+      hcpGetAll_(ask.map(function (id) { return { path: "/jobs/" + encodeURIComponent(id), query: {} }; })).forEach(function (r, i) {
+        if (r.error) return;
+        const n = hcpClient_(r.data || {});
+        out[ask[i]] = n;
+        try { C.put("ccli_" + ask[i], n, 21600); } catch (e) { /* read again */ }
+      });
+    } catch (e) { /* no names */ }
+  }
+  return out;
+}
 /** items [day paid, cents, department, job day, invoice #, client, job id] → { items: each payment once, dups: the ones
  *  left out, [...item, the system kept ("hc"/"st"), the cents kept, its invoice #, why ("invoice", "name", "address")] }. */
 function cashDedup_(items, cut) {
@@ -9419,6 +9443,7 @@ function cashDedup_(items, cut) {
     used["s" + p.si] = used["h" + p.hi] = true;
     const s = items[p.si], x = items[p.hi], jobDay = x[3] || s[3], keepH = !cut || !jobDay || jobDay < cut;
     const gone = keepH ? s : x, kept = keepH ? x : s;
+    if (!kept[5] && gone[5]) kept[5] = gone[5];   // no client on the one kept: the other system's
     drop[keepH ? p.si : p.hi] = true;
     dups.push(gone.concat([keepH ? "hc" : "st", kept[1], kept[4], p.why]));
   });
