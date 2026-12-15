@@ -242,7 +242,7 @@ button { font: inherit; color: inherit; }
 .layout { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 1280px) {
   .layout { grid-template-columns: minmax(0, 1fr) 320px; }
-  .aside.stick { position: sticky; top: 74px; }   /* only when it fits in the window (stickFit): taller, it scrolls with the page */
+  .aside.stick { position: sticky; top: calc(var(--top-h, 74px) + 12px); }   /* only when it fits in the window (stickFit): taller, it scrolls with the page */
   .how-bottom { display: none; }
 }
 @media (max-width: 1279px) { .aside { display: none; } }
@@ -720,6 +720,11 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 
 /* ---- Trucks | Supplies switch ---- */
 .views { display: flex; gap: 4px; padding: 4px; margin-bottom: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 13px; box-shadow: var(--shadow); width: fit-content; max-width: 100%; }
+/* a computer: the tabs (Leaderboard, Operations…) stay in view under the top bar while the page scrolls (a band of the
+   page's color around them, so what scrolls under doesn't show through the gap) */
+@media (min-width: 761px) {
+  .views { position: sticky; top: calc(var(--bar-h, 74px) + 8px); z-index: 29; box-shadow: var(--shadow), 0 -9px 0 8px var(--bg); }
+}
 .view-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 20px; border-radius: 9px;
   font-family: var(--font-display); font-weight: 700; font-size: 1.15rem; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .view-btn svg { width: 19px; height: 19px; flex: none; }
@@ -14579,8 +14584,12 @@ $("viewAttendance").addEventListener("click", () => setTab("attendance"));
 $("viewRevenue").addEventListener("click", () => setTab("revenue"));
 $("viewEstimates").addEventListener("click", () => setTab("estimates"));
 // the bar at the top's height, so panels that stay in view while scrolling sit just under it
-(() => { const bar = document.querySelector(".topbar"), set = () => document.documentElement.style.setProperty("--top-h", `${bar ? bar.offsetHeight : 74}px`);
-  set(); if (bar && window.ResizeObserver) new ResizeObserver(set).observe(bar); else addEventListener("resize", set); })();
+// (and the tabs under it, when they stay in view too: a computer)
+(() => { const bar = document.querySelector(".topbar"), tabs = document.getElementById("views"), set = () => {
+    const b = bar ? bar.offsetHeight : 74, t = tabs && tabs.offsetHeight && getComputedStyle(tabs).position === "sticky" ? tabs.offsetHeight + 8 : 0;
+    document.documentElement.style.setProperty("--bar-h", `${b}px`);
+    document.documentElement.style.setProperty("--top-h", `${b + t}px`); };
+  set(); if (window.ResizeObserver) { const ro = new ResizeObserver(set); if (bar) ro.observe(bar); if (tabs) ro.observe(tabs); } addEventListener("resize", set); })();
 $("viewRepairs").addEventListener("click", () => setTab("repairs"));
 $("viewMarketing").addEventListener("click", () => setTab("marketing"));
 $("viewContractors").addEventListener("click", () => setTab("contractors"));
@@ -31707,7 +31716,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 550;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 551;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
