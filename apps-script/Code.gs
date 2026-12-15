@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 310;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 311;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8263,14 +8263,15 @@ function finderFile_(req) {
    Pro's from their own link) and zipped. Up to ZIP_PART_MAX of files a zip and ZIP_TIME_MS of reading: the rest are
    "left" and the app asks again for them (a second zip). ---- */
 const ZIP_PART_MAX = 30 * 1024 * 1024, ZIP_TIME_MS = 240000, ZIP_FILES_MAX = 200;
-/** { files: [[sys, id, name, url]] } → { ok, data (the zip, base64), name, n, done: [i], left: [i], skipped: [[i, why]] }. */
+/** { files: [[sys, id, name, url]], each } → { ok, data (the zip, base64), n, done: [i], left: [i], skipped: [[i, why]] };
+ *  each: no zip, every file as it is: files: [[name, mime, base64]]. */
 function finderZip_(req) {
   const list = (Array.isArray(req.files) ? req.files : []).slice(0, ZIP_FILES_MAX);
   if (!list.length) return { ok: false, error: "bad_request" };
   const t0 = Date.now(), blobs = [], done = [], left = [], skipped = [], used = {};
   let size = 0;
   const nameOf = function (n) {   // safe and once: "photo.jpg", "photo (2).jpg"
-    let x = String(n || "file").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 120) || "file";
+    let x = String(n || "file").split("/").pop().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 120) || "file";
     if (used[x.toLowerCase()]) { const m = /^(.*?)(\.[^.]*)?$/.exec(x); let i = 2; while (used[(m[1] + " (" + i + ")" + (m[2] || "")).toLowerCase()]) i++; x = m[1] + " (" + i + ")" + (m[2] || ""); }
     used[x.toLowerCase()] = true;
     return x;
@@ -8299,6 +8300,7 @@ function finderZip_(req) {
     done.push(i);
   }
   if (!blobs.length) return { ok: true, n: 0, done: done, left: left, skipped: skipped };
+  if (req.each) return { ok: true, n: blobs.length, files: blobs.map(function (b) { return [b.getName(), b.getContentType ? b.getContentType() : "", Utilities.base64Encode(b.getBytes())]; }), done: done, left: left, skipped: skipped };
   const zip = Utilities.zip(blobs, "files.zip");
   return { ok: true, n: blobs.length, data: Utilities.base64Encode(zip.getBytes()), done: done, left: left, skipped: skipped };
 }

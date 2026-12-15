@@ -11193,7 +11193,7 @@ function calJobFiles(d, z, V, key) {
 }
 /* ---- Photos & files on a job's page: pick some (the box on each, as Housecall Pro) or none, then Download: the ones
    picked, or all of them shown, in a zip (read by the script; more than 30 MB: a second zip). ---- */
-const ZIP_API = 310;
+const ZIP_API = 310, ZIP_EACH_API = 311;
 const jpFileKey = f => `${f[0]}:${f[1]}`;
 function jpFileTile(f, order, pick) {
   const t = findTile(f, order), k = jpFileKey(f), on = pick.has(k);
@@ -11211,7 +11211,7 @@ function jpFilesBar(list, pick, d) {
     h("button", { class: "linkish", type: "button", id: "jpFilesAll", onclick: () => { if (n === list.length) pick.clear(); else list.forEach(f => pick.add(jpFileKey(f))); calJobDraw(); } }, n === list.length ? "Unselect all" : "Select all"),
     h("button", { class: "btn small primary", type: "button", id: "jpFilesDl", disabled: !!busy, onclick: go }, busy || (n ? `⬇ Download ${n}` : `⬇ Download all ${list.length}`)));
 }
-/** The files in a zip (or a few: 30 MB each), downloaded: "<client> - #<job> - files.zip". */
+/** The files downloaded, each as itself (not zipped), read 30 MB at a time. An older script: in a zip. */
 async function jpFilesZip(files, d) {
   if (calJob.zipBusy || !files.length) return;
   let rest = files.map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]), part = 0, got = 0, skipped = 0;
@@ -11220,10 +11220,18 @@ async function jpFilesZip(files, d) {
     while (rest.length) {
       part++;
       calJob.zipBusy = `Preparing ${rest.length} file${rest.length === 1 ? "" : "s"}…${part > 1 ? ` (zip ${part})` : ""}`; calJobDraw();
-      const r = await api("finderZip", { files: rest }, 330000);
+      const each = !apiLevel || apiLevel >= ZIP_EACH_API;
+      const r = await api("finderZip", Object.assign({ files: rest }, each ? { each: true } : {}), 330000);
       if (!r || !r.ok) throw new Error(titanErr(r || {}));
       skipped += (r.skipped || []).length;
-      if (r.data && r.n) {
+      if (Array.isArray(r.files)) {   // each file by itself (a moment between them: the browser keeps them all)
+        for (const [name, mime, data] of r.files) {
+          const b = atob(data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+          downloadFile(name, a, mime || "application/octet-stream");
+          got++;
+          await new Promise(res => setTimeout(res, 250));
+        }
+      } else if (r.data && r.n) {
         const b = atob(r.data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
         downloadFile(`${base}${part > 1 || (r.left || []).length ? ` (${part})` : ""}.zip`, a, "application/zip");
         got += r.n;
@@ -11232,7 +11240,7 @@ async function jpFilesZip(files, d) {
       if (!left.length || !r.n) break;
       rest = left;
     }
-    toast(`${got} file${got === 1 ? "" : "s"} downloaded${part > 1 ? ` in ${part} zips` : ""}${skipped ? ` · ${skipped} couldn't be (too big or not read: open them in ServiceTitan)` : ""}`);
+    toast(`${got} file${got === 1 ? "" : "s"} downloaded${part > 1 && !(!apiLevel || apiLevel >= ZIP_EACH_API) ? ` in ${part} zips` : ""}${skipped ? ` · ${skipped} couldn't be (too big or not read: open them in ServiceTitan)` : ""}`);
   } catch (e) { toast(`Couldn't download them: ${e.message || e}`); }
   calJob.zipBusy = "";
   if ($("jobPg")) calJobDraw();
@@ -31851,7 +31859,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 558;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 559;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
