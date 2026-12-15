@@ -3459,7 +3459,10 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-body { flex: 1; overflow: auto; padding: 0 20px 30px; }
 .jp-tabs { display: flex; gap: 2px; overflow-x: auto; background: #fff; margin: 0 -20px 16px; padding: 0 20px; border-bottom: 1px solid #e3e5e8; position: sticky; top: 0; z-index: 2; }
 .jp-tab { border: 0; border-bottom: 3px solid transparent; background: none; font: inherit; padding: 8px 14px 6px; cursor: pointer; text-align: left; display: grid; gap: 1px; color: #3c4043; white-space: nowrap; }
-.jp-tab.on { border-bottom-color: #1d4ed8; } .jp-tday { font-size: 12px; } .jp-tnum { font-size: 11px; color: #5f6368; display: flex; gap: 6px; align-items: center; }
+.jp-tab.on { border-bottom-color: #1d4ed8; }
+.jp-etab { border-right: 1px solid #e3e5e8; margin-right: 6px; } .jp-etab .jp-tday { font-weight: 700; color: #0f7b3e; } .jp-epill { font-style: normal; }
+.jp-efrom { margin-bottom: 16px; border-left: 4px solid #0f7b3e; } .jp-efhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .jp-efacts { margin-left: auto; display: flex; gap: 6px; }
+.jp-efwho { margin: 8px 0; } .jp-eftbl td { padding: 6px 8px; border-top: 1px solid #eceff1; } .jp-eftbl td.n { text-align: right; font-variant-numeric: tabular-nums; } .jp-tday { font-size: 12px; } .jp-tnum { font-size: 11px; color: #5f6368; display: flex; gap: 6px; align-items: center; }
 .jp-pill { font-size: 10px; font-weight: 500; border-radius: 3px; padding: 1px 6px; background: #e8f0fe; color: #1d4ed8; } .jp-pill.ok { background: #e6f4ea; color: #137333; } .jp-pill.x { background: #f1f3f4; color: #5f6368; }
 .jp-pill.hold { background: #fef7e0; color: #b06000; } .jp-pill.d { background: #fce8e6; color: #c5221f; }
 .jp-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; max-width: 1500px; margin: 0 auto; }
@@ -10824,6 +10827,24 @@ function calNoteAt(v) {
   const t = new Date(/T\d/.test(x) && !/(Z|[+-]\d{2}:?\d{2})$/.test(x) ? x.replace(/(\.\d{3})\d+$/, "$1") + "Z" : x);
   return isNaN(t) ? null : t;
 }
+/** The estimate a job came from, opened from its tab: when and where it was, who went out to estimate it, each estimate
+ *  on it (sold / open / dismissed, how much, who sold it and when); its own page here (another job) and ServiceTitan. */
+function jpEstFromEl(EF, d, ev) {
+  const stw = { s: "Sold", o: "Open", d: "Dismissed" }, cls = { s: "ok", o: "", d: "x" };
+  const where = EF.how === "here" ? "Built on this job" : EF.how === "project" ? "On another job of this project" : "Its own estimate visit";
+  const other = EF.job !== String(d.job || "");
+  return h("section", { class: "jp-card jp-efrom", id: "jpEstFrom" },
+    h("div", { class: "jp-efhead" }, h("h3", { class: "jp-h" }, calIco("e"), `Estimate · ${EF.day ? lbDayText(EF.day) : "–"}`),
+      h("span", { class: "meta", text: [`#${EF.num}`, EF.type, where].filter(Boolean).join(" · ") }),
+      h("span", { class: "jp-efacts" },
+        other ? h("button", { class: "btn small primary", type: "button", id: "jpEstOpen", onclick: () => calJobOpen(["st", "", EF.job, d.custId || ev[3] || "", "", "", d.client || ev[6] || "", EF.type || "Estimate", EF.techs || [], "", "j", ev[11] || "", EF.num]) }, "Open the estimate ›") : null,
+        h("a", { class: "btn small", href: titanJobUrl(EF.job), target: titanTarget(), rel: "noopener noreferrer" }, "Open in ServiceTitan ↗"))),
+    h("p", { class: "jp-efwho" }, h("b", { text: "On the estimate: " }), (EF.techs || []).length ? EF.techs.join(", ") : h("span", { class: "meta", text: "nobody assigned on its visit" })),
+    (EF.ests || []).length ? h("table", { class: "jp-tbl jp-eftbl" }, h("tbody", null, EF.ests.map(e => h("tr", null,
+      h("td", { text: e.name }), h("td", null, h("i", { class: "jp-pill " + (cls[e.st] || ""), text: stw[e.st] || e.st })),
+      h("td", { class: "n", text: lbCash((e.cents || 0) / 100) }),
+      h("td", { class: "meta", text: e.st === "s" ? `sold${e.soldBy ? ` by ${e.soldBy}` : ""}${e.soldAt ? ` · ${lbDayText(e.soldAt)}` : ""}` : e.made ? `made ${lbDayText(e.made)}` : "" }))))) : h("p", { class: "meta", text: "No estimate built on it." }));
+}
 async function calJobOpen(ev, fresh) {
   calHoverOff(true);
   if (!ev || ev[10] === "n") return;
@@ -11345,7 +11366,13 @@ function calJobDraw() {
     }
     const mmddyy = x => (x ? `${x.slice(5, 7)}/${x.slice(8, 10)}/${x.slice(2, 4)}` : "–");
     const pill = st => { const c = findVisitCls(st); return h("span", { class: `jp-pill ${c}`, text: findVisitWord(st).replace(/^✓ /, "") }); };
-    const tabs = V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, V.map((x, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
+    // the estimate it came from: a tab before the first visit; it opens a card (who went out, what was sold)
+    const EF = !est && d.estFrom && d.estFrom.job ? d.estFrom : null, efOpen = !!(EF && calJob.efOpen === key);
+    const efTab = EF ? h("button", { type: "button", class: "jp-tab jp-etab" + (efOpen ? " on" : ""), id: "jpEstTab", "aria-expanded": String(efOpen), title: "The estimate this job came from",
+      onclick: () => { calJob.efOpen = efOpen ? "" : key; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Estimate${EF.day ? ` · ${mmddyy(EF.day)}` : ""}` }),
+      h("span", { class: "jp-tnum" }, `#${EF.num}`, " ", h("i", { class: "jp-pill ok jp-epill", text: (EF.ests || []).some(e => e.st === "s") ? "Sold" : "Estimate" }))) : null;
+    const efCard = efOpen ? jpEstFromEl(EF, d, ev) : null;
+    const tabs = V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, V.map((x, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
       onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: mmddyy(x.day) }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
@@ -11459,7 +11486,7 @@ function calJobDraw() {
     const prod = !est && jobProdOn() ? calJobProd(z, { jobs: V.map(x => String(x.job || "")).filter(Boolean),
       first: String((V.filter(x => x.job).sort((a, b) => String(a.day || "").localeCompare(String(b.day || "")))[0] || {}).job || ""), cents: z.cents || sub, proj: P.cents || z.cents || sub,
       lines: ls.map(l => [`${l.code ? l.code + " " : ""}${l.name || ""}`.trim().slice(0, 120), l.qty == null || l.qty === "" ? null : Number(l.qty), Math.round(l.c || 0)]) }) : null;
-    body = h("div", { class: "jp-body" }, tabs,
+    body = h("div", { class: "jp-body" }, tabs, efCard,
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, who, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
         bookCard, ...[].concat(work), prod, notes,
         calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || "")))));
@@ -31746,7 +31773,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 555;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 556;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
