@@ -7947,6 +7947,7 @@ function startApp() {
   renderSync();
   renderAll();
   refresh(true).then(() => pump());
+  setTimeout(calJobReopen, 0);   // a job page that was open before a reload: back where it was
 }
 
 /* ---------- rendering ---------- */
@@ -11385,7 +11386,26 @@ function calActEl(sys, job) {
     a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
       h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item (or what changed), or when the invoice was emailed and to whom: only its History screen does.` })) : null);
 }
-function calJobClose() { const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; }   // (shut: a read landing after it was closed doesn't open it again)
+/* the job page open in this window, kept over a reload (Ctrl+Shift+R, an update): opened again where it was (its visit
+   tab, or the estimate's page). This window only (sessionStorage); closing the page forgets it. */
+const K_JOB_OPEN = "voda.jobOpen";
+function calJobKeepOpen() {
+  try {
+    if (!calJob.ev || calJob.shut) { sessionStorage.removeItem(K_JOB_OPEN); return; }
+    const b = calJob.back;
+    sessionStorage.setItem(K_JOB_OPEN, JSON.stringify({ ev: calJob.ev, key: calJob.key, vi: calJob.vi[calJob.key] || 0,
+      back: b ? { job: b.job, key: b.key, ev: b.ev, EF: b.EF, V: b.V, vi: calJob.vi[b.key] || 0 } : null }));
+  } catch (e) { /* not kept */ }
+}
+function calJobReopen() {
+  let o = null;
+  try { o = JSON.parse(sessionStorage.getItem(K_JOB_OPEN) || "null"); } catch (e) { o = null; }
+  if (!o || !Array.isArray(o.ev) || $("jobPg")) return;
+  if (o.key) calJob.vi[o.key] = o.vi || 0;
+  if (o.back && Array.isArray(o.back.ev)) { calJob.back = { job: o.back.job, key: o.back.key, ev: o.back.ev, EF: o.back.EF, V: o.back.V || [] }; calJob.vi[o.back.key] = o.back.vi || 0; }
+  calJobOpen(o.ev);
+}
+function calJobClose() { const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 /** While a job's page is read: what the Calendar already knows of the visit, at once (its day and time, done or not,
  *  the client, address and phone, who's on it, its summary); the invoice, line items and the rest come in when read. */
@@ -11593,6 +11613,7 @@ function calJobDraw() {
   }
   // (Esc: the document's own listener — a photo open over the page closes first, the page stays)
   const pg = h("div", { class: "jobpg hub-ov", id: "jobPg", role: "dialog", "aria-label": `${word} ${num}` }, bar, body);
+  calJobKeepOpen();
   if (old) old.replaceWith(pg); else document.body.appendChild(pg);
   const nb = pg.querySelector(".jp-body"); if (nb && top) nb.scrollTop = top;
   if (!old) setTimeout(() => { const x = $("jpClose"); if (x) x.focus({ preventScroll: true }); }, 0);
@@ -31890,7 +31911,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 564;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 565;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
