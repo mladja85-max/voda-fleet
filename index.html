@@ -3533,6 +3533,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-info { gap: 12px; } .jp-info-i { display: grid; gap: 4px; } .jp-info-i + .jp-info-i { border-top: 1px solid var(--line); padding-top: 10px; } .jp-booked { align-content: start; }   /* Field tech status, Booked beside it */ .jp-bk-how { margin: 6px 0 0; font-size: 12.5px; }
 .jp-plist { display: grid; gap: 8px; } .jp-pay { display: grid; gap: 1px; border-bottom: 1px solid #f1f3f4; padding-bottom: 6px; } .jp-prow { display: flex; justify-content: space-between; gap: 8px; }
 .jp-pays.paid { background: #e8f0fe; border: 1.5px solid #1a73e8; } .jp-pays.paid .jp-h, .jp-pays.paid .jp-pdue { color: #174ea6; } .jp-pays.paid .jp-pay { border-color: #c6dafc; }
+.jp-pays.later > p.meta, .jp-pays.later .jp-pdue { color: var(--muted, #5f6368); }
 .jp-pays.owed { background: #fce8e6; border: 1.5px solid #d93025; } .jp-pays.owed .jp-h, .jp-pays.owed .jp-pdue, .jp-pays.owed > p.meta { color: #a50e0e; } .jp-pays.owed .jp-pay { border-color: #f6c7c3; }
 :root[data-theme="dark"] .jp-pays.paid { background: rgba(26, 115, 232, .16); border-color: #669df6; } :root[data-theme="dark"] .jp-pays.paid .jp-h, :root[data-theme="dark"] .jp-pays.paid .jp-pdue { color: #8ab4f8; }
 :root[data-theme="dark"] .jp-pays.owed { background: rgba(217, 48, 37, .16); border-color: #ee675c; } :root[data-theme="dark"] .jp-pays.owed .jp-h, :root[data-theme="dark"] .jp-pays.owed .jp-pdue, :root[data-theme="dark"] .jp-pays.owed > p.meta { color: #f28b82; }
@@ -10840,6 +10841,12 @@ function calNoteAt(v) {
 /** An estimate made at the address (no visit): what happened to it, newest first — made, sent / opened by the client
  *  (ServiceTitan's report), sold, the job made from it. ServiceTitan's own history of it (edits, each email, follow-ups)
  *  isn't in what its API gives. */
+// a visit's money is only due once the work is done (Completed, or a finish time); before that (scheduled, on hold,
+// canceled, rescheduled) the invoice's balance is what will be due, not what's owed
+const jpVisitDone = x => !!(x && (x.done || /complet|^done$|finished/i.test(String(x.st || ""))));
+const jpDueNow = x => x && x.due > 0 && jpVisitDone(x) ? x.due : 0;
+const jpDueLater = x => x && x.due > 0 && !jpVisitDone(x) ? x.due : 0;
+const jpLaterWord = x => /cancel/i.test(String(x && x.st || "")) ? "job canceled" : "once the job is done";
 const jpWhen = iso => { const t = new Date(iso); return isNaN(t) ? "" : `${lbDayText(calDayOf(iso))} · ${fmtTime(t)}`; };
 function jpEstOnlyAct(EO, d) {
   const how = (d.options || []).map(o => o.how || ""), rows = [];
@@ -11517,16 +11524,16 @@ function calJobDraw() {
       // an estimate: sent to the client or not (as the Calendar's Estimates not sent tells it), blue once sent
       est && d.estSent !== undefined ? h("div", { id: "jpEstStep", style: "display:contents" }, step("d", "Estimate", `#${num || "–"}\n${d.estSent === "y" ? `sent${d.estHow && d.estHow !== "marked sent" ? ` · ${d.estHow}` : ""}` : d.estSent === "n" ? "not sent" : "not known yet"}`, d.estSent === "y", d.estSent === "n" ? "notsent" : "")) : null,
       est ? null : step("d", "Invoice", z.invNum ? `#${z.invNum}${sentKnown ? (sent ? "\nsent" : "\nnot sent") : ""}` : "", !!z.inv && (!sentKnown || sent)),
-      est ? null : step("a", "Pay", z.inv ? (z.due > 0 ? `Due ${money(z.due)}` : z.cents ? ["Paid", pays.length ? `${pays[pays.length - 1][0]} · ${pays[pays.length - 1][2] ? lbDayText(pays[pays.length - 1][2]) : ""}` : ""].filter(Boolean).join("\n") : "") : "", !!(z.inv && z.cents && !z.due), z.inv && z.due > 0 ? "owed" : ""));   // Pay: blue when paid in full, red while money is due (as Payments)
+      est ? null : step("a", "Pay", z.inv ? (jpDueLater(z) ? `${money(z.due)}\n${jpLaterWord(z)}` : z.due > 0 ? `Due ${money(z.due)}` : z.cents ? ["Paid", pays.length ? `${pays[pays.length - 1][0]} · ${pays[pays.length - 1][2] ? lbDayText(pays[pays.length - 1][2]) : ""}` : ""].filter(Boolean).join("\n") : "") : "", !!(z.inv && z.cents && !z.due), z.inv && jpDueNow(z) ? "owed" : ""));   // Pay: blue when paid in full, red while money is due (as Payments)
     // how it was paid: each payment's way (Zelle, Credit Card, Check…), amount, day, its reference (never a card or account #)
     // paid in full: blue; money still due: red; no invoice (or nothing to pay): as it was
-    const payCls = !z.inv ? "" : z.due > 0 ? " owed" : z.cents ? " paid" : "";
+    const payCls = !z.inv ? "" : jpDueLater(z) ? " later" : z.due > 0 ? " owed" : z.cents ? " paid" : "";
     const payBox = est ? null : h("section", { class: "jp-card jp-pays" + payCls, id: "jpPays" }, h("h3", { class: "jp-h" }, calIco("a"), "Payments"),
       pays.length ? h("div", { class: "jp-plist" }, pays.map(p => h("div", { class: "jp-pay" },
           h("div", { class: "jp-prow" }, h("b", { text: p[0] }), h("b", { class: "jp-pamt", text: money(p[1]) })),
           h("small", { class: "meta", text: [p[2] ? lbDayText(p[2]) : "", p[3], p[4]].filter(Boolean).join(" · ") }))),
-        h("div", { class: "jp-prow jp-pdue" }, h("span", { text: z.due > 0 ? "Still due" : "Paid in full" }), h("b", { class: z.due > 0 ? "jp-due" : "", text: z.due > 0 ? money(z.due) : "" })))
-      : h("p", { class: "meta", text: d.paysErr ? `They couldn't be read (${titanErr({ error: d.paysErr })}).` : !z.inv ? "No invoice yet." : z.due > 0 ? `None yet · ${money(z.due)} due` : z.cents ? "Paid (how isn't listed)." : "None." }));
+        h("div", { class: "jp-prow jp-pdue" }, h("span", { text: jpDueLater(z) ? `Left · ${jpLaterWord(z)}` : z.due > 0 ? "Still due" : "Paid in full" }), h("b", { class: jpDueNow(z) ? "jp-due" : "", text: z.due > 0 ? money(z.due) : "" })))
+      : h("p", { class: "meta", text: d.paysErr ? `They couldn't be read (${titanErr({ error: d.paysErr })}).` : !z.inv ? "No invoice yet." : jpDueLater(z) ? `Nothing due yet · ${money(z.due)} ${/cancel/i.test(String(z.st || "")) ? "on the invoice, job canceled" : "will be due once the job is done"}` : z.due > 0 ? `None yet · ${money(z.due)} due` : z.cents ? "Paid (how isn't listed)." : "None." }));
     // who booked it, when, and for how much (the amount quoted in the summary, or the line items put on before the first
     // appointment); the total now beside it
     // who booked this visit and when (each visit of a project: its own); the sold estimate: this visit's own, else the
@@ -11592,13 +11599,14 @@ function calJobDraw() {
           d.estJob && o.id ? h("a", { class: "jp-inum jp-estlink", href: titanHref(`estimate/${o.id}`), target: titanTarget(), rel: "noopener noreferrer", text: "Open in ServiceTitan ↗" }) : null),
         linesEl(findInvLines(o.lines || [])), o.msg ? h("div", { class: "jp-ldesc", text: o.msg }) : null, money3("Total", money(o.cents), "jp-tot")))
       : [h("section", { class: "jp-card", id: "jpInv" }, h("h3", { class: "jp-h" }, "Invoice ", z.inv ? h("a", { href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", class: "jp-inum", text: `#${z.invNum || z.num}` }) : h("span", { class: "meta", text: "not yet" }),
-            z.due > 0 ? h("span", { class: "jp-pill d", text: `Due ${money(z.due)}` }) : z.inv && z.cents ? h("span", { class: "jp-pill ok", text: "Paid" }) : null,
+            jpDueLater(z) ? h("span", { class: "jp-pill x", id: "jpDueLater", text: `${money(z.due)} ${jpLaterWord(z) === "job canceled" ? "· job canceled" : "due when done"}` }) : z.due > 0 ? h("span", { class: "jp-pill d", text: `Due ${money(z.due)}` }) : z.inv && z.cents ? h("span", { class: "jp-pill ok", text: "Paid" }) : null,
             sentKnown && !sent ? h("span", { class: "jp-pill x", id: "jpNotSent", text: "Not sent" }) : null),
           mHas && mi !== vi && !(z.cents || sub) ? h("button", { type: "button", class: "jp-moneyat", id: "jpMoneyAt", onclick: () => { calJob.vi[key] = mi; calJobDraw(); } },
             `This visit's invoice is $0 · ${money(V[mi].cents)} is on #${V[mi].num || V[mi].invNum || "–"} (${mmddyy(V[mi].day)}) ›`) : null,
           h("h4", { class: "jp-sub", text: "Line items" }), linesEl(ls, saleFor),
-          h("div", { class: "jp-sums" }, money3("Subtotal", money(sub)), z.cents && Math.abs(z.cents - sub) > 1 ? money3("Tax & discounts", money(z.cents - sub)) : null, money3("Total", money(z.cents || sub), "jp-tot"), z.inv ? money3("Amount due", money(z.due), z.due > 0 ? "jp-due" : "") : null)),
-        V.length > 1 ? h("p", { class: "meta jp-proj", text: `All ${V.length} visits: ${money(P.cents)}${P.due ? ` · due ${money(P.due)}` : ""}` }) : null];
+          h("div", { class: "jp-sums" }, money3("Subtotal", money(sub)), z.cents && Math.abs(z.cents - sub) > 1 ? money3("Tax & discounts", money(z.cents - sub)) : null, money3("Total", money(z.cents || sub), "jp-tot"), z.inv ? (jpDueLater(z) ? money3("Due once the job is done", money(z.due)) : money3("Amount due", money(z.due), z.due > 0 ? "jp-due" : "")) : null)),
+        V.length > 1 ? h("p", { class: "meta jp-proj", text: (() => { const now = V.reduce((t, x) => t + jpDueNow(x), 0), later = V.reduce((t, x) => t + jpDueLater(x), 0), rest = Math.max(0, (P.due || 0) - now - later);
+          return `All ${V.length} visits: ${money(P.cents)}${now + rest ? ` · due ${money(now + rest)}` : ""}${later ? ` · ${money(later)} once the work is done` : ""}`; })() }) : null];
     const notes = h("section", { class: "jp-card", id: "jpNotes" }, h("h3", { class: "jp-h", text: "Private notes" }),
       (d.notes || []).length ? d.notes.map(n => { const t = calNoteAt(n[1]); return h("div", { class: "jp-note" }, n[0] || t ? h("small", { class: "meta" }, n[0] ? h("b", { class: "jp-note-by", text: n[0] }) : null, n[0] && t ? " · " : "", t ? `${lbDayText(calDayOf(t.toISOString()))} · ${fmtTime(t)}` : "") : null, h("div", { text: n[2] })); })
         : h("p", { class: "meta", text: "No notes." }));
@@ -31919,7 +31927,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 566;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 567;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
