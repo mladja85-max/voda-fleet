@@ -11557,6 +11557,24 @@ function calTap(d, ev) {
 /** Edit assignment for the picked visits (as in Housecall Pro's Bulk actions): add someone to each, take someone off
  *  each, or swap one for another where they're on; then review what changes. Shown on the calendar as planned:
  *  saving it to ServiceTitan needs its Write access (not on yet). */
+/** People in Housecall Pro's order (its Schedule's columns: d.hcOrder, as Housecall Pro lists its employees); the same
+ *  person by the whole name, else the first name and the last name's first letter, else a first name only one has.
+ *  Anyone not there: after them, A to Z. */
+function calOrd(d) {
+  const list = (d && Array.isArray(d.hcOrder) ? d.hcOrder : []).map(n => String(n).toLowerCase().replace(/\s+/g, " ").trim());
+  const memo = new Map();
+  const at = n => {
+    if (memo.has(n)) return memo.get(n);
+    const l = String(n).toLowerCase().replace(/\s+/g, " ").trim(), w = l.split(" "), f = w[0], li = (w[w.length - 1] || "")[0] || "";
+    let i = list.indexOf(l);
+    if (i < 0) i = list.findIndex(x => { const y = x.split(" "); return y[0] === f && w.length > 1 && y.length > 1 && (y[y.length - 1] || "")[0] === li; });
+    if (i < 0) { const fs = list.map((x, k) => [x.split(" ")[0], k]).filter(x => x[0] === f); if (fs.length === 1) i = fs[0][1]; }
+    const v = i < 0 ? 1e6 : i;
+    memo.set(n, v);
+    return v;
+  };
+  return (a, b) => at(a) - at(b) || String(a).localeCompare(String(b));
+}
 function calEdit(d) {
   const picked = (d.ev || []).filter(ev => titanCal.pick.has(calKey(ev)));
   if (!picked.length) return;
@@ -11691,7 +11709,7 @@ function renderTitanCal(box) {
   const dept = titanCal.dept, unitOf = t => (d && d.unit && d.unit[t]) || "";
   const evDepts = ev => { const u = calTechs(ev).map(unitOf).filter(Boolean); return u.length ? u : /clean/i.test(ev[15] || "") ? ["c"] : /resto|water|mold|fire/i.test(ev[15] || "") ? ["r"] : []; };
   const techOk = t => !dept || !unitOf(t) || unitOf(t) === dept;
-  const all = (d ? d.ev || [] : []).filter(ev => (titanCal.breaks || ev[10] !== "n") && (!dept || evDepts(ev).includes(dept))), techs = [...new Set(all.flatMap(calTechs))].filter(techOk).sort();   // meals and time off: only when asked (⚙)
+  const all = (d ? d.ev || [] : []).filter(ev => (titanCal.breaks || ev[10] !== "n") && (!dept || evDepts(ev).includes(dept))), techs = [...new Set(all.flatMap(calTechs))].filter(techOk).sort(calOrd(d));   // meals and time off: only when asked (⚙)
   for (const t of [...titanCal.who]) if (!techs.includes(t)) titanCal.who.delete(t);
   const who = titanCal.who;   // the people picked (none: all)
   const isOpen = ev => ev[10] !== "n" && !calTechs(ev).length;   // a visit no technician is on (planned ones count as they're planned)
@@ -11753,7 +11771,7 @@ function renderTitanCal(box) {
     const hStart = Math.max(0, Math.min(6, ...mins.map(m => Math.floor(m / 60)))), hEnd = Math.min(24, Math.max(20, ...mins.map(m => Math.ceil(m / 60))));
     const wd = x => new Date(`${x}T12:00:00`).getDay();
     const cols = titanCal.view === "day"
-      ? (who.size ? [...who].sort() : [...new Set(list.filter(ev => calDayOf(ev[4]) === r.from).flatMap(calTechs))].filter(techOk).sort()).map(t => ({ head: [h("i", { class: "cal-dot", style: `background:${tcol(t)}` }), t], today: false, has: ev => calDayOf(ev[4]) === r.from && calTechs(ev).includes(t) }))
+      ? (who.size ? [...who].sort(calOrd(d)) : [...new Set(list.filter(ev => calDayOf(ev[4]) === r.from).flatMap(calTechs))].filter(techOk).sort(calOrd(d))).map(t => ({ head: [h("i", { class: "cal-dot", style: `background:${tcol(t)}` }), t], today: false, has: ev => calDayOf(ev[4]) === r.from && calTechs(ev).includes(t) }))
         .concat(list.some(ev => calDayOf(ev[4]) === r.from && !calTechs(ev).length) ? [{ head: "Not assigned", today: false, has: ev => calDayOf(ev[4]) === r.from && !calTechs(ev).length }] : [])
       : days.map(x => ({ head: [h("small", { text: new Date(`${x}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" }) }), h("b", { text: x.slice(8) })], today: x === today, off: wd(x) === 0, has: ev => calDayOf(ev[4]) === x }));
     body = cols.length ? h("div", { class: "lb-scroll cal-wrap" + (titanCal.view === "day" ? " byt" : "") }, calGrid(d, cols, list, hStart, hEnd)) : h("p", { class: "meta", text: "Nothing on the calendar that day." });
@@ -31717,7 +31735,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 552;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 553;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
