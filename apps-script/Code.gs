@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 306;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 307;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -12560,7 +12560,7 @@ function estWhoRead_(k, cut, force) {
 /** A ServiceTitan estimate row as the report has it: who made its estimate (r[21]: the sold one's, else the first one
  *  made; as named in Employees when one person there has that name; In charge when no technician is on a visit) and
  *  each estimate's status (r[27]): Sold
- *  as it is; emailed or viewed online: "emailed", "viewed online" (sent); the report has it, neither: "not emailed" (not
+ *  as it is; viewed online (the client opened it), else emailed: "viewed online", "emailed" (sent); the report has it, neither: "not emailed" (not
  *  sent); not in the report (or it has no Email Sent column): ServiceTitan's own word (sent, as every built one counted
  *  before the report). Dismissed or
  *  deleted ones left out of the statuses while one isn't. An estimate visit with nothing built: as it was. */
@@ -12573,7 +12573,7 @@ function estWhoApply_(r, who, roster) {
   r[27] = use.map(function (o) {
     const w = who[idOf(o)];
     if (o[6] || o[2] === "approved" || !w || w.mail === null) return String(o[3] || "");   // (no Email Sent column: as before)
-    return w.mail ? "emailed" : w.viewed ? "viewed online" : "not emailed";
+    return w.viewed ? "viewed online" : w.mail ? "emailed" : "not emailed";   // (opened by the client says more than emailed: both sent)
   }).join(", ");
   const order = use.slice().sort(function (a, b) { return (b[2] === "approved" ? 1 : 0) - (a[2] === "approved" ? 1 : 0) || (String(a[7] || "") < String(b[7] || "") ? -1 : String(a[7] || "") > String(b[7] || "") ? 1 : 0); });
   let by = "";
