@@ -7837,7 +7837,7 @@ function showSignIn(message, mode) {
 }
 
 function signOut(message) {
-  session = null; store.del(K_SESSION); loaded = false; trucks = [];
+  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); titanCal.data = {}; loaded = false; trucks = [];
   lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
@@ -10469,7 +10469,28 @@ const CAL_SVG = {
 const calIco = k => { const x = h("span", { class: "ce-ico", "aria-hidden": "true" }); x.innerHTML = `<svg viewBox="0 0 24 24" fill="${k === "n" ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${CAL_SVG[k]}</svg>`; return x; };
 const calHr = hh => `${hh % 12 || 12}${hh % 24 < 12 ? "am" : "pm"}`;
 const CAL_VIEWS = [["day", "Day"], ["week", "Week"], ["mf", "Monday–Friday"], ["month", "Month"]];
-const titanCal = Object.assign({ view: "week", breaks: false, dept: "" }, store.get(K_TITAN_CAL) || {}, { by: "emp", day: "", data: {}, busy: "", err: "", who: new Set(), whoOpen: false, ns: "", bulk: false, pick: new Set(), plan: new Map() });
+const titanCal = Object.assign({ view: "week", breaks: false, dept: "" }, store.get(K_TITAN_CAL) || {}, { by: "emp", day: "", data: {}, busy: "", err: "", who: new Set(), whoOpen: false, ns: "", bulk: false, pick: new Set(), plan: new Map(), pre: "" });
+/* The calendar shows at once: the last weeks read are kept on this device (the newest CAL_KEEP_N; signing out clears
+   them) and drawn straight away, marked "stored", while they're read again; the next week is read ahead. */
+const K_TITAN_CAL_D = "voda.titanCalData", CAL_KEEP_N = 4;
+(() => { const k = store.get(K_TITAN_CAL_D); if (k && typeof k === "object") for (const [key, d] of Object.entries(k)) if (d && d.ok && Array.isArray(d.ev)) titanCal.data[key] = Object.assign(d, { stored: true }); })();
+function calKeep() {
+  const all = Object.entries(titanCal.data).filter(([, d]) => d && d.ok && !d.stored).sort((a, b) => (b[1].got || 0) - (a[1].got || 0)).slice(0, CAL_KEEP_N);
+  const prev = store.get(K_TITAN_CAL_D) || {}, keep = {};
+  for (const [k, d] of all) keep[k] = d;
+  for (const [k, d] of Object.entries(prev)) if (Object.keys(keep).length < CAL_KEEP_N && !keep[k] && d && d.ok) keep[k] = d;
+  store.set(K_TITAN_CAL_D, keep);
+}
+/** The week after r (Week and Monday–Friday): read quietly, so the › arrow shows it at once. */
+async function calReadAhead(r) {
+  if (titanCal.view === "day" || titanCal.view === "month" || titanCal.pre || titanCal.busy) return;
+  const day = lbAddDays(r.from, 7), from = day, to = lbAddDays(day, 6), key = `${from}_${to}`, have = titanCal.data[key];
+  if (have && !have.stored && Date.now() - (have.got || 0) < CAL_STALE * 5) return;
+  titanCal.pre = key;
+  try { const d = await api("titanCal", { from, to }, 120000); if (d && d.ok) { titanCal.data[key] = Object.assign(d, { got: Date.now() }); calKeep(); } } catch (e) { /* read when it's shown */ }
+  titanCal.pre = "";
+  if (titanOn() && calRange().key === key) renderTitan();
+}
 const calKey = ev => `${ev[0]}|${ev[1]}`;
 /** Who's on it: as planned here (Edit assignment, not saved yet), else as it is in its CRM. */
 /** Who's on a visit, the highest ranked first (their role in Employees: Supervisor, Estimator, tech 3, 2, 1, Assistant):
@@ -10490,10 +10511,12 @@ function calRange() {
 }
 async function titanCalLoad(r, fresh) {
   titanCal.busy = r.key; titanCal.err = ""; renderTitan();
-  try { const d = await api("titanCal", { from: r.from, to: r.to, fresh: !!fresh }, 120000); if (d && d.ok) titanCal.data[r.key] = Object.assign(d, { got: Date.now() }); else titanCal.err = titanErr(d); }
+  let got = false;
+  try { const d = await api("titanCal", { from: r.from, to: r.to, fresh: !!fresh }, 120000); if (d && d.ok) { titanCal.data[r.key] = Object.assign(d, { got: Date.now() }); got = true; calKeep(); } else titanCal.err = titanErr(d); }
   catch (e) { titanCal.err = titanDayErr(e); }
   titanCal.busy = "";
   if (titanOn()) renderTitan();
+  if (got && !fresh) setTimeout(() => calReadAhead(r), 400);
 }
 /* ---------------- Address history (Trucks): paste an address, see which truck was there, which days and times ----------------
  * Every truck's GPS stops, back as far as One Step keeps them (3 years); the Google script reads them on a timer. */
@@ -11415,7 +11438,7 @@ function renderTitanCal(box) {
   { const d0 = titanCal.data[calRange().key]; calRankNow = (d0 && d0.rank) || {}; }
   if ($("jobPg")) setTimeout(calJobDraw, 0);   // (its photos read since: drawn again)
   const r = calRange(), d = titanCal.data[r.key], busy = titanCal.busy === r.key, today = lbToday(), phone = window.matchMedia("(max-width: 760px)").matches;
-  if (apiLevel && !busy && !titanCal.busy && !titanCal.err && (!d || (r.to >= today && r.from <= today && Date.now() - (d.got || 0) > CAL_STALE))) setTimeout(() => titanCalLoad(r), 0);
+  if (apiLevel && !busy && !titanCal.busy && titanCal.pre !== r.key && !titanCal.err && (!d || d.stored || (r.to >= today && r.from <= today && Date.now() - (d.got || 0) > CAL_STALE))) setTimeout(() => titanCalLoad(r), 0);
   const save = () => store.set(K_TITAN_CAL, { view: titanCal.view, breaks: titanCal.breaks, dept: titanCal.dept });
   const go = n => {
     const v = titanCal.view, base = titanCal.day || today;
@@ -31428,7 +31451,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 539;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 540;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
