@@ -3243,6 +3243,7 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .ff-tile img { width: 100%; height: 100%; object-fit: cover; } .ff-tile.ff-none img { display: none; }
 .ff-icon { font-weight: 900; font-size: 1.3rem; color: var(--muted); } .ff-vid .ff-icon { font-size: 2rem; color: var(--accent); }
 .ff-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: .68rem; background: rgba(0,0,0,.55); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.ffv { zoom: calc(1 / var(--uiz, 1)); }
 .ffv { position: fixed; inset: 0; height: 100dvh; z-index: 1000; background: rgba(8,12,18,.92); display: grid; grid-template-rows: auto minmax(0, 1fr); touch-action: none; overscroll-behavior: contain; }
 body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .ffv-bar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; color: #fff; flex-wrap: wrap; } .ffv-bar .meta { color: #cbd5e1; } .ffv-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50vw; }
@@ -7058,6 +7059,39 @@ function themeSet(t) {
   if (v) { store.set(K_THEME, v); document.documentElement.setAttribute("data-theme", v); } else { store.del(K_THEME); document.documentElement.removeAttribute("data-theme"); }
   const dark = v === "dark" || (!v && window.matchMedia("(prefers-color-scheme: dark)").matches);
   document.querySelectorAll('meta[name="theme-color"]').forEach(m => { if (!m.dataset.was) m.dataset.was = m.content; m.content = v ? (dark ? "#121a23" : "#ffffff") : m.dataset.was; });
+}
+/* ---------- the app's size on big screens ----------
+   The app is drawn for a window about UIZ_BASE wide. A wider window (a 24", 30" or 40" screen): everything drawn bigger
+   to fill it (Auto), so it's never a narrow column you zoom by hand. Each window works it out from its own width, again
+   when it's resized or moved to another screen. A size picked in Settings is kept for screens about that wide (rounded
+   to UIZ_STEP), on this computer: a 40" and a 21" side by side each keep their own. Phones and tablets: as they are. */
+const K_UIZ = "voda.uiZoom", UIZ_BASE = 1700, UIZ_STEP = 160, UIZ_MAX = 2.5, UIZ_MIN_W = 1300;
+let UIZ = 1;
+const uiZBucket = w => String(Math.round(w / UIZ_STEP) * UIZ_STEP);
+const uiZAuto = w => (w <= UIZ_BASE ? 1 : Math.min(UIZ_MAX, w / UIZ_BASE));
+function uiZoomApply() {
+  const w = window.innerWidth, set = Number((store.get(K_UIZ) || {})[uiZBucket(w)]) || 0;
+  let z = set ? set / 100 : uiZAuto(w);
+  if (z > 1) z = Math.min(z, Math.max(1, w / UIZ_MIN_W));   // (never narrower inside than the computer layout)
+  if (w < 900) z = 1;
+  z = Math.round(z * 100) / 100;
+  if (z === UIZ) return;
+  UIZ = z;
+  document.documentElement.style.zoom = z === 1 ? "" : String(z);
+  document.documentElement.style.setProperty("--uiz", String(z));
+}
+uiZoomApply();
+{ let t = 0; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(uiZoomApply, 120); }); }
+function uiZoomRow() {
+  const w = window.innerWidth, cur = Number((store.get(K_UIZ) || {})[uiZBucket(w)]) || 0, auto = Math.round(uiZAuto(w) * 100);
+  const opts = [0, 90, 100, 110, 125, 150, 175, 200, 250];
+  return h("div", { class: "st-row st-theme", id: "st-uiz", role: "group", "aria-label": "Screen size" },
+    h("span", { class: "st-ttl" }, h("b", { text: "Screen size" }), h("small", { id: "st-uizw", text: `This screen (about ${w} wide) · Auto is ${auto}% · kept for screens this wide on this computer` })),
+    h("select", { id: "st-uizsel", "aria-label": "Screen size", onchange: e => {
+      const all = store.get(K_UIZ) || {}, v = Number(e.target.value) || 0, k = uiZBucket(window.innerWidth);
+      if (v) all[k] = v; else delete all[k];
+      store.set(K_UIZ, all); UIZ = 0; uiZoomApply();
+    } }, opts.map(v => h("option", { value: String(v), selected: v === cur ? "" : null, text: v ? `${v}%` : `Auto (${auto}%)` }))));
 }
 function themeRow() {
   const cur = store.get(K_THEME) || "";
@@ -11301,9 +11335,9 @@ function calHoverOn(d, ev, el) {
       ev[17] && ev[17].length ? row("a", h("span", { class: "ch-tags" }, ev[17].map(t => h("i", { text: t })))) : null,
       ev[15] && !nj ? h("p", { class: "ch-foot", text: `${ev[15]} · ${ev[0] === "hc" ? "Housecall Pro" : "ServiceTitan"}` }) : null);
     document.body.appendChild(card);
-    const b = el.getBoundingClientRect(), w = card.offsetWidth, hh = card.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    const b = el.getBoundingClientRect(), w = card.offsetWidth * UIZ, hh = card.offsetHeight * UIZ, vw = window.innerWidth, vh = window.innerHeight;
     const left = b.right + 8 + w <= vw - 8 ? b.right + 8 : b.left - 8 - w >= 8 ? b.left - 8 - w : Math.max(8, Math.min(vw - w - 8, b.left));
-    card.style.left = `${left}px`; card.style.top = `${Math.max(8, Math.min(vh - hh - 8, b.top))}px`;
+    card.style.left = `${left / UIZ}px`; card.style.top = `${Math.max(8, Math.min(vh - hh - 8, b.top)) / UIZ}px`;   // (UIZ: the app drawn bigger)
   }, 250);
 }
 /** The visit's client in the Hub (ServiceTitan › Clients). */
@@ -11572,7 +11606,7 @@ function titanSubEl() {
     const row = $("titanSub"), b = row && row.querySelector('[aria-selected="true"]');
     if (!b) return;
     const rb = row.getBoundingClientRect(), bb = b.getBoundingClientRect();
-    if (bb.right > rb.right) row.scrollLeft += bb.right - rb.right + 4; else if (bb.left < rb.left) row.scrollLeft -= rb.left - bb.left + 4;
+    if (bb.right > rb.right) row.scrollLeft += (bb.right - rb.right) / UIZ + 4; else if (bb.left < rb.left) row.scrollLeft -= (rb.left - bb.left) / UIZ + 4;
   });
   const findOk = !apiLevel || apiLevel >= FIND_API;
   return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
@@ -13483,6 +13517,7 @@ function openSettings() {
     h("p", { class: "st-grp", text: "Your account" }),
     h("div", { class: "st-list" },
       themeRow(),
+      window.innerWidth >= 900 ? uiZoomRow() : null,
       stRow("st-passrow", "key", "Change passcode", "", openPass),
       passBox,
       stRow("st-out", "out", "Sign out", "", ev => {
@@ -19317,7 +19352,7 @@ function revSrcText(from, to) {
    own scroll, which the wheel only moved with the pointer over it.) */
 const STICK_SEL = ".aside, .est-calls, #revView > .rev-aside, #revView.goal3 > .goal";
 const stickTop = () => (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--top-h")) || 74) + 12;
-function stickFit(el) { const hgt = el.offsetHeight; el.classList.toggle("stick", hgt > 0 && hgt <= innerHeight - stickTop() - 12); }
+function stickFit(el) { const hgt = el.offsetHeight; el.classList.toggle("stick", hgt > 0 && hgt * UIZ <= innerHeight - (stickTop() + 12) * UIZ); }
 const stickRO = window.ResizeObserver ? new ResizeObserver(es => es.forEach(e => stickFit(e.target))) : null;
 const stickSeen = new WeakSet();
 let stickQ = 0;
@@ -20206,7 +20241,7 @@ function dashDragStart(e, k) {
   try { grip.setPointerCapture(e.pointerId); } catch (x) { /* moves still come while the pointer is on it */ }
   const move = ev => {
     if (ev.clientY < 70) scrollBy(0, -14); else if (ev.clientY > innerHeight - 70) scrollBy(0, 14);
-    card.style.transform = `translate(${ev.clientX - x0}px, ${ev.clientY - y0 + scrollY - sy0}px)`;
+    card.style.transform = `translate(${(ev.clientX - x0) / UIZ}px, ${(ev.clientY - y0) / UIZ + scrollY - sy0}px)`;
     const t = [...grid.querySelectorAll(".dash-card")].find(c => { if (c === card) return false; const r = c.getBoundingClientRect(); return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom; }) || null;
     if (t !== over) { if (over) over.classList.remove("drop"); over = t; if (over) over.classList.add("drop"); }
   };
@@ -29369,7 +29404,7 @@ function ofEstEl() {
       const a = sg.getBoundingClientRect(), r = on.map(b => b.getBoundingClientRect());
       let l = Math.min(...r.map(x => x.left)), rt = Math.max(...r.map(x => x.right));
       if (rt - l > a.width) { l = r[r.length - 1].left; rt = r[r.length - 1].right; }
-      sg.scrollLeft += (l + rt) / 2 - (a.left + a.width / 2);
+      sg.scrollLeft += ((l + rt) / 2 - (a.left + a.width / 2)) / UIZ;
     }
     end(); sg.onscroll = end;
   });
@@ -31487,7 +31522,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 544;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 545;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
