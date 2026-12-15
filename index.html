@@ -1750,7 +1750,8 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
   gap: 4px 16px; align-items: center; padding: 10px 14px 8px; border-top: 1px solid var(--line); border-left: 4px solid var(--due); }
 .price-card:first-child { border-top: 0; }
 .price-card.up { border-left-color: var(--ok); }
-.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } #jpProd { --pv: #1f4cc2; padding: 0; overflow: hidden; border: 2px solid var(--pv); border-radius: 14px; display: block; gap: 0; }
+.price-who { grid-area: who; min-width: 0; display: grid; gap: 1px; } .price-amt { grid-area: amt; } .price-tag { grid-area: tag; } #jpPreview { display: grid; gap: 12px; } #jpPreview .jp-pvnote { margin: 0 2px; } #jpPreview .jp-pvname { display: block; font-size: 1.05em; margin: 4px 0 6px; }
+#jpProd { --pv: #1f4cc2; padding: 0; overflow: hidden; border: 2px solid var(--pv); border-radius: 14px; display: block; gap: 0; }
 .jp-prod-band { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; background: linear-gradient(160deg, #2458d6 0%, #163a9c 60%, #0b1d52 100%); color: #fff; padding: 10px 16px; }
 .jp-prod-band .jp-h { color: #fff; margin: 0; display: flex; align-items: center; gap: 8px; } .jp-prod-band .jp-h small { color: rgba(255,255,255,.85); font-weight: 400; font-size: 13px; }
 .jp-prod-band .jp-prod-t { letter-spacing: .06em; text-transform: uppercase; } #jpProd .jp-prod-band .ce-ico { width: 18px; height: 18px; flex: 0 0 18px; display: inline-grid; color: #fff; } .jp-prod-band .ce-ico svg { width: 100%; height: 100%; }
@@ -7837,7 +7838,7 @@ function showSignIn(message, mode) {
 }
 
 function signOut(message) {
-  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); titanCal.data = {}; loaded = false; trucks = [];
+  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
   lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
@@ -10749,11 +10750,12 @@ async function calJobOpen(ev, fresh) {
     const who = { sys, id: ev[3], name: ev[6], street: ev[11] || "" };
     titanF.sel = { key: `cal|${sys}${ev[3]}`, hc: sys === "hc" ? who : null, st: sys === "st" ? who : null, why: [], score: 0 };
   }
+  if (!calJob.data[key]) { const k = store.get(K_CALJOB_D) || {}; if (k[key] && k[key].ok) calJob.data[key] = Object.assign({}, k[key], { stored: true }); }   // (kept on this device: at once)
   calJobDraw();
-  if (calJob.data[key] && !fresh) return;
+  if (calJob.data[key] && !calJob.data[key].stored && !fresh) return;
   calJob.busy = key; delete calJob.err[key]; calJobDraw();
-  try { calJob.data[key] = await api("calJob", { sys, kind, id, fresh: !!fresh }, 120000); }
-  catch (e) { calJob.err[key] = titanDayErr(e); }
+  try { const d = await api("calJob", { sys, kind, id, fresh: !!fresh }, 120000); if (d && d.ok || !calJob.data[key]) calJob.data[key] = d; calJobKeep(key); }
+  catch (e) { if (!calJob.data[key]) calJob.err[key] = titanDayErr(e); }
   calJob.busy = "";
   if (calJob.key === key) calJobDraw();
 }
@@ -11073,6 +11075,34 @@ function calActEl(sys, job) {
 }
 function calJobClose() { const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
+/** While a job's page is read: what the Calendar already knows of the visit, at once (its day and time, done or not,
+ *  the client, address and phone, who's on it, its summary); the invoice, line items and the rest come in when read. */
+function calJobPreview(ev, word) {
+  const t = x => { const v = x ? new Date(x) : null; return v && !isNaN(v) ? v.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : ""; };
+  const day = ev[4] ? calDayOf(ev[4]) : "", done = ev[9] === "c";
+  const step = (ico, label, sub, on) => h("div", { class: "jp-step" + (on ? " on" : "") }, h("i", { class: "jp-sico" }, calIco(ico)), h("b", { text: label }), h("small", { text: sub || "" }));
+  const tel = String(ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = ev[20] || ev[11] || "", techs = (Array.isArray(ev[8]) ? ev[8] : []).filter(Boolean);
+  return h("div", { id: "jpPreview" },
+    h("div", { class: "jp-card jp-steps" }, step("c", "Schedule", [day ? lbDayText(day) : "", [t(ev[4]), t(ev[5])].filter(Boolean).join(" – ")].filter(Boolean).join("\n"), !!day),
+      step("t", "OMW", "", done), step("j", "Start", "", done), step("n", "Finish", done ? "Done" : "", done)),
+    h("p", { class: "loading jp-pvnote", text: `Reading the ${word === "Estimate" ? "estimate" : "invoice"}, line items and activity…` }),
+    h("section", { class: "jp-card" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), h("b", { class: "jp-pvname", text: ev[6] || "–" }),
+      addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
+      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), h("a", { href: `tel:${digits}`, title: "Call", "aria-label": "Call" }, calIco("p")), h("a", { href: `sms:${digits}`, title: "Text", "aria-label": "Text" }, calIco("m"))) : null),
+    techs.length ? h("section", { class: "jp-card" }, h("h3", { class: "jp-h", text: "Field tech" }), techs.map(n => h("div", { class: "jp-line", text: n }))) : null,
+    ev[16] ? h("section", { class: "jp-card" }, h("h3", { class: "jp-h", text: "Summary" }), h("p", { class: "jp-line", text: ev[16] })) : null);
+}
+/* The last job pages opened are kept on this device (signing out clears them): one opened again shows at once, then is
+   read again (a page is kept 5 minutes by the script, so that's quick). */
+const K_CALJOB_D = "voda.calJobData", CALJOB_KEEP_N = 15;
+function calJobKeep(key) {
+  const d = calJob.data[key];
+  if (!d || !d.ok || d.stored) return;
+  const all = store.get(K_CALJOB_D) || {};
+  all[key] = Object.assign({}, d, { got: Date.now() });
+  const keep = Object.entries(all).sort((a, b) => (b[1].got || 0) - (a[1].got || 0)).slice(0, CALJOB_KEEP_N);
+  try { store.set(K_CALJOB_D, Object.fromEntries(keep)); } catch (e) { /* the device is full: not kept */ }
+}
 function calJobDraw() {
   const ev = calJob.ev, key = calJob.key;
   if (!ev) return;
@@ -11089,7 +11119,7 @@ function calJobDraw() {
       h("button", { class: "jp-x", type: "button", id: "jpClose", "aria-label": "Close", onclick: calJobClose }, "✕")));
   let body;
   if (!d || !d.ok) body = h("div", { class: "jp-body" }, err ? h("p", { class: "dlg-err", text: err }) : d && !d.ok ? h("p", { class: "dlg-err", text: `It couldn't be read: ${titanErr(d)}` })
-    : h("p", { class: "loading", text: `Reading the ${word.toLowerCase()}, its visits and line items…` }));
+    : calJobPreview(ev, word));
   else {
     const P = d.proj && Array.isArray(d.proj.visits) && d.proj.visits.length ? d.proj : { visits: [{ sys: d.sys, job: d.job, num: d.num, inv: d.id, invNum: d.num, day: d.day, days: d.visits || [], st: d.status, win: "", omw: "", arr: "", done: "", on: 0, techs: [], cents: d.cents, due: d.due, lines: d.lines, cur: true }] };
     const V = P.visits, cur0 = Math.max(0, V.findIndex(z => z.cur));
@@ -31457,7 +31487,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 543;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 544;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

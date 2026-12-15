@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 298;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 299;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6773,7 +6773,7 @@ function finderInvoice_(req) {
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
   const cache = CacheService.getScriptCache(), ck = "finv_" + sys + "_" + id;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
-  PRE_ = {};
+  if (!req.keepPre) PRE_ = {};   // (a job's page asked for its reads already: kept)
   const tz = Session.getScriptTimeZone(), out = sys === "hc" ? finderHcInvoice_(id, tz) : finderStInvoice_(id, tz);
   if (out.ok) { try { out.proj = sys === "hc" ? finderHcProject_(out, tz) : finderStProject_(out, tz); } catch (e) { out.proj = null; } delete out._j; }   // every visit of it
   if (out.ok) { out.at = new Date().toISOString(); try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* only a speed-up */ } }
@@ -6855,6 +6855,8 @@ function calPays_(out, tz) {
   const how = function (t) { t = String(t || "").replace(/_/g, " ").trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) : "Payment"; };
   if (out.sys === "st") {
     const k = titanKeys_();
+    fetchMix_([{ sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { ids: ids.join(","), pageSize: 50, page: 1 } },
+      { sys: "st", path: "/accounting/v2/tenant/{tenant}/payments", query: { appliedToInvoiceIds: ids.join(","), pageSize: 100, active: "Any", page: 1 } }], k);
     const iv = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { ids: ids.join(","), pageSize: 50 }, k, 1);
     if (!iv.error) iv.list.forEach(function (x) { if (x && x.id != null && (invSentStOk_(x) || kept[invSentSt_(x.id)])) out.sent[String(x.id)] = true; });
     ids.forEach(function (i) { if (kept[invSentSt_(i)]) out.sent[i] = true; });
@@ -6932,6 +6934,8 @@ function finderStProject_(cur, tz) {
     pre.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: j.id, pageSize: 50, page: 1 } },
       { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: j.id, pageSize: 20, page: 1 } },
       { sys: "st", path: "/payroll/v2/tenant/{tenant}/jobs/" + j.id + "/timesheets", query: { pageSize: 100, page: 1 } });
+    if (jobs.length > 1) pre.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + j.id + "/history", query: {} },   // (each visit's Booked, read below)
+      { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: j.id, pageSize: 50, active: "Any", page: 1 } });
   });
   fetchMix_(pre, k);
   const people = titanPeople_(k, false), apptOf = {};
@@ -7193,15 +7197,15 @@ function calHcNotes_(n) {
 function calJob_(req) {
   const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "", kind = req.kind === "e" ? "e" : "j", id = String(req.id || "");
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "cjob3_" + sys + kind + "_" + id;
-  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const cache = CacheService.getScriptCache(), ck = "cjob4_" + sys + kind + "_" + id;
+  if (!req.fresh) { const c = pickCacheGet_(cache, ck); if (c && c.ok) return c; }   // (a big job's page is over 100 KB: zipped, in parts)
   const tz = Session.getScriptTimeZone();
   let out;
   if (sys === "hc" && kind === "e") out = calHcEstimate_(id, tz);
   else if (sys === "hc") out = finderInvoice_({ sys: "hc", id: id, fresh: !!req.fresh });
   else out = calStJob_(id, tz, !!req.fresh);
   if (out && out.ok && !(sys === "hc" && kind === "e")) { try { calPays_(out, tz); } catch (e) { out.paysErr = "read"; } }
-  if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* only a speed-up */ } }
+  if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); pickCachePut_(cache, out, ck, FIND_KEEP_S); }
   return out;
 }
 function calStJob_(id, tz, fresh) {
@@ -7211,12 +7215,27 @@ function calStJob_(id, tz, fresh) {
   const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + id, {}, k);
   if (jr.error) return { ok: false, error: jr.error };
   const j = jr.data || {};
-  fetchMix_([{ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", query: { pageSize: 50, page: 1 } },{ sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: id, pageSize: 20, page: 1 } },
-    { sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", query: { pageSize: 50, page: 1 } }], k);
+  const tp = {}; let tt = Date.now();
+  const lap = function (n) { tp[n] = Date.now() - tt; tt = Date.now(); };
+  // everything the page reads about this job, asked for side by side (each read below finds its answer here): it was
+  // one read after another (about 15 s for a job of a project)
+  const pid = j.projectId != null && String(j.projectId) !== "0" ? String(j.projectId) : "";
+  fetchMix_([{ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", query: { pageSize: 50, page: 1 } }, { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: id, pageSize: 20, page: 1 } },
+    { sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", query: { pageSize: 50, page: 1 } },
+    { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "Any", page: 1 } },
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: id, pageSize: 100, page: 1 } },
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: id, pageSize: 50, page: 1 } },
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + id + "/history", query: {} },
+    { sys: "st", path: "/payroll/v2/tenant/{tenant}/jobs/" + id + "/timesheets", query: { pageSize: 100, page: 1 } }]
+    .concat(pid ? [{ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { projectId: pid, pageSize: 100, page: 1 } }] : []), k);
+  PRE_[preKey_("st", "/jpm/v2/tenant/{tenant}/jobs/" + id, {})] = jr;
+  lap("first");
   const iv = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { jobId: id, pageSize: 20 }, k, 1);
   const inv = iv.error ? null : iv.list.filter(function (v) { return v && v.job && String(v.job.id) === id && v.active !== false; })[0];
+  // its invoice by id (as the invoice's page reads it), with the rest
+  if (inv) fetchMix_([{ sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { pageSize: 200, ids: String(inv.id), page: 1 } }], k);
   let out;
-  if (inv) out = finderInvoice_({ sys: "st", id: String(inv.id), fresh: fresh });
+  if (inv) { out = finderInvoice_({ sys: "st", id: String(inv.id), fresh: fresh, keepPre: true }); lap("invoice"); }
   else {   // no invoice yet: the job by itself, and its project's visits
     const cr = j.customerId != null ? titanGet_("/crm/v2/tenant/{tenant}/customers/" + j.customerId, {}, k) : { error: "none" };
     const lr = j.locationId != null ? titanGet_("/crm/v2/tenant/{tenant}/locations/" + j.locationId, {}, k) : { error: "none" };
@@ -7231,6 +7250,7 @@ function calStJob_(id, tz, fresh) {
   if (!out || !out.ok) return out;
   // an estimate built inside the job (the job made to send a technician out to estimate): shown as the estimate it is,
   // its options and their line items, not as the job with an empty invoice
+  lap("project");
   const er = titanAll_("/sales/v2/tenant/{tenant}/estimates", { jobId: id, pageSize: 50, active: "Any" }, k, 1);
   const ests = er.error ? [] : er.list.filter(function (e) { return e && e.id != null && (e.jobId == null || String(e.jobId) === id); });
   const billed = (out.lines || []).some(function (l) { return l[4]; }) || out.cents > 0;
@@ -7260,12 +7280,15 @@ function calStJob_(id, tz, fresh) {
     return [by, calIso_(n.createdOn), findDesc_(n.text).slice(0, 2000)];
   }).sort(function (a, b) { return a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0; }).slice(0, 20);   // newest first, as ServiceTitan's History
   out.jobNum = String(j.jobNumber || id);
+  lap("notes");
   try { out.booked = calStBooked_(j, inv, id, k, ppl, ests); } catch (e) { out.booked = null; }
   if (out.proj && Array.isArray(out.proj.visits) && out.proj.visits.length > 1) { try { calStVisitBooked_(out.proj.visits, id, out.booked, k, ppl); } catch (e) { /* the job's own Booked stays */ } }
   if (!out.phone || !out.email) {
     const ct = j.customerId != null ? titanAll_("/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", { pageSize: 50 }, k, 1) : { error: "none" };
     if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
   }
+  lap("booked");
+  out.tp = tp;   // how long each part took (ms)
   return out;
 }
 /** An estimate's page: each option's o.sent ("y" | "n" | "") and o.how (sold, emailed, viewed online, marked sent); the
