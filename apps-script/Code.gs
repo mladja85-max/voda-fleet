@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 293;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 294;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7043,8 +7043,8 @@ function calHcColors_(fresh) {
 function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cal_" + from + "_" + to;
-  if (!req.fresh) { const c = C.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const C = CacheService.getScriptCache(), ck = "cal2_" + from + "_" + to;
+  if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) return c; }   // (a month is often over 100 KB: zipped, in parts)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
   // ---- ServiceTitan
@@ -7053,12 +7053,24 @@ function titanCal_(req) {
   Object.keys(sc.tech).forEach(function (n) { out.colors[n] = sc.tech[n]; out.src.st++; });
   out.src.bu = Object.keys(sc.bu).length;
   out.people = (sc.names || []).slice();
+  const tp = out.tp = {};   // how long each part took (ms): to see what's slow
+  let tt = Date.now();
+  const lap = function (n) { tp[n] = Date.now() - tt; tt = Date.now(); };
+  lap("colors");
   if (!k.missing.length && stFrom <= to) {
+    PRE_ = {};
     const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 10);
+    lap("appts");
     if (ap.error) out.warn.st = ap.error;
     else {
       const live = ap.list.filter(function (a) { return a && a.id != null && !/cancel/i.test(String(a.status || "")); });
       const ids = live.map(function (a) { return String(a.id); });
+      // the jobs, who's on each visit and what isn't a job: asked for side by side (each read below finds its answer here)
+      const njQ = { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 };
+      fetchMix_(calChunks_("/jpm/v2/tenant/{tenant}/jobs", "ids", live.map(function (a) { return String(a.jobId || ""); }))
+        .concat(calChunks_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", ids))
+        .concat([{ sys: "st", path: "/dispatch/v2/tenant/{tenant}/non-job-appointments", query: Object.assign({ page: 1 }, njQ) }]), k);
+      lap("jobs");
       const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", live.map(function (a) { return String(a.jobId || ""); }).filter(Boolean), k);
       const asg = ids.length ? titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", ids, k) : { list: [] };
       const jobs = {}, techs = {};
@@ -7067,12 +7079,26 @@ function titanCal_(req) {
       else out.warn.techs = asg.error;
       const custIds = [], locIds = [];
       Object.keys(jobs).forEach(function (id) { const j = jobs[id]; if (j.customerId) custIds.push(String(j.customerId)); if (j.locationId) locIds.push(String(j.locationId)); });
-      const cr = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", custIds.filter(function (x, i, a) { return a.indexOf(x) === i; }), k);
-      const lr = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", locIds.filter(function (x, i, a) { return a.indexOf(x) === i; }), k);
-      const cust = {}, loc = {};
-      if (!cr.error) cr.list.forEach(function (c) { cust[String(c.id)] = name(c.name); });
-      const locFull = {};   // (the hover card: the whole address, for the map)
-      if (!lr.error) lr.list.forEach(function (l) { const a = l.address || {}; loc[String(l.id)] = [a.street, a.city].filter(Boolean).join(", "); locFull[String(l.id)] = calAddr_(a.street, a.unit, a.city, a.state, a.zip); });
+      // clients' names and addresses: kept 6 hours each (they hardly change); only the ones not kept are read, side by side
+      const cust = {}, loc = {}, locFull = {};   // (locFull: the hover card's whole address, for the map)
+      const kc = function (id) { return "calcu_" + k.tenant + "_" + id; }, kl = function (id) { return "callo_" + k.tenant + "_" + id; };
+      const uc = custIds.filter(function (x, i, a) { return a.indexOf(x) === i; }), ul = locIds.filter(function (x, i, a) { return a.indexOf(x) === i; });
+      let kept = {};
+      try { kept = C.getAll(uc.map(kc).concat(ul.map(kl))) || {}; } catch (e) { kept = {}; }
+      if (!req.fresh) {
+        uc.forEach(function (id) { const v = kept[kc(id)]; if (typeof v === "string") cust[id] = v; });
+        ul.forEach(function (id) { const v = kept[kl(id)]; if (typeof v === "string") { try { const x = JSON.parse(v); loc[id] = x[0]; locFull[id] = x[1]; } catch (e) { /* read again */ } } });
+      }
+      const nc = uc.filter(function (id) { return cust[id] === undefined; }), nl = ul.filter(function (id) { return loc[id] === undefined; });
+      fetchMix_(calChunks_("/crm/v2/tenant/{tenant}/customers", "ids", nc).concat(calChunks_("/crm/v2/tenant/{tenant}/locations", "ids", nl)), k);
+      const cr = nc.length ? titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", nc, k) : { list: [] };
+      const lr = nl.length ? titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", nl, k) : { list: [] };
+      const put = {};
+      if (!cr.error) cr.list.forEach(function (c) { cust[String(c.id)] = name(c.name); put[kc(c.id)] = cust[String(c.id)]; });
+      if (!lr.error) lr.list.forEach(function (l) { const a = l.address || {}; loc[String(l.id)] = [a.street, a.city].filter(Boolean).join(", "); locFull[String(l.id)] = calAddr_(a.street, a.unit, a.city, a.state, a.zip);
+        put[kl(l.id)] = JSON.stringify([loc[String(l.id)], locFull[String(l.id)]]); });
+      try { if (Object.keys(put).length) C.putAll(put, 21600); } catch (e) { /* read next time */ }
+      lap("clients");
       const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {}, tags = calStTags_(k, !!req.fresh);
       live.forEach(function (a) {
         const j = jobs[String(a.jobId || "")] || {};
@@ -7085,9 +7111,10 @@ function titanCal_(req) {
           stText_(j.summary || "").slice(0, 400), (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean), "", "", locFull[String(j.locationId || "")] || ""]);   // (the hover card: what, tags; the phone below)
         if (/hold/i.test(String(j.jobStatus || ""))) out.ev[out.ev.length - 1][25] = "h";   // the job on hold: marked on the calendar
       });
-      calStEstAmts_(out, jobs, k);
+      calStEstAmts_(out, jobs, k, !!req.fresh);
+      lap("estimates");
       // what isn't a job (a meeting, time off, a meal): grey
-      const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 }, k, 5);
+      const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", njQ, k, 5);
       if (!nj.error) {
         const people = titanPeople_(k, false);
         nj.list.forEach(function (x) {
@@ -7126,13 +7153,23 @@ function titanCal_(req) {
     calNameFill_(out, hc.c, "hc");
     if (!out.people || !out.people.length) out.people = hc.n.slice();   // (who can be assigned: ServiceTitan's, else Housecall Pro's)
   }
+  lap("st+hcp");
   calHubColors_(out);
   calGroups_(out, sc);
-  try { calInvSent_(out, k); } catch (e) { out.warn.sent = "read"; }
+  lap("people");
+  try { calInvSent_(out, k, !!req.fresh); } catch (e) { out.warn.sent = "read"; }
+  lap("invoices");
   calPhones_(out);
+  lap("phones");
   out.ev.sort(function (a, b) { return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0; });
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
-  try { C.put(ck, JSON.stringify(out), CAL_KEEP_S); } catch (e) { /* too big to keep */ }
+  pickCachePut_(C, out, ck, CAL_KEEP_S);
+  return out;
+}
+/** A list read by ids, as titanBatch_ asks for it (50 a time), to ask for side by side with fetchMix_. */
+function calChunks_(path, key, ids) {
+  const u = ids.map(String).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; }), out = [];
+  for (let i = 0; i < u.length; i += 50) { const q = { pageSize: 200, page: 1 }; q[key] = u.slice(i, i + 50).join(","); out.push({ sys: "st", path: path, query: q }); }
   return out;
 }
 /** Housecall Pro's tags (names) and notes ([who, when, text]) on a job or estimate. */
@@ -7820,16 +7857,31 @@ function calAddr_(street, unit, city, state, zip) {
 /** A job with nothing billed (total $0) that has an estimate built inside it: the estimate's amount on the calendar and
  *  its hover card (ev[14]), and ev[21] = "e" (shown as an estimate). Its estimates are its options: a sold one's amount,
  *  else the biggest still open; dismissed ones aren't counted. Each such job's estimates asked for together. */
-function calStEstAmts_(out, jobs, k) {
+function calStEstAmts_(out, jobs, k, fresh) {
   const ids = Object.keys(jobs).filter(function (id) { return !(Math.round((Number(jobs[id].total) || 0) * 100)); }).slice(0, CAL_EST_MAX);
   if (!ids.length) return;
-  const got = fetchMix_(ids.map(function (id) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "True", page: 1 } }; }), k);
+  // each job's estimates kept 10 minutes (only what's needed of them); the ones not kept read side by side
+  const C = CacheService.getScriptCache(), ck = function (id) { return "calest_" + k.tenant + "_" + id; }, lists = {};
+  let kept0 = {};
+  try { kept0 = fresh ? {} : C.getAll(ids.map(ck)) || {}; } catch (e) { kept0 = {}; }
+  ids.forEach(function (id) { const v = kept0[ck(id)]; if (typeof v === "string") { try { lists[id] = JSON.parse(v); } catch (e) { /* read again */ } } });
+  const need = ids.filter(function (id) { return !lists[id]; });
+  const got = need.length ? fetchMix_(need.map(function (id) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: id, pageSize: 50, active: "True", page: 1 } }; }), k) : [];
+  const put = {};
+  need.forEach(function (id, i) {
+    const r = got[i];
+    if (!r || r.error || !r.data) return;   // (not read: nothing shown for it this time)
+    lists[id] = (Array.isArray(r.data.data) ? r.data.data : []).map(function (e) {
+      return e ? { id: e.id, jobId: e.jobId, active: e.active, subtotal: e.subtotal, total: e.total, name: e.name, status: e.status, soldOn: e.soldOn } : null; }).filter(Boolean);
+    try { const t = JSON.stringify(lists[id]); if (t.length < 90000) put[ck(id)] = t; } catch (e) { /* too big */ }
+  });
+  try { if (Object.keys(put).length) C.putAll(put, 600); } catch (e) { /* read next time */ }
   const amt = {}, sent = {}, nm = {};
   let who = {}, kept = {};
   try { who = estWhoMap_(); } catch (e) { who = {}; }
   try { kept = estSentMap_(); } catch (e) { kept = {}; }
-  ids.forEach(function (id, i) {
-    const r = got[i], list = r && !r.error && r.data && Array.isArray(r.data.data) ? r.data.data : [];
+  ids.forEach(function (id) {
+    const list = lists[id] || [];
     const mine = list.filter(function (e) { return e && e.active !== false && (e.jobId == null || String(e.jobId) === id) && titanEstSt_(e) !== "d"; });
     if (!mine.length) return;
     const c = function (e) { return Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100); };
@@ -7860,7 +7912,7 @@ function calStEstAmts_(out, jobs, k) {
 /** Invoices not sent: a finished visit (not an estimate) whose job's invoice has an amount and wasn't sent (Housecall Pro:
  *  its sent date; ServiceTitan: its Sent Status; or marked sent in the Hub, as on Invoices not sent) — ev[23] = "n".
  *  Each such job's invoices asked for together. */
-function calInvSent_(out, k) {
+function calInvSent_(out, k, fresh) {
   let kept = {};
   try { kept = invSentKept_(); } catch (e) { kept = {}; }
   const done = out.ev.filter(function (e) { return e[9] === "c" && e[10] !== "n" && e[10] !== "e" && e[21] !== "e" && e[2]; });
@@ -7868,12 +7920,25 @@ function calInvSent_(out, k) {
   done.forEach(function (e) { const l = e[0] === "st" ? st : hc; if (l.indexOf(e[2]) < 0) l.push(e[2]); });
   const not = {};
   if (st.length && k && !k.missing.length) {
-    const got = fetchMix_(st.slice(0, CAL_EST_MAX).map(function (id) { return { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: id, pageSize: 10, page: 1 } }; }), k);
-    st.slice(0, CAL_EST_MAX).forEach(function (id, i) {
+    // each job's billed invoices, and whether ServiceTitan says one was sent: kept (sent: an hour; not yet: 5 minutes)
+    const C = CacheService.getScriptCache(), ck = function (id) { return "calinv_" + k.tenant + "_" + id; }, ids = st.slice(0, CAL_EST_MAX), inv = {};
+    let got0 = {};
+    try { got0 = fresh ? {} : C.getAll(ids.map(ck)) || {}; } catch (e) { got0 = {}; }
+    ids.forEach(function (id) { const v = got0[ck(id)]; if (typeof v === "string") { try { inv[id] = JSON.parse(v); } catch (e) { /* read again */ } } });
+    const need = ids.filter(function (id) { return !inv[id]; });
+    const got = need.length ? fetchMix_(need.map(function (id) { return { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { jobId: id, pageSize: 10, page: 1 } }; }), k) : [];
+    const putS = {}, putN = {};
+    need.forEach(function (id, i) {
       const r = got[i], list = r && !r.error && r.data && Array.isArray(r.data.data) ? r.data.data : null;
       if (!list) return;
       const billed = list.filter(function (v) { return v && v.active !== false && (!v.job || String(v.job.id) === id) && Math.round((Number(v.total) || 0) * 100) > 0; });
-      if (billed.length && !billed.some(function (v) { return invSentStOk_(v) || kept[invSentSt_(v.id)]; })) not["st" + id] = true;
+      inv[id] = { b: billed.map(function (v) { return String(v.id); }), s: billed.some(invSentStOk_) };
+      (inv[id].s || !inv[id].b.length ? putS : putN)[ck(id)] = JSON.stringify(inv[id]);
+    });
+    try { if (Object.keys(putS).length) C.putAll(putS, 3600); if (Object.keys(putN).length) C.putAll(putN, 300); } catch (e) { /* read next time */ }
+    ids.forEach(function (id) {
+      const x = inv[id];
+      if (x && x.b.length && !x.s && !x.b.some(function (v) { return kept[invSentSt_(v)]; })) not["st" + id] = true;
     });
   }
   if (hc.length && hcpKey_()) {
@@ -7910,15 +7975,25 @@ function calStTags_(k, fresh) {
 }
 /** Each client's phone for the hover card, from the client search's file (ServiceTitan's contacts are read there). */
 function calPhones_(out) {
-  if (!out.ev.some(function (e) { return e[3] && !e[18]; })) return;
+  const want = out.ev.filter(function (e) { return e[3] && !e[18]; });
+  if (!want.length) return;
+  // each client's phone kept 6 hours ("" none): the client search's file (big) is opened only for the ones not kept
+  const C = CacheService.getScriptCache(), ck = function (e) { return "calph_" + e[0] + "_" + e[3]; };
+  let kept = {};
+  try { kept = C.getAll(want.map(ck).filter(function (x, i, a) { return a.indexOf(x) === i; })) || {}; } catch (e) { kept = {}; }
+  const miss = want.filter(function (e) { return typeof kept[ck(e)] !== "string"; });
+  want.forEach(function (e) { const v = kept[ck(e)]; if (v) e[18] = v; });
+  if (!miss.length) return;
   let pack = null;
   try { pack = fxPackLoad_("a"); } catch (e) { return; }
   if (!pack || !pack.r) return;
-  out.ev.forEach(function (e) {
-    if (!e[3] || e[18]) return;
-    const r = pack.r[e[0] + ":c:" + e[3]];
-    if (r && r[7]) e[18] = String(r[7]).split(" · ")[0];
+  const put = {};
+  miss.forEach(function (e) {
+    const r = pack.r[e[0] + ":c:" + e[3]], ph = r && r[7] ? String(r[7]).split(" · ")[0] : "";
+    if (ph) e[18] = ph;
+    put[ck(e)] = ph;
   });
+  try { C.putAll(put, 21600); } catch (e) { /* read next time */ }
 }
 /** The colours picked in Employees come first: each calendar name matched to its person (the whole name or a former
  *  one; else a first name only one person has). */
