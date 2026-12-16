@@ -3516,6 +3516,15 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 @media (max-width: 900px) { .jp-bk-grid { grid-template-columns: 1fr; } .jp-bk-one .jp-vs-wrap { width: auto; } .jp-bk-one .jp-vs-tbl { width: 100%; } }
 @media (max-width: 600px) { .jp-vs-tbl { font-size: 12px; } .jp-vs-tbl td, .jp-vs-tbl th { padding: 4px 3px; } .jp-vs-tbl .n { padding-left: 8px; } }
 .jp-bk-grid.has-sales { grid-template-columns: minmax(200px, 240px) max-content minmax(260px, 1fr); }
+.jp-folds { display: grid; gap: 0; padding-top: 6px; padding-bottom: 6px; }
+.jp-fold + .jp-fold, .jp-fold-body > .jp-fold { border-top: 1px solid var(--line); }
+.jp-fold-sum { display: flex; align-items: baseline; gap: 12px; padding: 10px 0; cursor: pointer; list-style: none; font-weight: 600; font-size: 15px; }
+.jp-fold-sum::-webkit-details-marker { display: none; }
+.jp-fold-sum::before { content: "›"; display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; transform: rotate(0deg); }
+.jp-fold[open] > .jp-fold-sum::before { transform: rotate(90deg); }
+.jp-fold-t { display: inline-flex; align-items: center; gap: 4px; min-width: 0; } .jp-fold-r { margin-left: auto; font-weight: 500; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jp-fold-body { display: grid; gap: 4px; padding: 0 0 10px 20px; min-width: 0; } .jp-fold-body > .jp-fold .jp-fold-sum { font-size: 14px; }
+.jp-fold-body .jp-sale-past { margin-bottom: 4px; } .jp-sale-who { margin: 0; }
 .jp-bk-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr); gap: 8px 28px; align-items: start; }
 .jp-sale-pan { display: grid; gap: 4px; align-content: start; border-left: 1px solid var(--line); padding-left: 20px; min-width: 0; } .jp-sale-pan .jp-sub { margin: 0 0 2px; } .jp-sale-ph { margin-top: 10px !important; }
 .jp-sale-past { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; padding-right: 4px; } .jp-sale-pv { border-top: 1px solid var(--line); padding-top: 5px; } .jp-sale-pv small { display: block; line-height: 1.35; }
@@ -11337,28 +11346,40 @@ function saleFlagEl(l, sd, z) {
   return h("div", { class: "jp-sale", "data-item": l.id }, tag,
     h("label", { class: "jp-sale-ctl" }, box, h("span", { text: "Approve as sale" })), h("label", { class: "jp-sale-ctl" }, h("span", { text: "$" }), amt), st);
 }
-/** Beside Booked: the technician's sales on this visit and every visit to the address in 2 years (with links). */
+/* The job page's folds (Booked by…, Sale to check + previous services, the address's past 2 years): closed to save space,
+   a click opens one; each stays as it was left (open or closed) on every job, on this device. */
+const K_JP_FOLD = "voda.jpFold";
+const jpFoldOpen = k => !!(store.get(K_JP_FOLD) || {})[k];
+function jpFold(key, id, head, right, body) {
+  return h("details", { class: "jp-fold", id, "data-fold": key, open: jpFoldOpen(key), ontoggle: e => { if (e.target !== e.currentTarget) return; const m = store.get(K_JP_FOLD) || {}; if (e.currentTarget.open) m[key] = 1; else delete m[key]; store.set(K_JP_FOLD, m); } },
+    h("summary", { class: "jp-fold-sum" }, h("span", { class: "jp-fold-t" }, ...[].concat(head)), right ? h("span", { class: "jp-fold-r" }, ...[].concat(right)) : null),
+    h("div", { class: "jp-fold-body" }, ...[].concat(body).filter(Boolean)));
+}
+/** Under Booked: the technician's sales on this visit (Sale to check) and every visit to the address in 2 years (with
+ *  links), each a fold. */
 function salePanelEl(sd, z) {
   const err = calJob.salesErr[z.job], busy = calJob.salesBusy.has(z.job), money = c => lbCash((c || 0) / 100);
-  if (!sd) return h("div", { class: "jp-sale-pan", id: "jpSales" }, err ? h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${err}` }) : h("p", { class: "loading", text: busy ? "Reading the past 2 years at this address…" : "" }));
-  if (!sd.ok) return h("div", { class: "jp-sale-pan", id: "jpSales" }, h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${titanErr(sd)}` }));
+  const T = "Sale to check + previous services";
+  if (!sd) return jpFold("sale", "jpSales", T, err ? "not read" : busy ? "reading…" : "", err ? h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${err}` }) : h("p", { class: "loading", text: busy ? "Reading the past 2 years at this address…" : "" }));
+  if (!sd.ok) return jpFold("sale", "jpSales", T, "not read", h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${titanErr(sd)}` }));
   if (sd.skip) return null;   // (Restoration and Repairs: not checked for technicians' sales)
   const L = sd.lines || [], pend = L.filter(l => (l.flag === "sale" || l.flag === "check") && !(l.kept && l.kept.ok));
   const ok = L.filter(l => l.kept && l.kept.ok), no = L.filter(l => l.flag === "repeat" || l.flag === "more");
   const techs = (z.techs || []).map(t => t[0]).join(", ");
-  const P = sd.past || [];
-  return h("div", { class: "jp-sale-pan", id: "jpSales" },
-    h("h4", { class: "jp-sub", text: `Technician sale${techs ? ` · ${techs}` : ""}` }),
-    h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Approved as sales" }), h("b", { class: ok.length ? "jp-up" : "", id: "jpSaleOk", text: money(ok.reduce((a, l) => a + l.kept.cents, 0)) })),
-    pend.length ? h("div", { class: "jp-prow" }, h("span", { class: "meta", text: `To check: ${pend.length} possible sale${pend.length === 1 ? "" : "s"}` }), h("b", { text: money(pend.reduce((a, l) => a + l.cents, 0)) })) : null,
+  const P = sd.past || [], okC = ok.reduce((a, l) => a + l.kept.cents, 0), pendC = pend.reduce((a, l) => a + l.cents, 0);
+  const right = pend.length ? `${pend.length} to check · ${money(pendC)}` : okC ? `approved ${money(okC)}` : "";
+  return jpFold("sale", "jpSales", T, right, [
+    h("p", { class: "meta jp-sale-who", text: `Technician${(z.techs || []).length > 1 ? "s" : ""}: ${techs || "not known"}` }),
+    h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Approved as sales" }), h("b", { class: ok.length ? "jp-up" : "", id: "jpSaleOk", text: money(okC) })),
+    pend.length ? h("div", { class: "jp-prow" }, h("span", { class: "meta", text: `To check: ${pend.length} possible sale${pend.length === 1 ? "" : "s"}` }), h("b", { text: money(pendC) })) : null,
     no.length ? h("p", { class: "meta jp-sale-no", text: `Not counted: ${no.map(l => `${l.label} (${l.flag === "more" ? "more of a booked service" : `same as ${saleDay(l.ref && l.ref.day)}`})`).join(", ")}` }) : null,
     !L.some(l => l.flag) ? h("p", { class: "meta", text: "No add-ons to check on this visit." }) : null,
-    h("h4", { class: "jp-sub jp-sale-ph", text: `${sd.addr || "This address"} · past 2 years · ${P.length}` }),
+    jpFold("past", "jpSalePastF", `${sd.addr || "This address"} · past 2 years · ${P.length}`, "",
     P.length ? h("div", { class: "jp-sale-past", id: "jpSalePast" }, P.map(p => h("div", { class: "jp-sale-pv" },
       h("div", { class: "jp-prow" }, h("span", null, saleLink(p), h("span", { class: "meta", text: ` · ${saleDay(p.day)} · ${p.sys === "hc" ? "Housecall Pro" : "ServiceTitan"}` })), h("b", { text: p.cents ? money(p.cents) : "" })),
       h("small", { class: "meta", text: (p.items || []).length ? p.items.map(x => `${x[0]}${x[1] && x[1].length ? ` (${saleAreas(x[1])})` : ""}`).filter((x, i, a) => a.indexOf(x) === i).join(" · ") : "Nothing to compare on it" }))))
-      : h("p", { class: "meta", text: "No visits here in the past 2 years." }),
-    sd.read && (sd.read.errs || []).length ? h("p", { class: "meta", text: `Not read: ${[...new Set(sd.read.errs)].map(x => x === "hc" ? "Housecall Pro" : "ServiceTitan").join(", ")}.` }) : null);
+      : h("p", { class: "meta", text: "No visits here in the past 2 years." })),
+    sd.read && (sd.read.errs || []).length ? h("p", { class: "meta", text: `Not read: ${[...new Set(sd.read.errs)].map(x => x === "hc" ? "Housecall Pro" : "ServiceTitan").join(", ")}.` }) : null]);
 }
 async function calActLoad(sys, job, fresh) {
   const k = `${sys}|${job}`;
@@ -11560,7 +11581,8 @@ function calJobDraw() {
           bkAll ? h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "This visit" }), h("b", { text: money(nowC) })) : null,
           h("div", { class: "jp-prow" }, h("span", { class: "meta", text: bkAll ? `Now · all ${cov.length} visits` : "Now" }), h("b", { text: money(bkNow) })),
           h("div", { class: "jp-prow" }, h("span", { class: "meta", text: "Change" }), h("b", { class: bkDiff > 0 ? "jp-up" : bkDiff < 0 ? "jp-down" : "", text: bkDiff ? `${bkDiff > 0 ? "+" : "−"}${money(Math.abs(bkDiff))}` : "–" }))))) : null;
-    const bookBox = bkVs ? h("section", { class: "jp-card jp-booked jp-bk-one", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"), bkGrid)
+    const bkWho = (bkVs ? who1 : bk) && (bkVs ? who1 : bk).by ? `Booked by ${(bkVs ? who1 : bk).by}` : "Booked";
+    const bookBox0 = bkVs ? h("section", { class: "jp-card jp-booked jp-bk-one", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"), bkGrid)
     : !bk || (!bk.by && !bkAt) ? null : h("section", { class: "jp-card jp-booked", id: "jpBooked" }, h("h3", { class: "jp-h" }, calIco("u"), "Booked"),
       h("div", { class: "jp-prow" }, h("b", { id: "jpBookedBy", text: bk.by || "Not known who" }), bk.cents != null ? h("b", { class: "jp-pamt", id: "jpBookedAmt", text: money(bk.cents) }) : null),
       bkAt ? h("small", { class: "meta", text: `${lbDayText(calDayOf(bkAt.toISOString()))} · ${fmtTime(bkAt)}` }) : null,
@@ -11590,9 +11612,15 @@ function calJobDraw() {
     // Booked vs now, line by line (a sold estimate's items against the invoice's now): full width under the row
     if (bkGrid) bkGrid.appendChild(calBookedVs(E, bkLs(), money, bkThis()));
     // beside Booked (its empty space): the technician's sales on the visit and every visit to the address in 2 years
-    if (salePan && bkGrid) { bkGrid.appendChild(salePan); bkGrid.classList.add("has-sales"); }
-    else if (salePan && bookBox) { const main = h("div", { class: "jp-bk-main" }, ...[...bookBox.children].slice(1)); bookBox.append(h("div", { class: "jp-bk-two" }, main, salePan)); }
-    const bookCard = bookBox || (salePan ? h("section", { class: "jp-card jp-booked", id: "jpSalesCard" }, h("h3", { class: "jp-h" }, calIco("u"), "Past visits here"), salePan) : null);
+    // Booked by… a fold (closed: booked → now beside it), then Sale to check + previous services under it, a fold too
+    let bookBox = null;
+    if (bookBox0) {
+      const bkRight = bkVs ? `${money(E.cents)} → ${money(bkNow)}${bkDiff ? ` · ${bkDiff > 0 ? "+" : "−"}${money(Math.abs(bkDiff))}` : ""}` : bk.cents != null ? money(bk.cents) : "";
+      bookBox = h("section", { class: "jp-card jp-booked jp-folds" + (bkVs ? " jp-bk-one" : ""), id: "jpBooked" },
+        jpFold("booked", "jpBookedF", [calIco("u"), " ", bkWho], bkRight, [...bookBox0.children].slice(1)));
+    }
+    if (salePan && bookBox) bookBox.append(salePan);
+    const bookCard = bookBox || (salePan ? h("section", { class: "jp-card jp-booked jp-folds", id: "jpSalesCard" }, salePan) : null);
     const money3 = (k, v, cls) => h("div", { class: "jp-sum" + (cls ? ` ${cls}` : "") }, h("span", { text: k }), h("b", { text: v }));
     const work = est
       ? (d.options || []).map((o, i) => h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
@@ -31937,7 +31965,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 568;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 569;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
