@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 320;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 321;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7074,7 +7074,7 @@ function calHcColors_(fresh) {
 function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cal2_" + from + "_" + to;
+  const C = CacheService.getScriptCache(), ck = "cal3_" + from + "_" + to;
   if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) return c; }   // (a month is often over 100 KB: zipped, in parts)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
@@ -7133,6 +7133,7 @@ function titanCal_(req) {
       const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {}, tags = calStTags_(k, !!req.fresh);
       live.forEach(function (a) {
         const j = jobs[String(a.jobId || "")] || {};
+        if (/cancel/i.test(String(j.jobStatus || ""))) return;   // the job canceled (its visit may still say Done): off the calendar
         const st = String(a.status || "").toLowerCase();
         out.ev.push(["st", String(a.id), String(a.jobId || ""), String(j.customerId || ""), String(a.start || ""), String(a.end || a.arrivalWindowEnd || ""),
           cust[String(j.customerId || "")] || "", jt[String(j.jobTypeId || "")] || stText_(j.summary || "").slice(0, 60), techs[String(a.id)] || [],
