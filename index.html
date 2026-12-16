@@ -3472,6 +3472,8 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-etab { border-right: 1px solid #e3e5e8; margin-right: 6px; } .jp-etab .jp-tday { font-weight: 700; color: #0f7b3e; } .jp-epill { font-style: normal; }
 .jp-efwho { margin: 0 0 14px; padding: 8px 12px; background: #f0faf4; border-left: 4px solid #0f7b3e; border-radius: 6px; } .jp-efrom { margin-bottom: 16px; border-left: 4px solid #0f7b3e; } .jp-efhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .jp-efacts { margin-left: auto; display: flex; gap: 6px; }
 .jp-efwho { margin: 8px 0; } .jp-eftbl td { padding: 6px 8px; border-top: 1px solid #eceff1; } .jp-eftbl td.n { text-align: right; font-variant-numeric: tabular-nums; } .jp-tday { font-size: 12px; } .jp-tnum { font-size: 11px; color: #5f6368; display: flex; gap: 6px; align-items: center; }
+.rv-twins { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 0; padding: 8px 12px; border-radius: 8px; background: #fef7e0; color: #7a4a00; font-size: 13px; }
+.rv-twin { display: block; color: #b06000; font-style: normal; } :root[data-theme="dark"] .rv-twins { background: var(--soon-bg); color: var(--soon); } :root[data-theme="dark"] .rv-twin { color: var(--soon); }
 .jp-pill { font-size: 10px; font-weight: 500; border-radius: 3px; padding: 1px 6px; background: #e8f0fe; color: #1d4ed8; } .jp-pill.ok { background: #e6f4ea; color: #137333; } .jp-pill.x { background: #f1f3f4; color: #5f6368; }
 .jp-pill.hold { background: #fef7e0; color: #b06000; } .jp-pill.d { background: #fce8e6; color: #c5221f; }
 .jp-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; max-width: 1500px; margin: 0 auto; }
@@ -22373,6 +22375,9 @@ function hcpLink(kind, id, text) {
 const rvSmall = (id, inv, parts) => { const out = []; parts.filter(Boolean).forEach((t, i) => { if (i) out.push(" · "); out.push(t === "#" ? hcpLink("job", id, `#${inv}`) : t); }); return out; };
 /** A tile's jobs: every visit of from..to (canceled left out) for a department or all of them, by day: client, project,
  *  job, day, department, charged, paid, owes, status. Read from Housecall Pro with each day (the Jobs column). */
+/** A ServiceTitan job that might be a duplicate of an old Housecall Pro job (the same client and amount; only flagged):
+ *  "26542-1|2026-12-01|671863" → { num, day, c } */
+const revTwin = v => { const p = String(v || "").split("|"); return p.length === 3 && p[0] && /^\d{4}-\d{2}-\d{2}$/.test(p[1]) ? { num: p[0], day: p[1], c: Number(p[2]) || 0 } : null; };
 const revStatus = ws => { const t = String(ws || "").replace(/\s*(un)?rated$/i, "").trim(); return t ? t[0].toUpperCase() + t.slice(1).toLowerCase() : "–"; };
 function revJobsDlg(dep, from, to0, kind) {
   const st = { dep: dep || "all", kind: kind || "" };
@@ -22386,7 +22391,7 @@ function revJobsDlg(dep, from, to0, kind) {
     if (days) for (let d = from; d <= end; d = lbAddDays(d, 1)) {
       const v = days[d];
       if (!v || !Array.isArray(v[13])) { missing++; continue; }
-      for (const x of v[13]) all.push({ id: x[0], inv: x[1], client: x[2] || "", dep: "rcp".includes(x[3]) ? x[3] : "o", c: Number(x[4]) || 0, owes: Math.max(0, Number(x[5]) || 0), proj: x[6] || "", ws: x[7] || "", first: !!x[8], day: d, type: x[10] || "" });
+      for (const x of v[13]) all.push({ id: x[0], inv: x[1], client: x[2] || "", dep: "rcp".includes(x[3]) ? x[3] : "o", c: Number(x[4]) || 0, owes: Math.max(0, Number(x[5]) || 0), proj: x[6] || "", ws: x[7] || "", first: !!x[8], day: d, type: x[10] || "", tw: revTwin(x[14]) });
     }
     all.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : b.c - a.c));
     const paid = x => Math.max(0, Math.min(x.c, x.c - x.owes));
@@ -22397,7 +22402,9 @@ function revJobsDlg(dep, from, to0, kind) {
     // Restoration: by its kind too (Water damage, Mold, Fire and smoke, Not sorted)
     const kinds = st.dep === "r" && jkOn();
     if (!kinds) st.kind = "";
-    const shown = byDep(st.dep).filter(x => jkMatch(x, st.kind)), jobs = shown.filter(x => x.first).length;
+    const twins = byDep(st.dep).filter(x => x.tw);
+    if (!twins.length) st.tw = false;
+    const shown = byDep(st.dep).filter(x => jkMatch(x, st.kind) && (!st.tw || x.tw)), jobs = shown.filter(x => x.first).length;
     const dayText = d => { const x = lbDate(d), old = d.slice(0, 4) !== today.slice(0, 4);
       return [h("span", { class: "t-long", text: `${LB_WD[x.getDay()]} ${MONTHS[x.getMonth()]} ${x.getDate()}${old ? `, ${d.slice(0, 4)}` : ""}` }), h("span", { class: "t-short", text: `${x.getMonth() + 1}/${x.getDate()}${old ? `/${d.slice(2, 4)}` : ""}` })]; };
     const old = apiLevel && apiLevel < JOBS_API, reading = !old && (!days || missing > 0);
@@ -22412,12 +22419,15 @@ function revJobsDlg(dep, from, to0, kind) {
         h("button", { class: "seg-btn", type: "button", "data-kind": k, "aria-pressed": String(k === st.kind), onclick: () => { st.kind = k; draw(); } },
           k === "b" ? "⚑ " : k ? h("i", { class: "rev-dot " + k }) : null, short || "All",
           h("em", { text: k === "b" ? ` ${byDep("r").filter(x => x.first && jkFlag(x)).length}` : ` ${lbMoney(sum(byDep("r").filter(x => jkMatch(x, k)), x => x.c) / 100)}` })))) : null,
+      twins.length ? h("div", { class: "rv-twins", id: "rvTwins" }, h("span", { text: `⚑ ${twins.length} ServiceTitan job${twins.length === 1 ? "" : "s"} might be a duplicate of a Housecall Pro job (the same client and the same amount; the import may have brought ${twins.length === 1 ? "it" : "them"} over again). Nothing is taken off: check ${twins.length === 1 ? "it" : "them"}.` }),
+        h("button", { class: "btn small", type: "button", id: "rvTwinsBtn", "aria-pressed": String(!!st.tw), onclick: () => { st.tw = !st.tw; draw(); }, text: st.tw ? "Show all" : "Show only these" })) : null,
       shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table", id: "rvJobsTable" },
         h("thead", null, h("tr", null, h("th", { text: "Client" }), h("th", { class: "rv-proj", text: "Project" }), h("th", { class: "rv-inv", text: "Job" }), h("th", { text: "Day" }), h("th", { class: "rv-dep", text: "Department" }),
           h("th", { class: "rv-ch", text: "Charged" }), h("th", { class: "rv-pd", text: "Paid" }), h("th", { text: "Owes" }), h("th", { class: "rv-st", text: "Status" }))),
         h("tbody", null, shown.map(x => h("tr", { "data-job": x.id, "data-dep": x.dep, class: x.first ? "" : "later" },
           h("th", null, x.client || "–", h("small", { class: "rv-sm" }, rvSmall(x.id, x.inv, [x.proj, x.inv && "#", revStatus(x.ws)]))),
-          h("td", { class: "rv-proj" }, (x.proj || "–") + (x.first ? "" : " (a later visit)"), x.dep === "r" && x.first && jkOn() ? jkJobTag(x) : null), h("td", { class: "rv-inv" }, x.inv ? hcpLink("job", x.id, `#${x.inv}`) : "–"), h("td", { class: "rv-day" }, dayText(x.day)),
+          h("td", { class: "rv-proj" }, (x.proj || "–") + (x.first ? "" : " (a later visit)"), x.dep === "r" && x.first && jkOn() ? jkJobTag(x) : null,
+            x.tw ? h("small", { class: "rv-twin" }, `⚑ Might be a duplicate: Housecall Pro #${x.tw.num}, ${lbDayText(x.tw.day)}, ${lbCash(x.tw.c / 100)}`) : null), h("td", { class: "rv-inv" }, x.inv ? hcpLink("job", x.id, `#${x.inv}`) : "–"), h("td", { class: "rv-day" }, dayText(x.day)),
           h("td", { class: "rv-dep" }, h("i", { class: "rev-dot " + x.dep }), (REV_DEPTS.find(([k]) => k === x.dep) || [, "Other"])[1]),
           h("td", { class: "rv-ch", text: lbCash(x.c / 100) }), h("td", { class: "rv-pd", text: lbCash(paid(x) / 100) }),
           h("td", { class: "rv-owes" + (x.owes ? "" : " zero"), text: lbCash(x.owes / 100) }), h("td", { class: "rv-st", text: revStatus(x.ws) })))),
@@ -31927,7 +31937,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 567;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 568;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
