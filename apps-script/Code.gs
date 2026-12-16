@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 316;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 317;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8840,7 +8840,7 @@ function titanTime_(req) {
   if (!ok(from) || !ok(to) || from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > TITAN_TIME_DAYS) return { ok: false, error: "bad_request" };
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
-  const cache = CacheService.getScriptCache(), ck = "st_time2_" + k.tenant + "_" + from + "_" + to;
+  const cache = CacheService.getScriptCache(), ck = "st_time3_" + k.tenant + "_" + from + "_" + to;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const fail = function (r, area) { return { ok: false, error: r.error, status: r.status || 0, why: r.why || "", area: r.area || area }; };
   const dayAdd = function (d, n) { return new Date(Date.parse(d + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10); };
@@ -8850,6 +8850,8 @@ function titanTime_(req) {
   if (ts.error) return fail(ts, "timesheets");
   const people = titanPeople_(k, !!req.fresh), who = function (id) { return people[String(id || "")] || (id ? "Person " + id : "No one"); };
   const warn = {}, raw = [];
+  // each person's ServiceTitan id (their Timesheet in ServiceTitan opens by it): { name: ["t" technician | "e" employee, id] }
+  const ids = {}, idOf = function (kind, id) { if (id == null || id === "") return; const n = who(id); if (!ids[n] || (kind === "t" && ids[n][0] !== "t")) ids[n] = [kind, String(id)]; };
   ts.list.forEach(function (t) {
     if (!t || t.active === false) return;
     const at = [t.dispatchedOn, t.arrivedOn, t.doneOn, t.canceledOn].map(function (v) { return titanLocal_(v, tz); });
@@ -8857,6 +8859,7 @@ function titanTime_(req) {
     if (!first || first.day < from || first.day > to) return;
     const rel = function (x) { return x ? x.min + Math.round((Date.parse(x.day + "T12:00:00Z") - Date.parse(first.day + "T12:00:00Z")) / 864e5) * 1440 : null; };
     raw.push({ tech: who(t.technicianId), day: first.day, job: String(t.jobId || ""), m: at.map(rel) });
+    idOf("t", t.technicianId);
   });
   // the jobs: their numbers and business units (departments)
   const jobs = {};
@@ -8880,6 +8883,7 @@ function titanTime_(req) {
       if (!a || a.day < from || a.day > to) return;
       const end = b ? b.min + Math.round((Date.parse(b.day + "T12:00:00Z") - Date.parse(a.day + "T12:00:00Z")) / 864e5) * 1440 : null;
       nj.push([who(n.employeeId || n.technicianId), a.day, codes[String(n.timesheetCodeId || "")] || "Non-job time", a.min, end]);
+      if (n.technicianId != null) idOf("t", n.technicianId); else idOf("e", n.employeeId);
     });
     nj.sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[3] - b[3]; });
   }
@@ -8898,11 +8902,12 @@ function titanTime_(req) {
     const day = String(g.date || g.startedOn || "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < from || day > to) return;
     const key = who(g.employeeId || g.technicianId) + "|" + day;
+    if (g.technicianId != null) idOf("t", g.technicianId); else idOf("e", g.employeeId);
     paidBy[key] = (paidBy[key] || 0) + hrs * 60;
     paidSeen.hours++;
   });
   const paid = Object.keys(paidBy).map(function (key) { const i = key.lastIndexOf("|"); return [key.slice(0, i), key.slice(i + 1), Math.round(paidBy[key])]; });
-  const out = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), ts: rows, nj: nj, paid: paidErr ? null : paid, paidErr: paidErr || undefined, paidSeen: paidErr ? undefined : paidSeen,
+  const out = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), ts: rows, nj: nj, ids: ids, paid: paidErr ? null : paid, paidErr: paidErr || undefined, paidSeen: paidErr ? undefined : paidSeen,
     warn: Object.keys(warn).length ? warn : null, more: !!ts.more, ms: REQ_ST_MS_ };
   // kept a while (not when part couldn't be read)
   try { const t = JSON.stringify(out); if (t.length < 95000 && !out.warn) cache.put(ck, t, to >= today ? 5 * 60 : 30 * 60); } catch (e) { /* too big to keep */ }

@@ -3499,6 +3499,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-lnum { display: grid; text-align: right; font-variant-numeric: tabular-nums; } .jp-lnum small { font-size: 10px; color: #80868b; } .jp-lamt { font-weight: 600; }
 .jp-ldesc { white-space: pre-line; font-size: 12px; line-height: 1.5; color: #3c4043; border: 1px solid #e3e5e8; border-radius: 4px; padding: 8px 10px; background: #fcfcfd; max-height: 340px; overflow: auto; }
 .jp-sums { display: grid; gap: 2px; margin-top: 6px; } .jp-sum { display: flex; justify-content: space-between; padding: 6px 2px; border-top: 1px solid #f1f3f4; font-variant-numeric: tabular-nums; }
+.ts-link { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; } .ts-link:hover { color: var(--accent); } .ts-link-i { color: var(--accent); font-size: .85em; }
 .jp-sums { width: min(100%, 360px); margin-left: auto; }   /* Subtotal / Total / Amount due: next to their amounts, not across the card */
 .jp-card > .jp-h, .jp-card > .jp-fhead > .jp-h { font-size: 16px; font-weight: 700; color: var(--accent); border-left: 4px solid currentColor; padding-left: 8px; line-height: 1.3; }   /* each card's title: easy to find */
 .jp-card > .jp-h .ce-ico, .jp-card > .jp-fhead > .jp-h .ce-ico { color: currentColor; }
@@ -13465,6 +13466,9 @@ function titanTCsv(days, r) {
 }
 function renderTitanTime(box) {
   const today = lbToday(), r = titanTRange(), key = `${r.from}_${r.end}`, d = titanT.data[key], busy = titanT.busy === key;
+  // a technician's Timesheet in ServiceTitan for these days (its Payroll › Timesheet, by their id); the name: a link to it
+  const tsUrl = n => { const x = d && d.ids && d.ids[n]; return x && x[0] === "t" && /^\d+$/.test(x[1]) ? titanHref(`new/payroll/timesheets/technicians/${x[1]}/${r.from.replace(/-/g, "")}/${r.to.replace(/-/g, "")}`) : ""; };
+  const tsName = n => tsUrl(n) ? h("a", { class: "ts-link", href: tsUrl(n), target: titanTarget(), rel: "noopener noreferrer", title: "Their timesheet in ServiceTitan", onclick: e => e.stopPropagation(), onkeydown: e => e.stopPropagation() }, n, h("span", { class: "ts-link-i", text: " ↗" })) : n;
   const tooLong = revLen(r.from, r.end) > 400;
   if (apiLevel && !busy && !titanT.busy && !titanT.err && !tooLong && r.from <= today && (!d || (r.end >= today && Date.now() - (Date.parse(d.at) || 0) > 5 * 60e3))) setTimeout(() => titanTimeLoad(r.from, r.end), 0);
   const go = () => { titanT.err = ""; titanT.more = 0; titanTSave(); renderTitan(); };
@@ -13573,7 +13577,7 @@ function renderTitanTime(box) {
         h("th", { class: "n ph-no", text: "Driving" }), h("th", { class: "n ph-no", text: "Idle" }), h("th", { class: "n ph-no", text: "Visits" }), h("th", { class: "n" }, h("span", { class: "t-long", text: "Avg clock in" }), h("span", { class: "t-short", text: "Avg in" })), h("th", { class: "n" }, h("span", { class: "t-long", text: "Avg clock out" }), h("span", { class: "t-short", text: "Avg out" })))),
       h("tbody", null, shown.map(x => h("tr", { class: "titan-etech" + (x.who === who ? " sel" : ""), "data-who": x.who, role: "button", tabindex: "0",
           onclick: () => { titanT.who = x.who === who ? "" : x.who; go(); }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } },
-        h("td", null, x.dept ? h("i", { class: "rev-dot " + x.dept }) : null, x.who, x.open ? h("small", { class: "titan-open-flag", title: "Visits never closed (no Done or Canceled)", text: ` ${x.open} not closed` }) : null,
+        h("td", null, x.dept ? h("i", { class: "rev-dot " + x.dept }) : null, tsName(x.who), x.open ? h("small", { class: "titan-open-flag", title: "Visits never closed (no Done or Canceled)", text: ` ${x.open} not closed` }) : null,
           x.noIn ? h("small", { class: "titan-open-flag", title: "Days with visits and no clock-in: not counted", text: ` ${x.noIn} no clock-in` }) : null,
           x.noOut ? h("small", { class: "titan-open-flag", title: "Days never clocked out: counted to the last thing done", text: ` ${x.noOut} no clock-out` }) : null,
           x.forgot ? h("small", { class: "titan-open-flag titan-forgot", title: TITAN_FORGOT_TIP, text: ` ⚠ ${x.forgot} forgot to clock out?` }) : null),
@@ -13585,6 +13589,7 @@ function renderTitanTime(box) {
   const LIM = 200 + 200 * (titanT.more || 0);
   const daysCard = h("section", { class: "dash-card titan-card", id: "titanTDays" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", id: "titanTDaysTitle", text: who ? `${who}'s days` : "Every day" }),
+      who && tsUrl(who) ? h("a", { class: "btn small", id: "titanTOpenTs", href: tsUrl(who), target: titanTarget(), rel: "noopener noreferrer" }, "Timesheet in ServiceTitan ↗") : null,
       h("small", { class: "meta", text: `${fmt(list.length)} day${list.length === 1 ? "" : "s"} · ${titanDur(list.reduce((n, o) => n + o.span, 0))}` }),
       list.length ? h("button", { class: "btn small", type: "button", id: "titanTCsv", onclick: () => titanTCsv(list, r) }, "Download spreadsheet") : null),
     list.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanTTable" },
@@ -31985,7 +31990,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 573;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 574;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
