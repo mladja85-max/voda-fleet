@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 319;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 320;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -475,7 +475,10 @@ function doPost(e) {
         return json_(titanCalls_(req));
       case "titanTime":   // the ServiceTitan tab › Timesheets (Admins, and whoever has Timesheets ticked): a period's job and non-job timesheets
         if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
-        { const tr = titanTime_(req); if (tr && tr.ok) { tr.skip = tsSkip_(); tr.everyone = tsEveryone_(); } return json_(tr); }
+        { const tr = titanTime_(req); if (tr && tr.ok) { tr.skip = tsSkip_(); tr.everyone = tsEveryone_(); try { tr.appr = tsApprovals_(tr.from, tr.to); } catch (e) { tr.appr = null; } } return json_(tr); }
+      case "tsApprove":   // Timesheets: a person's day approved (or not), with who and when (Admins, and whoever has Timesheets ticked)
+        if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return tsApprove_(req, user); }));
       case "hcpOnly":     // a client counted from Housecall Pro only before a day (their ServiceTitan copies left out): the list, or set/clear one (Admins)
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(hcpOnlySet_(req));
@@ -8939,6 +8942,45 @@ function tsEveryone_() {
     try { cache.put(ck, JSON.stringify(out), TITAN_NAMES_S); } catch (e) { /* read each time */ }
     return out;
   } catch (e) { return []; }
+}
+/* ---- Timesheets › Approved: a person's day approved, by whom and when, and the hours it had then (so a change after
+   shows). On the "Timesheet Approved" tab (made when first needed): Day, Person, By, At, Minutes. ---- */
+const TS_APPR_TAB = "Timesheet Approved", TS_APPR_COLS = ["Day", "Person", "By", "At", "Minutes"];
+function tsApprSheet_(make) {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(TS_APPR_TAB);
+  if (!sh && make) { sh = ss.insertSheet(TS_APPR_TAB); sh.getRange(1, 1, 1, TS_APPR_COLS.length).setValues([TS_APPR_COLS]); sh.setFrozenRows(1); }
+  return sh;
+}
+const tsApprDay_ = function (v) { return v instanceof Date ? Utilities.formatDate(v, Session.getScriptTimeZone(), "yyyy-MM-dd") : String(v || "").slice(0, 10); };
+/** The approvals of the days from..to: { "person|day": [by, at (ISO), minutes] }. */
+function tsApprovals_(from, to) {
+  const sh = tsApprSheet_(false), out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, TS_APPR_COLS.length).getValues().forEach(function (r) {
+    const day = tsApprDay_(r[0]);
+    if (!day || (from && day < from) || (to && day > to) || !r[1]) return;
+    out[String(r[1]) + "|" + day] = [String(r[2] || ""), r[3] instanceof Date ? r[3].toISOString() : String(r[3] || ""), Number(r[4]) || 0];
+  });
+  return out;
+}
+/** { list: [[person, day, minutes]], on: true approves them (as this user, now), false takes the approval off, from, to }
+ *  → { ok, appr: the approvals of from..to }. */
+function tsApprove_(req, user) {
+  const list = (Array.isArray(req.list) ? req.list : []).filter(function (x) { return Array.isArray(x) && x[0] && /^\d{4}-\d{2}-\d{2}$/.test(String(x[1])); }).slice(0, 400)
+    .map(function (x) { return [String(x[0]).replace(/\s+/g, " ").trim().slice(0, 60), String(x[1]), Math.max(0, Math.round(Number(x[2]) || 0))]; });
+  if (!list.length) return { ok: false, error: "bad_request" };
+  const sh = tsApprSheet_(true), want = {};
+  list.forEach(function (x) { want[x[0] + "|" + x[1]] = x; });
+  const n = sh.getLastRow() - 1, rows = n > 0 ? sh.getRange(2, 1, n, TS_APPR_COLS.length).getValues() : [];
+  for (let i = rows.length - 1; i >= 0; i--) if (want[String(rows[i][1]) + "|" + tsApprDay_(rows[i][0])]) sh.deleteRow(i + 2);
+  if (req.on) {
+    const now = new Date(), by = String(user.name || user.id || "").slice(0, 60);
+    const add = list.map(function (x) { return [x[1], x[0], by, now, x[2]]; }), at = sh.getLastRow() + 1;
+    sh.getRange(at, 1, add.length, 1).setNumberFormat("@");   // (the day stays text)
+    sh.getRange(at, 1, add.length, TS_APPR_COLS.length).setValues(add);
+  }
+  return { ok: true, appr: tsApprovals_(String(req.from || ""), String(req.to || "")) };
 }
 function tsSkipSet_(req) {
   if (!Array.isArray(req.names)) return { ok: false, error: "bad_request" };
