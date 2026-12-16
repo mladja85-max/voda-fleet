@@ -3308,7 +3308,12 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .fv-blk small { display: block; font-size: .66rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); } .fv-blk > div { font-size: .84rem; }
 @media (max-width: 560px) { .fv-step { min-width: 62px; } .fv-line { flex-basis: 10px; } }
 /* ServiceTitan › Calendar */
-.cal-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; } .cal-label { font-size: 1.05rem; margin: 0 6px; } .cal-seg { margin-left: auto; }
+.cal-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cal-qwrap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 300px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; background: var(--surface, #fff); }
+.cal-qwrap:focus-within, .cal-qwrap.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft, #e8f0fe); }
+.cal-qi { color: var(--muted); font-style: normal; font-size: 15px; } .cal-q { flex: 1; min-width: 80px; border: 0; outline: 0; background: none; font: inherit; font-size: .85rem; padding: 6px 0; color: inherit; }
+.cal-q::-webkit-search-cancel-button { display: none; } .cal-qn { font-size: .75rem; color: var(--muted); white-space: nowrap; }
+.cal-qx { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px; font-size: .8rem; } .cal-qall { font-size: .78rem; white-space: nowrap; } .cal-label { font-size: 1.05rem; margin: 0 6px; } .cal-seg { margin-left: auto; }
 .cal-techs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; } .cal-tch { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: .8rem; cursor: pointer; color: var(--ink); }
 .cal-tch.on { border-color: var(--ink); font-weight: 700; } .cal-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
 .cal-grid { --gut: 52px; min-width: calc(var(--gut) + var(--cols) * 120px); } .cal-wrap.byt .cal-grid { min-width: calc(var(--gut) + var(--cols) * 150px); }
@@ -11724,6 +11729,40 @@ function calHoverOn(d, ev, el) {
   }, 250);
 }
 /** The visit's client in the Hub (ServiceTitan › Clients). */
+/** The Calendar's search: a visit matches when every word is in its client, address, job #, type or summary; a number
+ *  of 3+ digits matches its phone too (any format). */
+function calQMatch(q) {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), dq = q.replace(/\D/g, "");
+  return ev => {
+    const txt = [ev[6], ev[11], ev[20], ev[12], ev[1], ev[7], ev[9]].map(x => (typeof x === "string" || typeof x === "number" ? String(x) : "")).join(" ").toLowerCase();
+    if (words.every(w => txt.includes(w))) return true;
+    return dq.length >= 3 && String(ev[18] || "").replace(/\D/g, "").includes(dq);
+  };
+}
+/** The search box (beside Invoices not sent): types → the visits shown here narrow at once; Esc or ✕ clears it; All
+ *  clients › (Admins) searches every client in both systems (ServiceTitan › Clients) for the same words. */
+function calSearchEl(sq, n) {
+  const input = h("input", { type: "search", id: "calQ", class: "cal-q", value: titanCal.q || "", placeholder: "Search name, address, phone, job #…", "aria-label": "Search the calendar", autocomplete: "off",
+    oninput: e => { const v = e.target.value; clearTimeout(titanCal.qTimer); titanCal.qTimer = setTimeout(() => { titanCal.q = v; calQRedraw(); }, 150); },
+    onkeydown: e => { if (e.key === "Escape") { e.preventDefault(); titanCal.q = ""; calQRedraw(); } else if (e.key === "Enter" && e.target.value.trim() && titanCan()) calQAll(e.target.value); } });
+  return h("span", { class: "cal-qwrap" + (sq ? " on" : "") }, h("i", { class: "cal-qi", "aria-hidden": "true", text: "⌕" }), input,
+    sq ? h("span", { class: "cal-qn", id: "calQN", text: n ? `${n} here` : "none here" }) : null,
+    sq ? h("button", { class: "cal-qx", type: "button", id: "calQX", "aria-label": "Clear the search", onclick: () => { titanCal.q = ""; calQRedraw(); } }, "✕") : null,
+    sq && titanCan() ? h("button", { class: "linkish cal-qall", type: "button", id: "calQAll", title: "Search every client in Housecall Pro and ServiceTitan (ServiceTitan › Clients)", onclick: () => calQAll(sq) }, "All clients ›") : null);
+}
+function calQRedraw() {
+  const was = $("calQ"), at = was && document.activeElement === was ? (was.selectionStart ?? String(titanCal.q || "").length) : -1;
+  renderTitan();
+  const i = $("calQ");
+  if (i && at >= 0) { i.focus(); try { i.setSelectionRange(at, at); } catch (e) { /* (type search) */ } }
+}
+function calQAll(q) {
+  q = String(q || "").trim();
+  if (!q) return;
+  titanF.typed = q; titanF.sel = null; titanF.inv = null; titanSt.sub = "find"; store.set(K_TITAN_SUB, "find");
+  setTab("titan"); window.scrollTo(0, 0);
+  findSearch(q);
+}
 function calOpenClient(ev) {
   const who = { sys: ev[0], id: ev[3], name: ev[6], street: ev[11] || "" };
   titanF.sel = { key: `cal|${ev[0]}${ev[3]}`, hc: ev[0] === "hc" ? who : null, st: ev[0] === "st" ? who : null, why: [], score: 0 };
@@ -11931,7 +11970,10 @@ function renderTitanCal(box) {
   const nNs = { e: all.filter(ev => notSent.e(ev) && inView(ev)).length, i: all.filter(ev => notSent.i(ev) && inView(ev)).length };
   if (titanCal.ns && !nNs[titanCal.ns]) titanCal.ns = "";
   const list0 = titanCal.open ? all.filter(isOpen) : who.size ? all.filter(ev => calTechs(ev).some(t => who.has(t))) : all;
-  const list = titanCal.ns ? list0.filter(notSent[titanCal.ns]) : list0;
+  const list1 = titanCal.ns ? list0.filter(notSent[titanCal.ns]) : list0;
+  // the search box: only the visits whose client, address, phone, job # or work match (every word; 3+ digits: the phone too)
+  const sq = String(titanCal.q || "").trim(), list = sq ? list1.filter(calQMatch(sq)) : list1;
+  const nQ = sq ? list.filter(inView).length : 0;
   const tcol = t => (d && d.colors && d.colors[t]) || CAL_BLUE;
   const pickDay = h("input", { type: "date", class: "cal-dpick", id: "calDay", value: titanCal.day || today, tabindex: "-1", "aria-hidden": "true",
     onchange: e => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) { titanCal.day = e.target.value; titanCal.err = ""; renderTitan(); } } });
@@ -11949,6 +11991,7 @@ function renderTitanCal(box) {
           title: unknown ? "Not known yet: ServiceTitan's report (VODA Hub estimates: Email Sent, Viewed Online) doesn't have this week's estimates yet. It's read every 5 minutes" : nNs[k] ? `Only the visits whose ${k === "e" ? "estimate" : "invoice"} wasn't sent` : `Every ${k === "e" ? "estimate" : "invoice"} here was sent`,
           onclick: () => { titanCal.ns = titanCal.ns === k ? "" : k; if (titanCal.ns) titanCal.open = false; titanCal.err = ""; renderTitan(); } }, t, h("i", { class: "cal-opn", text: unknown ? "?" : String(nNs[k]) }));
       })) : null,
+      d ? calSearchEl(sq, nQ) : null,
       h("span", { class: "cal-right" },
         d ? h("span", { class: "cal-depts", role: "group", "aria-label": "Department" }, [["c", "Cleaning"], ["r", "Restoration"]].map(([k, t]) => h("button", { class: "cal-open cal-dept" + (dept === k ? " on" : ""), type: "button", id: `calDept${k.toUpperCase()}`, "data-k": k, "aria-pressed": String(dept === k),
           title: dept === k ? "Everyone again" : `Only ${t}'s technicians and their visits`, onclick: () => { titanCal.dept = dept === k ? "" : k; titanCal.who.clear(); save(); renderTitan(); } }, t))) : null,
@@ -31990,7 +32033,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 574;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 575;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
