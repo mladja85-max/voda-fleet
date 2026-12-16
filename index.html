@@ -3309,7 +3309,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 @media (max-width: 560px) { .fv-step { min-width: 62px; } .fv-line { flex-basis: 10px; } }
 /* ServiceTitan › Calendar */
 .cal-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.jp-hctab .jp-tday { color: #7a4a00; }
+.jp-hctab .jp-tday { color: #7a4a00; } .jp-stcopy { opacity: .75; order: 99; }   /* (at the end of the visits) */
 .jp-hcponly { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .jp-hcponly.on { color: #7a4a00; } .jp-hcponly .linkish { font-size: 12px; }
 .cal-qwrap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 300px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; background: var(--surface, #fff); }
@@ -11457,7 +11457,7 @@ function calJobReopen() {
   if (o.back && Array.isArray(o.back.ev)) { calJob.back = { job: o.back.job, key: o.back.key, ev: o.back.ev, EF: o.back.EF, V: o.back.V || [] }; calJob.vi[o.back.key] = o.back.vi || 0; }
   calJobOpen(o.ev);
 }
-function calJobClose() { calJob.from = null; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
+function calJobClose() { calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 /** While a job's page is read: what the Calendar already knows of the visit, at once (its day and time, done or not,
  *  the client, address and phone, who's on it, its summary); the invoice, line items and the rest come in when read. */
@@ -11492,6 +11492,14 @@ function calJobDraw() {
   if (!ev || calJob.shut) return;   // closed: a read finishing now (the job, its files, activity…) leaves it closed
   const d = calJob.data[key], err = calJob.err[key], busy = calJob.busy === key, money = c => lbCash((c || 0) / 100);
   const est = ev[10] === "e" || !!(d && d.ok && d.asEst);   // (an estimate built inside a ServiceTitan job: shown as the estimate)
+  // a client counted from Housecall Pro only, a ServiceTitan job of theirs before that day (the import's copy): her
+  // Housecall Pro job opens instead, its segments as tabs (the copy: a tab at the end of them)
+  if (d && d.ok && !est && ev[0] === "st" && Array.isArray(d.hcpJobs) && d.hcpJobs.length && calJob.stay !== key) {
+    const x = d.hcpJobs[0];
+    calJob.from = ev; calJob.fromAuto = true;
+    setTimeout(() => calJobOpen(["hc", x.id, x.id, "", "", "", d.client || ev[6] || "", "", [], "", "j", "", x.num]), 0);
+    return;
+  }
   const old = $("jobPg"), keep = old ? old.querySelector(".jp-body") : null, top = keep ? keep.scrollTop : 0;
   // an estimate's page: ServiceTitan's estimate itself (the sold one, else the first), not the job it's on
   const estOpt = est && ev[0] === "st" && d && d.ok && d.estJob ? ((d.options || []).filter(o => o.st === "s")[0] || (d.options || [])[0]) : null;
@@ -11500,8 +11508,8 @@ function calJobDraw() {
   const crmUrl = hcOnly ? findHcUrl("jobs", hcOnly.id) : estOpt && estOpt.id ? titanHref(`estimate/${estOpt.id}`) : calCrmUrl(ev), crmName = ev[0] === "hc" || hcOnly ? "Housecall Pro" : "ServiceTitan";
   const word = est ? "Estimate" : "Job", num = (d && d.ok && (est ? d.jobNum || d.num : d.jobNum || (ev[0] === "hc" ? String(d.num || "").split("-")[0] : d.num))) || ev[12] || "";
   const title = h("h2", { class: "jp-title" }, `${word.toUpperCase()} #${num}`, h("span", { class: "jp-dot", text: " • " }), `${word} for ${(d && d.client) || ev[6] || "–"}`);
-  const bar = h("div", { class: "jp-top" }, h("button", { class: "btn small jp-back", type: "button", id: "jpBack", title: calJob.from ? "Back to the ServiceTitan job" : "Back to the Calendar",
-    onclick: () => { if (calJob.from) { const e = calJob.from; calJob.from = null; calJobOpen(e); return; } if (history.state && history.state.ov) history.back(); else calJobClose(); } }, "‹ Back"), title,
+  const bar = h("div", { class: "jp-top" }, h("button", { class: "btn small jp-back", type: "button", id: "jpBack", title: calJob.from && !calJob.fromAuto ? "Back to the ServiceTitan job" : "Back to the Calendar",
+    onclick: () => { if (calJob.from && !calJob.fromAuto) { const e = calJob.from; calJob.from = null; calJobOpen(e); return; } if (history.state && history.state.ov) history.back(); else calJobClose(); } }, "‹ Back"), title,
     h("span", { class: "jp-acts" },
       crmUrl ? h("a", { class: "btn small", href: crmUrl, target: ev[0] === "hc" || hcOnly ? "_blank" : titanTarget(), rel: "noopener noreferrer", id: "jpCrm" }, `Open in ${crmName} ↗`) : null,
       h("button", { class: "btn small", type: "button", id: "jpAgain", disabled: busy, onclick: () => calJobOpen(ev, true) }, busy ? "Reading…" : "Read again"),
@@ -11547,7 +11555,7 @@ function calJobDraw() {
     const shownV = list => { let n = 0; return list.map((x, i) => [x, i, estVisit(x) ? 0 : ++n]).filter(a => a[2]); };
     const tabs = back ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, shownV(PV).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab", "aria-selected": "false", "data-i": i,
         onclick: () => { calJob.vi[back.key] = i; const b = back; calJob.back = null; calJobOpen(b.ev); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st)))))
-      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, jpHcpTabs(d, ev), shownV(V).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
+      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, jpHcpTabs(d, ev), jpStCopyTab(ev), shownV(V).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
       onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
@@ -11741,8 +11749,19 @@ function calHoverOn(d, ev, el) {
 function jpHcpTabs(d, ev) {
   const L = Array.isArray(d && d.hcpJobs) ? d.hcpJobs : [];
   return L.map(x => h("button", { type: "button", role: "tab", class: "jp-tab jp-hctab", "aria-selected": "false", "data-hc": x.num, title: "Housecall Pro: this client is counted from Housecall Pro before ServiceTitan",
-    onclick: () => { calJob.from = ev; calJobOpen(["hc", x.id, x.id, "", "", "", d.client || ev[6] || "", "", [], "", "j", "", x.num]); } },
+    onclick: () => { calJob.from = ev; calJob.fromAuto = false; calJobOpen(["hc", x.id, x.id, "", "", "", d.client || ev[6] || "", "", [], "", "j", "", x.num]); } },
     h("span", { class: "jp-tday", text: `Housecall Pro · ${x.day ? `${x.day.slice(5, 7)}/${x.day.slice(8, 10)}/${x.day.slice(2, 4)}` : "–"}` }), h("span", { class: "jp-tnum" }, `#${x.num}`, " ", h("span", { class: "jp-pill x", text: `${x.n} segment${x.n === 1 ? "" : "s"}${x.cents ? ` · ${lbCash(x.cents / 100)}` : ""}` }))));
+}
+/** Her Housecall Pro job opened in place of the ServiceTitan copy: the copy, a tab (it opens the copy, as it is). */
+function jpStCopyTab(ev) {
+  const f = calJob.from;
+  if (!f || !calJob.fromAuto || ev[0] !== "hc") return null;
+  const fk = `stj_${f[2]}`, fd = calJob.data[fk], v = fd && fd.proj && fd.proj.visits && fd.proj.visits[0];
+  const day = (v && v.day) || calDayOf(f[4] || "") || "";
+  return h("button", { type: "button", role: "tab", class: "jp-tab jp-stcopy", "aria-selected": "false", id: "jpStCopy", title: "The ServiceTitan job the import made for this (not counted before the day set on the client)",
+    onclick: () => { calJob.stay = fk; calJob.from = null; calJob.fromAuto = false; calJobOpen(f); } },
+    h("span", { class: "jp-tday", text: `ServiceTitan copy${day ? ` · ${day.slice(5, 7)}/${day.slice(8, 10)}/${day.slice(2, 4)}` : ""}` }),
+    h("span", { class: "jp-tnum" }, `#${f[12] || (v && v.num) || f[2]}`, " ", v && v.st ? h("span", { class: "jp-pill x", text: v.st }) : null));
 }
 /* A client counted from Housecall Pro only before a day (Admins, on a ServiceTitan job's Customer card): their
    ServiceTitan jobs on the days before it left out of Operations (the import's copies); from that day on, ServiceTitan's. */
@@ -32075,7 +32094,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 577;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 578;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
