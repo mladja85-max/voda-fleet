@@ -10350,7 +10350,10 @@ function openHcpTest() {
    Cleaning, Reconstruction = Repairs), split by state (VA, MD, DC). Technicians: the ones on each job's last visit,
    sharing a job's total evenly. */
 const TITAN_DAY_API = 177;                               // the Google script version that reads a day from ServiceTitan
-const titanCan = () => !!session && isAdmin() && (!apiLevel || apiLevel >= TITAN_DAY_API);   // (the script's version not known yet: shown, read once it is)
+const titanCan = () => !!session && isAdmin() && (!apiLevel || apiLevel >= TITAN_DAY_API);
+// someone who isn't an Admin with Timesheets ticked: the ServiceTitan tab with only its Timesheets (every department)
+const TS_ACC_API = 316;
+const tsCan = () => titanCan() || (!!session && userAccess().includes("timesheets") && (!apiLevel || apiLevel >= TS_ACC_API));   // (the script's version not known yet: shown, read once it is)
 /** The Calendar: its own tab at the top. Admins, and whoever has Calendar ticked in Users (the same calendar, read only). */
 /* ---------------- BDM (business development): ServiceTitan's leads (Follow Up › Leads) in some days ----------------
    By type: each kind of lead (its tags: Plumber, Roofer, Condominium…): how many, follow-ups (notes), converted (won),
@@ -11993,6 +11996,7 @@ function renderTitanCal(box) {
 }
 /** The ServiceTitan tab's own tabs: Revenue & jobs, Estimates (then Timesheets and Calls, still to come). */
 function titanSubOn() {
+  if (!titanCan()) return "time";   // (Timesheets ticked, not an Admin: Timesheets only)
   const can = { find: !apiLevel || apiLevel >= FIND_API, cal: false, rev: true, prod: !apiLevel || apiLevel >= TITAN_PROD_API, est: !apiLevel || apiLevel >= TITAN_EST_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
   return can[titanSt.sub] ? titanSt.sub : "rev";
 }
@@ -12006,6 +12010,8 @@ function titanSubEl() {
     if (bb.right > rb.right) row.scrollLeft += (bb.right - rb.right) / UIZ + 4; else if (bb.left < rb.left) row.scrollLeft -= (rb.left - bb.left) / UIZ + 4;
   });
   const findOk = !apiLevel || apiLevel >= FIND_API;
+  if (!titanCan()) return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
+    h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "time", "aria-selected": "true" }, "Timesheets"));
   return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
     h("button", { class: "seg-btn" + (findOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "find", "aria-selected": String(on === "find"), disabled: !findOk,
       title: findOk ? null : "Update the Google script first", onclick: () => go("find") }, "Clients"),
@@ -13332,7 +13338,7 @@ function titanTRange() {
   return Object.assign(r, { per, off, end: r.to > today ? today : r.to });
 }
 async function titanTimeLoad(from, to, fresh) {
-  if (!titanCan() || !apiLevel || titanT.busy) return;
+  if (!tsCan() || !apiLevel || titanT.busy) return;
   const key = `${from}_${to}`;
   titanT.busy = key; titanT.err = "";
   renderTitan();
@@ -13467,7 +13473,7 @@ function renderTitanTime(box) {
   const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }),
     lbDateInput({ id, value, min: LB_FIRST_DAY, max: today, "aria-label": label }, onpick, LB_FIRST_DAY, today));
   const bar = h("div", { class: "titan-bar" },
-    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Straight from ServiceTitan" }), " · nothing here is mixed with the Housecall Pro numbers on the other tabs · Admins only"),
+    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Straight from ServiceTitan" }), ` · nothing here is mixed with the Housecall Pro numbers on the other tabs · ${isAdmin() ? "Admins and whoever has Timesheets" : "read only"}`),
     h("div", { class: "titan-when" },
       lbSeg(Object.entries(TITAN_T_PER), r.per, k => { if (k === "dates" && r.per !== "dates") { titanT.from = r.from; titanT.to = r.end; } titanT.per = k; titanT.off = 0; go(); }, "Period"),
       r.per === "dates"
@@ -13507,7 +13513,7 @@ function renderTitanTime(box) {
   // each day's revenue: its jobs' money that day as Operations has it (ServiceTitan's days), split evenly between the
   // technicians on the job that day; null: not read yet (or a Housecall Pro day: those jobs aren't ServiceTitan's)
   const dSpan = days.map(o => o.day).sort();
-  const revD = dSpan.length && (!apiLevel || apiLevel >= UNPAID_API) ? revDaysFor(dSpan[0], dSpan[dSpan.length - 1]) : null, jobCents = {}, onJob = {};
+  const revD = dSpan.length && canSee("revenue") && (!apiLevel || apiLevel >= UNPAID_API) ? revDaysFor(dSpan[0], dSpan[dSpan.length - 1]) : null, jobCents = {}, onJob = {};
   if (revD) for (const [d, v] of Object.entries(revD)) if (Array.isArray(v && v[13])) for (const x of v[13]) { const m = /^st-(\d+)/.exec(String(x[0] || "")); if (m) jobCents[`${d}|${m[1]}`] = (jobCents[`${d}|${m[1]}`] || 0) + (Number(x[4]) || 0); }
   for (const o of allDays) for (const j of o.jobs) { const k2 = `${o.day}|${j[0]}`; onJob[k2] = (onJob[k2] || 0) + 1; }
   const dayRev = o => {
@@ -13543,7 +13549,7 @@ function renderTitanTime(box) {
     GRPS.map(([k, t]) => h("button", { type: "button", class: "rps-chip" + (k === grp ? " on" : ""), "data-k": k, "aria-pressed": String(k === grp), onclick: () => { titanT.grp = k; titanT.who = ""; go(); } },
       k !== "all" ? h("i", { class: "rev-dot " + k }) : null, t))) : null;
   const warnEl = (id, w, what, fix) => (w ? h("p", { class: "dlg-err titan-warn", id, text: w === "st_forbidden" ? `${what} couldn't be read: ${fix}` : `${what} couldn't be read: ${titanErr({ error: w })}` }) : null);
-  const canSkip = !apiLevel || apiLevel >= TS_SKIP_API;
+  const canSkip = isAdmin() && (!apiLevel || apiLevel >= TS_SKIP_API);   // (Who's counted: Admins, the same for every one)
   const pick = titanT.pick;   // the checklist open: the names ticked (counted)
   const whoPanel = !pick ? null : h("div", { class: "ts-who", id: "titanTWho" },
     h("p", { class: "meta", text: "Everyone in the company. Untick whoever shouldn't count (office staff, supervisors, a placeholder): off Timesheets. Saved for every Admin." }),
@@ -14593,7 +14599,7 @@ function allowedTabs() {
   if (canSee("contractors") && !canSee("repairs") && (!apiLevel || apiLevel >= CP_API)) out.push("contractors");
   if (docCan()) out.push("documents");   // Documents: Admins only
   if (calCan()) out.push("calendar");     // Calendar: Admins, and whoever has Calendar ticked
-  if (titanCan()) out.push("titan");      // ServiceTitan (a preview): Admins only
+  if (titanCan() || tsCan()) out.push("titan");   // ServiceTitan (a preview): Admins; Timesheets ticked: its Timesheets only
   return out;
 }
 /** Whoever sees the Leaderboard and Repairs Payroll gets Repairs Payroll in the Leaderboard's row (Performance ·
@@ -15437,7 +15443,8 @@ function accessItems() {
     apiLevel >= CP_API ? [["contractors", "Contractor Payroll", "more"]] : [],
     apiLevel >= KPI_API ? [["kpi", "KPI", "more"]] : [],
     apiLevel >= CAL_ACC_API ? [["calendar", "Calendar", "more"]] : [],
-    apiLevel >= BDM_API ? [["bdm", "BDM (leads)", "more"]] : []);
+    apiLevel >= BDM_API ? [["bdm", "BDM (leads)", "more"]] : [],
+    apiLevel >= TS_ACC_API ? [["timesheets", "Timesheets (ServiceTitan)", "more"]] : []);
 }
 /* Jobs: a Job sets someone's role and what he sees in one go (after a yes); his ticks can still be changed one by one.
    A person's job is the one whose role and ticks are exactly his, else Custom. Checks price changes, VODA Payroll and
@@ -31978,7 +31985,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 572;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 573;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
