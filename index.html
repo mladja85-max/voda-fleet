@@ -13623,15 +13623,33 @@ function renderTitanTime(box) {
   const dSpan = days.map(o => o.day).sort();
   const revD = dSpan.length && canSee("revenue") && (!apiLevel || apiLevel >= UNPAID_API) ? revDaysFor(dSpan[0], dSpan[dSpan.length - 1]) : null, jobCents = {}, onJob = {};
   if (revD) for (const [d, v] of Object.entries(revD)) if (Array.isArray(v && v[13])) for (const x of v[13]) { const m = /^st-(\d+)/.exec(String(x[0] || "")); if (m) jobCents[`${d}|${m[1]}`] = (jobCents[`${d}|${m[1]}`] || 0) + (Number(x[4]) || 0); }
-  for (const o of allDays) for (const j of o.jobs) { const k2 = `${o.day}|${j[0]}`; onJob[k2] = (onJob[k2] || 0) + 1; }
-  const dayRev = o => {
+  // who's a technician (Employees' role: a Cleaning or Restoration tech; no role set: a technician): a job's money is
+  // split evenly between the technicians on it; anyone else (an assistant, an estimator, a supervisor, the office) has
+  // only what's typed for him on that job's page (Production), else nothing shown ("–"). Typed numbers win for anyone.
+  if (!lbData && revD && ((typeof canSeeLb === "function" && canSeeLb()) || (typeof jobProdOn === "function" && jobProdOn()))) setTimeout(() => lbLoad(), 0);
+  const tsCfg = lbData ? lbCfg() : null, tsRoster = tsCfg ? tsCfg.teams.concat(tsCfg.reviewers || []) : [];
+  const tsLb = n => (tsRoster.length && titanLbName(n, tsRoster)) || n;
+  const tsTech = n => { const r = tsCfg ? lbRoleOf(tsLb(n)) : ""; return !r || /^(clean|rest)\d$/.test(r); };
+  const tsTyped = (n, day, job) => { if (!lbData) return null; const l = jpLineOf(day, tsLb(n), `st:${job}`); return l && l.v != null ? Math.round(l.v * 100) : null; };
+  const onJobs = new Set(allDays.filter(o => o.jobs.length).map(o => o.who));
+  for (const o of allDays) if (tsTech(o.who)) for (const j of o.jobs) { const k2 = `${o.day}|${j[0]}`; onJob[k2] = (onJob[k2] || 0) + 1; }
+  const dayRev = o => {   // cents; null: not read yet; -1: not shown (not a technician, nothing typed; never on a job)
+    if (!onJobs.has(o.who)) return -1;
+    const tech = tsTech(o.who);
+    if (!tech) {
+      if (!lbData || !o.jobs.length) return -1;
+      let n = 0, any = false;
+      for (const j of o.jobs) { const t = tsTyped(o.who, o.day, j[0]); if (t != null) { n += t; any = true; } }
+      return any ? n : -1;
+    }
     if (!revD || !o.jobs.length) return o.jobs.length ? null : 0;
     const v = revD[o.day], st = revStFrom();
     if (!v || !Array.isArray(v[13]) || (st && o.day < st)) return null;
-    return o.jobs.reduce((n, j) => n + (jobCents[`${o.day}|${j[0]}`] || 0) / (onJob[`${o.day}|${j[0]}`] || 1), 0);
+    return o.jobs.reduce((n, j) => { const t = tsTyped(o.who, o.day, j[0]); return n + (t != null ? t : (jobCents[`${o.day}|${j[0]}`] || 0) / (onJob[`${o.day}|${j[0]}`] || 1)); }, 0);
   };
-  const revSum = l => { let n = 0; for (const o of l) { const c = dayRev(o); if (c == null) return null; n += c; } return n; };
-  const revCell = c => (c == null ? h("span", { class: "meta", text: "…" }) : c ? h("b", { text: lbMoney(Math.round(c / 100)) }) : h("span", { class: "meta", text: "$0" }));
+  const revSum = l => { let n = 0, shown = false; for (const o of l) { const c = dayRev(o); if (c == null) return null; if (c !== -1) { n += c; shown = true; } } return shown ? n : -1; };
+  const REV_HID = "Not a technician: his revenue shows once it's typed for him on the job's page (Production)";
+  const revCell = c => (c == null ? h("span", { class: "meta", text: "…" }) : c === -1 ? h("span", { class: "meta", title: REV_HID, text: "–" }) : c ? h("b", { text: lbMoney(Math.round(c / 100)) }) : h("span", { class: "meta", text: "$0" }));
   const GRPS = [["all", "Everyone"], ["r", "Restoration"], ["c", "Cleaning"], ["p", "Repairs"], ["o", "Other"]].filter(([k]) => k === "all" || people.some(x => x.dept === k));
   const grp = GRPS.some(([k]) => k === titanT.grp) ? titanT.grp : "all";
   const shown = people.filter(x => grp === "all" || x.dept === grp).sort((a, b) => b.span - a.span || a.who.localeCompare(b.who));
@@ -13700,7 +13718,7 @@ function renderTitanTime(box) {
       h("thead", null, h("tr", null, h("th", { text: "Day" }), who ? null : h("th", { text: "Technician" }), h("th", { class: "n" }, h("span", { class: "t-long", text: "Clock in" }), h("span", { class: "t-short", text: "In" })), h("th", { class: "n ph-no", text: "First arrival" }),
         h("th", { class: "n ph-no", text: "Driving" }), h("th", { class: "n ph-no", title: "Between jobs and non-job time (as People's Idle)", text: "Idle" }), h("th", { class: "n ph-no", text: "Meal" }), h("th", { class: "n ph-no", text: "On jobs" }),
         h("th", { class: "n", text: "Hours" }), hasPaid ? h("th", { class: "n", text: "Paid" }) : null, h("th", { class: "n" }, h("span", { class: "t-long", text: "Clock out" }), h("span", { class: "t-short", text: "Out" })), h("th", { class: "ph-no", text: "Visits" }),
-        h("th", { class: "n", title: "Each job's money on this day (as Operations counts it), split evenly between the technicians on it that day", text: "Revenue" }))),
+        h("th", { class: "n", title: "Each job's money on this day (as Operations counts it), split evenly between the technicians on it that day (assistants and anyone not a technician: only what's typed for them on the job's page)", text: "Revenue" }))),
       h("tbody", null, list.slice(0, LIM).map(o => h("tr", { "data-day": o.day, "data-who": o.who },
         h("td", { text: lbDayText(o.day) + (o.day.slice(0, 4) !== today.slice(0, 4) ? `, ${o.day.slice(0, 4)}` : "") }),
         who ? null : h("td", null, h("i", { class: "rev-dot " + (titanMainDept(o.dept) || "o") }), o.who),
@@ -13718,7 +13736,7 @@ function renderTitanTime(box) {
         h("td", { class: "titan-visits ph-no" },
           o.jobs.map(j => h("a", { class: "titan-job", href: titanJobUrl(j[0]), target: titanTarget(), rel: "noopener", title: "Open the job in ServiceTitan" }, `${j[1]} ↗`)),
           o.njl.map(n => h("span", { class: "titan-nj", text: `${n[2]} ${n[4] == null ? "(open)" : titanDur(n[4] - n[3])}` }))),
-        h("td", { class: "n" }, (() => { const c = dayRev(o); return c == null ? h("span", { class: "meta", text: o.jobs.length ? "…" : "–" }) : c ? h("b", { text: lbMoney(Math.round(c / 100)) }) : h("span", { class: "meta", text: "$0" }); })())))),
+        h("td", { class: "n" }, (() => { const c = dayRev(o); return c == null ? h("span", { class: "meta", text: o.jobs.length ? "…" : "–" }) : revCell(c); })())))),
       // the total of the days listed
       h("tfoot", null, h("tr", { class: "titan-tot", id: "titanTTot" },
         h("td", { text: "Total" }), who ? null : h("td"), h("td"), h("td", { class: "ph-no" }),
@@ -32094,7 +32112,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 578;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 579;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
