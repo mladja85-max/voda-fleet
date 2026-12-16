@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 318;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 319;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7225,7 +7225,7 @@ function calJob_(req) {
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
   // est: the estimate(s) to show (by id), when it isn't on the job (an estimate made at the address, sold, the job made from it)
   const estIds = sys === "st" && kind === "e" ? String(req.est || "").split(",").filter(function (x) { return /^\d{1,15}$/.test(x); }).slice(0, 5) : [];
-  const cache = CacheService.getScriptCache(), ck = "cjob5_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "");
+  const cache = CacheService.getScriptCache(), ck = "cjob6_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "");
   if (!req.fresh) { const c = pickCacheGet_(cache, ck); if (c && c.ok) return c; }   // (a big job's page is over 100 KB: zipped, in parts)
   const tz = Session.getScriptTimeZone();
   let out;
@@ -7330,6 +7330,7 @@ function calStJob_(id, tz, fresh, asEst, estIds) {
   if (out.proj && Array.isArray(out.proj.visits) && out.proj.visits.length > 1) { try { calStVisitBooked_(out.proj.visits, id, out.booked, k, ppl); } catch (e) { /* the job's own Booked stays */ } }
   // the estimate the job came from (a job, not an estimate): who went out to estimate it, and what was sold
   if (!out.asEst) { try { out.estFrom = calStEstFrom_(out, j, id, k, tz, ppl, ests); } catch (e) { out.estFrom = null; } lap("estFrom"); }
+  if (!out.asEst) { try { out.hcpJobs = calHcpJobs_(out); } catch (e) { out.hcpJobs = null; } }
   if (!out.phone || !out.email) {
     const ct = j.customerId != null ? titanAll_("/crm/v2/tenant/{tenant}/customers/" + j.customerId + "/contacts", { pageSize: 50 }, k, 1) : { error: "none" };
     if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
@@ -11339,7 +11340,7 @@ function revHcpByInv_(cut) {
     try { list = JSON.parse(String(jobs[i][0])) || []; } catch (e) { return; }
     list.forEach(function (v) {
       if (!Array.isArray(v) || !v[1]) return;
-      const o = out[String(v[1])] || (out[String(v[1])] = { k: v[3] || "o", c: 0, client: v[2] || "", type: v[10] || "", ck: v[9] || "", state: v[11] || "", city: v[12] || "", zip: v[13] || "" });
+      const o = out[String(v[1])] || (out[String(v[1])] = { k: v[3] || "o", c: 0, client: v[2] || "", type: v[10] || "", ck: v[9] || "", state: v[11] || "", city: v[12] || "", zip: v[13] || "", id: String(v[0] || "") });
       const c = Math.round(Number(v[4]) || 0);
       o.c += c;
       if (!o.d || (c > 0 && !o.dc)) { o.d = d; if (c > 0) o.dc = true; }
@@ -11375,6 +11376,28 @@ function hcpOnlySet_(req) {
     P.setProperty(REV_ST_SRC, REV_ST_SRC_V + "|" + Date.now());   // (ServiceTitan's days read again)
   }
   return { ok: true, list: hcpOnly_() };
+}
+/** A client counted from Housecall Pro only (HCP_ONLY), a ServiceTitan job of theirs before that day: their Housecall Pro
+ *  jobs it stands for (the same client, the same zip when both are known, in the year before it), each by its # with its
+ *  segments as counted (#26542-1, -2…), the latest first, up to 3: [{ num, id (a segment's Housecall Pro job id: its
+ *  page there, all its segments as tabs), day, cents, n }]. Else null. */
+function calHcpJobs_(out) {
+  const until = hcpOnly_()[String(out.custId || "")];
+  if (!until) return null;
+  const vs = (out.proj && out.proj.visits) || [], first = vs.map(function (v) { return v.day; }).filter(Boolean).sort()[0] || out.day || "";
+  if (first && first >= until) return null;
+  const hcp = revHcpByInv_(stFrom_()), m = /(\d{5})(?:-\d{4})?\s*$/.exec(String(out.address || "")), zip = m ? m[1] : "", since = tmAddDays_(until, -365), by = {};
+  Object.keys(hcp).forEach(function (n) {
+    const o = hcp[n];
+    if (!o || !o.id || !o.d || o.d < since || (zip && o.zip && String(o.zip).slice(0, 5) !== zip) || !cashSameName_(o.client, out.client)) return;
+    const b = n.split("-")[0];
+    (by[b] = by[b] || []).push({ num: n, id: o.id, day: o.d, cents: o.c });
+  });
+  const list = Object.keys(by).map(function (b) {
+    const segs = by[b].sort(function (x, y) { return x.day < y.day ? -1 : x.day > y.day ? 1 : x.num < y.num ? -1 : 1; });
+    return { num: b, id: segs[0].id, day: segs[0].day, cents: segs.reduce(function (t, x) { return t + (x.cents || 0); }, 0), n: segs.length };
+  }).sort(function (a, b) { return a.day > b.day ? -1 : a.day < b.day ? 1 : 0; }).slice(0, 3);
+  return list.length ? list : null;
 }
 /** Maybe an old Housecall Pro job brought over into ServiceTitan under a new job # (the import put its invoice on a
  *  ServiceTitan job too): the same client (names matched as Money in matches them) charged the same amount (to the cent)
