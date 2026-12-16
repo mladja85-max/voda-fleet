@@ -3309,6 +3309,8 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 @media (max-width: 560px) { .fv-step { min-width: 62px; } .fv-line { flex-basis: 10px; } }
 /* ServiceTitan › Calendar */
 .cal-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.jp-hcponly { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.jp-hcponly.on { color: #7a4a00; } .jp-hcponly .linkish { font-size: 12px; }
 .cal-qwrap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 300px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; background: var(--surface, #fff); }
 .cal-qwrap:focus-within, .cal-qwrap.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft, #e8f0fe); }
 .cal-qi { color: var(--muted); font-style: normal; font-size: 15px; } .cal-q { flex: 1; min-width: 80px; border: 0; outline: 0; background: none; font: inherit; font-size: .85rem; padding: 6px 0; color: inherit; }
@@ -11549,7 +11551,8 @@ function calJobDraw() {
       (d.custId || ev[3]) && titanCan() ? h("a", { class: "jp-name", href: "#", id: "jpClient", title: "Open the client in the Hub", onclick: e => { e.preventDefault(); calJobClose(); calOpenClient(ev); }, text: d.client || ev[6] || "–" }) : h("b", { text: d.client || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
       tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), h("a", { href: `tel:${digits}`, title: "Call", "aria-label": "Call" }, calIco("p")), h("a", { href: `sms:${digits}`, title: "Text", "aria-label": "Text" }, calIco("m"))) : null,
-      d.email ? h("a", { class: "jp-line", href: `mailto:${d.email}`, text: d.email }) : null);
+      d.email ? h("a", { class: "jp-line", href: `mailto:${d.email}`, text: d.email }) : null,
+      d.sys === "st" && d.custId ? jpHcpOnlyEl(d.custId) : null);
     // the steps of the visit
     const pays = (d.pays && z.inv && d.pays[String(z.inv)]) || [], sentKnown = !!d.sent && !!z.inv, sent = sentKnown && !!d.sent[String(z.inv)];
     const step = (ico, label, sub, on, cls) => h("div", { class: "jp-step" + (on ? " on" : "") + (cls ? ` ${cls}` : "") }, h("i", { class: "jp-sico" }, calIco(ico)), h("b", { text: label }), h("small", { text: sub || "" }));
@@ -11729,6 +11732,33 @@ function calHoverOn(d, ev, el) {
   }, 250);
 }
 /** The visit's client in the Hub (ServiceTitan › Clients). */
+/* A client counted from Housecall Pro only before a day (Admins, on a ServiceTitan job's Customer card): their
+   ServiceTitan jobs on the days before it left out of Operations (the import's copies); from that day on, ServiceTitan's. */
+const HCP_ONLY_API = 318;
+async function jpHcpOnlyLoad(force) {
+  if (calJob.hcpOnlyBusy || (calJob.hcpOnly && !force)) return;
+  calJob.hcpOnlyBusy = true;
+  try { const r = await api("hcpOnly", {}); if (r && r.ok) calJob.hcpOnly = r.list || {}; } catch (e) { calJob.hcpOnly = calJob.hcpOnly || null; }
+  calJob.hcpOnlyBusy = false;
+  if ($("jobPg") && calJob.hcpOnly) calJobDraw();
+}
+async function jpHcpOnlySet(cust, until) {
+  calJob.hcpOnlyBusy = true; if ($("jobPg")) calJobDraw();
+  try { const r = await api("hcpOnly", { cust, until }); if (r && r.ok) calJob.hcpOnly = r.list || {}; else throw r; }
+  catch (e) { toast(`Not saved: ${titanErr(e || {})}`); }
+  calJob.hcpOnlyBusy = false;
+  if ($("jobPg")) calJobDraw();
+}
+function jpHcpOnlyEl(cust) {
+  if (!titanCan() || (apiLevel && apiLevel < HCP_ONLY_API)) return null;
+  if (!calJob.hcpOnly) { setTimeout(() => jpHcpOnlyLoad(), 0); return null; }
+  const until = calJob.hcpOnly[String(cust)], busy = !!calJob.hcpOnlyBusy;
+  return h("div", { class: "jp-hcponly" + (until ? " on" : ""), id: "jpHcpOnly" },
+    until ? h("span", { text: `Counted from Housecall Pro only before ${lbDayText(until)}` }) : null,
+    h("button", { class: "linkish", type: "button", id: "jpHcpOnlyBtn", disabled: busy,
+      title: until ? "Count their ServiceTitan jobs again on every day" : "Their ServiceTitan jobs before today (the import's copies) left out of Operations: their Housecall Pro jobs count for those days",
+      onclick: () => jpHcpOnlySet(cust, until ? "" : lbToday()) }, busy ? "Saving…" : until ? "Undo" : "Count from Housecall Pro only before today"));
+}
 /** The Calendar's search: a visit matches when every word is in its client, address, job #, type or summary; a number
  *  of 3+ digits matches its phone too (any format). */
 function calQMatch(q) {
@@ -32033,7 +32063,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 575;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 576;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

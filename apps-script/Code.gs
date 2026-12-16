@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 317;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 318;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -476,6 +476,9 @@ function doPost(e) {
       case "titanTime":   // the ServiceTitan tab › Timesheets (Admins, and whoever has Timesheets ticked): a period's job and non-job timesheets
         if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
         { const tr = titanTime_(req); if (tr && tr.ok) { tr.skip = tsSkip_(); tr.everyone = tsEveryone_(); } return json_(tr); }
+      case "hcpOnly":     // a client counted from Housecall Pro only before a day (their ServiceTitan copies left out): the list, or set/clear one (Admins)
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(hcpOnlySet_(req));
       case "titanTimeSkip":   // Timesheets: the people not counted (office staff, supervisors, a placeholder), the same for every Admin
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(tsSkipSet_(req));
@@ -10895,6 +10898,7 @@ function revBookedSt_(future, today, from, k) {
     const old = hcpOf(num);
     if (!old && /estimate/i.test(jt) && total <= 0) return;   // an estimate visit: on Estimates, not here
     const dk = old ? old.k : titanDept_(bu), cents = old ? Math.max(0, total - old.c) : total, d = dayOf(a), A = depts[dk] || depts.o;
+    if (hcpOnlySkip_(j.customerId, d)) return;   // (counted from Housecall Pro on these days)
     const money = String(a.id) === moneyOf[jid] ? cents : 0, first = !old && !titanLater_(pfirst, j) && String(a.id) === String(j.firstAppointmentId || "");
     A.visits++;
     if (d > last) last = d;
@@ -11343,6 +11347,35 @@ function revHcpByInv_(cut) {
   });
   return out;
 }
+/* A client counted from Housecall Pro only before a day: their ServiceTitan jobs on the days before it aren't counted in
+   Operations (revenue, jobs, what's owed) or Today's / booked revenue; from that day on, ServiceTitan's as anyone's. Kept
+   by ServiceTitan customer id (no names) in Script Property HCP_ONLY: { "customer id": "first day from ServiceTitan" }. */
+const HCP_ONLY = "HCP_ONLY";
+let HCP_ONLY_MEMO_ = null;
+function hcpOnly_() {
+  if (HCP_ONLY_MEMO_) return HCP_ONLY_MEMO_;
+  let m = {};
+  try { m = JSON.parse(PropertiesService.getScriptProperties().getProperty(HCP_ONLY) || "{}") || {}; } catch (e) { m = {}; }
+  const out = {};
+  Object.keys(m).forEach(function (k) { if (/^\d{1,15}$/.test(k) && /^\d{4}-\d{2}-\d{2}$/.test(String(m[k]))) out[k] = String(m[k]); });
+  return (HCP_ONLY_MEMO_ = out);
+}
+/** A ServiceTitan visit of this customer on this day is left out (counted from Housecall Pro). */
+function hcpOnlySkip_(custId, day) { const u = hcpOnly_()[String(custId == null ? "" : custId)]; return !!u && !!day && day < u; }
+/** { cust, until ("YYYY-MM-DD": ServiceTitan from that day; "" clears it) } or nothing: the list. Changing it reads
+ *  ServiceTitan's days again (the app sees the sources changed). */
+function hcpOnlySet_(req) {
+  const cust = String(req.cust || ""), until = String(req.until || "");
+  if (cust || req.until !== undefined) {
+    if (!/^\d{1,15}$/.test(cust) || (until && !/^\d{4}-\d{2}-\d{2}$/.test(until))) return { ok: false, error: "bad_request" };
+    const P = PropertiesService.getScriptProperties(), m = Object.assign({}, hcpOnly_());
+    if (until) m[cust] = until; else delete m[cust];
+    P.setProperty(HCP_ONLY, JSON.stringify(m));
+    HCP_ONLY_MEMO_ = null;
+    P.setProperty(REV_ST_SRC, REV_ST_SRC_V + "|" + Date.now());   // (ServiceTitan's days read again)
+  }
+  return { ok: true, list: hcpOnly_() };
+}
 /** Maybe an old Housecall Pro job brought over into ServiceTitan under a new job # (the import put its invoice on a
  *  ServiceTitan job too): the same client (names matched as Money in matches them) charged the same amount (to the cent)
  *  in Housecall Pro in the REV_TWIN_DAYS before the switch: one of its jobs, or one job's visits added up (#26542-1 +
@@ -11471,7 +11504,7 @@ function revSyncSt_(list, force) {
     const seenDay = {};
     vs.forEach(function (a) {
       const d = dayOf(a), A = acc[d];
-      if (!A) return;
+      if (!A || hcpOnlySkip_(j.customerId, d)) return;   // (counted from Housecall Pro on these days)
       A.visits++;
       if (seenDay[d]) return;   // one line a job a day
       seenDay[d] = true;
