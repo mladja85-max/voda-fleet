@@ -3251,7 +3251,8 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .ff-tile:hover .jp-fchk, .jp-picking .jp-fchk, .jp-fchk:focus-visible { opacity: 1; } .jp-fchk.on { background: #1d4ed8; border-color: #1d4ed8; }
 .ff-tile.jp-picked { outline: 3px solid #1d4ed8; outline-offset: -3px; }
 @media (hover: none) { .jp-fchk { opacity: 1; } }
-.jp-fbar.top { margin: 8px 0 4px; padding: 0 0 8px; border-top: 0; border-bottom: 1px solid var(--line); } .jp-fbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: .85rem; } .jp-fbar #jpFilesDl { margin-left: auto; } .ff-tile.ff-none img { display: none; }
+.jp-fbar.top { margin: 8px 0 4px; padding: 0 0 8px; border-top: 0; border-bottom: 1px solid var(--line); } .jp-fbar { display: grid; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: .85rem; }
+.jp-fpick { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; } .jp-facts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .jp-facts .btn { margin: 0; } .ff-tile.ff-none img { display: none; }
 .ff-icon { font-weight: 900; font-size: 1.3rem; color: var(--muted); } .ff-vid .ff-icon { font-size: 2rem; color: var(--accent); }
 .ff-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: .68rem; background: rgba(0,0,0,.55); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .ffv { zoom: calc(1 / var(--uiz, 1)); }
@@ -3525,7 +3526,8 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-sec-sum::-webkit-details-marker { display: none; }
 .jp-sec-sum::before { content: "›"; display: inline-block; width: 10px; color: var(--muted); transition: transform .15s; }
 .jp-sec[open] > .jp-sec-sum::before { transform: rotate(90deg); }
-.jp-sec-t { display: inline-flex; align-items: center; gap: 4px; min-width: 0; } .jp-sec-r { margin-left: auto; font-weight: 500; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jp-sec-t { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--accent); font-weight: 700; border-left: 4px solid currentColor; padding-left: 8px; line-height: 1.3; }   /* as the cards' titles */
+.jp-sec-t .ce-ico { color: currentColor; } .jp-sec-body > .jp-sec .jp-sec-t { border-left-width: 3px; } .jp-sec-r { margin-left: auto; font-weight: 500; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .jp-sec[data-fold="booked"][open] > .jp-sec-sum .jp-sec-r { display: none; }   /* open: the totals are under the items */
 .jp-sec-body { display: grid; gap: 4px; padding: 0 0 10px 20px; min-width: 0; } .jp-sec-body > .jp-sec { margin-top: 6px; } .jp-sec-body > .jp-sec .jp-sec-sum { font-size: 14px; }
 .jp-sec-body .jp-sale-past { margin-bottom: 4px; } .jp-sale-who { margin: 0; }
@@ -11223,8 +11225,10 @@ function calJobFiles(d, z, V, key) {
       : [...byDay.entries()].map(([day, fs]) => h("div", { class: "jp-fday", "data-day": day },
           h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length}${whole ? ` · ${[...new Set(fs.map(f => { const v = visitOf(f); return v ? `#${v.num || v.invNum}` : ""; }).filter(Boolean))].join(", ")}` : ""}` })),
           h("div", { class: "ff-grid" + (pick.size ? " jp-picking" : "") }, fs.map(f => jpFileTile(f, order, pick))))),
-    list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? jpFilesBar(list, pick, d) : null,
-    !titanCan() ? null : h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›"));
+    ...(() => {   // the bottom: Download and All of their files side by side (no download: All of their files alone)
+      const allBtn = !titanCan() ? null : h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›");
+      return list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? [jpFilesBar(list, pick, d, false, allBtn)] : [allBtn];
+    })());
 }
 /* ---- Photos & files on a job's page: pick some (the box on each, as Housecall Pro) or none, then Download: the ones
    picked, or all of them shown, in a zip (read by the script; more than 30 MB: a second zip). ---- */
@@ -11240,14 +11244,15 @@ function jpFileTile(f, order, pick) {
     onkeydown: e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); e.currentTarget.click(); } } }, on ? "✓" : ""));
   return t;
 }
-function jpFilesBar(list, pick, d, top) {
+function jpFilesBar(list, pick, d, top, more) {
   const n = list.filter(f => pick.has(jpFileKey(f))).length, busy = calJob.zipBusy;
   const go = () => jpFilesZip(n ? list.filter(f => pick.has(jpFileKey(f))) : list, d);
   const sfx = top ? "Top" : "";
+  // what's picked (Select all) on one line; the buttons together under it (Download, and All of their files at the bottom)
   return h("div", { class: "jp-fbar" + (top ? " top" : ""), id: `jpFilesBar${sfx}` },
-    n ? h("span", { class: "jp-fn" }, h("b", { text: `${n} of ${list.length} selected` })) : h("span", { class: "meta", text: "Tick the box on a photo to pick it" }),
-    h("button", { class: "linkish", type: "button", id: `jpFilesAll${sfx}`, onclick: () => { if (n === list.length) pick.clear(); else list.forEach(f => pick.add(jpFileKey(f))); calJobDraw(); } }, n === list.length ? "Unselect all" : "Select all"),
-    h("button", { class: "btn small primary", type: "button", id: `jpFilesDl${sfx}`, disabled: !!busy, onclick: go }, busy || (n ? `⬇ Download ${n}` : `⬇ Download all ${list.length}`)));
+    h("div", { class: "jp-fpick" }, n ? h("span", { class: "jp-fn" }, h("b", { text: `${n} of ${list.length} selected` })) : h("span", { class: "meta", text: "Tick the box on a photo to pick it" }),
+      h("button", { class: "linkish", type: "button", id: `jpFilesAll${sfx}`, onclick: () => { if (n === list.length) pick.clear(); else list.forEach(f => pick.add(jpFileKey(f))); calJobDraw(); } }, n === list.length ? "Unselect all" : "Select all")),
+    h("div", { class: "jp-facts" }, h("button", { class: "btn small primary", type: "button", id: `jpFilesDl${sfx}`, disabled: !!busy, onclick: go }, busy || (n ? `⬇ Download ${n}` : `⬇ Download all ${list.length}`)), more || null));
 }
 /** The files downloaded, each as itself (not zipped), read 30 MB at a time. An older script: in a zip. */
 async function jpFilesZip(files, d) {
@@ -31973,7 +31978,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 571;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 572;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
