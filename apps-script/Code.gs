@@ -10877,7 +10877,7 @@ function revBookedSt_(future, today, from, k) {
   if (!cu.error) cu.list.forEach(function (x) { if (x && x.id != null) cuBy[String(x.id)] = x; });
   let hcp = null;
   const hcpOf = function (num) { if (!/^\d{1,7}(-\d{1,3})?$/.test(num)) return null; if (!hcp) hcp = revHcpByInv_(stFrom_()); return hcp[num] || null; };
-  const pfirst = titanProjFirst_(live, k, names), twinUsed = {}, twinOf = {};   // a project: only its first job is new
+  const pfirst = titanProjFirst_(live, k, names);   // a project: only its first job is new
   const depts = {}, list = [], seen = {};
   REV_DEPTS.forEach(function (x) { depts[x] = { cents: 0, jobs: 0, visits: 0 }; });
   let last = "";
@@ -10886,8 +10886,7 @@ function revBookedSt_(future, today, from, k) {
     if (!j || off(j) || held(j)) return;
     const num = String(j.jobNumber || j.id), x = invBy[String(j.invoiceId || "")], total = Math.round((Number(x ? x.total : j.total) || 0) * 100);
     const bu = names.bu[String(j.businessUnitId || "")] || "", jt = names.jt[String(j.jobTypeId || "")] || "";
-    let old = hcpOf(num);   // (else brought over under a new # with the same client and amount: Housecall Pro counted it)
-    if (!old && total > 0) { if (!(jid in twinOf)) { if (!hcp) hcp = revHcpByInv_(stFrom_()); twinOf[jid] = revHcpTwin_(hcp, stText_(cuBy[String(j.customerId || "")] && cuBy[String(j.customerId || "")].name), total, twinUsed, stFrom_()); } old = twinOf[jid]; }
+    const old = hcpOf(num);
     if (!old && /estimate/i.test(jt) && total <= 0) return;   // an estimate visit: on Estimates, not here
     const dk = old ? old.k : titanDept_(bu), cents = old ? Math.max(0, total - old.c) : total, d = dayOf(a), A = depts[dk] || depts.o;
     const money = String(a.id) === moneyOf[jid] ? cents : 0, first = !old && !titanLater_(pfirst, j) && String(a.id) === String(j.firstAppointmentId || "");
@@ -11135,7 +11134,7 @@ function hcpZip_(job) {
 }
 /** When ServiceTitan's days started having their Sources and Clients (Marketing, Clients Per Month): its days read
  *  before then have none, so the app is told they lack them and reads them again (once each). */
-const REV_ST_SRC = "REV_ST_SRC", REV_ST_SRC_V = "2";   // (2: old Housecall Pro jobs brought over under a new # found by client and amount)
+const REV_ST_SRC = "REV_ST_SRC", REV_ST_SRC_V = "2";   // (2: maybe-duplicates of old Housecall Pro jobs flagged)
 function revStSrcAt_() {
   const P = PropertiesService.getScriptProperties(), v = String(P.getProperty(REV_ST_SRC) || "").split("|");
   if (v[0] === REV_ST_SRC_V && Number(v[1])) return Number(v[1]);
@@ -11338,11 +11337,11 @@ function revHcpByInv_(cut) {
   });
   return out;
 }
-/** An old Housecall Pro job brought over into ServiceTitan under a new job # (the import put its invoice on a ServiceTitan
- *  job too): the same client (names matched as Money in matches them) charged the same amount (to the cent) in Housecall
- *  Pro in the REV_TWIN_DAYS before the switch: one of its jobs, or one job's visits added up (#26542-1 + #26542-2). It was
- *  counted on Housecall Pro's day (both addresses' zip known: the same zip too): here it adds nothing (no money, not a new job, nothing owed) and the line says which
- *  one it matched, so it can be checked. used: the Housecall Pro jobs already matched (one ServiceTitan job each). */
+/** Maybe an old Housecall Pro job brought over into ServiceTitan under a new job # (the import put its invoice on a
+ *  ServiceTitan job too): the same client (names matched as Money in matches them) charged the same amount (to the cent)
+ *  in Housecall Pro in the REV_TWIN_DAYS before the switch: one of its jobs, or one job's visits added up (#26542-1 +
+ *  #26542-2); both addresses' zip known: the same zip too. Only flagged, for a person to check: nothing is taken off
+ *  (the job counts as it is). used: the Housecall Pro jobs already matched (one ServiceTitan job each). */
 const REV_TWIN_DAYS = 120;
 function revHcpTwin_(hcp, client, cents, used, cut, zip) {
   if (!hcp || !client || !(cents > 0)) return null;
@@ -11352,7 +11351,7 @@ function revHcpTwin_(hcp, client, cents, used, cut, zip) {
   const hit = function (list) {
     const o = hcp[list[0]];
     list.forEach(function (n) { used[n] = true; });
-    return { k: o.k, c: cents, client: o.client, type: o.type, ck: o.ck, state: o.state, city: o.city, zip: o.zip, twin: list[0].split("-")[0] + (list.length > 1 ? "" : list[0].indexOf("-") > 0 ? "-" + list[0].split("-")[1] : ""),
+    return { twin: list[0].split("-")[0] + (list.length > 1 ? "" : list[0].indexOf("-") > 0 ? "-" + list[0].split("-")[1] : ""),
       twinDay: list.map(function (n) { return hcp[n].d; }).sort()[0] };
   };
   const one = nums.filter(function (n) { return Math.abs(hcp[n].c - cents) <= 1; }).sort(function (a, b) { return hcp[a].d < hcp[b].d ? 1 : -1; })[0];
@@ -11438,9 +11437,10 @@ function revSyncSt_(list, force) {
     const moneyId = moneyOf[jid] || "";
     const num = String(j.jobNumber || j.id), x = invBy[String(j.invoiceId || "")], total = Math.round((Number(x ? x.total : j.total) || 0) * 100);
     const bu = names.bu[String(j.businessUnitId || "")] || "", jt = names.jt[String(j.jobTypeId || "")] || "";
-    // an old Housecall Pro job: by its # (kept by the import), else the same client and amount (brought over as a new job)
-    let old = hcpOf(num);
-    if (!old && total > 0 && moneyOf[jid]) { if (!hcp) hcp = revHcpByInv_(stFrom_()); const lo0 = loBy[String(j.locationId || "")]; old = revHcpTwin_(hcp, stText_(cuBy[String(j.customerId || "")] && cuBy[String(j.customerId || "")].name), total, twinUsed, stFrom_(), String((lo0 && lo0.address && lo0.address.zip) || "").trim().slice(0, 5)); }
+    // an old Housecall Pro job: by its # (kept by the import)
+    const old = hcpOf(num);
+    let twin = null;   // maybe an old Housecall Pro job brought over under a new #: flagged only (it counts as it is)
+    if (!old && total > 0 && moneyOf[jid]) { if (!hcp) hcp = revHcpByInv_(stFrom_()); const lo0 = loBy[String(j.locationId || "")]; twin = revHcpTwin_(hcp, stText_(cuBy[String(j.customerId || "")] && cuBy[String(j.customerId || "")].name), total, twinUsed, stFrom_(), String((lo0 && lo0.address && lo0.address.zip) || "").trim().slice(0, 5)); }
     const k2 = old ? old.k : titanDept_(bu), type = old ? old.type || jt : jt;
     // an estimate visit (its Job type says Estimate) with nothing charged isn't a job (Housecall Pro's estimates weren't
     // jobs either): no line, no visit, not new. Something charged on it (the work sold and done there): a job as any.
@@ -11480,7 +11480,7 @@ function revSyncSt_(list, force) {
         v[di] += money; cv[di] += money;
         if (first) { v[di + 1]++; cv[di + 1]++; }
       }
-      A.jobs.push([sid, num, client, k2, money, owes, desc, status, first, ck, type.slice(0, 80), state, city, zip].concat(old && old.twin && mine.some(function (b) { return String(b.id) === moneyId; }) ? [old.twin + "|" + old.twinDay + "|" + total] : []));
+      A.jobs.push([sid, num, client, k2, money, owes, desc, status, first, ck, type.slice(0, 80), state, city, zip].concat(twin && mine.some(function (b) { return String(b.id) === moneyId; }) ? [twin.twin + "|" + twin.twinDay + "|" + total] : []));
       if (owes > 0 && !/^scheduled$/i.test(status)) A.unpaid.push([sid, num, client, k2, money, owes, desc]);
       if (k2 === "o") A.other[old ? type || "(no job type)" : bu || "(no business unit)"] = true;
     });
