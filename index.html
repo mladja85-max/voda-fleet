@@ -3516,15 +3516,17 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 @media (max-width: 900px) { .jp-bk-grid { grid-template-columns: 1fr; } .jp-bk-one .jp-vs-wrap { width: auto; } .jp-bk-one .jp-vs-tbl { width: 100%; } }
 @media (max-width: 600px) { .jp-vs-tbl { font-size: 12px; } .jp-vs-tbl td, .jp-vs-tbl th { padding: 4px 3px; } .jp-vs-tbl .n { padding-left: 8px; } }
 .jp-bk-grid.has-sales { grid-template-columns: minmax(200px, 240px) max-content minmax(260px, 1fr); }
-.jp-folds { display: grid; gap: 0; padding-top: 6px; padding-bottom: 6px; }
-.jp-fold + .jp-fold, .jp-fold-body > .jp-fold { border-top: 1px solid var(--line); }
-.jp-fold-sum { display: flex; align-items: baseline; gap: 12px; padding: 10px 0; cursor: pointer; list-style: none; font-weight: 600; font-size: 15px; }
-.jp-fold-sum::-webkit-details-marker { display: none; }
-.jp-fold-sum::before { content: "›"; display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; transform: rotate(0deg); }
-.jp-fold[open] > .jp-fold-sum::before { transform: rotate(90deg); }
-.jp-fold-t { display: inline-flex; align-items: center; gap: 4px; min-width: 0; } .jp-fold-r { margin-left: auto; font-weight: 500; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.jp-fold-body { display: grid; gap: 4px; padding: 0 0 10px 20px; min-width: 0; } .jp-fold-body > .jp-fold .jp-fold-sum { font-size: 14px; }
-.jp-fold-body .jp-sale-past { margin-bottom: 4px; } .jp-sale-who { margin: 0; }
+.jp-folds { display: grid; gap: 8px; }
+.jp-sec { border: 1px solid var(--line); border-radius: 8px; padding: 0 12px; min-width: 0; } .jp-sec[open] { padding-bottom: 4px; }
+.jp-sec-sum { display: flex; align-items: baseline; gap: 10px; padding: 10px 0; cursor: pointer; list-style: none; font-weight: 600; font-size: 15px; }
+.jp-sec-sum::-webkit-details-marker { display: none; }
+.jp-sec-sum::before { content: "›"; display: inline-block; width: 10px; color: var(--muted); transition: transform .15s; }
+.jp-sec[open] > .jp-sec-sum::before { transform: rotate(90deg); }
+.jp-sec-t { display: inline-flex; align-items: center; gap: 4px; min-width: 0; } .jp-sec-r { margin-left: auto; font-weight: 500; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jp-sec[data-fold="booked"][open] > .jp-sec-sum .jp-sec-r { display: none; }   /* open: the totals are under the items */
+.jp-sec-body { display: grid; gap: 4px; padding: 0 0 10px 20px; min-width: 0; } .jp-sec-body > .jp-sec { margin-top: 6px; } .jp-sec-body > .jp-sec .jp-sec-sum { font-size: 14px; }
+.jp-sec-body .jp-sale-past { margin-bottom: 4px; } .jp-sale-who { margin: 0; }
+.jp-vs-tbl tfoot td { border-top: 2px solid var(--line); border-bottom: 0; font-weight: 700; padding-top: 8px; }
 .jp-bk-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr); gap: 8px 28px; align-items: start; }
 .jp-sale-pan { display: grid; gap: 4px; align-content: start; border-left: 1px solid var(--line); padding-left: 20px; min-width: 0; } .jp-sale-pan .jp-sub { margin: 0 0 2px; } .jp-sale-ph { margin-top: 10px !important; }
 .jp-sale-past { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; padding-right: 4px; } .jp-sale-pv { border-top: 1px solid var(--line); padding-top: 5px; } .jp-sale-pv small { display: block; line-height: 1.35; }
@@ -11351,9 +11353,9 @@ function saleFlagEl(l, sd, z) {
 const K_JP_FOLD = "voda.jpFold";
 const jpFoldOpen = k => !!(store.get(K_JP_FOLD) || {})[k];
 function jpFold(key, id, head, right, body) {
-  return h("details", { class: "jp-fold", id, "data-fold": key, open: jpFoldOpen(key), ontoggle: e => { if (e.target !== e.currentTarget) return; const m = store.get(K_JP_FOLD) || {}; if (e.currentTarget.open) m[key] = 1; else delete m[key]; store.set(K_JP_FOLD, m); } },
-    h("summary", { class: "jp-fold-sum" }, h("span", { class: "jp-fold-t" }, ...[].concat(head)), right ? h("span", { class: "jp-fold-r" }, ...[].concat(right)) : null),
-    h("div", { class: "jp-fold-body" }, ...[].concat(body).filter(Boolean)));
+  return h("details", { class: "jp-sec", id, "data-fold": key, open: jpFoldOpen(key), ontoggle: e => { if (e.target !== e.currentTarget) return; const m = store.get(K_JP_FOLD) || {}; if (e.currentTarget.open) m[key] = 1; else delete m[key]; store.set(K_JP_FOLD, m); } },
+    h("summary", { class: "jp-sec-sum" }, h("span", { class: "jp-sec-t" }, ...[].concat(head)), right ? h("span", { class: "jp-sec-r" }, ...[].concat(right)) : null),
+    h("div", { class: "jp-sec-body" }, ...[].concat(body).filter(Boolean)));
 }
 /** Under Booked: the technician's sales on this visit (Sale to check) and every visit to the address in 2 years (with
  *  links), each a fold. */
@@ -11610,7 +11612,7 @@ function calJobDraw() {
     };
     const ls = findInvLines(z.cur && d.lines && d.lines.length ? d.lines : z.lines || []), sub = ls.reduce((a, l) => a + (l.c || 0), 0);
     // Booked vs now, line by line (a sold estimate's items against the invoice's now): full width under the row
-    if (bkGrid) bkGrid.appendChild(calBookedVs(E, bkLs(), money, bkThis()));
+    if (bkGrid) bkGrid.appendChild(calBookedVs(E, bkLs(), money, bkThis(), { b: E.cents || 0, n: bkNow, t: nowC }));
     // beside Booked (its empty space): the technician's sales on the visit and every visit to the address in 2 years
     // Booked by… a fold (closed: booked → now beside it), then Sale to check + previous services under it, a fold too
     let bookBox = null;
@@ -12747,7 +12749,7 @@ function calItemCode(t) {
  *  now and the change; put on later: "added", taken off: "off". The same item twice: one row. An item taken off and one
  *  put on with the same code (or a name that starts the same: "Synth" / "Synthetic…") is one item swapped: one row,
  *  the invoice's name. */
-function calBookedVs(bk, ls, money, mine) {
+function calBookedVs(bk, ls, money, mine, tot) {
   // the same item: the same code ("WTRPADS" on the estimate, "WTRPADS - Pads" on the invoice), else the same name
   const bare = t => /^[A-Z0-9][A-Z0-9<>&/+.]{1,15}$/.test(String(t || "").trim());
   const key = t => { const m = FIND_CODE.exec(String(t || "").trim()); return m ? "#" + m[1] : bare(t) ? "#" + String(t).trim() : String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
@@ -12773,7 +12775,10 @@ function calBookedVs(bk, ls, money, mine) {
       h("td", null, r.name, r.b == null ? h("span", { class: "jp-vs-tag", text: "added" }) : r.n == null ? h("span", { class: "jp-vs-tag off", text: "off" }) : null),
       h("td", { class: r.b == null ? "n meta" : "n", text: amt(r.b) }), mine ? h("td", { class: r.t ? "n jp-vs-this" : "n meta jp-vs-this", text: r.t ? money(r.t) : "–" }) : null,
       h("td", { class: r.n == null ? "n meta" : "n", text: amt(r.n) }),
-      h("td", { class: cls((r.n || 0) - (r.b || 0)), text: sign((r.n || 0) - (r.b || 0)) }))))), jpFoldBtn(list.length, "items"));
+      h("td", { class: cls((r.n || 0) - (r.b || 0)), text: sign((r.n || 0) - (r.b || 0)) })))),
+    // the totals under Booked, Now and ± (all the items, shown or not)
+    tot ? h("tfoot", null, h("tr", { id: "jpBookedTot" }, h("td", { text: "Total" }), h("td", { class: "n", text: money(tot.b) }), mine ? h("td", { class: "n jp-vs-this", text: money(tot.t || 0) }) : null,
+      h("td", { class: "n", text: money(tot.n) }), h("td", { class: cls(tot.n - tot.b), text: sign(tot.n - tot.b) }))) : null), jpFoldBtn(list.length, "items"));
 }
 /** A long list: the first JP_FOLD shown; "Show all N" / "Show fewer" opens and closes the rest (its box: .jp-open). */
 const JP_FOLD = 8;
@@ -31965,7 +31970,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 569;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 570;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
