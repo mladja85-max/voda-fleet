@@ -3311,7 +3311,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 @media (max-width: 560px) { .fv-step { min-width: 62px; } .fv-line { flex-basis: 10px; } }
 /* ServiceTitan › Calendar */
 .cal-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.cal-row2 { margin-top: 8px; padding-top: 8px; border-top: 1px solid #eceff3; }
+.cal-one { flex-wrap: wrap; row-gap: 6px; } .cal-one .cal-qwrap { flex: 1 1 250px; max-width: 330px; margin: 0 4px; } .cal-one .cal-flt { gap: 4px; } .cal-one .cal-right { margin-left: auto; gap: 6px; }
 .cal-src { font-size: .72rem; color: #c2410c; background: #fff4ed; border: 1px solid #fed7c3; border-radius: 999px; padding: 2px 8px; white-space: nowrap; margin: 0 4px; } .cal-src b { font-weight: 700; }
 .cal-row1 .cal-qwrap { flex: 1 1 260px; max-width: 420px; margin: 0 8px; }
 .cal-show { font-size: .72rem; font-weight: 700; color: #5f6368; text-transform: uppercase; letter-spacing: .04em; margin-right: 2px; }
@@ -12103,21 +12103,15 @@ function renderTitanCal(box) {
   // what to show: Estimates / Invoices not sent, Unassigned, No tags; the department, who
   const src = r.to < "2026-12-01" ? "Housecall Pro" : r.from >= "2026-12-01" ? "ServiceTitan" : "Housecall Pro until Nov 30 · ServiceTitan from Dec 1";
   const bar = h("section", { class: "dash-card titan-card cal-top" },
-    h("div", { class: "cal-tools cal-row1" },
+    // one row: where you are (Today ‹ › the days, the source), the search, what to show (not sent, Unassigned, No tags),
+    // the department and who, the view and Read again
+    h("div", { class: "cal-tools cal-one" },
       h("button", { class: "cal-today", type: "button", id: "calToday", onclick: () => { titanCal.day = today; renderTitan(); } }, "Today"),
       h("button", { class: "cal-arrow", type: "button", id: "calPrev", "aria-label": "Earlier", onclick: () => go(-1) }, "‹"),
       h("button", { class: "cal-arrow", type: "button", id: "calNext", "aria-label": "Later", onclick: () => go(1) }, "›"),
       h("span", { class: "cal-lwrap" }, h("button", { class: "cal-label", type: "button", id: "calLabel", title: "Pick a day", onclick: () => { try { pickDay.showPicker(); } catch (e) { pickDay.focus(); pickDay.click(); } } }, calLabel(r), h("i", { class: "cal-caret", text: "▾" })), pickDay),
-      h("span", { class: "cal-src", id: "titanNote" }, h("b", { text: src }), " · read only"),
       d ? calSearchEl(sq, nQ) : null,
-      h("span", { class: "cal-right" },
-        sel("calView", "", CAL_VIEWS, titanCal.view, v => { titanCal.view = v; save(); titanCal.err = ""; renderTitan(); }),
-        h("button", { class: "cal-icon", type: "button", id: "calFresh", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: () => titanCalLoad(r, true) }, busy ? "…" : "↻"),
-        h("button", { class: "cal-icon" + (titanCal.gear ? " on" : ""), type: "button", id: "calGear", title: "Calendar settings", "aria-label": "Calendar settings", "aria-expanded": String(!!titanCal.gear), onclick: () => { titanCal.gear = !titanCal.gear; renderTitan(); } }, calIco("g")),
-        h("button", { class: "cal-bulkbtn" + (titanCal.bulk ? " on" : ""), type: "button", id: "calBulk", onclick: () => { titanCal.bulk = !titanCal.bulk; titanCal.pick.clear(); renderTitan(); } }, titanCal.bulk ? "Done" : "Bulk actions"))),
-    d ? h("div", { class: "cal-tools cal-row2" },
-      h("span", { class: "cal-show", text: "Show" }),
-      h("span", { class: "cal-flt" },
+      d ? h("span", { class: "cal-flt" },
         h("span", { class: "cal-depts cal-ns", role: "group", "aria-label": "Not sent" }, [["e", "Estimates not sent"], ["i", "Invoices not sent"]].map(([k, t]) => {
         const unknown = k === "e" && d.estSent && !d.estSent.known && !nNs.e;   // (ServiceTitan says nothing about sending them)
         return h("button", { class: "cal-open" + (titanCal.ns === k ? " on" : ""), type: "button", id: `calNs${k.toUpperCase()}`, "aria-pressed": String(titanCal.ns === k), disabled: !nNs[k] && titanCal.ns !== k,
@@ -12129,12 +12123,14 @@ function renderTitanCal(box) {
           onclick: () => { titanCal.open = !titanCal.open; if (titanCal.open) { titanCal.who.clear(); titanCal.ns = ""; } titanCal.err = ""; renderTitan(); } }, "Unassigned", h("i", { class: "cal-opn", text: String(nOpen) })),
         h("button", { class: "cal-open" + (titanCal.notag ? " on" : ""), type: "button", id: "calNoTag", "aria-pressed": String(!!titanCal.notag), disabled: !nNoTag && !titanCal.notag,
           title: titanCal.notag ? "Every job as usual" : nNoTag ? "The jobs with no job tags stand out (the rest fade): use ‹ › for the weeks ahead" : "Every job here has a tag",
-          onclick: () => { titanCal.notag = !titanCal.notag; renderTitan(); } }, "No tags", h("i", { class: "cal-opn" + (nNoTag ? " warn" : ""), text: String(nNoTag) }))),
-      h("span", { class: "cal-right" },
+          onclick: () => { titanCal.notag = !titanCal.notag; renderTitan(); } }, "No tags", h("i", { class: "cal-opn" + (nNoTag ? " warn" : ""), text: String(nNoTag) })),
         h("span", { class: "cal-depts", role: "group", "aria-label": "Department" }, [["c", "Cleaning"], ["r", "Restoration"]].map(([k, t]) => h("button", { class: "cal-open cal-dept" + (dept === k ? " on" : ""), type: "button", id: `calDept${k.toUpperCase()}`, "data-k": k, "aria-pressed": String(dept === k),
           title: dept === k ? "Everyone again" : `Only ${t}'s technicians and their visits`, onclick: () => { titanCal.dept = dept === k ? "" : k; titanCal.who.clear(); save(); renderTitan(); } }, t))),
         techs.length ? calWhoEl(d, techs, tcol, calProdRev(all, r)) : null,
-        null)) : null,
+        null) : null,
+      h("span", { class: "cal-right" },
+        sel("calView", "", CAL_VIEWS, titanCal.view, v => { titanCal.view = v; save(); titanCal.err = ""; renderTitan(); }),
+        h("button", { class: "cal-icon", type: "button", id: "calFresh", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: () => titanCalLoad(r, true) }, busy ? "…" : "↻"))),
     titanCal.gear ? h("div", { class: "cal-gearbox", id: "calGearBox" },
       h("label", { class: "check" }, h("input", { type: "checkbox", id: "calBreaks", checked: !!titanCal.breaks, onchange: e => { titanCal.breaks = e.target.checked; save(); renderTitan(); } }), h("span", { text: "Show meals and time off" }))) : null,
     titanCal.bulk ? h("div", { class: "cal-bulk", id: "calBulkBar" },
@@ -32228,7 +32224,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 587;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 588;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
