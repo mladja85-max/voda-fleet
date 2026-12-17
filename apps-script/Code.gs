@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 325;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 326;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -509,6 +509,15 @@ function doPost(e) {
       case "dryLogSave":     // the dry log's review (rooms, photos fixed, numbers typed)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return dryLogSave_(req, user); }));
+      case "dryPicSave":     // the dry log drawn as a picture, kept with the job (VODA Hub › Dry logs, private)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(dryPicSave_(req, user));
+      case "dryPic":         // one of a job's dry log pictures, to see
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(dryPic_(req));
+      case "dryPicDel":      // a dry log picture off the job (to the Drive trash)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return dryPicDel_(req); }));
       case "finderZip":      // a job's photos & files: the ones picked, in a zip to download
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderZip_(req));
@@ -1430,7 +1439,7 @@ const HUB_FOLDER = "VODA Hub";
 // each folder: its Script Property (its id) → [its old name in My Drive, its name inside VODA Hub]
 const HUB_SUBS = { RCPT_FOLDER_ID: ["VODA Hub receipts", "Receipts"], CP_FOLDER_ID: ["VODA Hub - Contractor invoices", "Contractor invoices"], BACKUP_FOLDER_ID: ["VODA Prime backups", "Backups"],
   RB_FOLDER_ID: ["VODA Hub - Rebuild estimates", "Rebuild estimates"], DOC_FOLDER_ID: ["VODA Hub - Documentation", "Documentation"],
-  VEN_FOLDER_ID: ["VODA Hub - Vendor invoices", "Vendor invoices"] };
+  VEN_FOLDER_ID: ["VODA Hub - Vendor invoices", "Vendor invoices"], DRY_FOLDER_ID: ["VODA Hub - Dry logs", "Dry logs"] };
 function hubFolder_() {
   const P = PropertiesService.getScriptProperties(), id = P.getProperty("HUB_FOLDER_ID");
   if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* made again below */ } }
@@ -8467,7 +8476,8 @@ function finderZipPar_(list) {
    turns it into a Google Doc, its text is read and the Doc deleted for good at once (nothing stays in Drive). The text
    is kept in a tab here (a photo is read once); each job's review (rooms, photos fixed, numbers typed) in another. ---------- */
 const DRY_READS_TAB = "Dry log reads", DRY_READS_COLS = ["Photo", "At", "Text"];
-const DRY_LOGS_TAB = "Dry logs", DRY_LOGS_COLS = ["Job", "At", "By", "Data"];
+const DRY_LOGS_TAB = "Dry logs", DRY_LOGS_COLS = ["Job", "At", "By", "Data", "Pictures"];
+const DRY_PIC_MAX = 8 * 1024 * 1024, DRY_PICS_KEEP = 30;
 const DRY_KEY = /^(st|hc):[\w.:-]{1,100}$/, DRY_OCR_MAX = 6, DRY_IMG_MAX = 2 * 1024 * 1024, DRY_TEXT_MAX = 6000, DRY_DATA_MAX = 45000;
 function drySheet_(tab, cols, make) {
   const ss = SpreadsheetApp.getActive();
@@ -8491,9 +8501,10 @@ function dryLog_(req) {
   let data = null;
   const ls = drySheet_(DRY_LOGS_TAB, DRY_LOGS_COLS, false);
   if (ls && ls.getLastRow() > 1) ls.getRange(2, 1, ls.getLastRow() - 1, 4).getValues().forEach(function (r) {
+    if (String(r[0]) === k && !String(r[3] || "")) return;   // (a row with pictures only)
     if (String(r[0]) === k) { try { data = JSON.parse(String(r[3] || "null")); } catch (e) { data = null; } data = data && typeof data === "object" ? Object.assign(data, { by: String(r[2] || ""), at: r[1] instanceof Date ? r[1].toISOString() : String(r[1] || "") }) : null; }
   });
-  return { ok: true, data: data, reads: reads };
+  return { ok: true, data: data, reads: reads, pics: dryPics_(k).list };
 }
 /** { items: [[photo key, the photo (JPEG, base64)]] } → { ok, reads: { photo key: text }, failed: [[photo key, why]] }.
  *  Each photo: into Drive as a Google Doc (its OCR), its text exported, the Doc deleted for good — all of them at once. */
@@ -8571,6 +8582,62 @@ function dryLogSave_(req, user) {
   if (!row) { row = sh.getLastRow() + 1; sh.getRange(row, 1).setNumberFormat("@"); }
   sh.getRange(row, 1, 1, 4).setValues([[k, now, by, text]]);
   return { ok: true, at: now.toISOString(), by: by };
+}
+/* ---- the dry log's pictures (the app draws the log as a PNG): kept in VODA Hub › Dry logs (private), listed with the
+   job (newest first): [[Drive file id, at, by, name]]. Only a job's own pictures are read or deleted. ---- */
+function dryPics_(k) {
+  const sh = drySheet_(DRY_LOGS_TAB, DRY_LOGS_COLS, false);
+  if (!sh || sh.getLastRow() < 2) return { row: 0, list: [] };
+  const v = sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues();
+  for (let i = 0; i < v.length; i++) if (String(v[i][0]) === k) {
+    let list = [];
+    try { list = JSON.parse(String(v[i][4] || "[]")); } catch (e) { list = []; }
+    return { row: i + 2, list: Array.isArray(list) ? list : [] };
+  }
+  return { row: 0, list: [] };
+}
+function dryPicsSet_(k, row, list) {
+  const sh = drySheet_(DRY_LOGS_TAB, DRY_LOGS_COLS, true);
+  if (sh.getRange(1, 5).getValue() !== "Pictures") sh.getRange(1, 5).setValue("Pictures");
+  if (!row) { row = sh.getLastRow() + 1; sh.getRange(row, 1).setNumberFormat("@"); sh.getRange(row, 1).setValue(k); }
+  sh.getRange(row, 5).setValue(JSON.stringify(list));
+}
+/** { k, png (base64), name } → { ok, pic: [id, at, by, name], pics } */
+function dryPicSave_(req, user) {
+  const k = String(req.k || ""), png = String(req.png || "");
+  if (!DRY_KEY.test(k) || !png) return { ok: false, error: "bad_request" };
+  let bytes;
+  try { bytes = Utilities.base64Decode(png); } catch (e) { return { ok: false, error: "bad_request" }; }
+  if (!bytes.length || bytes.length > DRY_PIC_MAX) return { ok: false, error: "too_big" };
+  const now = new Date(), by = String(user.name || user.id || "").slice(0, 60);
+  const name = (String(req.name || "Dry log").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 90) || "Dry log") + " - " + Utilities.formatDate(now, Session.getScriptTimeZone(), "yyyy-MM-dd HH.mm") + ".png";
+  const f = hubSub_("DRY_FOLDER_ID").createFile(Utilities.newBlob(bytes, "image/png", name));
+  const pic = [f.getId(), now.toISOString(), by, name];
+  return withTabLock_(function () {
+    const p = dryPics_(k), list = [pic].concat(p.list);
+    list.slice(DRY_PICS_KEEP).forEach(function (x) { try { DriveApp.getFileById(String(x[0])).setTrashed(true); } catch (e) { /* gone */ } });
+    dryPicsSet_(k, p.row, list.slice(0, DRY_PICS_KEEP));
+    return { ok: true, pic: pic, pics: list.slice(0, DRY_PICS_KEEP) };
+  });
+}
+/** { k, id } → { ok, data (base64), mime } — one of the job's own pictures. */
+function dryPic_(req) {
+  const k = String(req.k || ""), id = String(req.id || "");
+  if (!DRY_KEY.test(k) || !id) return { ok: false, error: "bad_request" };
+  if (!dryPics_(k).list.some(function (x) { return String(x[0]) === id; })) return { ok: false, error: "not_found" };
+  try { const b = DriveApp.getFileById(id).getBlob(); return { ok: true, mime: "image/png", data: Utilities.base64Encode(b.getBytes()) }; }
+  catch (e) { return { ok: false, error: "not_found" }; }
+}
+/** { k, id } → { ok, pics } — the picture off the job (its file to the Drive trash). */
+function dryPicDel_(req) {
+  const k = String(req.k || ""), id = String(req.id || "");
+  if (!DRY_KEY.test(k) || !id) return { ok: false, error: "bad_request" };
+  const p = dryPics_(k);
+  if (!p.list.some(function (x) { return String(x[0]) === id; })) return { ok: false, error: "not_found" };
+  try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { /* gone already */ }
+  const list = p.list.filter(function (x) { return String(x[0]) !== id; });
+  dryPicsSet_(k, p.row, list);
+  return { ok: true, pics: list };
 }
 /* ---------- Client search index: everything searchable about a client, from both systems, in one private file in
    the app's Drive folder (gzip): names, companies, every address and location, phones, emails (and contacts' memos),

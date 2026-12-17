@@ -754,7 +754,7 @@ td.dry-miss { background: #fff4e5; }
 .dry-pctl { display: flex; flex-wrap: wrap; gap: 6px; }
 .dry-pctl select, .dry-date { font-size: 12px; padding: 3px 6px; border: 1px solid #cfd4da; border-radius: 6px; background: #fff; color: #202124; max-width: 180px; }
 .dry-vals { font-variant-numeric: tabular-nums; }
-.jp-dry { border-color: #1a56db; color: #1a56db; }
+.jp-dry { border-color: #1a56db; color: #1a56db; } .jp-fbtns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .jp-dlbox { position: fixed; right: 16px; bottom: 16px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 32px)); }
 .jp-dl { background: var(--surface, #fff); color: var(--ink, #202124); border: 1px solid var(--line, #dadce0); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .18); display: flex; flex-direction: column; gap: 6px; }
 .jp-dl-top { display: flex; align-items: center; gap: 8px; } .jp-dl-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -11320,17 +11320,20 @@ function calJobFiles(d, z, V, key) {
   const toggle = proj.length > mine.length || whole ? h("button", { class: "btn small", type: "button", id: "jpFilesWhole", "aria-pressed": String(whole),
     onclick: () => { calJob.allFiles = calJob.allFiles || new Set(); if (whole) calJob.allFiles.delete(key); else calJob.allFiles.add(key); calJobDraw(); } }, whole ? "This visit" : `Whole project · ${proj.length}`) : null;
   return h("section", { class: "jp-card", id: "jpFiles" },
-    h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Photos & files${every.length ? ` · ${every.length}` : ""}` }), toggle),
+    h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Photos & files${every.length ? ` · ${every.length}` : ""}` }),
+      h("span", { class: "jp-fbtns" }, toggle,
+        // the dry log (Restoration jobs): beside the photos it's filled from
+        dryOk(d, calJob.ev && (calJob.ev[10] === "e" || d.asEst)) ? h("button", { class: "btn small jp-dry", type: "button", id: "jpDry", title: "The dry log, filled from the job's photos (dehumidifiers, the meter outside)", onclick: dryOpen }, "💧 Dry log") : null)),
     kinds,
     // Download: on top too (a long list: no scrolling down for it)
     list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? jpFilesBar(list, pick, d, true) : null,
     !all || (!list.length && findFilesBusy.has(fk)) ? h("p", { class: "loading", text: "Finding the photos, videos and files…" })
       : !all.ok ? h("p", { class: "dlg-err", text: all.error || "They couldn't be read." })
       : noForms ? h("p", { class: "dlg-err", text: "ServiceTitan's files couldn't be read: in the Developer Portal, tick Read for Forms (job attachments) in VODA Hub's API scopes, then approve the app again." })
-      : !list.length ? h("p", { class: "meta", id: "jpNoFiles", text: every.length ? "None of these." : proj.length ? "None from this visit." : "None on this job or its project." })
-      : [...byDay.entries()].map(([day, fs]) => h("div", { class: "jp-fday", "data-day": day },
+      : !list.length ? [jpDryPicsEl(d, V), h("p", { class: "meta", id: "jpNoFiles", text: every.length ? "None of these." : proj.length ? "None from this visit." : "None on this job or its project." })]
+      : [jpDryPicsEl(d, V)].concat([...byDay.entries()].map(([day, fs]) => h("div", { class: "jp-fday", "data-day": day },
           h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length}${whole ? ` · ${[...new Set(fs.map(f => { const v = visitOf(f); return v ? `#${v.num || v.invNum}` : ""; }).filter(Boolean))].join(", ")}` : ""}` })),
-          h("div", { class: "ff-grid" + (pick.size ? " jp-picking" : "") }, fs.map(f => jpFileTile(f, order, pick))))),
+          h("div", { class: "ff-grid" + (pick.size ? " jp-picking" : "") }, fs.map(f => jpFileTile(f, order, pick)))))),
     ...(() => {   // the bottom: Download and All of their files side by side (no download: All of their files alone)
       const allBtn = !titanCan() ? null : h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›");
       return list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? [jpFilesBar(list, pick, d, false, allBtn)] : [allBtn];
@@ -11748,6 +11751,7 @@ async function dryOpen() {
   try {
     const o = await api("dryLog", { k, files: st.files.map(jpFileKey) }, 90000);
     st.reads = o.reads || {};
+    st.pics = o.pics || []; dryPicsOf[k] = st.pics;
     if (o.data) st.data = Object.assign(st.data, o.data);
     st.saved = o.data && o.data.at ? `Saved ${new Date(o.data.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${o.data.by ? ` by ${o.data.by}` : ""}` : "";
   } catch (e) { st.err = titanErr(e || {}); }
@@ -11782,6 +11786,8 @@ function dryDraw(force) {
     h("button", { class: "btn small jp-back", type: "button", id: "dryBack", onclick: dryClose }, "‹ Back"),
     h("h2", { class: "jp-title" }, "DRY LOG", h("span", { class: "jp-dot", text: " • " }), `Job #${num} · ${d.client || "–"}`),
     h("span", { class: "jp-acts" }, h("span", { class: "meta", id: "drySaved", text: st.saved || "" }),
+      st.loaded && (!apiLevel || apiLevel >= DRY_PIC_API) ? h("button", { class: "btn small primary", type: "button", id: "dryPicBtn", disabled: !!st.picBusy || st.going,
+        title: "The log as a picture (the head and the two tables), saved with the job here in VODA Hub", onclick: () => dryPicSave(st) }, st.picBusy ? "Saving…" : "📸 Save picture to the job") : null,
       h("button", { class: "btn small", type: "button", id: "dryAgain", disabled: st.going || !st.loaded, title: "Read the photos that couldn't be read, and any added since",
         onclick: () => { st.fail = {}; st.err = ""; dryOpen2(st); } }, st.going ? "Reading…" : "Read again"),
       h("button", { class: "jp-x", type: "button", id: "dryClose", "aria-label": "Close", onclick: dryClose }, "✕")));
@@ -11867,12 +11873,114 @@ function dryDraw(force) {
       days.length || T.aRooms.length > 1 ? [table("a", "Ambient moisture", T.aRooms), table("d", "Dehumidifiers", T.dRooms), addDay]
         : h("p", { class: "meta", id: "dryNone", text: st.going ? "The readings show here as the photos are read." : "No readings found on the photos yet." }),
       h("p", { class: "meta dry-key" }, h("span", { class: "dry-calc-k", text: "Italic" }), " GPP: worked out from °F and RH (not on the photo) · ", h("span", { class: "dry-typed-k", text: "Blue" }), ": typed · ", h("span", { class: "dry-miss-k", text: "?" }), ": on a photo but not read · 📷 the photo"),
-      roomsEl, photosEl, otherEl);
+      dryPicsEl(st), roomsEl, photosEl, otherEl);
   }
   const pg = h("div", { class: "jobpg hub-ov", id: "dryPg", role: "dialog", "aria-label": "Dry log",
     onfocusout: () => setTimeout(() => { if (dry === st && st.pend) dryDraw(); }, 60) }, bar, body);
   if (old) old.replaceWith(pg); else document.body.appendChild(pg);
   const nb = pg.querySelector(".jp-body"); if (nb && top) nb.scrollTop = top;
+}
+/* ---- the dry log as a picture (PNG): the head and the two tables only (no status, no 📷 or "?"), drawn here,
+   kept with the job in VODA Hub (Drive › VODA Hub › Dry logs, private) ---- */
+const DRY_PIC_API = 326;
+const dryPicsOf = {};   // job key → [[id, at, by, name]] (read once a job page opens)
+function dryPng(st) {
+  const rows = dryRows(st), T = dryTable(st, rows), d = st.d, S = 2, pad = 24, rowH = 28, h1 = 28, h2 = 24, dayW = 96;
+  const cv = document.createElement("canvas"), cx = cv.getContext("2d");
+  const font = (w, px, it) => `${it ? "italic " : ""}${w} ${px}px Arial, Helvetica, sans-serif`;
+  cx.font = font(700, 13);
+  const roomW = r => Math.max(186, Math.ceil(cx.measureText(r).width) + 24);
+  const tw = rooms => dayW + rooms.reduce((a, r) => a + roomW(r), 0);
+  const days = T.days, tables = [["AMBIENT MOISTURE", "a", T.aRooms], ["DEHUMIDIFIERS", "d", T.dRooms]].filter(x => x[2].length);
+  const head = [["Name: ", d.client || "–"], ["Address: ", d.address || "–"], ["Phone #: ", titanPhone(d.phone || "") || d.phone || "–"], ["Date: ", days.length ? `${dryMd(days[0])} – ${dryMd(days[days.length - 1])}` : "–"]];
+  const W = Math.max(560, ...tables.map(t => tw(t[2]))) + pad * 2;
+  const H = pad + head.length * 22 + 10 + tables.reduce((a) => a + 40 + h1 + h2 + days.length * rowH + 16, 0) + pad;
+  cv.width = W * S; cv.height = H * S; cx.scale(S, S);
+  cx.fillStyle = "#fff"; cx.fillRect(0, 0, W, H);
+  cx.textBaseline = "middle";
+  let y = pad;
+  head.forEach(([k, v]) => { cx.fillStyle = "#000"; cx.font = font(700, 14); cx.textAlign = "left"; cx.fillText(k, pad, y + 10); const kw = cx.measureText(k).width; cx.font = font(700, 14); cx.fillText(v, pad + kw, y + 10); y += 22; });
+  y += 10;
+  const line = (x1, y1, x2, y2, w) => { cx.beginPath(); cx.lineWidth = w || 1; cx.strokeStyle = "#000"; cx.moveTo(x1, y1); cx.lineTo(x2, y2); cx.stroke(); };
+  const COL = { rh: "#3b6fd8", t: "#d93025", gpp: "#5f6368" };
+  tables.forEach(([title, t, rooms]) => {
+    const w = tw(rooms), x0 = pad + (W - pad * 2 - w) / 2;
+    cx.fillStyle = "#000"; cx.font = font(700, 17); cx.textAlign = "center"; cx.fillText(title, x0 + w / 2, y + 16); y += 40;
+    const top = y, bottom = y + h1 + h2 + days.length * rowH;
+    cx.fillStyle = "#f3f5f8"; cx.fillRect(x0, top, w, h1 + h2);
+    // the head: Date, each room over RH / T / GPP
+    cx.fillStyle = "#000"; cx.font = font(700, 14); cx.fillText("Date", x0 + dayW / 2, top + (h1 + h2) / 2);
+    let x = x0 + dayW;
+    rooms.forEach(r => {
+      const rw = roomW(r), cw = rw / 3;
+      cx.font = font(700, 13); cx.fillStyle = "#000"; cx.fillText(r, x + rw / 2, top + h1 / 2);
+      ["RH", "T", "GPP"].forEach((f, i) => { cx.font = font(700, 12); cx.fillText(f, x + cw * i + cw / 2, top + h1 + h2 / 2); if (i) line(x + cw * i, top + h1, x + cw * i, bottom); });
+      line(x, top, x, bottom, 1.5); line(x, top + h1, x + rw, top + h1);
+      x += rw;
+    });
+    // the days
+    days.forEach((day, j) => {
+      const ry = top + h1 + h2 + j * rowH;
+      line(x0, ry, x0 + w, ry, j ? 1 : 1.5);
+      cx.font = font(700, 13); cx.fillStyle = "#000"; cx.fillText(dryMd(day), x0 + dayW / 2, ry + rowH / 2);
+      let xx = x0 + dayW;
+      rooms.forEach(r => {
+        const cw = roomW(r) / 3;
+        ["rh", "t", "gpp"].forEach((f, i) => { const c = T.cell(day, r, t, f); if (c.v !== "") { cx.font = font(400, 13, c.how === "calc"); cx.fillStyle = COL[f]; cx.fillText(c.v, xx + cw * i + cw / 2, ry + rowH / 2); } });
+        xx += roomW(r);
+      });
+    });
+    cx.strokeStyle = "#000"; cx.lineWidth = 2; cx.strokeRect(x0, top, w, bottom - top);
+    y = bottom + 16;
+  });
+  return cv.toDataURL("image/png").split(",")[1];
+}
+async function dryPicSave(st) {
+  if (st.picBusy) return;
+  st.picBusy = true; dryDraw(true);
+  const num = String(st.d.jobNum || (st.d.sys === "hc" ? String(st.d.num || "").split("-")[0] : st.d.num) || "");
+  try {
+    const o = await api("dryPicSave", { k: st.key, png: dryPng(st), name: `Dry log - Job ${num}` }, 120000);
+    st.pics = o.pics || []; dryPicsOf[st.key] = st.pics;
+    toast("Dry log picture saved with the job");
+  } catch (e) { toast(`Couldn't save the picture: ${titanErr(e || {})}`); }
+  st.picBusy = false;
+  if (dry === st) dryDraw(true);
+  if ($("jobPg")) calJobDraw();
+}
+/** A picture as a file of the job's Photos & files (the viewer opens it): ["dry", id, name, "img", "", day, "Dry log", "", "", job key]. */
+const dryPicFile = (k, p) => ["dry", String(p[0]), String(p[3] || "Dry log.png"), "img", "", String(p[1] || "").slice(0, 10), "Dry log", "", "", k];
+function dryPicsEl(st) {
+  const list = st.pics || [];
+  if (!list.length) return null;
+  const files = list.map(p => dryPicFile(st.key, p));
+  return jpFold("dryPics", "dryPicsBox", `Saved pictures · ${list.length}`, h("small", { class: "meta", text: "with the job here in VODA Hub" }),
+    h("div", { class: "dry-plist" }, list.map((p, i) => h("div", { class: "dry-p", "data-id": p[0] },
+      h("button", { type: "button", class: "dry-thumb", title: "See the picture", onclick: () => findView(files, i) }, (() => { const t = findTile(files[i], files); return t.querySelector("img") || h("span", { text: "📷" }); })()),
+      h("div", { class: "dry-pinfo" }, h("b", { text: new Date(p[1]).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) }),
+        h("small", { class: "meta", text: p[2] ? `by ${p[2]}` : "" }),
+        h("div", { class: "dry-pctl" },
+          h("button", { class: "btn small", type: "button", onclick: () => findView(files, i) }, "Open"),
+          h("button", { class: "btn small", type: "button", onclick: async () => {
+            if (!confirm("Take this picture off the job? (It goes to the Drive trash.)")) return;
+            try { const o = await api("dryPicDel", { k: st.key, id: p[0] }, 60000); st.pics = o.pics || []; dryPicsOf[st.key] = st.pics; } catch (e) { toast(`Couldn't remove it: ${titanErr(e || {})}`); }
+            if (dry === st) dryDraw(true);
+          } }, "Remove")))))));
+}
+/** The job page's Photos & files: the dry log's pictures first (a Restoration job; read once). */
+function jpDryPicsEl(d, V) {
+  if (!dryIsJob(d) || (apiLevel && apiLevel < DRY_PIC_API)) return null;
+  const k = dryJobKey(d, V), list = dryPicsOf[k];
+  if (list === undefined) {
+    dryPicsOf[k] = null;
+    api("dryLog", { k, files: [] }, 60000).then(o => { dryPicsOf[k] = o.pics || []; if ($("jobPg") && (o.pics || []).length) calJobDraw(); }).catch(() => { dryPicsOf[k] = []; });
+    return null;
+  }
+  if (!list || !list.length) return null;
+  const files = list.map(p => dryPicFile(k, p));
+  return h("div", { class: "jp-fday", "data-day": "dry", id: "jpDryPics" },
+    h("div", { class: "jp-fdh" }, h("b", { text: "Dry log" }), h("small", { class: "meta", text: ` · ${list.length} · saved here` })),
+    h("div", { class: "ff-grid" }, files.map(f => findTile(f, files))));
 }
 /** Read again: what's kept (another device may have read some), then the photos not read. */
 async function dryOpen2(st) {
@@ -12101,7 +12209,6 @@ function calJobDraw() {
     onclick: () => { if (calJob.from && !calJob.fromAuto) { const e = calJob.from; calJob.from = null; calJobOpen(e); return; } if (history.state && history.state.ov) history.back(); else calJobClose(); } }, "‹ Back"), title,
     h("span", { class: "jp-acts" },
       crmUrl ? h("a", { class: "btn small", href: crmUrl, target: ev[0] === "hc" || hcOnly ? "_blank" : titanTarget(), rel: "noopener noreferrer", id: "jpCrm" }, `Open in ${crmName} ↗`) : null,
-      d && d.ok && dryOk(d, est) ? h("button", { class: "btn small jp-dry", type: "button", id: "jpDry", title: "The dry log, filled from the job's photos (dehumidifiers, the meter outside)", onclick: dryOpen }, "💧 Dry log") : null,
       h("button", { class: "btn small", type: "button", id: "jpAgain", disabled: busy, onclick: () => calJobOpen(ev, true) }, busy ? "Reading…" : "Read again"),
       h("button", { class: "jp-x", type: "button", id: "jpClose", "aria-label": "Close", onclick: calJobClose }, "✕")));
   let body;
@@ -12867,7 +12974,7 @@ const TITAN_TIPS = {
 const FIND_API = 236;   // (237: the full search, built in the background)   // the Google script version that finds clients
 const titanF = { q: "", busy: "", err: "", res: null, sel: null, data: {}, kind: "inv", inv: null, invData: {} };
 const FIND_INV_API = 238, FIND_FAST_API = 239;   // the Google script version that reads one invoice's line items
-const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan" };
+const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan", dry: "VODA Hub" };
 const findSysEl = sys => h("span", { class: `find-sys ${sys}`, title: FIND_SYS[sys], text: sys === "hc" ? "HCP" : "ST" });
 /** The same client in both: the same name (letters only) at the same street number, or the same name with no street. */
 const findKey = c => `${String(c.name || "").toLowerCase().replace(/[^a-z]/g, "")}|${(String(c.street || "").match(/^\d+/) || [""])[0]}`;
@@ -13134,6 +13241,17 @@ const findFileReads = new Map();
 const DOC_INLINE_API = 308;
 function findFileUrl(f) {
   if (f[0] === "hc") return Promise.resolve({ url: f[4] });
+  if (f[0] === "dry") {   // a dry log picture kept in VODA Hub
+    const k = `dry_${f[1]}`, had = titanF.fileUrl.get(k);
+    if (had) return Promise.resolve(had);
+    if (findFileReads.has(k)) return findFileReads.get(k);
+    const p = api("dryPic", { k: f[9], id: f[1] }, 120000).then(r => {
+      const b = atob(r.data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+      const out = { url: URL.createObjectURL(new Blob([a], { type: "image/png" })), mime: "image/png" }; titanF.fileUrl.set(k, out); return out;
+    }).catch(e => ({ error: titanDayErr(e) })).finally(() => findFileReads.delete(k));
+    findFileReads.set(k, p);
+    return p;
+  }
   const doc = f[3] === "pdf" || f[3] === "file" || /\.pdf$/i.test(String(f[2] || ""));   // a document: its bytes, to show here (its link downloads it)
   const k = `st_${f[1]}`;
   const had = titanF.fileUrl.get(k);
@@ -13393,6 +13511,7 @@ function findViewShow() {
   const crm = q(".ffv-crm");
   crm.href = f[0] === "hc" ? `${HCP_WEB}${f[6].startsWith("estimate") ? "estimates" : "jobs"}/${encodeURIComponent(f[7] || "")}` : titanJobUrl(f[7] || "");
   crm.target = f[0] === "hc" ? "_blank" : titanTarget(); crm.textContent = `Open in ${FIND_SYS[f[0]]} ↗`;
+  crm.hidden = f[0] === "dry";   // (a dry log picture: kept here, nowhere to open it)
   q(".ffv-nav.prev").disabled = i <= 0; q(".ffv-nav.next").disabled = i >= list.length - 1;
   const body = q(".ffv-body"), wait = h("p", { class: "loading", text: "Opening…" });
   body.replaceChildren(wait);
@@ -32777,7 +32896,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 591;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 592;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
