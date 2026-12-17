@@ -717,6 +717,11 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .loading { color: var(--muted); padding: 24px 4px; }
 
 #dryPg { z-index: 950; }
+.dry-rn { border: 0; background: none; font: inherit; font-weight: 700; cursor: pointer; padding: 2px 6px; border-radius: 6px; color: inherit; }
+.dry-rn:hover { background: #e8f0fe; color: #1a56db; } .dry-rn i { font-style: normal; opacity: .55; font-size: 12px; }
+.dry-noroom .dry-rn { color: #b06000; }
+.dry-rn-in { width: calc(100% - 12px); max-width: 260px; font: inherit; font-weight: 700; text-align: center; padding: 3px 6px; border: 1px solid #1a56db; border-radius: 6px; }
+
 .dry-body { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 48px; }
 .dry-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 16px; background: var(--surface, #fff); border: 1px solid #e3e6ea; border-radius: 10px; padding: 12px 14px; font-size: 14px; }
 .dry-status p { margin: 4px 0; } .dry-status .jp-dl-bar { max-width: 420px; margin: 6px 0; }
@@ -11613,6 +11618,37 @@ function dryAutoRooms(raws) {
   });
   return out;
 }
+const DRY_NOROOM = "No room on the photo";
+/** A room renamed (in the table's head or in Rooms): every name written on the photos that's in it, the photos put in
+ *  it by hand, the photos with no room (when it's theirs) and the numbers typed in it. The same name as another room:
+ *  the two become one. */
+function dryRename(st, rows, from, to) {
+  to = String(to || "").replace(/\s+/g, " ").trim().slice(0, 40);
+  if (!to || to === from || from === "Outside" || /^outside$/i.test(to)) return false;
+  const data = st.data, named = data.rooms || (data.rooms = {});
+  Object.entries(rows.raws).forEach(([rk, r]) => { if ((named[rk] || rows.auto[rk] || dryTitle(r.name)) === from) named[rk] = to; });
+  if ((named[""] || DRY_NOROOM) === from) named[""] = to;
+  Object.values(data.fix || {}).forEach(fx => { if (fx.room === from) fx.room = to; });
+  const cells = data.cells || {};
+  Object.keys(cells).forEach(ck => { const p = ck.split("|"); if (p[1] === from) { p[1] = to; const nk = p.join("|"); if (!(nk in cells)) cells[nk] = cells[ck]; delete cells[ck]; } });
+  return true;
+}
+/** A room's name in the table's head: click it to rename the room (Enter or leaving it saves; Esc: as it was). */
+function dryRoomHead(st, rows, room, span) {
+  const th = h("th", { colspan: span, class: "dry-room" + (room === DRY_NOROOM ? " dry-noroom" : "") });
+  const show = () => th.replaceChildren(room === "Outside" ? document.createTextNode(room)
+    : h("button", { type: "button", class: "dry-rn", title: "Rename this room", "aria-label": `Rename ${room}`, onclick: edit }, h("span", { text: room }), h("i", { "aria-hidden": "true", text: " ✎" })));
+  const edit = () => {
+    let done = false;
+    const inp = h("input", { class: "dry-rn-in", value: room === DRY_NOROOM ? "" : room, placeholder: "Room name", "aria-label": `New name for ${room}` });
+    const save = () => { if (done) return; done = true; if (dryRename(st, rows, room, inp.value)) { drySave(st); dryDraw(true); } else show(); };
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done = true; show(); } });
+    inp.addEventListener("blur", save);
+    th.replaceChildren(inp); inp.focus(); inp.select();
+  };
+  show();
+  return th;
+}
 /* ---- the log: every photo's reading (as read, then as fixed) → the table ---- */
 function dryRows(st) {
   const data = st.data, fix = data.fix || {}, raws = {}, list = [];
@@ -11631,7 +11667,7 @@ function dryRows(st) {
     list.push(r);
   });
   const auto = dryAutoRooms(raws), named = data.rooms || {};
-  list.forEach(r => { r.roomName = r.fixedRoom || (r.room ? named[dryRawKey(r.room)] || auto[dryRawKey(r.room)] || dryTitle(r.room) : "No room on the photo"); });
+  list.forEach(r => { r.roomName = r.fixedRoom || (r.room ? named[dryRawKey(r.room)] || auto[dryRawKey(r.room)] || dryTitle(r.room) : named[""] || DRY_NOROOM); });
   return { list, raws, auto };
 }
 /** The table: { days, aRooms, dRooms, cell(day, room, t, field) → { v, how, photos } }. */
@@ -11773,7 +11809,7 @@ function drySave(st) {
 }
 function dryHead(st) { const x = $("drySaved"); if (x) x.textContent = st.saved || ""; }
 function dryClose() { const x = $("dryPg"); if (x) x.remove(); dry = null; }
-document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dryPg") && !(ffv.box && ffv.box.isConnected)) { e.stopImmediatePropagation(); dryClose(); } }, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dryPg") && !(ffv.box && ffv.box.isConnected) && !(e.target && e.target.classList && e.target.classList.contains("dry-rn-in"))) { e.stopImmediatePropagation(); dryClose(); } }, true);
 /* ---- the page ---- */
 const dryMd = x => (x ? `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}/${x.slice(2, 4)}` : "");
 function dryDraw(force) {
@@ -11821,7 +11857,7 @@ function dryDraw(force) {
       return h("section", { class: "jp-card dry-card", id: `dry${t === "a" ? "Amb" : "Dehu"}` },
         h("h3", { class: "dry-title", text: title }),
         h("div", { class: "dry-scroll" }, h("table", { class: "dry-tbl" },
-          h("thead", null, h("tr", null, h("th", { class: "dry-day", rowspan: "2", text: "Date" }), rooms.map(r => h("th", { colspan: "3", class: "dry-room", text: r }))),
+          h("thead", null, h("tr", null, h("th", { class: "dry-day", rowspan: "2", text: "Date" }), rooms.map(r => dryRoomHead(st, rows, r, "3"))),
             h("tr", null, rooms.flatMap(() => ["RH", "T", "GPP"].map((x, i) => h("th", { class: `dry-f dry-${["rh", "t", "gpp"][i]}`, text: x }))))),
           h("tbody", null, days.map(day => h("tr", { "data-day": day }, h("th", { class: "dry-day", text: dryMd(day) }),
             rooms.flatMap(room => ["rh", "t", "gpp"].map(field => {
@@ -11840,17 +11876,19 @@ function dryDraw(force) {
     // the rooms: put together by themselves; rename one, or put it in another
     const groups = new Map();
     Object.entries(rows.raws).forEach(([rk, r]) => { const name = (st.data.rooms || {})[rk] || rows.auto[rk] || dryTitle(r.name); if (!groups.has(name)) groups.set(name, []); groups.get(name).push([rk, r]); });
+    const noRoom = rows.list.filter(r => r.kind && !r.room && !r.fixedRoom).length;   // (the photos with no room written: a room of their own, to name)
+    if (noRoom) { const name = (st.data.rooms || {})[""] || DRY_NOROOM; if (!groups.has(name)) groups.set(name, []); groups.get(name).push(["", { name: "No room written", n: noRoom }]); }
     const gNames = [...groups.keys()];
     const roomsEl = jpFold("dryRooms", "dryRooms", `Rooms · ${gNames.length}`, h("small", { class: "meta", text: "as written on the photos, put together" }),
       gNames.length ? h("div", { class: "dry-groups" }, gNames.map(name => h("div", { class: "dry-g", "data-room": name },
-        h("input", { class: "dry-gname", value: name, "aria-label": `Rename ${name}`,
-          onchange: e => { const v = e.target.value.replace(/\s+/g, " ").trim().slice(0, 40); if (!v) { e.target.value = name; return; } groups.get(name).forEach(([rk]) => { st.data.rooms[rk] = v; }); drySave(st); dryDraw(true); } }),
-        h("div", { class: "dry-raws" }, groups.get(name).map(([rk, r]) => h("span", { class: "dry-raw" }, h("span", { text: `${dryTitle(r.name)} · ${r.n}` }),
+        h("input", { class: "dry-gname", value: name === DRY_NOROOM ? "" : name, placeholder: name === DRY_NOROOM ? "Name this room" : "", "aria-label": `Rename ${name}`,
+          onchange: e => { if (!dryRename(st, rows, name, e.target.value)) { e.target.value = name; return; } drySave(st); dryDraw(true); } }),
+        h("div", { class: "dry-raws" }, groups.get(name).map(([rk, r]) => h("span", { class: "dry-raw" }, h("span", { text: `${rk ? dryTitle(r.name) : r.name} · ${r.n}` }),
           gNames.length > 1 ? h("select", { class: "dry-move", "aria-label": `Put ${r.name} in another room`, onchange: e => { if (!e.target.value) return; st.data.rooms[rk] = e.target.value; drySave(st); dryDraw(true); } },
             h("option", { value: "", text: "Move to…" }), gNames.filter(n => n !== name).map(n => h("option", { value: n, text: n }))) : null)))))) : h("p", { class: "meta", text: "No rooms written on the photos yet." }));
     // the photos: each one's day, room and kind (fix any)
     const kindOf = r => { const fx = (st.data.fix || {})[r.key] || {}; return fx.kind || (r.kind === "dehu" ? "dehu" : r.kind === "meter" ? (r.room === "Outside" ? "out" : "air") : "skip"); };
-    const allRooms = [...new Set(rows.list.map(r => r.roomName).concat(T.aRooms, T.dRooms))].filter(x => x && x !== "No room on the photo");
+    const allRooms = [...new Set(rows.list.map(r => r.roomName).concat(T.aRooms, T.dRooms))].filter(x => x && x !== DRY_NOROOM);
     const setFix = (r, what, v) => { const fx = Object.assign({}, st.data.fix[r.key] || {}); if (v) fx[what] = v; else delete fx[what]; if (Object.keys(fx).length) st.data.fix[r.key] = fx; else delete st.data.fix[r.key]; drySave(st); dryDraw(true); };
     const vals = v => (v ? [v.t != null ? `${v.t}°F` : "?°F", v.rh != null ? `${v.rh}%` : "?%", v.gpp != null ? `${v.gpp}${v.calc ? "*" : ""} GPP` : "? GPP"].join(" ") : "");
     const photoRow = r => h("div", { class: "dry-p" + (r.check.length ? " look" : ""), "data-key": r.key },
@@ -32898,7 +32936,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 593;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 594;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
