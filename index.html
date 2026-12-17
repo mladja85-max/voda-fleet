@@ -3363,6 +3363,8 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .cal-md { min-height: 108px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px; display: grid; align-content: start; gap: 2px; } .cal-md.off { background: rgba(100,116,139,.06); } .cal-md.out { opacity: .45; }
 .cal-mn { border: 0; background: none; font: inherit; font-size: .8rem; color: var(--muted); cursor: pointer; justify-self: start; padding: 0 4px; border-radius: 999px; } .cal-md.today .cal-mn { background: #1d4ed8; color: #fff; font-weight: 700; }
 .cal-mev { border: 0; background: none; font: inherit; font-size: .72rem; text-align: left; display: flex; align-items: center; gap: 2px; padding: 1px 2px; border-radius: 4px; cursor: pointer; color: var(--ink); min-width: 0; }
+.cal-ev.fade, .cal-mev.fade, .cal-li.fade { opacity: .22; } .cal-ev.notag { outline: 3px solid #e8710a; outline-offset: -1px; z-index: 2; } .cal-mev.notag, .cal-li.notag { outline: 2px solid #e8710a; outline-offset: -1px; }
+.cal-opn.warn { background: #e8710a; color: #fff; }
 .cal-mev:hover { background: #f1f5f9; } .cal-mev span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .cal-mev .cal-dot { width: 8px; height: 8px; margin-right: 3px; flex: 0 0 8px; } .cal-mev.picked { outline: 2px solid #111827; } .cal-mev.planned { outline: 1px dashed #111827; }
 .cal-mmore { border: 0; background: none; font: inherit; font-size: .7rem; color: #1d4ed8; text-align: left; cursor: pointer; padding: 0 2px; }
 /* Housecall Pro's look: plain type, thin lines, flat blocks */
@@ -10789,6 +10791,10 @@ const calT = m => { const h = Math.floor(m / 60) % 24, mm = m % 60, ap = h < 12 
 const calSpan = (s, e) => { const f = m => { const h = Math.floor(m / 60) % 24; return `${h % 12 || 12}:${String(m % 60).padStart(2, "0")}`; }, ap = m => (Math.floor(m / 60) % 24 < 12 ? "am" : "pm"); return `${f(s)}${ap(s) === ap(e) ? "" : ap(s)}-${f(e)}${ap(e)}`; };
 /** An estimate: Housecall Pro's, or a ServiceTitan job with an estimate built inside it and nothing billed (ev[21]). */
 const calIsEst = ev => ev[10] === "e" || ev[21] === "e";
+/** A ServiceTitan job with no job tags (Repeat Client, Google Client…): not an estimate, an event or time off. */
+const calNoTag = ev => ev[0] === "st" && ev[10] !== "n" && !calIsEst(ev) && Array.isArray(ev[17]) && !ev[17].length;
+/** "No tags" on: the jobs with tags fade, the ones with none stay bright (outlined). */
+const calTagCls = ev => (titanCal.notag && ev[10] !== "n" ? (calNoTag(ev) ? " notag" : " fade") : "");
 const calInit = n => String(n || "").split(/\s+/).filter(Boolean).map(w => w[0]).slice(0, 2).join("").toUpperCase();
 const calMoney = c => (c ? lbCash(c / 100) : "");
 const calEnd = ev => { const s = calMin(ev[4]), e = ev[5] ? calMin(ev[5]) : s + 60; return e > s ? e : s + 60; };
@@ -10815,7 +10821,7 @@ function calBlock(d, x, hStart) {
   const ev = x.ev, col = calColor(d, ev), fg = calInk(col), techs = calTechs(ev), k = calKey(ev), nj = ev[10] === "n";
   const av = techs.slice(0, 2).map(t => h("i", { class: "ce-av", title: t, text: calInit(t) }));
   if (techs.length > 2) av.push(h("i", { class: "ce-av", title: techs.slice(2).join(", "), text: `+${techs.length - 2}` }));
-  return h("button", { type: "button", class: "cal-ev" + (ev[9] === "c" ? " done" : "") + (nj ? " nj" : "") + (titanCal.plan.has(k) ? " planned" : "") + (titanCal.pick.has(k) ? " picked" : ""),
+  return h("button", { type: "button", class: "cal-ev" + (ev[9] === "c" ? " done" : "") + (nj ? " nj" : "") + (titanCal.plan.has(k) ? " planned" : "") + (titanCal.pick.has(k) ? " picked" : "") + calTagCls(ev),
       "data-k": k, "aria-label": [ev[6], calSpan(x.s, x.e), ev[7], techs.join(", "), calMoney(ev[14])].filter(Boolean).join(" · "),
       style: `top:${(x.s - hStart * 60) / 60 * CAL_HPX}px;height:${Math.max(18, (x.e - x.s) / 60 * CAL_HPX - 1)}px;left:calc(${x.c / x.n * 100}% + 1px);width:calc(${x.w / x.n * 100}% - 2px);` + (ev[9] === "c" && !nj ? calDoneVars(col) : `background:${col};color:${fg}`),
       onclick: () => { calHoverOff(true); calTap(d, ev); }, onmouseenter: e => calHoverOn(d, ev, e.currentTarget), onmouseleave: () => calHoverOff() },
@@ -10850,7 +10856,7 @@ function calMonth(d, r, list) {
       const evs = list.filter(ev => calDayOf(ev[4]) === x);
       return h("div", { class: "cal-md" + (x.slice(0, 7) !== r.month.slice(0, 7) ? " out" : "") + (x === today ? " today" : "") + (new Date(`${x}T12:00:00`).getDay() === 0 ? " off" : "") },
         h("button", { type: "button", class: "cal-mn", onclick: () => { titanCal.view = "day"; titanCal.day = x; store.set(K_TITAN_CAL, { view: "day", by: titanCal.by }); renderTitan(); } }, String(Number(x.slice(8)))),
-        evs.slice(0, MAX).map(ev => h("button", { type: "button", class: "cal-mev" + (titanCal.pick.has(calKey(ev)) ? " picked" : "") + (titanCal.plan.has(calKey(ev)) ? " planned" : ""), "data-k": calKey(ev), onclick: () => calTap(d, ev) },
+        evs.slice(0, MAX).map(ev => h("button", { type: "button", class: "cal-mev" + (titanCal.pick.has(calKey(ev)) ? " picked" : "") + (titanCal.plan.has(calKey(ev)) ? " planned" : "") + calTagCls(ev), "data-k": calKey(ev), onclick: () => calTap(d, ev) },
           h("i", { class: "cal-dot", style: `background:${calColor(d, ev)}` }), h("span", { text: `${calT(calMin(ev[4]))} ${ev[6] || ""}` }))),
         evs.length > MAX ? h("button", { type: "button", class: "cal-mmore", onclick: () => { titanCal.view = "day"; titanCal.day = x; store.set(K_TITAN_CAL, { view: "day", by: titanCal.by }); renderTitan(); } }, `+${evs.length - MAX} more`) : null);
     }));
@@ -10860,7 +10866,7 @@ function calList(d, days, list) {
   return h("div", { class: "cal-list" }, days.map(day => {
     const evs = list.filter(ev => calDayOf(ev[4]) === day);
     return h("div", { class: "cal-lday" + (day === lbToday() ? " today" : "") }, h("div", { class: "cal-lh" }, h("b", { text: lbDayText(day) }), h("small", { class: "meta", text: evs.length ? `${evs.length} visit${evs.length === 1 ? "" : "s"}` : "nothing" })),
-      evs.map(ev => h("button", { type: "button", class: "cal-li" + (ev[9] === "c" ? " done" : "") + (titanCal.plan.has(calKey(ev)) ? " planned" : "") + (titanCal.pick.has(calKey(ev)) ? " picked" : ""), "data-k": calKey(ev), style: ev[9] === "c" && ev[10] !== "n" ? calDoneVars(calColor(d, ev)) : null, onclick: () => calTap(d, ev) },
+      evs.map(ev => h("button", { type: "button", class: "cal-li" + (ev[9] === "c" ? " done" : "") + (titanCal.plan.has(calKey(ev)) ? " planned" : "") + (titanCal.pick.has(calKey(ev)) ? " picked" : "") + calTagCls(ev), "data-k": calKey(ev), style: ev[9] === "c" && ev[10] !== "n" ? calDoneVars(calColor(d, ev)) : null, onclick: () => calTap(d, ev) },
         h("span", { class: "cal-bar", style: `background:${calColor(d, ev)}` }),
         h("span", { class: "cal-lt", text: `${calT(calMin(ev[4]))}–${calT(calEnd(ev))}` }),
         h("span", { class: "cal-lb" }, h("b", { text: ev[6] || (ev[10] === "e" ? "Estimate" : "–") }), h("small", { class: "meta", text: [ev[7], calTechs(ev).join(", "), calMoney(ev[14])].filter(Boolean).join(" · ") })),
@@ -12072,6 +12078,7 @@ function renderTitanCal(box) {
   const inView = ev => (titanCal.view === "month" ? calDayOf(ev[4]).slice(0, 7) === (r.month || "").slice(0, 7) : calDayOf(ev[4]) >= r.from && calDayOf(ev[4]) <= r.to);
   const nOpen = all.filter(ev => isOpen(ev) && inView(ev)).length;
   if (titanCal.open && !nOpen) titanCal.open = false;
+  const nNoTag = all.filter(ev => calNoTag(ev) && inView(ev)).length;   // jobs with no tags in the days shown (No tags)
   // Estimates not sent / Invoices not sent (what the script found: ev[22], ev[23])
   const notSent = { e: ev => ev[22] === "n", i: ev => ev[23] === "n" };
   const nNs = { e: all.filter(ev => notSent.e(ev) && inView(ev)).length, i: all.filter(ev => notSent.i(ev) && inView(ev)).length };
@@ -12105,6 +12112,9 @@ function renderTitanCal(box) {
         d ? h("button", { class: "cal-open" + (titanCal.open ? " on" : ""), type: "button", id: "calOpen", "aria-pressed": String(!!titanCal.open), disabled: !nOpen && !titanCal.open,
           title: nOpen ? "Only the visits with no technician" : "Every visit has a technician",
           onclick: () => { titanCal.open = !titanCal.open; if (titanCal.open) { titanCal.who.clear(); titanCal.ns = ""; } titanCal.err = ""; renderTitan(); } }, "Unassigned", h("i", { class: "cal-opn", text: String(nOpen) })) : null,
+        d ? h("button", { class: "cal-open" + (titanCal.notag ? " on" : ""), type: "button", id: "calNoTag", "aria-pressed": String(!!titanCal.notag),
+          title: titanCal.notag ? "Every job as usual" : nNoTag ? "The jobs with no job tags stand out (the rest fade): use ‹ › for the weeks ahead" : "Every job here has a tag",
+          onclick: () => { titanCal.notag = !titanCal.notag; renderTitan(); } }, "No tags", h("i", { class: "cal-opn" + (nNoTag ? " warn" : ""), text: String(nNoTag) })) : null,
         techs.length ? calWhoEl(d, techs, tcol, calProdRev(all, r)) : null,
         sel("calView", "", CAL_VIEWS, titanCal.view, v => { titanCal.view = v; save(); titanCal.err = ""; renderTitan(); }),
         h("button", { class: "cal-icon", type: "button", id: "calFresh", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: () => titanCalLoad(r, true) }, busy ? "…" : "↻"),
@@ -32206,7 +32216,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 585;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 586;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
