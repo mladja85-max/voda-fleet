@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 326;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 327;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8489,6 +8489,7 @@ function drySheet_(tab, cols, make) {
 function dryLog_(req) {
   const k = String(req.k || "");
   if (!DRY_KEY.test(k)) return { ok: false, error: "bad_request" };
+  dryBgTrigger_();   // (the photos read in the background from now on)
   const want = {};
   (Array.isArray(req.files) ? req.files : []).slice(0, 800).forEach(function (x) { x = String(x || ""); if (DRY_KEY.test(x)) want[x] = true; });
   const reads = {}, rs = drySheet_(DRY_READS_TAB, DRY_READS_COLS, false);
@@ -8511,15 +8512,23 @@ function dryLog_(req) {
 function dryOcr_(req) {
   const items = (Array.isArray(req.items) ? req.items : []).slice(0, DRY_OCR_MAX).filter(function (x) { return Array.isArray(x) && DRY_KEY.test(String(x[0] || "")) && typeof x[1] === "string"; });
   if (!items.length) return { ok: false, error: "bad_request" };
-  const tok = ScriptApp.getOAuthToken(), auth = { Authorization: "Bearer " + tok }, reads = {}, failed = [];
-  const imgs = [];
+  const imgs = [], failed = [];
   items.forEach(function (x) {
     let b = null;
     try { b = Utilities.base64Decode(x[1]); } catch (e) { b = null; }
     if (!b || !b.length) failed.push([String(x[0]), "bad"]);
     else if (b.length > DRY_IMG_MAX) failed.push([String(x[0]), "too_big"]);
-    else imgs.push({ key: String(x[0]), bytes: b, id: "" });
+    else imgs.push({ key: String(x[0]), bytes: b });
   });
+  const r = dryOcrRun_(imgs);
+  dryKeep_(r.reads);
+  return { ok: true, reads: r.reads, failed: failed.concat(r.failed) };
+}
+/** [{ key, bytes (a JPEG of 2 MB at most) }] → { reads: { key: text }, failed: [[key, why]] }: each one into Drive as a
+ *  Google Doc (its OCR), its text exported, the Doc deleted for good — all of them at once. */
+function dryOcrRun_(list) {
+  const auth = { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, reads = {}, failed = [];
+  const imgs = list.map(function (x) { return { key: x.key, bytes: x.bytes, id: "" }; });
   const up = function (x) {
     const bd = "voda_dry_" + Utilities.getUuid().replace(/-/g, "");
     const head = Utilities.newBlob("--" + bd + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify({ name: "VODA Hub dry log read (temporary)", mimeType: "application/vnd.google-apps.document" }) +
@@ -8527,12 +8536,11 @@ function dryOcr_(req) {
     return { url: "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&ocrLanguage=en&fields=id", method: "post", contentType: "multipart/related; boundary=" + bd,
       payload: head.concat(x.bytes, tail), headers: auth, muteHttpExceptions: true };
   };
-  const all = function (reqs) { try { return UrlFetchApp.fetchAll(reqs); } catch (e) { return reqs.map(function (r) { try { return UrlFetchApp.fetch(r.url, r); } catch (e2) { return null; } }); } };
   // 1. into Drive (Google's OCR makes the Doc); too many at once: those again after a moment
   let todo = imgs;
   for (let round = 0; round < 3 && todo.length; round++) {
     if (round) Utilities.sleep(1500 * round);
-    const res = all(todo.map(up)), again = [];
+    const res = dryAll_(todo.map(up)), again = [];
     todo.forEach(function (x, i) {
       const r = res[i], code = r ? r.getResponseCode() : 0;
       if (code >= 200 && code < 300) { try { x.id = String(JSON.parse(r.getContentText()).id || ""); } catch (e) { x.id = ""; } if (!x.id) failed.push([x.key, "read"]); return; }
@@ -8546,7 +8554,7 @@ function dryOcr_(req) {
   // 2. their text; 3. the Docs deleted for good (whatever happened)
   try {
     if (made.length) {
-      const res = all(made.map(function (x) { return { url: "https://www.googleapis.com/drive/v3/files/" + x.id + "/export?mimeType=text%2Fplain", headers: auth, muteHttpExceptions: true }; }));
+      const res = dryAll_(made.map(function (x) { return { url: "https://www.googleapis.com/drive/v3/files/" + x.id + "/export?mimeType=text%2Fplain", headers: auth, muteHttpExceptions: true }; }));
       made.forEach(function (x, i) {
         const r = res[i];
         if (r && r.getResponseCode() < 300) reads[x.key] = String(r.getContentText() || "").replace(/^\uFEFF/, "").replace(/\r/g, "").replace(/_{6,}/g, "").trim().slice(0, DRY_TEXT_MAX);
@@ -8554,12 +8562,19 @@ function dryOcr_(req) {
       });
     }
   } finally {
-    if (made.length) all(made.map(function (x) { return { url: "https://www.googleapis.com/drive/v3/files/" + x.id, method: "delete", headers: auth, muteHttpExceptions: true }; }));
+    if (made.length) dryAll_(made.map(function (x) { return { url: "https://www.googleapis.com/drive/v3/files/" + x.id, method: "delete", headers: auth, muteHttpExceptions: true }; }));
   }
+  return { reads: reads, failed: failed };
+}
+function dryAll_(reqs) { try { return UrlFetchApp.fetchAll(reqs); } catch (e) { return reqs.map(function (r) { try { return UrlFetchApp.fetch(r.url, r); } catch (e2) { return null; } }); } }
+/** The texts kept (a photo read again: the newest only). "\u0001why": read in the background and couldn't be (the app
+ *  tries it itself, made small its way). */
+function dryKeep_(reads) {
   const keys = Object.keys(reads);
-  if (keys.length) withTabLock_(function () {
+  if (!keys.length) return;
+  withTabLock_(function () {
     const sh = drySheet_(DRY_READS_TAB, DRY_READS_COLS, true), now = new Date(), n = sh.getLastRow() - 1;
-    if (n > 0) {   // read again: the newest text only
+    if (n > 0) {
       const ks = sh.getRange(2, 1, n, 1).getValues();
       for (let i = ks.length - 1; i >= 0; i--) if (Object.prototype.hasOwnProperty.call(reads, String(ks[i][0]))) sh.deleteRow(i + 2);
     }
@@ -8567,7 +8582,99 @@ function dryOcr_(req) {
     sh.getRange(at, 1, keys.length, 1).setNumberFormat("@");
     sh.getRange(at, 1, keys.length, 3).setValues(keys.map(function (x) { return [x, now, reads[x] || " "]; }));
   });
-  return { ok: true, reads: reads, failed: failed };
+}
+/* ---- In the background (every 15 minutes, 6 AM to 10 PM): the photos added to Restoration jobs with a visit in the
+   last 3 weeks, read as they come in, so a dry log opens already filled. A photo over 2 MB: made small by Drive (its
+   thumbnail, 1600 px; the copy deleted for good). Set up the first time a dry log is opened. ---- */
+const DRY_BG_MIN = 15, DRY_BG_HOURS = [6, 22], DRY_BG_DAYS = 21, DRY_BG_BUDGET_MS = 4.5 * 60e3, DRY_BG_PART = 6, DRY_THUMB = 1600;
+function dryBgTrigger_() {
+  const C = CacheService.getScriptCache();
+  if (C.get("dry_bg_on")) return;
+  try {
+    if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "dryBgTick"; })) ScriptApp.newTrigger("dryBgTick").timeBased().everyMinutes(DRY_BG_MIN).create();
+    C.put("dry_bg_on", "1", 6 * 3600);
+  } catch (e) { /* tried again next time */ }
+}
+/** The Restoration jobs with a visit in the last DRY_BG_DAYS days: [[sys, job id]]. */
+function dryBgJobs_() {
+  const tz = Session.getScriptTimeZone(), to = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), from = tmAddDays_(to, -DRY_BG_DAYS);
+  const cal = titanCal_({ from: from, to: to }), seen = {}, out = [];
+  if (!cal || !cal.ok) return out;
+  (cal.ev || []).forEach(function (e) {
+    if (!e || !e[2] || /[ne]/.test(String(e[10] || "")) || !/restor|water|mold|flood|dry/i.test(String(e[15] || ""))) return;
+    const k = e[0] + ":" + e[2];
+    if (!seen[k]) { seen[k] = 1; out.push([e[0], String(e[2])]); }
+  });
+  return out;
+}
+/** Their photos: [[sys, attachment id, name, url (Housecall Pro's)]]. */
+function dryBgPhotos_(jobs) {
+  const k = jobs.some(function (j) { return j[0] === "st"; }) ? titanKeys_() : null, out = [];
+  if (!jobs.length) return out;
+  PRE_ = {};
+  const got = fetchMix_(jobs.map(function (j) { return j[0] === "st" ? { sys: "st", path: "/forms/v2/tenant/{tenant}/jobs/" + j[1] + "/attachments", query: { pageSize: 200, page: 1 } }
+    : { sys: "hc", path: "/jobs/" + encodeURIComponent(j[1]), query: { "expand[]": "attachments" } }; }), k);
+  got.forEach(function (r, i) {
+    if (!r || r.error) return;
+    const list = jobs[i][0] === "st" ? ((r.data && r.data.data) || []) : ((r.data && r.data.attachments) || []);
+    list.forEach(function (a) {
+      if (!a || a.id == null) return;
+      const name = String(a.file_name || a.fileName || a.name || "file").slice(0, 160);
+      if (fileKind_(name, a.file_type || a.contentType || a.type) !== "img") return;
+      out.push([jobs[i][0], String(a.id), name, jobs[i][0] === "hc" ? String(a.url || "") : ""]);
+    });
+  });
+  return out;
+}
+/** A photo over 2 MB → Drive's thumbnail of it (1600 px), or null (not ready: tried again next time). */
+function dryThumb_(bytes) {
+  const auth = { Authorization: "Bearer " + ScriptApp.getOAuthToken() }, bd = "voda_dry_" + Utilities.getUuid().replace(/-/g, "");
+  const head = Utilities.newBlob("--" + bd + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify({ name: "VODA Hub dry log photo (temporary)", mimeType: "image/jpeg" }) +
+    "\r\n--" + bd + "\r\nContent-Type: image/jpeg\r\n\r\n").getBytes(), tail = Utilities.newBlob("\r\n--" + bd + "--\r\n").getBytes();
+  let id = "", link = "";
+  try {
+    const r = UrlFetchApp.fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,thumbnailLink", { method: "post", contentType: "multipart/related; boundary=" + bd, payload: head.concat(bytes, tail), headers: auth, muteHttpExceptions: true });
+    if (r.getResponseCode() >= 300) return null;
+    const j = JSON.parse(r.getContentText());
+    id = String(j.id || ""); link = String(j.thumbnailLink || "");
+    for (let i = 0; i < 4 && id && !link; i++) {   // (made a moment after the upload)
+      Utilities.sleep(1500);
+      const g = UrlFetchApp.fetch("https://www.googleapis.com/drive/v3/files/" + id + "?fields=thumbnailLink", { headers: auth, muteHttpExceptions: true });
+      if (g.getResponseCode() < 300) link = String(JSON.parse(g.getContentText()).thumbnailLink || "");
+    }
+    if (!link) return null;
+    const t = UrlFetchApp.fetch(link.replace(/=s\d+[^/]*$/, "") + "=s" + DRY_THUMB, { headers: auth, muteHttpExceptions: true });
+    if (t.getResponseCode() >= 300) return null;
+    const b = t.getBlob().getBytes();
+    return b.length && b.length <= DRY_IMG_MAX ? b : null;
+  } catch (e) { return null; }
+  finally { if (id) { try { UrlFetchApp.fetch("https://www.googleapis.com/drive/v3/files/" + id, { method: "delete", headers: auth, muteHttpExceptions: true }); } catch (e) { /* (a temporary copy: deleted next time it's seen) */ } } }
+}
+/** The timed job: the photos not read yet, a few at a time, until done or 4½ minutes. */
+function dryBgTick() {
+  const hr = Number(Utilities.formatDate(tmNow_(), Session.getScriptTimeZone(), "HH"));
+  if (hr < DRY_BG_HOURS[0] || hr >= DRY_BG_HOURS[1]) return { ok: true, skipped: "hours" };
+  const t0 = Date.now(), jobs = dryBgJobs_(), photos = dryBgPhotos_(jobs);
+  const sh = drySheet_(DRY_READS_TAB, DRY_READS_COLS, false), known = {};
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().forEach(function (r) { known[String(r[0])] = true; });
+  const todo = photos.filter(function (f) { return !known[f[0] + ":" + f[1]]; });
+  let read = 0, failed = 0;
+  for (let i = 0; i < todo.length && Date.now() - t0 < DRY_BG_BUDGET_MS; i += DRY_BG_PART) {
+    const part = todo.slice(i, i + DRY_BG_PART), z = finderZipPar_(part), imgs = [], fail = {};
+    (z.skipped || []).forEach(function (x) { if (part[x[0]]) fail[part[x[0]][0] + ":" + part[x[0]][1]] = "\u0001get"; });
+    (z.files || []).forEach(function (x, j) {
+      const f = part[(z.done || [])[j]];
+      if (!f) return;
+      let b = Utilities.base64Decode(x[2]);
+      if (b.length > DRY_IMG_MAX) b = dryThumb_(b);
+      if (b) imgs.push({ key: f[0] + ":" + f[1], bytes: b }); else fail[f[0] + ":" + f[1]] = "\u0001big";
+    });
+    const r = imgs.length ? dryOcrRun_(imgs) : { reads: {}, failed: [] };
+    r.failed.forEach(function (x) { if (x[1] !== "busy") fail[x[0]] = "\u0001" + x[1]; });
+    read += Object.keys(r.reads).length; failed += Object.keys(fail).length;
+    dryKeep_(Object.assign(fail, r.reads));
+  }
+  return { ok: true, jobs: jobs.length, photos: photos.length, todo: todo.length, read: read, failed: failed };
 }
 /** { k: the job's key, data: its review } → { ok, at, by } (one row a job, the newest). */
 function dryLogSave_(req, user) {
