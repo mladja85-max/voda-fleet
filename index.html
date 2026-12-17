@@ -3546,8 +3546,10 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-sec-body .jp-sale-past { margin-bottom: 4px; } .jp-sale-who { margin: 0; }
 .jp-vs-tbl tfoot td { border-top: 2px solid var(--line); border-bottom: 0; font-weight: 700; padding-top: 8px; }
 .jp-bk-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr); gap: 8px 28px; align-items: start; }
-.jp-sale-pv.old { opacity: .6; } .jp-sale-oldnote { font-size: 12px; }
-.jp-sale-kind { font: inherit; font-size: 12px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
+.jp-sale-pills { display: inline-flex; gap: 6px; }
+.jp-sale-pill { font: inherit; font-size: 12px; padding: 3px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface, #fff); color: inherit; cursor: pointer; }
+.jp-sale-pill:hover { border-color: var(--accent); } .jp-sale-pill.on { background: #e8f0fe; color: #1a56c8; border-color: #1a56c8; font-weight: 600; }
+:root[data-theme="dark"] .jp-sale-pill.on { background: rgba(138,180,248,.18); color: #8ab4f8; border-color: #8ab4f8; }
 .jp-sale-pan { display: grid; gap: 4px; align-content: start; border-left: 1px solid var(--line); padding-left: 20px; min-width: 0; } .jp-sale-pan .jp-sub { margin: 0 0 2px; } .jp-sale-ph { margin-top: 10px !important; }
 .jp-sale-past { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; padding-right: 4px; } .jp-sale-pv { border-top: 1px solid var(--line); padding-top: 5px; } .jp-sale-pv small { display: block; line-height: 1.35; }
 .jp-sale-no { margin: 2px 0 0; }
@@ -11384,26 +11386,27 @@ function saleFlagEl(l, sd, z) {
     h("span", { class: "jp-sale-st meta", text: k && k.ok ? `Approved as ${k.type === "up" ? "an up sale" : "an add-on"}: ${money(k.cents)}${k.by ? ` · ${k.by}` : ""}` : "Not approved yet" }));
   const key = `${z.job}|${l.id}`, busy = calJob.saleSaving.has(key);
   const amt = h("input", { class: "jp-sale-amt", type: "number", min: "0", step: "0.01", inputmode: "decimal", "aria-label": "The sale's amount", value: ((k ? k.cents : l.cents) / 100).toFixed(2), disabled: busy });
-  const box = h("input", { type: "checkbox", class: "jp-sale-ok", checked: !!(k && k.ok), disabled: busy });
-  // the kind of sale: Up sale or Add-on (it goes to that box on the job's Production when imported)
-  const kind = h("select", { class: "jp-sale-kind", "aria-label": "The kind of sale", disabled: busy || (apiLevel && apiLevel < SALE_KIND_API) },
-    h("option", { value: "add", text: "Add-on", selected: !k || k.type !== "up" }), h("option", { value: "up", text: "Up sale", selected: !!(k && k.type === "up") }));
-  const save = async () => {
+  // the kind of sale, as two pills: tap Add-on or Up sale to approve it as that (it goes to that box on the job's Production
+  // when imported); tap the other to switch; tap the one that's on to take the approval back
+  const on = k && k.ok ? (k.type === "up" ? "up" : "add") : "";
+  const save = async ok => {
     const cents = Math.round((Number(amt.value) || 0) * 100);
     if (cents < 0) { amt.value = "0.00"; return; }
     calJob.saleSaving.add(key); st.textContent = "Saving…";
     try {
-      const r = await api("techSaleSet", { sys: "st", job: z.job, item: l.id, name: l.name, ok: box.checked, cents, type: kind.value, techs: (z.techs || []).map(t => t[0]) });
+      const r = await api("techSaleSet", { sys: "st", job: z.job, item: l.id, name: l.name, ok: !!ok, cents, type: ok || (k && k.type) || "add", techs: (z.techs || []).map(t => t[0]) });
       l.kept = r.kept; st.textContent = "Saved ✓";
       jpSalesApply(prec.ctx, z.job);   // imported already: this job's Production (and Revenue & sales) take it at once
     } catch (e) { st.textContent = `Not saved: ${errText(e, "try again")}`; }
     calJob.saleSaving.delete(key);
     setTimeout(() => { if ($("jobPg")) calJobDraw(); }, 600);
   };
-  box.onchange = save; amt.onchange = () => { if (box.checked) save(); }; kind.onchange = () => { if (box.checked) save(); };
-  const st = h("span", { class: "jp-sale-st meta", text: k ? (k.ok ? `Approved${k.by ? ` · ${k.by}` : ""}` : `Not approved${k.by ? ` · ${k.by}` : ""}`) : "" });
+  const pill = (v, label) => h("button", { type: "button", class: "jp-sale-pill" + (on === v ? " on" : ""), "data-kind": v, "aria-pressed": String(on === v), disabled: busy || (v === "up" && apiLevel && apiLevel < SALE_KIND_API),
+    title: on === v ? "Approved as this: tap to take the approval back" : `Approve as ${v === "up" ? "an up sale" : "an add-on"}`, onclick: () => save(on === v ? "" : v) }, label);
+  amt.onchange = () => { if (on) save(on); };
+  const st = h("span", { class: "jp-sale-st meta", text: k ? (k.ok ? `Approved as ${on === "up" ? "an up sale" : "an add-on"}${k.by ? ` · ${k.by}` : ""}` : `Not approved${k.by ? ` · ${k.by}` : ""}`) : "Not approved" });
   return h("div", { class: "jp-sale", "data-item": l.id }, tag,
-    h("label", { class: "jp-sale-ctl" }, box, h("span", { text: "Approve as" })), kind, h("label", { class: "jp-sale-ctl" }, h("span", { text: "$" }), amt), st);
+    h("span", { class: "jp-sale-pills", role: "group", "aria-label": "Approve as" }, pill("add", "Add-on"), pill("up", "Up sale")), h("label", { class: "jp-sale-ctl" }, h("span", { text: "$" }), amt), st);
 }
 /* The job page's folds (Booked by…, Sale to check + previous services, the address's past 2 years): closed to save space,
    a click opens one; each stays as it was left (open or closed) on every job, on this device. */
@@ -32178,7 +32181,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 583;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 584;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
