@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 329;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 330;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6865,7 +6865,7 @@ function finderHcInvoice_(id, tz) {
     address: fxAddr_(a), phone: String(cu.mobile_number || cu.home_number || cu.work_number || ""), email: String(cu.email || ""),
     type: hcpJobType_(j), summary: stText_(j.description).slice(0, 600), status: String(j.work_status || "").replace(/_/g, " "),
     cents: total, due: due, terms: "", visits: visits, lines: lines, linesErr: got[1] && got[1].error ? got[1].error : "", _j: j,
-    tags: calHcTags_(j.tags), notes: calHcNotes_(j.notes) };
+    tags: calHcTags_(j.tags), notes: calHcNotes_(j.notes), camp: String((j.lead_source && (j.lead_source.name || j.lead_source)) || "").slice(0, 60) };
 }
 function finderStInvoice_(id, tz) {
   const k = titanKeys_();
@@ -7109,7 +7109,7 @@ function calHcColors_(fresh) {
 function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cal3_" + from + "_" + to;
+  const C = CacheService.getScriptCache(), ck = "cal4_" + from + "_" + to;
   if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) return c; }   // (a month is often over 100 KB: zipped, in parts)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
@@ -7166,6 +7166,8 @@ function titanCal_(req) {
       try { if (Object.keys(put).length) C.putAll(put, 21600); } catch (e) { /* read next time */ }
       lap("clients");
       const nm = titanNames_(k, false), bu = nm.bu || {}, jt = nm.jt || {}, tags = calStTags_(k, !!req.fresh);
+      let camp = {};   // the job's campaign (its lead source: "Referral Client", "Google LSA"): the hover card
+      try { camp = titanMktNames_(k, false).camp || {}; } catch (e) { camp = {}; }
       live.forEach(function (a) {
         const j = jobs[String(a.jobId || "")] || {};
         if (/cancel/i.test(String(j.jobStatus || ""))) return;   // the job canceled (its visit may still say Done): off the calendar
@@ -7177,6 +7179,7 @@ function titanCal_(req) {
           Math.round((Number(j.total) || 0) * 100), bu[String(j.businessUnitId || "")] || "",
           stText_(j.summary || "").slice(0, 400), (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean), "", "", locFull[String(j.locationId || "")] || ""]);   // (the hover card: what, tags; the phone below)
         if (/hold/i.test(String(j.jobStatus || ""))) out.ev[out.ev.length - 1][25] = "h";   // the job on hold: marked on the calendar
+        if (j.campaignId != null && camp[String(j.campaignId)]) out.ev[out.ev.length - 1][26] = camp[String(j.campaignId)];
       });
       calStEstAmts_(out, jobs, k, !!req.fresh);
       lap("estimates");
@@ -7355,6 +7358,7 @@ function calStJob_(id, tz, fresh, asEst, estIds) {
   const nm = titanNames_(k, false), tags = calStTags_(k, false);
   out.bu = nm.error ? "" : String((nm.bu || {})[String(j.businessUnitId || "")] || "");
   out.tags = (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean);
+  if (j.campaignId != null) { try { out.camp = String((titanMktNames_(k, false).camp || {})[String(j.campaignId)] || ""); } catch (e) { out.camp = ""; } }   // its campaign (lead source)
   const nr = titanAll_("/jpm/v2/tenant/{tenant}/jobs/" + id + "/notes", { pageSize: 50 }, k, 1);   // (the Job Notes scope)
   // who wrote it: ServiceTitan's createdById is their login (a technician's or an office employee's)
   let ppl = {};
