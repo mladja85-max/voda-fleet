@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 322;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 323;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7598,7 +7598,7 @@ function calStVisitBooked_(visits, id, bk, k, ppl) {
    Done here before on the same areas: not a sale (the invoice it was on said). Never done here, or on new areas: a possible
    sale, which an Admin approves and gives the amount it counts for (the "Tech sales" tab). ---------- */
 const SALE_SHEET = "Tech sales", SALE_COLS = ["Key", "System", "Job", "Item", "Item name", "Technicians", "Amount", "Approved", "By", "At", "Type"];   // Type: "up" (up sale) or "add" (add-on)
-const SALE_YEARS = 2, SALE_HC_JOBS = 30;
+const SALE_YEARS = 2, SALE_HC_JOBS = 60, SALE_PAST_MAX = 60;   // the past: every visit on record (as far as both CRMs go); a sale checked against the last SALE_YEARS
 const SALE_SKIP = /discount|special|surcharge|\bfee\b|\btax\b|coupon|imported default|trip charge|service call|minimum|credit/i;
 const SALE_KINDS = [["spot", "Spot treatment", /spot/i], ["protect", "Fabric protection", /protect|scotch|maxim|guard/i],
   ["odor", "Deodorizing", /odou?r|deodori|urine|enzyme|sanitiz/i], ["uph", "Upholstery", /upholster|sofa|sectional|loveseat|chair|ottoman|couch|cushion|recliner|futon/i],
@@ -7662,7 +7662,7 @@ function techSaleSet_(req, user) {
     const keys = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
     const at = keys.indexOf(row[0]);
     if (at > -1) sh.getRange(at + 2, 1, 1, SALE_COLS.length).setValues([row]); else sh.appendRow(row);
-    try { CacheService.getScriptCache().remove("csale_" + job); } catch (e) { /* only a speed-up */ }
+    try { CacheService.getScriptCache().remove("csale2_" + job); } catch (e) { /* only a speed-up */ }
     return { ok: true, item: item, kept: { ok: row[7], cents: cents, by: row[8], at: row[9].toISOString(), type: type } };
   });
 }
@@ -7672,7 +7672,7 @@ function techSaleSet_(req, user) {
 function calSales_(req) {
   const job = String(req.job || "");
   if (String(req.sys || "") !== "st" || !/^\d{1,15}$/.test(job)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "csale_" + job;
+  const cache = CacheService.getScriptCache(), ck = "csale2_" + job;
   let out = null;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { out = JSON.parse(c); } catch (e) { out = null; } } }
   if (!out) {
@@ -7729,7 +7729,8 @@ function calSalesRead_(job) {
       if (booked && kd) bookedKinds[kd[0]] = true;
     });
   });
-  // the address's past 2 years: ServiceTitan's invoices for the client at this location, and Housecall Pro's jobs at the street
+  // the address's past, as far back as there are records: ServiceTitan's invoices for the client at this location, and
+  // Housecall Pro's jobs at the street (each marked old past SALE_YEARS: shown, but not used to call a line a sale or not)
   const lr = j.locationId != null ? titanGet_("/crm/v2/tenant/{tenant}/locations/" + j.locationId, {}, k) : { error: "none" };
   const la = lr.error ? {} : (lr.data && lr.data.address) || {}, street = saleStreet_(la.street);
   const since = new Date(Date.now() - SALE_YEARS * 365.25 * 864e5), past = [], read = { st: 0, hc: 0, errs: [] };
@@ -7744,7 +7745,7 @@ function calSalesRead_(job) {
     const jl = hcpGetAll_(hcIds.map(function (id) { return { path: "/jobs", query: { customer_id: id, page_size: 100, sort_by: "created_at", sort_direction: "desc" } }; }));
     let hj = [];
     jl.forEach(function (r) { if (r && r.error) read.errs.push("hc"); else Array.prototype.push.apply(hj, (r && r.data && r.data.jobs) || []); });
-    hj = hj.filter(function (x) { const d = Date.parse((x.schedule && x.schedule.scheduled_start) || x.created_at || ""); return x && isFinite(d) && d >= since.getTime() && !/cancel/i.test(String(x.work_status || ""))
+    hj = hj.filter(function (x) { const d = Date.parse((x.schedule && x.schedule.scheduled_start) || x.created_at || ""); return x && isFinite(d) && !/cancel/i.test(String(x.work_status || ""))
       && saleStreet_(x.address && x.address.street) === street; }).slice(0, SALE_HC_JOBS);
     const li = hcpGetAll_(hj.map(function (x) { return { path: "/jobs/" + encodeURIComponent(x.id) + "/line_items", query: {} }; }));
     hj.forEach(function (x, i) {
@@ -7755,7 +7756,7 @@ function calSalesRead_(job) {
     read.hc = hj.length;
   }
   if (j.customerId != null) {
-    const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { customerId: j.customerId, invoicedOnOrAfter: since.toISOString(), pageSize: 100 }, k, 2);
+    const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", { customerId: j.customerId, pageSize: 100 }, k, 5);
     if (ir.error) read.errs.push("st");
     (ir.error ? [] : ir.list).filter(function (v) {
       if (!v || v.active === false || (v.job && proj.indexOf(String(v.job.id)) > -1)) return false;
@@ -7773,6 +7774,8 @@ function calSalesRead_(job) {
     });
   }
   past.sort(function (a, b) { return a.day < b.day ? 1 : a.day > b.day ? -1 : 0; });
+  const sinceDay = Utilities.formatDate(since, tz, "yyyy-MM-dd");
+  past.forEach(function (p) { p.old = !!p.day && p.day < sinceDay; });
   // each line: booked, the same service as booked, done here before, or a possible sale
   const lines = cur.map(function (c) {
     const l = { id: c.id, name: c.name, cents: c.cents, kind: c.kind, label: c.label, areas: c.areas, flag: "", ref: null };
@@ -7781,6 +7784,7 @@ function calSalesRead_(job) {
     if (bookedKinds[c.kind]) { l.flag = "more"; return l; }
     let unknown = null;
     for (let i = 0; i < past.length; i++) {
+      if (past[i].old) continue;   // older than SALE_YEARS: not used
       const hit = past[i].items.filter(function (x) { return x.kind === c.kind; });
       if (!hit.length) continue;
       const areas = hit.reduce(function (a, x) { x.areas.forEach(function (r) { if (a.indexOf(r) < 0) a.push(r); }); return a; }, []);
@@ -7794,7 +7798,8 @@ function calSalesRead_(job) {
     return l;
   });
   return { ok: true, sys: "st", job: job, at: new Date().toISOString(), addr: String(la.street || ""), lines: lines,
-    past: past.slice(0, 30).map(function (p) { return { sys: p.sys, id: p.id, job: p.job || "", num: p.num, day: p.day, cents: p.cents, items: p.items.map(function (x) { return [x.label, x.areas]; }) }; }), read: read };
+    past: past.slice(0, SALE_PAST_MAX).map(function (p) { return { sys: p.sys, id: p.id, job: p.job || "", num: p.num, day: p.day, cents: p.cents, old: p.old || undefined, items: p.items.map(function (x) { return [x.label, x.areas]; }) }; }),
+    more: past.length > SALE_PAST_MAX ? past.length - SALE_PAST_MAX : 0, years: SALE_YEARS, read: read };
 }
 /* ---------- BDM (business development): ServiceTitan's leads (Follow Up › Leads) created in some days. Each lead's
    kind is its tags (Carrie tags them: Plumber, Roofer, Condominium…). Won: Converted (a job booked from it); its money:
