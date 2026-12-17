@@ -11122,7 +11122,10 @@ function jpLineSave(day, team, jk, f) {
   const mo = Math.max(0, ...others.map(l => l.nt || 0)), mNew = Math.max(mo, nw.nt || 0), mOld = Math.max(mo, was.nt || 0);
   t[3] = t[3] == null || t[3] === mOld ? mNew || (t[0] || t[2] ? 1 : null) : Math.max(t[3], mNew);
   for (let k = 0; k < 4; k++) sl[k] = add(sl[k], nw.s[k], was.s[k]);
-  sl[4] = add(sl[4], jpLineSj(nw), jpLineSj(was)) || (sl[4] == null ? null : 0);
+  // Sale jobs: one for each of his jobs that day with a sale (its job page's line), plus any typed beyond those on
+  // Revenue & sales. Counted again every time, so a day saved before this kept its sale jobs too
+  const sjOthers = others.reduce((a, l) => a + jpLineSj(l), 0), sjExtra = Math.max(0, (sl[4] || 0) - sjOthers - jpLineSj(was));
+  sl[4] = sjExtra + sjOthers + jpLineSj(nw) || (sl[4] == null ? null : 0);
   // everything for this job taken off (boxes emptied, or Remove import) and no other job of his that day: what's left of
   // his day with no jobs and no revenue (a 0 work day, # of techs 1, $0) goes too, so Revenue & sales is blank again
   if (!now && !others.length && !t[0] && !t[2]) { for (let i = 0; i < t.length; i++) t[i] = null; }
@@ -17412,11 +17415,23 @@ const lbSaleGoal = (day, team) => h("p", { class: "lbt-goal", text: lbSaleGoalTe
 /** The jobs he sold on, typed for a day total (for sale per job): the number in his sales, when it isn't just the
  *  day's Jobs (null: left blank, so the day's Jobs count). */
 const lbSaleJobsTyped = (s, t) => (s[4] != null && s[4] !== (t[0] ?? null) ? s[4] : null);
+/** Sale jobs as shown on Revenue & sales: the number saved; with sales and none saved, his jobs that day with a sale
+ *  on their job page (or else the day's Jobs). */
+function lbSaleJobsShown(day, team, s, t) {
+  if (s[4] != null) return s[4];
+  if (!s.slice(0, 4).some(v => lbVal(v))) return null;
+  const p = (lbDayDoc(day).p || {})[team] || {};
+  const n = Object.keys(p).reduce((a, jk) => a + jpLineSj(jpLineOf(day, team, jk)), 0);
+  return n || (t[0] ?? null);
+}
 function lbSaleRow(day, team) {
   const d = lbDayDoc(day), s = lbEntry((d.s || {})[team], LB_SALE.length), t = lbEntry((d.t || {})[team], LB_TRUCK.length), kinds = lbDayKinds(day, s);
   const typed = () => lbDaySaleTyped(day, team);
-  // Sale jobs: how many of the day's jobs he sold on. Left blank it's the day's Jobs (shown in grey)
-  const jobs = lbBox("Sale jobs", lbSaleJobsTyped(s, t), { "data-k": "4", inputmode: "numeric", title: "How many of the day's jobs they sold on. Left blank: all the day's jobs", oninput: typed });
+  // Sale jobs: how many of the day's jobs he sold on, always shown (3 jobs, sold on 2 → 2; 1 job sold on → 1). A day
+  // with sales but none saved (saved before this) gets them saved now, so his sale per job counts them
+  const sj = lbSaleJobsShown(day, team, s, t);
+  if (s[4] == null && sj != null) lbQueue(day.slice(0, 7), { days: { [day]: { s: { [team]: lbEntry(s.slice(0, 4).concat([sj]), LB_SALE.length) } } } });
+  const jobs = lbBox("Sale jobs", sj, { "data-k": "4", inputmode: "numeric", title: "How many of the day's jobs they sold on (each job with a sale on its job page counts one)", oninput: typed });
   jobs.classList.add("lbt-sj");
   return h("div", { class: `lbt-row lbt-sales n${kinds.length + 1}` }, kinds.map(k => lbBox(`${LB_JOB_SALES[k]} $`, s[k], { "data-k": String(k), oninput: typed })), jobs);
 }
@@ -33114,7 +33129,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 602;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 603;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
