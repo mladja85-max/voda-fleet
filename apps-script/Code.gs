@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 324;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 325;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -500,6 +500,15 @@ function doPost(e) {
       case "finderFile":     // ServiceTitan › Clients: one of ServiceTitan's files, to see in the app
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(finderFile_(req));
+      case "dryLog":         // a Restoration job's dry log: its review and the text already read off its photos
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(dryLog_(req));
+      case "dryOcr":         // a few of the job's photos (made small by the app) read by Google's OCR (Drive), the text kept
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(dryOcr_(req));
+      case "dryLogSave":     // the dry log's review (rooms, photos fixed, numbers typed)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return dryLogSave_(req, user); }));
       case "finderZip":      // a job's photos & files: the ones picked, in a zip to download
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderZip_(req));
@@ -8452,6 +8461,116 @@ function finderZipPar_(list) {
   });
   left.sort(function (a, b) { return a - b; });
   return { ok: true, n: out.length, files: out, done: done, left: left, skipped: skipped };
+}
+/* ---------- Dry logs (Restoration jobs): the readings on a job's photos (the dehumidifiers' screens, the meter
+   outside), read by Google's own OCR. The app sends each photo made small (Drive reads images of 2 MB at most); Drive
+   turns it into a Google Doc, its text is read and the Doc deleted for good at once (nothing stays in Drive). The text
+   is kept in a tab here (a photo is read once); each job's review (rooms, photos fixed, numbers typed) in another. ---------- */
+const DRY_READS_TAB = "Dry log reads", DRY_READS_COLS = ["Photo", "At", "Text"];
+const DRY_LOGS_TAB = "Dry logs", DRY_LOGS_COLS = ["Job", "At", "By", "Data"];
+const DRY_KEY = /^(st|hc):[\w.:-]{1,100}$/, DRY_OCR_MAX = 6, DRY_IMG_MAX = 2 * 1024 * 1024, DRY_TEXT_MAX = 6000, DRY_DATA_MAX = 45000;
+function drySheet_(tab, cols, make) {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(tab);
+  if (!sh && make) { sh = ss.insertSheet(tab); sh.getRange(1, 1, 1, cols.length).setValues([cols]); sh.setFrozenRows(1); }
+  return sh;
+}
+/** { k: the job's key, files: [photo keys] } → { ok, data: its review (or null), reads: { photo key: text } } */
+function dryLog_(req) {
+  const k = String(req.k || "");
+  if (!DRY_KEY.test(k)) return { ok: false, error: "bad_request" };
+  const want = {};
+  (Array.isArray(req.files) ? req.files : []).slice(0, 800).forEach(function (x) { x = String(x || ""); if (DRY_KEY.test(x)) want[x] = true; });
+  const reads = {}, rs = drySheet_(DRY_READS_TAB, DRY_READS_COLS, false);
+  if (rs && rs.getLastRow() > 1) rs.getRange(2, 1, rs.getLastRow() - 1, 2).getValues().forEach(function (r, i) { if (want[String(r[0])]) reads[String(r[0])] = i + 2; });
+  const rows = Object.keys(reads).map(function (x) { return reads[x]; });
+  if (rows.length) {   // only the rows wanted (their text)
+    const lo = Math.min.apply(null, rows), hi = Math.max.apply(null, rows), t = rs.getRange(lo, 1, hi - lo + 1, 3).getValues();
+    Object.keys(reads).forEach(function (x) { reads[x] = String(t[reads[x] - lo][2] || ""); });
+  }
+  let data = null;
+  const ls = drySheet_(DRY_LOGS_TAB, DRY_LOGS_COLS, false);
+  if (ls && ls.getLastRow() > 1) ls.getRange(2, 1, ls.getLastRow() - 1, 4).getValues().forEach(function (r) {
+    if (String(r[0]) === k) { try { data = JSON.parse(String(r[3] || "null")); } catch (e) { data = null; } data = data && typeof data === "object" ? Object.assign(data, { by: String(r[2] || ""), at: r[1] instanceof Date ? r[1].toISOString() : String(r[1] || "") }) : null; }
+  });
+  return { ok: true, data: data, reads: reads };
+}
+/** { items: [[photo key, the photo (JPEG, base64)]] } → { ok, reads: { photo key: text }, failed: [[photo key, why]] }.
+ *  Each photo: into Drive as a Google Doc (its OCR), its text exported, the Doc deleted for good — all of them at once. */
+function dryOcr_(req) {
+  const items = (Array.isArray(req.items) ? req.items : []).slice(0, DRY_OCR_MAX).filter(function (x) { return Array.isArray(x) && DRY_KEY.test(String(x[0] || "")) && typeof x[1] === "string"; });
+  if (!items.length) return { ok: false, error: "bad_request" };
+  const tok = ScriptApp.getOAuthToken(), auth = { Authorization: "Bearer " + tok }, reads = {}, failed = [];
+  const imgs = [];
+  items.forEach(function (x) {
+    let b = null;
+    try { b = Utilities.base64Decode(x[1]); } catch (e) { b = null; }
+    if (!b || !b.length) failed.push([String(x[0]), "bad"]);
+    else if (b.length > DRY_IMG_MAX) failed.push([String(x[0]), "too_big"]);
+    else imgs.push({ key: String(x[0]), bytes: b, id: "" });
+  });
+  const up = function (x) {
+    const bd = "voda_dry_" + Utilities.getUuid().replace(/-/g, "");
+    const head = Utilities.newBlob("--" + bd + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify({ name: "VODA Hub dry log read (temporary)", mimeType: "application/vnd.google-apps.document" }) +
+      "\r\n--" + bd + "\r\nContent-Type: image/jpeg\r\n\r\n").getBytes(), tail = Utilities.newBlob("\r\n--" + bd + "--\r\n").getBytes();
+    return { url: "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&ocrLanguage=en&fields=id", method: "post", contentType: "multipart/related; boundary=" + bd,
+      payload: head.concat(x.bytes, tail), headers: auth, muteHttpExceptions: true };
+  };
+  const all = function (reqs) { try { return UrlFetchApp.fetchAll(reqs); } catch (e) { return reqs.map(function (r) { try { return UrlFetchApp.fetch(r.url, r); } catch (e2) { return null; } }); } };
+  // 1. into Drive (Google's OCR makes the Doc); too many at once: those again after a moment
+  let todo = imgs;
+  for (let round = 0; round < 3 && todo.length; round++) {
+    if (round) Utilities.sleep(1500 * round);
+    const res = all(todo.map(up)), again = [];
+    todo.forEach(function (x, i) {
+      const r = res[i], code = r ? r.getResponseCode() : 0;
+      if (code >= 200 && code < 300) { try { x.id = String(JSON.parse(r.getContentText()).id || ""); } catch (e) { x.id = ""; } if (!x.id) failed.push([x.key, "read"]); return; }
+      if (!r || code === 429 || code === 403 || code >= 500) { again.push(x); return; }
+      failed.push([x.key, code === 413 ? "too_big" : "read"]);
+    });
+    todo = again;
+  }
+  todo.forEach(function (x) { failed.push([x.key, "busy"]); });
+  const made = imgs.filter(function (x) { return x.id; });
+  // 2. their text; 3. the Docs deleted for good (whatever happened)
+  try {
+    if (made.length) {
+      const res = all(made.map(function (x) { return { url: "https://www.googleapis.com/drive/v3/files/" + x.id + "/export?mimeType=text%2Fplain", headers: auth, muteHttpExceptions: true }; }));
+      made.forEach(function (x, i) {
+        const r = res[i];
+        if (r && r.getResponseCode() < 300) reads[x.key] = String(r.getContentText() || "").replace(/^\uFEFF/, "").replace(/\r/g, "").replace(/_{6,}/g, "").trim().slice(0, DRY_TEXT_MAX);
+        else failed.push([x.key, "read"]);
+      });
+    }
+  } finally {
+    if (made.length) all(made.map(function (x) { return { url: "https://www.googleapis.com/drive/v3/files/" + x.id, method: "delete", headers: auth, muteHttpExceptions: true }; }));
+  }
+  const keys = Object.keys(reads);
+  if (keys.length) withTabLock_(function () {
+    const sh = drySheet_(DRY_READS_TAB, DRY_READS_COLS, true), now = new Date(), n = sh.getLastRow() - 1;
+    if (n > 0) {   // read again: the newest text only
+      const ks = sh.getRange(2, 1, n, 1).getValues();
+      for (let i = ks.length - 1; i >= 0; i--) if (Object.prototype.hasOwnProperty.call(reads, String(ks[i][0]))) sh.deleteRow(i + 2);
+    }
+    const at = sh.getLastRow() + 1;
+    sh.getRange(at, 1, keys.length, 1).setNumberFormat("@");
+    sh.getRange(at, 1, keys.length, 3).setValues(keys.map(function (x) { return [x, now, reads[x] || " "]; }));
+  });
+  return { ok: true, reads: reads, failed: failed };
+}
+/** { k: the job's key, data: its review } → { ok, at, by } (one row a job, the newest). */
+function dryLogSave_(req, user) {
+  const k = String(req.k || "");
+  if (!DRY_KEY.test(k) || !req.data || typeof req.data !== "object") return { ok: false, error: "bad_request" };
+  const d = req.data, keep = { v: 1, rooms: d.rooms || {}, fix: d.fix || {}, cells: d.cells || {}, days: d.days || {} };
+  const text = JSON.stringify(keep);
+  if (text.length > DRY_DATA_MAX) return { ok: false, error: "too_big" };
+  const sh = drySheet_(DRY_LOGS_TAB, DRY_LOGS_COLS, true), now = new Date(), by = String(user.name || user.id || "").slice(0, 60), n = sh.getLastRow() - 1;
+  let row = 0;
+  if (n > 0) sh.getRange(2, 1, n, 1).getValues().forEach(function (r, i) { if (String(r[0]) === k) row = i + 2; });
+  if (!row) { row = sh.getLastRow() + 1; sh.getRange(row, 1).setNumberFormat("@"); }
+  sh.getRange(row, 1, 1, 4).setValues([[k, now, by, text]]);
+  return { ok: true, at: now.toISOString(), by: by };
 }
 /* ---------- Client search index: everything searchable about a client, from both systems, in one private file in
    the app's Drive folder (gzip): names, companies, every address and location, phones, emails (and contacts' memos),
