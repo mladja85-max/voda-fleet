@@ -716,6 +716,12 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .gate code { font-size: .9em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .loading { color: var(--muted); padding: 24px 4px; }
 
+.jp-dlbox { position: fixed; right: 16px; bottom: 16px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 32px)); }
+.jp-dl { background: var(--surface, #fff); color: var(--ink, #202124); border: 1px solid var(--line, #dadce0); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .18); display: flex; flex-direction: column; gap: 6px; }
+.jp-dl-top { display: flex; align-items: center; gap: 8px; } .jp-dl-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jp-dl-x { border: 0; background: none; font-size: 15px; cursor: pointer; color: inherit; padding: 2px 6px; border-radius: 6px; } .jp-dl-x:hover { background: rgba(0, 0, 0, .08); }
+.jp-dl-bar { height: 6px; border-radius: 3px; background: rgba(0, 0, 0, .1); overflow: hidden; } .jp-dl-bar span { display: block; height: 100%; background: #1a56db; transition: width .3s; }
+.jp-dl.done .jp-dl-bar span { background: #188038; } .jp-dl small { opacity: .8; }
 .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60; background: var(--ink); color: var(--surface); padding: 10px 16px; border-radius: 10px; font-weight: 600; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); max-width: calc(100% - 32px); }
 
 /* ---- Trucks | Supplies switch ---- */
@@ -11306,14 +11312,91 @@ function jpFileTile(f, order, pick) {
   return t;
 }
 function jpFilesBar(list, pick, d, top, more) {
-  const n = list.filter(f => pick.has(jpFileKey(f))).length, busy = calJob.zipBusy;
-  const go = () => jpFilesZip(n ? list.filter(f => pick.has(jpFileKey(f))) : list, d);
+  const dl = jpDlOf(calJob.key), n = list.filter(f => pick.has(jpFileKey(f))).length, busy = dl ? jpDlWord(dl) : calJob.zipBusy;
+  const go = () => (!apiLevel || apiLevel >= ZIP_PAR_API ? jpFilesFast : jpFilesZip)(n ? list.filter(f => pick.has(jpFileKey(f))) : list, d);
   const sfx = top ? "Top" : "";
   // what's picked (Select all) on one line; the buttons together under it (Download, and All of their files at the bottom)
   return h("div", { class: "jp-fbar" + (top ? " top" : ""), id: `jpFilesBar${sfx}` },
     h("div", { class: "jp-fpick" }, n ? h("span", { class: "jp-fn" }, h("b", { text: `${n} of ${list.length} selected` })) : h("span", { class: "meta", text: "Tick the box on a photo to pick it" }),
       h("button", { class: "linkish", type: "button", id: `jpFilesAll${sfx}`, onclick: () => { if (n === list.length) pick.clear(); else list.forEach(f => pick.add(jpFileKey(f))); calJobDraw(); } }, n === list.length ? "Unselect all" : "Select all")),
     h("div", { class: "jp-facts" }, h("button", { class: "btn small primary", type: "button", id: `jpFilesDl${sfx}`, disabled: !!busy, onclick: go }, busy || (n ? `⬇ Download ${n}` : `⬇ Download all ${list.length}`)), more || null));
+}
+/* ---- Download, fast: a few files to each ask, several asks at once (the script reads each ask's files side by side),
+   each file saved as soon as it's in. It goes on when the job's page is closed (while VODA Hub stays open): the box at
+   the bottom shows how far it is, from anywhere in the app, and ✕ stops it. ---- */
+const ZIP_PAR_API = 324, DL_CHUNK = 6, DL_PAR = 4;
+const jpDls = [];   // { key, title, total, got, skipped, stop, done, err }
+const jpDlOf = key => jpDls.find(x => x.key === key && !x.done) || null;
+const jpDlWord = dl => (dl.got ? `Downloading ${dl.got} of ${dl.total}…` : `Starting ${dl.total} file${dl.total === 1 ? "" : "s"}…`);
+let jpDlChain = Promise.resolve();
+/** One file saved (one after another, a moment apart: the browser keeps them all). */
+function jpDlSave(name, mime, data) {
+  const go = async () => {
+    let blob;
+    try { blob = await (await fetch(`data:${mime || "application/octet-stream"};base64,${data}`)).blob(); }
+    catch (e) { const b = atob(data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); blob = a; }
+    downloadFile(name, blob, mime || "application/octet-stream");
+    await new Promise(res => setTimeout(res, 120));
+  };
+  return (jpDlChain = jpDlChain.then(go, go));
+}
+/** The job page's Download button(s) while it goes: its count (not the whole page drawn again for each file). */
+function jpDlButtons(dl) {
+  if (!$("jobPg") || calJob.key !== dl.key) return;
+  document.querySelectorAll("#jpFilesDl, #jpFilesDlTop").forEach(b => { b.textContent = jpDlWord(dl); b.disabled = true; });
+}
+/** The box at the bottom: each download going (or just done), from anywhere in the app. */
+function jpDlDraw() {
+  let box = $("jpDlBox");
+  const show = jpDls.filter(x => !x.done || Date.now() - x.doneAt < 8000);
+  if (!show.length) { if (box) box.remove(); return; }
+  if (!box) { box = h("div", { id: "jpDlBox", class: "jp-dlbox", role: "status", "aria-live": "polite" }); document.body.append(box); }
+  box.replaceChildren(...show.map(dl => {
+    const pct = dl.total ? Math.round(((dl.got + dl.skipped) / dl.total) * 100) : 0;
+    const word = dl.done ? (dl.err ? `Stopped · ${dl.got} of ${dl.total} downloaded${dl.err === "stop" ? "" : ` · ${dl.err}`}` : `✓ ${dl.got} downloaded${dl.skipped ? ` · ${dl.skipped} couldn't be (too big or not read: open them in ServiceTitan)` : ""}`)
+      : `${jpDlWord(dl)}${dl.skipped ? ` · ${dl.skipped} skipped` : ""}`;
+    return h("div", { class: "jp-dl" + (dl.done ? " done" : "") },
+      h("div", { class: "jp-dl-top" }, h("b", { text: dl.title }),
+        dl.done ? null : h("button", { type: "button", class: "jp-dl-x", title: "Stop this download", "aria-label": "Stop this download", onclick: () => { dl.stop = true; dl.err = "stop"; jpDlDraw(); } }, "✕")),
+      h("div", { class: "jp-dl-bar" }, h("span", { style: `width:${dl.done && !dl.err ? 100 : pct}%` })),
+      h("small", { text: word }));
+  }));
+}
+// closing VODA Hub (or reloading it) while files are downloading: the browser asks first (it would stop them)
+window.addEventListener("beforeunload", e => { if (jpDls.some(x => !x.done)) { e.preventDefault(); e.returnValue = ""; } });
+async function jpFilesFast(files, d) {
+  const key = calJob.key;
+  if (!files.length || jpDlOf(key)) return;
+  const num = (d && (d.jobNum || d.num)) || "";
+  const dl = { key, title: `${(d && d.client) || "Files"}${num ? ` · #${num}` : ""}`, total: files.length, got: 0, skipped: 0, stop: false, done: false, err: "", doneAt: 0 };
+  jpDls.push(dl);
+  const queue = [];
+  const all = files.map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]);
+  for (let i = 0; i < all.length; i += DL_CHUNK) queue.push(all.slice(i, i + DL_CHUNK));
+  jpDlDraw(); if ($("jobPg") && calJob.key === key) calJobDraw();
+  let fails = 0;
+  const worker = async () => {
+    while (queue.length && !dl.stop) {
+      const part = queue.shift();
+      let r = null;
+      try { r = await api("finderZip", { files: part, each: true, par: true }, 330000); }
+      catch (e) {
+        if (e && (e.error === "bad_code" || e.error === "signed_out" || e.error === "not_allowed" || e.error === "st_no_keys")) { dl.stop = true; dl.err = titanErr(e); break; }
+        if (++fails > 4) { dl.stop = true; dl.err = titanErr(e || {}); break; }
+        queue.push(part); continue;   // once more, later
+      }
+      dl.skipped += (r.skipped || []).length;
+      for (const [name, mime, data] of r.files || []) { if (dl.stop) break; await jpDlSave(name, mime, data); dl.got++; jpDlDraw(); jpDlButtons(dl); }
+      const left = (r.left || []).map(i => part[i]).filter(Boolean);
+      if (left.length) { if (r.n) queue.unshift(left); else dl.skipped += left.length; }
+      jpDlDraw(); jpDlButtons(dl);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DL_PAR, queue.length) }, worker));
+  dl.done = true; dl.doneAt = Date.now();
+  if (!dl.err) toast(`${dl.got} file${dl.got === 1 ? "" : "s"} downloaded${dl.skipped ? ` · ${dl.skipped} couldn't be (too big or not read: open them in ServiceTitan)` : ""}`);
+  jpDlDraw(); setTimeout(jpDlDraw, 8200);
+  if ($("jobPg") && calJob.key === key) calJobDraw();
 }
 /** The files downloaded, each as itself (not zipped), read 30 MB at a time. An older script: in a zip. */
 async function jpFilesZip(files, d) {
@@ -32244,14 +32327,14 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 589;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 590;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
 /** Nothing typed, open or on its way to the sheet that a reload would lose. */
 function updSafe() {
   const a = document.activeElement, typing = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
-  return !dlg.open && !typing && !sending && !lbSaving && !ofSaving && !Object.keys(lbPending).length && !Object.keys(ofPending).length;
+  return !dlg.open && !typing && !sending && !jpDls.some(x => !x.done) && !lbSaving && !ofSaving && !Object.keys(lbPending).length && !Object.keys(ofPending).length;
 }
 /** Once a day: is a newer version published? (Another window of the app that already asked today has said.) */
 async function updCheck() {

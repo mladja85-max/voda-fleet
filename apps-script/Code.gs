@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 323;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 324;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8327,6 +8327,7 @@ const ZIP_PART_MAX = 30 * 1024 * 1024, ZIP_TIME_MS = 240000, ZIP_FILES_MAX = 200
 function finderZip_(req) {
   const list = (Array.isArray(req.files) ? req.files : []).slice(0, ZIP_FILES_MAX);
   if (!list.length) return { ok: false, error: "bad_request" };
+  if (req.par && req.each && typeof UrlFetchApp.fetchAll === "function") return finderZipPar_(list);
   const t0 = Date.now(), blobs = [], done = [], left = [], skipped = [], used = {};
   let size = 0;
   const nameOf = function (n) {   // safe and once: "photo.jpg", "photo (2).jpg"
@@ -8362,6 +8363,95 @@ function finderZip_(req) {
   if (req.each) return { ok: true, n: blobs.length, files: blobs.map(function (b) { return [b.getName(), b.getContentType ? b.getContentType() : "", Utilities.base64Encode(b.getBytes())]; }), done: done, left: left, skipped: skipped };
   const zip = Utilities.zip(blobs, "files.zip");
   return { ok: true, n: blobs.length, data: Utilities.base64Encode(zip.getBytes()), done: done, left: left, skipped: skipped };
+}
+/** The same, a few files at a time and all of them read at once (UrlFetchApp.fetchAll): ServiceTitan's file links side by
+ *  side, then every file's bytes side by side (the app sends several of these together). Each file by itself, no zip;
+ *  over ZIP_PART_MAX in all: the rest "left" (asked again). A batch that fails: those files one by one, as before. */
+const ZIP_PAR_FILES = 12;
+function finderZipPar_(list) {
+  const files = list.slice(0, ZIP_PAR_FILES), out = [], done = [], left = [], skipped = [], used = {};
+  for (let i = ZIP_PAR_FILES; i < list.length; i++) left.push(i);
+  const nameOf = function (n) {
+    let x = String(n || "file").split("/").pop().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_").slice(0, 120) || "file";
+    if (used[x.toLowerCase()]) { const m = /^(.*?)(\.[^.]*)?$/.exec(x); let i = 2; while (used[(m[1] + " (" + i + ")" + (m[2] || "")).toLowerCase()]) i++; x = m[1] + " (" + i + ")" + (m[2] || ""); }
+    used[x.toLowerCase()] = true;
+    return x;
+  };
+  const isErr = function (e) { return /exceed|too large|limit/i.test(String(e && e.message || e)) ? "too_big" : "read"; };
+  const url = {}, bytesOf = {};   // i → the file's link to read / its bytes and type (read already)
+  // ServiceTitan: each file's short-lived link, all asked at once (a new sign-in or too busy: those again, by themselves)
+  const st = [];
+  files.forEach(function (f, i) {
+    f = Array.isArray(f) ? f : [];
+    if (f[0] === "st" && /^\d{1,15}$/.test(String(f[1] || ""))) st.push(i);
+    else if (f[0] === "hc" && /^https:\/\/[^\s]+$/.test(String(f[3] || "")) && !/(^https:\/\/[^/]*google)/i.test(String(f[3]))) url[i] = String(f[3]);
+    else skipped.push([i, "bad"]);
+  });
+  if (st.length) {
+    const k = titanKeys_();
+    let tok = k.missing.length ? { error: "st_no_keys" } : titanToken_(k, false);
+    if (tok.error) return Object.assign({ ok: false }, tok);
+    const ask = function (ids) {
+      const t0 = Date.now();
+      try { return UrlFetchApp.fetchAll(ids.map(function (i) { return { url: titanUrl_("/forms/v2/tenant/{tenant}/jobs/attachment/" + String(files[i][1]), {}, k.tenant), method: "get", muteHttpExceptions: true, followRedirects: false, headers: { Authorization: "Bearer " + tok.token, "ST-App-Key": k.app } }; })); }
+      catch (e) { return null; }
+      finally { REQ_ST_MS_ += Date.now() - t0; }
+    };
+    let todo = st, again = [];
+    for (let round = 0; round < 3 && todo.length; round++) {
+      const res = ask(todo);
+      again = [];
+      todo.forEach(function (i, j) {
+        if (!res) { again.push(i); return; }
+        const r = res[j], code = r.getResponseCode();
+        if (code === 401 || code === 429) { again.push(i); return; }
+        if (code >= 300 && code < 400) {
+          const hd = r.getAllHeaders ? r.getAllHeaders() : r.getHeaders(), loc = hd && (hd.Location || hd.location), u = String(Array.isArray(loc) ? loc[0] : loc || "");
+          if (/^https:\/\//.test(u)) url[i] = u; else skipped.push([i, "read"]);
+          return;
+        }
+        if (code >= 300) { skipped.push([i, "read"]); return; }
+        const b = r.getBlob(); bytesOf[i] = [b.getBytes(), String(b.getContentType() || "").split(";")[0]];
+      });
+      if (!again.length) break;
+      if (!res) break;   // the batch failed: one by one below
+      if (again.some(function (i) { return res[todo.indexOf(i)].getResponseCode() === 401; })) { tok = titanToken_(k, true); if (tok.error) return Object.assign({ ok: false }, tok); }
+      else Utilities.sleep(1200);
+      todo = again;
+    }
+    again.forEach(function (i) {   // still not read: by itself, as before
+      const r = finderFile_({ id: String(files[i][1]), name: String(files[i][2] || ""), inline: true });
+      if (!r.ok || r.big || !r.data) { skipped.push([i, r.big ? "too_big" : r.error || "read"]); return; }
+      bytesOf[i] = [Utilities.base64Decode(r.data), r.mime || ""];
+    });
+  }
+  // every file's bytes, all at once
+  const ids = Object.keys(url).map(Number);
+  if (ids.length) {
+    let res = null;
+    try { res = UrlFetchApp.fetchAll(ids.map(function (i) { return { url: url[i], method: "get", muteHttpExceptions: true, followRedirects: true }; })); } catch (e) { res = null; }
+    ids.forEach(function (i, j) {
+      let r = res ? res[j] : null;
+      if (!r) { try { r = UrlFetchApp.fetch(url[i], { muteHttpExceptions: true, followRedirects: true }); } catch (e) { skipped.push([i, isErr(e)]); return; } }
+      if (r.getResponseCode() >= 300) { skipped.push([i, "read"]); return; }
+      const b = r.getBlob(); bytesOf[i] = [b.getBytes(), String(b.getContentType() || "").split(";")[0]];
+    });
+  }
+  let size = 0;
+  files.forEach(function (f, i) {
+    const x = bytesOf[i];
+    if (!x) return;
+    if (x[0].length > ZIP_PART_MAX) { skipped.push([i, "too_big"]); return; }
+    if (size + x[0].length > ZIP_PART_MAX && out.length) { left.push(i); return; }
+    size += x[0].length;
+    let mime = x[1], name = nameOf(f[2]);
+    if (!mime || /octet-stream/.test(mime)) { const kd = fileKind_(name, ""), ext = (/\.([a-z0-9]+)$/i.exec(name) || ["", ""])[1].toLowerCase();
+      mime = kd === "img" ? "image/" + (ext === "jpg" ? "jpeg" : ext || "jpeg") : kd === "vid" ? (ext === "mov" ? "video/quicktime" : "video/" + (ext || "mp4")) : kd === "pdf" ? "application/pdf" : "application/octet-stream"; }
+    out.push([name, mime, Utilities.base64Encode(x[0])]);
+    done.push(i);
+  });
+  left.sort(function (a, b) { return a - b; });
+  return { ok: true, n: out.length, files: out, done: done, left: left, skipped: skipped };
 }
 /* ---------- Client search index: everything searchable about a client, from both systems, in one private file in
    the app's Drive folder (gzip): names, companies, every address and location, phones, emails (and contacts' memos),
