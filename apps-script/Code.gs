@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 321;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 322;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7597,7 +7597,7 @@ function calStVisitBooked_(visits, id, bk, k, ppl) {
    the visit, or in a sold estimate): not a technician's sale. The same service as one booked, on more areas: not a sale.
    Done here before on the same areas: not a sale (the invoice it was on said). Never done here, or on new areas: a possible
    sale, which an Admin approves and gives the amount it counts for (the "Tech sales" tab). ---------- */
-const SALE_SHEET = "Tech sales", SALE_COLS = ["Key", "System", "Job", "Item", "Item name", "Technicians", "Amount", "Approved", "By", "At"];
+const SALE_SHEET = "Tech sales", SALE_COLS = ["Key", "System", "Job", "Item", "Item name", "Technicians", "Amount", "Approved", "By", "At", "Type"];   // Type: "up" (up sale) or "add" (add-on)
 const SALE_YEARS = 2, SALE_HC_JOBS = 30;
 const SALE_SKIP = /discount|special|surcharge|\bfee\b|\btax\b|coupon|imported default|trip charge|service call|minimum|credit/i;
 const SALE_KINDS = [["spot", "Spot treatment", /spot/i], ["protect", "Fabric protection", /protect|scotch|maxim|guard/i],
@@ -7642,7 +7642,8 @@ function saleKept_(sys, job) {
   if (!sh || sh.getLastRow() < 2) return out;
   sh.getRange(2, 1, sh.getLastRow() - 1, SALE_COLS.length).getValues().forEach(function (r) {
     if (String(r[1]) !== sys || String(r[2]) !== job) return;
-    out[String(r[3])] = { ok: r[7] === true || String(r[7]).toUpperCase() === "TRUE", cents: Math.round((Number(r[6]) || 0) * 100), by: String(r[8] || ""), at: r[9] instanceof Date ? r[9].toISOString() : String(r[9] || "") };
+    out[String(r[3])] = { ok: r[7] === true || String(r[7]).toUpperCase() === "TRUE", cents: Math.round((Number(r[6]) || 0) * 100), by: String(r[8] || ""), at: r[9] instanceof Date ? r[9].toISOString() : String(r[9] || ""),
+      type: String(r[10] || "") === "up" ? "up" : "add" };
   });
   return out;
 }
@@ -7653,14 +7654,16 @@ function techSaleSet_(req, user) {
   const cents = Math.round(Number(req.cents) || 0);
   if (cents < 0 || cents > 100000000) return { ok: false, error: "bad_request" };
   const techs = (Array.isArray(req.techs) ? req.techs : []).map(function (x) { return String(x || "").replace(/\s+/g, " ").trim().slice(0, 60); }).filter(Boolean).slice(0, 10).join(", ");
-  const row = [sys + "|" + job + "|" + item, sys, job, item, String(req.name || "").replace(/\s+/g, " ").trim().slice(0, 120), techs, cents / 100, req.ok === true, String(user.name || user.username || ""), new Date()];
+  const type = String(req.type || "") === "up" ? "up" : "add";
+  const row = [sys + "|" + job + "|" + item, sys, job, item, String(req.name || "").replace(/\s+/g, " ").trim().slice(0, 120), techs, cents / 100, req.ok === true, String(user.name || user.username || ""), new Date(), type];
   return withTabLock_(function () {
     const sh = saleSheet_(true), n = sh.getLastRow() - 1;
+    if (String(sh.getRange(1, SALE_COLS.length).getValue()) !== "Type") sh.getRange(1, SALE_COLS.length).setValue("Type").setFontWeight("bold");   // (the tab made before Type)
     const keys = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
     const at = keys.indexOf(row[0]);
     if (at > -1) sh.getRange(at + 2, 1, 1, SALE_COLS.length).setValues([row]); else sh.appendRow(row);
     try { CacheService.getScriptCache().remove("csale_" + job); } catch (e) { /* only a speed-up */ }
-    return { ok: true, item: item, kept: { ok: row[7], cents: cents, by: row[8], at: row[9].toISOString() } };
+    return { ok: true, item: item, kept: { ok: row[7], cents: cents, by: row[8], at: row[9].toISOString(), type: type } };
   });
 }
 /** { sys: "st", job } → { lines: [{ id, name, cents, kind, label, areas, flag ("booked" | "more" | "repeat" | "check" | "sale"),
