@@ -11076,10 +11076,13 @@ function jpLineOf(day, team, jk) {
   const a = ((lbDayDoc(day).p || {})[team] || {})[jk];
   if (!Array.isArray(a) || !a.some(v => v != null)) return null;
   const n = i => (lbVal(a[i]) == null ? null : Number(a[i]));
-  return { j: n(0) || 0, d: n(1) || 0, v: n(2), nt: n(3), s: [4, 5, 6, 7].map(n) };
+  return { j: n(0) || 0, d: n(1) || 0, v: n(2), nt: n(3), s: [4, 5, 6, 7].map(n), sj: n(8) };
 }
-const jpLineArr = l => (l ? [l.j ? 1 : 0, l.d ? 1 : 0, l.v == null ? null : lbRound2(l.v), l.nt || null, ...[0, 1, 2, 3].map(k => (l.s && lbVal(l.s[k]) != null ? lbRound2(l.s[k]) : null))] : null);
+const jpLineArr = l => (l ? [l.j ? 1 : 0, l.d ? 1 : 0, l.v == null ? null : lbRound2(l.v), l.nt || null, ...[0, 1, 2, 3].map(k => (l.s && lbVal(l.s[k]) != null ? lbRound2(l.s[k]) : null)),
+  ...(l.sj == null ? [] : [l.sj ? 1 : 0])] : null);
 const jpLineSale = l => ((l && l.s) || []).reduce((a, v) => a + (lbVal(v) || 0), 0);
+/** Sale jobs for this job (as on Revenue & sales): 0 or 1 as typed; blank: 1 when it has a sale. */
+const jpLineSj = l => (!l ? 0 : l.sj != null ? (l.sj ? 1 : 0) : jpLineSale(l) ? 1 : 0);
 const jpLineEmpty = l => !l || (!l.j && !l.d && l.v == null && !jpLineSale(l));
 /** The day typed job by job on Revenue & sales (a job with who worked with him, or more than the job pages' lines):
  *  the job page can't add to it (change it there). Lines a job's page wrote there before (jk) move to "p" first. */
@@ -11117,7 +11120,7 @@ function jpLineSave(day, team, jk, f) {
   const mo = Math.max(0, ...others.map(l => l.nt || 0)), mNew = Math.max(mo, nw.nt || 0), mOld = Math.max(mo, was.nt || 0);
   t[3] = t[3] == null || t[3] === mOld ? mNew || (t[0] || t[2] ? 1 : null) : Math.max(t[3], mNew);
   for (let k = 0; k < 4; k++) sl[k] = add(sl[k], nw.s[k], was.s[k]);
-  sl[4] = add(sl[4], jpLineSale(nw) ? 1 : 0, jpLineSale(was) ? 1 : 0) || (sl[4] == null ? null : 0);
+  sl[4] = add(sl[4], jpLineSj(nw), jpLineSj(was)) || (sl[4] == null ? null : 0);
   const keep = a => (a.some(v => v) ? a : a.map(() => null));
   lbQueue(day.slice(0, 7), { days: { [day]: { p: { [team]: { [jk]: jpLineArr(now) } }, t: { [team]: keep(t) }, s: { [team]: keep(sl) } } } });
   if (!now) { const pd = (lbDayDoc(day).p || {})[team]; if (pd) delete pd[jk]; }
@@ -11134,7 +11137,8 @@ function jpJobCard(t, day, jk, nAll) {
   const num = v => { const t2 = String(v).replace(/[$,\s]/g, ""); return t2 === "" ? null : Number.isFinite(Number(t2)) && Number(t2) >= 0 ? Number(t2) : NaN; };
   const typed = () => {
     const rev = num(card.querySelector(".jpj-rev").value), nt = num(card.querySelector(".jpj-nt").value);
-    const sales = [...card.querySelectorAll(".jpj-sale")].map(i => num(i.value));
+    const sales = [0, 1, 2, 3].map(k => { const i = card.querySelector(`.jpj-sale[data-k="${k}"]`); return i ? num(i.value) : (line && line.s ? lbVal(line.s[k]) : null); });   // (a kind not shown: as it was)
+    const sjIn = card.querySelector(".jpj-sj"), sj = sjIn ? num(sjIn.value) : null;
     // Jobs and Work day: 0 or 1 (blank: 0). Nothing typed for this job yet: they start at 1 once something is typed
     if (!jpLineOf(day, team, jk)) {
       const boxes = [".jpj-jobs", ".jpj-wd"].map(c => card.querySelector(c));
@@ -11142,7 +11146,7 @@ function jpJobCard(t, day, jk, nAll) {
       for (const i of boxes) if (i.value === "" && document.activeElement !== i) i.value = "1";
     }
     const nj = num(card.querySelector(".jpj-jobs").value), nd = num(card.querySelector(".jpj-wd").value);
-    const bad = [rev, nt, nj, nd, ...sales].some(v => Number.isNaN(v)) || (nt != null && (nt < 1 || nt > 20)) || [nj, nd].some(v => v != null && v !== 0 && v !== 1);
+    const bad = [rev, nt, nj, nd, sj, ...sales].some(v => Number.isNaN(v)) || (nt != null && (nt < 1 || nt > 20)) || [nj, nd, sj].some(v => v != null && v !== 0 && v !== 1);
     card.classList.toggle("bad", bad);
     if (bad) return;
     jpLineSave(day, team, jk, l => {
@@ -11150,7 +11154,9 @@ function jpJobCard(t, day, jk, nAll) {
       l.v = rev == null ? null : lbRound2(rev);
       l.nt = nt != null ? Math.round(nt) : null;
       if (sales.length) l.s = [0, 1, 2, 3].map(k => (sales[k] == null ? null : lbRound2(sales[k])));
+      if (sjIn) l.sj = sj;
     });
+    if (sjIn) sjIn.placeholder = sales.some(v => v > 0) ? "1" : "0";   // blank: 1 when it has a sale
     footSet();
   };
   const box = (label, cls, value) => h("label", { class: "lb-box" }, h("span", { text: label }),
@@ -11161,8 +11167,12 @@ function jpJobCard(t, day, jk, nAll) {
     blocked ? h("p", { class: "meta", text: "His day is typed job by job on Revenue & sales: change it there (Go to Revenue & sales below)." })
       : h("div", { class: "lb-boxes n4" }, box("Jobs", "jpj-jobs", line ? line.j : ""), box("Work day", "jpj-wd", line ? line.d : ""),
         box("Revenue $", "jpj-rev", line ? line.v : null), box("# of techs", "jpj-nt", line ? line.nt : null)),
-    !blocked && open ? h("div", { class: "lb-boxes n4 jpj-sales" }, LB_JOB_SALES.map((label, k) => h("label", { class: "lb-box" }, h("span", { text: label + " $" }),
-      h("input", { type: "text", inputmode: "decimal", autocomplete: "off", class: "jpj-sale", value: line && line.s && line.s[k] != null ? String(line.s[k]) : "", oninput: typed })))) : null,
+    // as on Revenue & sales: Up sale, Add-on, Additional, Sale jobs (Rugs in plant isn't sold any more: only where one is typed)
+    !blocked && open ? h("div", { class: "lb-boxes n4 jpj-sales" }, lbDayKinds(day, line && line.s).map(k => h("label", { class: "lb-box" }, h("span", { text: (k === 3 ? "Additional" : LB_JOB_SALES[k]) + " $" }),
+      h("input", { type: "text", inputmode: "decimal", autocomplete: "off", class: "jpj-sale", "data-k": String(k), value: line && line.s && line.s[k] != null ? String(line.s[k]) : "", oninput: typed }))),
+      h("label", { class: "lb-box" }, h("span", { text: "Sale jobs" }),
+        h("input", { type: "text", inputmode: "numeric", autocomplete: "off", class: "jpj-sj", title: "1 if he sold on this job, 0 if not. Left blank: 1 when a sale is typed",
+          placeholder: line && jpLineSale(line) ? "1" : "0", value: line && line.sj != null ? String(line.sj) : "", oninput: typed }))) : null,
     foot);
   footSet();
   return card;
@@ -16621,7 +16631,10 @@ function lbRugsLast() {
   }
   return b.rugsLast;
 }
-const lbRugsOn = day => !!lbRugsLast() && day <= lbRugsLast();
+/** Rugs in plant: offered on the days before LB_RUGS_END (Revenue & sales and the job pages' Production); after it,
+ *  only where an amount is already typed. */
+const LB_RUGS_END = "2026-12-07";
+const lbRugsOn = day => String(day || "") < LB_RUGS_END;
 /** The kinds of sale a day offers (0 up sale, 1 add-on, 2 rugs in plant, 3 additional): rugs only up to its last
  *  sale, or where an amount is typed for it (so that can be changed). */
 const lbDayKinds = (day, vals) => (lbRugsOn(day) || (Array.isArray(vals) && lbVal(vals[2]) != null) ? [0, 1, 2, 3] : [0, 1, 3]);
@@ -17114,7 +17127,7 @@ function lbHowEl() {
     h("p", { text: "Teams are ranked inside Cleaning and inside Restoration, the same way the 5. Revenue per truck sheet did it. The whole company lists every team by the score from its own unit, the lowest first whatever the unit (equal scores share the place); a week, by each team's place in its own unit." }),
     h("p", { text: "A month: per job, daily per truck, total revenue, sale per job, technician sales and reviews. Year to date (from January 1): technician sales, total revenue, per job, daily per truck and reviews. A week (Week to date, Last week) is ranked on its revenue alone. Days typed in From and To (From – To) are ranked like a month, on the same six numbers added up over those days (a month's 5-star reviews typed as one total, from before reviews were typed by day, count only when that whole month is picked)." }),
     h("p", { text: "On each number the best team gets 1, the next 2, and so on (a tie shares the number). Those add up to the score: the lowest score is #1. Equal scores share the place and the next team takes the next number (1, 1, 2)." }),
-    h("p", { text: `Per job = revenue ÷ jobs. Daily per truck = revenue ÷ work days. Technician sales = up sale + add-on + additional service${lbRugsLast() ? " (and rugs in plant up to its last sale)" : ""}. Sale per job = technician sales ÷ the technician's jobs. Reviews are 5-star reviews only. A team counts only in the months it's on the board (Teams), so a team that took over a truck later in the year counts from that month.` }),
+    h("p", { text: `Per job = revenue ÷ jobs. Daily per truck = revenue ÷ work days. Technician sales = up sale + add-on + additional service (and rugs in plant before Dec 7, 2026). Sale per job = technician sales ÷ the technician's jobs. Reviews are 5-star reviews only. A team counts only in the months it's on the board (Teams), so a team that took over a truck later in the year counts from that month.` }),
     h("p", { text: "▲ and ▼ show a move up or down since a week before the newest day typed in." }));
 }
 
@@ -33068,7 +33081,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 599;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 600;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
