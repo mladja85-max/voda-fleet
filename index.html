@@ -1168,7 +1168,7 @@ details.ord-closed .ord-qty { font-size: 1.05rem; color: var(--muted); }
 .trc-table tr.trc-tot { font-weight: 700; border-top: 2px solid var(--line); }
 .trc-tick { color: var(--accent); font-weight: 800; }
 /* Referral Partners: a line a partner (tap: its jobs); phone: name, then the numbers */
-.rp-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; } .rp-links .rp-crm { padding: 0; } .rp-links .rp-crm a { display: inline-block; padding: 5px 12px; color: inherit; text-decoration: none; }
+.rp-invlinks a.btn { text-decoration: none; } .rp-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; } .rp-links .rp-crm { padding: 0; } .rp-links .rp-crm a { display: inline-block; padding: 5px 12px; color: inherit; text-decoration: none; }
 a.rp-inv { color: var(--accent); text-decoration: underline; }
 .rp-row { display: grid; grid-template-columns: minmax(0, 2fr) repeat(5, minmax(0, 1fr)); gap: 4px 12px; align-items: baseline; padding: 8px 12px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .rp-row > span { display: flex; flex-direction: column; min-width: 0; }
@@ -23402,6 +23402,22 @@ function repOpenPage(j, ev) {
   calJobOpen(e);
 }
 const repPageOk = j => !!repJobEv(j) && calCan();
+/** A link to a Repairs job's page in VODA Hub that opens in a new browser tab (#job/st|hc/<id>/<invoice #>): what's open
+ *  here (the Monumental invoices being read) stays as it is. */
+function repPageHref(j) {
+  const e = repJobEv(j);
+  return e ? `${location.pathname}${location.search}#job/${e[0]}/${encodeURIComponent(e[0] === "hc" ? e[1] : e[2])}/${encodeURIComponent(e[12] || "")}` : "";
+}
+/** Opened from such a link: its job page (once signed in), with Repairs Payroll behind it. */
+function jobLinkTake() {
+  const m = /^#job\/(st|hc)\/([^/]{1,40})\/([^/]{0,40})$/.exec(location.hash || "");
+  if (!m) return false;
+  const id = decodeURIComponent(m[2]), inv = decodeURIComponent(m[3]);
+  if (m[1] === "st" ? !/^\d{1,15}$/.test(id) : !/^[\w-]{1,40}$/.test(id)) return false;
+  const ev = m[1] === "st" ? ["st", "", id, "", "", "", "", "", [], "", "j", "", inv] : ["hc", id, id, "", "", "", "", "", [], "", "j", "", inv];
+  try { sessionStorage.setItem(K_JOB_OPEN, JSON.stringify({ ev })); } catch (e) { return false; }
+  return true;
+}
 function repJobLinks(j) {
   return h("p", { class: "rp-links", id: "repJobLinks" },
     repPageOk(j) ? h("button", { class: "btn small primary", type: "button", id: "repJobPage", title: "Its page in VODA Hub: the invoice, visits, files, payments", onclick: ev => repOpenPage(j, ev) }, "Job page ›") : null,
@@ -23827,7 +23843,11 @@ function openRepMonInv() {
           onchange: e => { e.stopPropagation(); c.reuse = e.target.checked; c.on = c.reuse && !!c.pick && !twinOn(c); draw(); }, oninput: e => e.stopPropagation() }),
           " It's another invoice (Monumental used the number again): send it") : null,
         !lock && !c.on && twinOn(c) ? h("p", { class: "meta", text: "The same invoice # as another one here: only one of them can go." }) : null,
-        h("div", { class: "field" }, h("label", { text: c.cands.length ? "Project" : "Project (no match found: pick it)" }), sel), lock ? null : check);
+        h("div", { class: "field" }, h("label", { text: c.cands.length ? "Project" : "Project (no match found: pick it)" }), sel),
+        j && !isOwn(c) ? h("p", { class: "rp-links rp-invlinks" },
+          repPageOk(j) ? h("a", { class: "btn small primary", href: repPageHref(j), target: "_blank", rel: "noopener", title: "Its page in VODA Hub (a new tab): the invoice, visits, files, payments", onclick: e => e.stopPropagation() }, "VODA Hub invoice ↗") : null,
+          h("span", { class: "btn small rp-crm" }, hcpLink("job", j.id, `Open in ${repSys(j)} ↗`))) : null,
+        lock ? null : check);
     }));
     const ok = cards.filter(goes), tot = ok.reduce((n, c) => n + c.item.a, 0), n = ok.length, wb = canSend ? cpWaitingFor(cpVendorName()) : null;
     const nSave = ok.filter(c => !isOwn(c)).length, nOwn = n - nSave;   // VODA's own work has no job to be saved on: only sent
@@ -32224,7 +32244,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 588;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 589;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
@@ -32381,7 +32401,8 @@ document.addEventListener("keydown", e => { if (nav.ready && (e.key === "Enter" 
 drawer.addEventListener("close", () => setTimeout(navMark, 0));
 dlg.addEventListener("close", () => setTimeout(navMark, 0));
 
-if (/^#order-list(\/|$)/.test(location.hash)) {   // the link in the checklist email
+if (jobLinkTake()) { view.tab = "repairs"; saveView(); }   // a job page's link (Monumental invoices): that page
+else if (/^#order-list(\/|$)/.test(location.hash)) {   // the link in the checklist email
   view.tab = "supplies"; view.supTab = "orders"; view.list = decodeURIComponent(location.hash.slice(12)) || view.list; saveView();
 }
 else if (location.hash === "#supplies") { view.tab = "supplies"; saveView(); }
