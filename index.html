@@ -1831,6 +1831,10 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .jp-prod-band .jp-prec-bar { margin: 0 0 0 auto; } .jp-prod-band .jp-prec-bar .meta { color: rgba(255,255,255,.9); }
 .jp-prod-band #jpPrecSave { background: #fff; color: var(--pv); border-color: #fff; } .jp-prod-band #jpImport { background: transparent; color: #fff; border-color: rgba(255,255,255,.7); }
 .jp-prod-band .jp-imp-done { color: #fff; }
+/* the band in one line on a computer: name and day on the left, Save, Import and the last save on the right */
+@media (min-width: 900px) { .jp-prod-band { flex-wrap: nowrap; } .jp-prod-band .jp-h { flex: 0 0 auto; white-space: nowrap; }
+  .jp-prod-band .jp-prec-bar { flex-wrap: nowrap; min-width: 0; white-space: nowrap; } .jp-prod-band .jp-prec-bar .btn { flex: 0 0 auto; }
+  .jp-prod-band .jp-prec-bar .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; } }
 .jp-prod-body { background: color-mix(in srgb, var(--pv) 7%, var(--card, #fff)); padding: 10px 16px 12px; }
 #jpProd .lb-card { margin: 8px 0 0; box-shadow: none; background: var(--card, #fff); } #jpProd .jp-prod-foot { margin: 0; font-size: 12px; flex: 1 1 260px; }
 .jp-prod-footrow { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin: 8px 0 0; } #jpGoRs { border-color: var(--pv); color: var(--pv); font-weight: 600; }
@@ -11283,13 +11287,15 @@ function precUnimport(ctx, lastImp) {
   calJobDraw();
   precSave(ctx, false);
 }
+/** When it was imported / saved, short for the Production band: the time alone on the visit's own day, else the day too. */
+const precWhen = (at, day) => { const d = new Date(at), k = dayKey(d); return k === day ? fmtTime(d) : `${lbDayText(k)}, ${fmtTime(d)}`; };
 function calJobProd(z, more) {
   const day = z && z.day;
   if (!day) return null;
   // a colored panel, so it's easy to find under a long invoice: a band on top (its name, the day, Save and Import), the rest under it
   const box = (...kids) => { const bar = kids[0] && kids[0].classList && kids[0].classList.contains("jp-prec-bar") ? kids.shift() : null;
     return h("section", { class: "jp-card jp-prod", id: "jpProd" },
-      h("div", { class: "jp-prod-band" }, h("h3", { class: "jp-h" }, calIco("k"), h("span", { class: "jp-prod-t", text: "Production" }), h("small", { text: ` · ${lbDayText(day)} · as on the Leaderboard` })), bar),
+      h("div", { class: "jp-prod-band" }, h("h3", { class: "jp-h" }, calIco("k"), h("span", { class: "jp-prod-t", text: "Production" }), h("small", { text: ` · ${lbDayText(day)}`, title: "As on the Leaderboard" })), bar),
       h("div", { class: "jp-prod-body" }, ...kids)); };
   if (!lbData) { setTimeout(() => lbLoad(), 0); return box(h("p", { class: "meta", text: "Reading the Leaderboard…" })); }
   if (String(lbYear()) !== day.slice(0, 4)) return box(h("p", { class: "meta", text: `This visit is in ${day.slice(0, 4)}: type its numbers on the Leaderboard, with ${day.slice(0, 4)} picked.` }));
@@ -11323,7 +11329,7 @@ function calJobProd(z, more) {
     const e = lbEntry(dayT[t], LB_TRUCK.length);
     return (e[0] || 0) >= (x[1] || 0) && (e[2] || 0) >= (x[2] || 0); });
   const impOk = canRec && recs && ctx.teams.length && (!apiLevel || apiLevel >= PREC_IMP_API);
-  const impBtn = !impOk ? [] : [impThere && impSame ? h("span", { class: "jp-imp-done", id: "jpImpDone", text: `✓ Imported ${lbDayText(lastImp.at.slice(0, 10))}, ${fmtTime(new Date(lastImp.at))}` }) : null,
+  const impBtn = !impOk ? [] : [impThere && impSame ? h("span", { class: "jp-imp-done", id: "jpImpDone", text: `✓ Imported ${precWhen(lastImp.at, day)}`, title: `Imported ${lbDayText(lastImp.at.slice(0, 10))}, ${fmtTime(new Date(lastImp.at))}` }) : null,
     h("button", { class: "btn small", type: "button", id: "jpImport", disabled: prec.saving, onclick: () => precImport(prec.ctx),
       title: jk ? `Fills in this job for ${solo ? "the technician" : "each technician"}: Jobs ${!ctx.first || ctx.first === ctx.job ? "1" : "0 (a later visit of the same job)"}, 1 work day, # of techs ${nT}, revenue ${solo ? precMoney(ctx.cents) : `${precMoney(impRev * 100)} each (${precMoney(ctx.cents)} split by ${nT})`}, and adds it to his day on Revenue & sales. Change anything after. Again: back to the invoice as it is now.` : `Adds this job to ${solo ? "the technician's" : "each technician's"} day: 1 job, Work day 1 (never more than 1 a day), # of techs ${nT}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Imported before: only what's missing or changed.` },
       !impThere ? `Import this job${solo || jk ? ` · ${precMoney(ctx.cents)}` : ""}`
@@ -11332,7 +11338,8 @@ function calJobProd(z, more) {
       onclick: () => precUnimport(prec.ctx, lastImp) }, "Remove import") : null];
   return box(canRec ? h("div", { class: "jp-prec-bar" },
       h("button", { class: "btn small primary", type: "button", id: "jpPrecSave", disabled: prec.saving, onclick: () => precSave(prec.ctx, false) }, prec.saving ? "Saving…" : "Save"), ...impBtn,
-      h("span", { class: "meta", text: prec.err[ctx.k] ? prec.err[ctx.k] : !recs ? "Reading what was saved…" : last ? `Last saved ${lbDayText(last.at.slice(0, 10))}, ${fmtTime(new Date(last.at))}${last.by ? ` by ${last.by}` : ""}${recs.length > 1 ? ` · ${recs.length} saves` : ""}` : "Not saved yet · it saves by itself when you leave the job" })) : null,
+      h("span", { class: "meta", text: prec.err[ctx.k] ? prec.err[ctx.k] : !recs ? "Reading what was saved…" : last ? `Saved ${precWhen(last.at, day)}${last.by ? ` by ${last.by}` : ""}${recs.length > 1 ? ` · ${recs.length} saves` : ""}` : "Not saved yet · it saves by itself when you leave the job",
+        title: last ? `Last saved ${lbDayText(last.at.slice(0, 10))}, ${fmtTime(new Date(last.at))}${last.by ? ` by ${last.by}` : ""}` : "" })) : null,
     last ? precCompare(ctx, last) : null,
     cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", id: "jpProdNone", text: all.size ? "None of this visit's technicians is on the Leaderboard this month." : "No technician on this visit." }),
     h("div", { class: "jp-prod-footrow" },
@@ -33129,7 +33136,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 603;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 604;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
