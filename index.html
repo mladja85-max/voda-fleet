@@ -12161,19 +12161,30 @@ const SALE_ADD_API = 331;   // (a sale added by hand to a booked line, and taken
 const saleByHand = l => !!l && ["booked", "more", "repeat"].includes(l.flag) && !!l.kept;
 /** An Admin: a sale added by hand to a line that isn't one (it then shows Add-on / Up sale / $ like a possible sale, to be
  *  approved), or taken back. */
-async function saleHand(l, z, add) {
+/** A sale change shows at once (Add sale, Add-on / Up sale, the amount) and saves behind it: one line's saves go to the
+ *  server one after another, in the order they were made. A save that fails puts the line back as the server has it. */
+const saleQ = {};
+function saleSend(l, z, kept, body, msg) {
   const key = `${z.job}|${l.id}`;
-  if (calJob.saleSaving.has(key)) return;
-  calJob.saleSaving.add(key); calJobDraw();
-  try {
-    const r = await api("techSaleSet", add ? { sys: "st", job: z.job, item: l.id, name: l.name, ok: false, cents: l.cents, type: "add", techs: (z.techs || []).map(t => t[0]) }
-      : { sys: "st", job: z.job, item: l.id, del: true });
-    l.kept = r.kept || null;
-    jpSalesApply(prec.ctx, z.job);
-    toast(add ? "Added as a sale: approve it as an Add-on or an Up sale" : "Not a sale: back as it was");
-  } catch (e) { toast(`Not saved: ${errText(e, "try again")}`); }
-  calJob.saleSaving.delete(key);
+  if (!("srv" in l)) l.srv = l.kept || null;   // what the server has (to go back to if a save fails)
+  l.kept = kept;
+  jpSalesApply(prec.ctx, z.job);   // imported already: this job's Production (and Revenue & sales) take it at once
+  calJob.saleSaving.add(key);
   if ($("jobPg")) calJobDraw();
+  if (msg) toast(msg);
+  const run = (saleQ[key] || Promise.resolve()).then(async () => {
+    try { const r = await api("techSaleSet", body); l.srv = r.kept || null; if (saleQ[key] === run) l.kept = l.srv; }
+    catch (e) { l.kept = l.srv; toast(`Not saved: ${errText(e, "try again")}`); jpSalesApply(prec.ctx, z.job); if ($("jobPg")) calJobDraw(); }
+  });
+  saleQ[key] = run;
+  run.then(() => { if (saleQ[key] !== run) return; delete saleQ[key]; calJob.saleSaving.delete(key); if ($("jobPg")) calJobDraw(); });
+}
+function saleHand(l, z, add) {
+  const by = session ? session.name : "";
+  saleSend(l, z, add ? { ok: false, cents: l.cents, type: "add", by, at: new Date().toISOString() } : null,
+    add ? { sys: "st", job: z.job, item: l.id, name: l.name, ok: false, cents: l.cents, type: "add", techs: (z.techs || []).map(t => t[0]) }
+      : { sys: "st", job: z.job, item: l.id, del: true },
+    add ? "Added as a sale: approve it as an Add-on or an Up sale" : "Not a sale: back as it was");
 }
 function saleFlagEl(l, sd, z) {
   if (!l || !l.flag) return null;
@@ -12186,39 +12197,33 @@ function saleFlagEl(l, sd, z) {
     : [SALE_WORD[l.flag] || ""];
   // an Admin: the flag of a line that isn't a sale opens a small menu: Add sale (or, once added: Not a sale)
   const menuOk = isAdmin() && ["booked", "more", "repeat"].includes(l.flag) && (!apiLevel || apiLevel >= SALE_ADD_API);
-  const busyH = calJob.saleSaving.has(`${z.job}|${l.id}`);
   const tag = menuOk ? h("details", { class: "jp-sale-menu" },
       h("summary", { class: `jp-sale-f ${cls}`, title: hand ? "Added as a sale by hand: tap for options" : "Not a technician's sale: tap to add it as a sale" }, ...words, h("span", { class: "jp-sale-caret", "aria-hidden": "true", text: " ▾" })),
       h("div", { class: "jp-sale-pop", role: "menu" },
-        hand ? h("button", { type: "button", role: "menuitem", class: "jp-sale-mi", disabled: busyH || (l.kept && l.kept.ok), title: l.kept && l.kept.ok ? "Approved: take the approval back first" : "",
+        hand ? h("button", { type: "button", role: "menuitem", class: "jp-sale-mi", disabled: !!(l.kept && l.kept.ok), title: l.kept && l.kept.ok ? "Approved: take the approval back first" : "",
             onclick: e => { e.currentTarget.closest("details").open = false; saleHand(l, z, false); } }, "✕ Not a sale (as it was)")
-          : h("button", { type: "button", role: "menuitem", class: "jp-sale-mi", disabled: busyH, onclick: e => { e.currentTarget.closest("details").open = false; saleHand(l, z, true); } }, "＋ Add sale")))
+          : h("button", { type: "button", role: "menuitem", class: "jp-sale-mi", onclick: e => { e.currentTarget.closest("details").open = false; saleHand(l, z, true); } }, "＋ Add sale")))
     : h("span", { class: `jp-sale-f ${cls}` }, ...words);
   if (l.flag !== "sale" && l.flag !== "check" && !hand) return h("div", { class: "jp-sale", "data-item": l.id }, tag);
   const k = l.kept, money = c => lbCash((c || 0) / 100);
   if (!isAdmin()) return h("div", { class: "jp-sale", "data-item": l.id }, tag,
     h("span", { class: "jp-sale-st meta", text: k && k.ok ? `Approved as ${k.type === "up" ? "an up sale" : "an add-on"}: ${money(k.cents)}${k.by ? ` · ${k.by}` : ""}` : "Not approved yet" }));
-  const key = `${z.job}|${l.id}`, busy = calJob.saleSaving.has(key);
-  const amt = h("input", { class: "jp-sale-amt", type: "number", min: "0", step: "0.01", inputmode: "decimal", "aria-label": "The sale's amount", value: ((k ? k.cents : l.cents) / 100).toFixed(2), disabled: busy });
+  const busy = calJob.saleSaving.has(`${z.job}|${l.id}`);
+  const amt = h("input", { class: "jp-sale-amt", type: "number", min: "0", step: "0.01", inputmode: "decimal", "aria-label": "The sale's amount", value: ((k ? k.cents : l.cents) / 100).toFixed(2) });
   // the kind of sale, as two pills: tap Add-on or Up sale to approve it as that (it goes to that box on the job's Production
   // when imported); tap the other to switch; tap the one that's on to take the approval back
   const on = k && k.ok ? (k.type === "up" ? "up" : "add") : "";
-  const save = async ok => {
+  const save = ok => {
     const cents = Math.round((Number(amt.value) || 0) * 100);
     if (cents < 0) { amt.value = "0.00"; return; }
-    calJob.saleSaving.add(key); st.textContent = "Saving…";
-    try {
-      const r = await api("techSaleSet", { sys: "st", job: z.job, item: l.id, name: l.name, ok: !!ok, cents, type: ok || (k && k.type) || "add", techs: (z.techs || []).map(t => t[0]) });
-      l.kept = r.kept; st.textContent = "Saved ✓";
-      jpSalesApply(prec.ctx, z.job);   // imported already: this job's Production (and Revenue & sales) take it at once
-    } catch (e) { st.textContent = `Not saved: ${errText(e, "try again")}`; }
-    calJob.saleSaving.delete(key);
-    setTimeout(() => { if ($("jobPg")) calJobDraw(); }, 600);
+    const type = ok || (k && k.type) || "add";
+    saleSend(l, z, { ok: !!ok, cents, type, by: session ? session.name : "", at: new Date().toISOString() },
+      { sys: "st", job: z.job, item: l.id, name: l.name, ok: !!ok, cents, type, techs: (z.techs || []).map(t => t[0]) });
   };
-  const pill = (v, label) => h("button", { type: "button", class: "jp-sale-pill" + (on === v ? " on" : ""), "data-kind": v, "aria-pressed": String(on === v), disabled: busy || (v === "up" && apiLevel && apiLevel < SALE_KIND_API),
+  const pill = (v, label) => h("button", { type: "button", class: "jp-sale-pill" + (on === v ? " on" : ""), "data-kind": v, "aria-pressed": String(on === v), disabled: !!(v === "up" && apiLevel && apiLevel < SALE_KIND_API),
     title: on === v ? "Approved as this: tap to take the approval back" : `Approve as ${v === "up" ? "an up sale" : "an add-on"}`, onclick: () => save(on === v ? "" : v) }, label);
   amt.onchange = () => { if (on) save(on); };
-  const st = h("span", { class: "jp-sale-st meta", text: k ? (k.ok ? `Approved as ${on === "up" ? "an up sale" : "an add-on"}${k.by ? ` · ${k.by}` : ""}` : `Not approved${k.by ? ` · ${k.by}` : ""}`) : "Not approved" });
+  const st = h("span", { class: "jp-sale-st meta", text: (k ? (k.ok ? `Approved as ${on === "up" ? "an up sale" : "an add-on"}${k.by ? ` · ${k.by}` : ""}` : `Not approved${k.by ? ` · ${k.by}` : ""}`) : "Not approved") + (busy ? " · saving…" : "") });
   return h("div", { class: "jp-sale", "data-item": l.id }, tag,
     h("span", { class: "jp-sale-pills", role: "group", "aria-label": "Approve as" }, pill("add", "Add-on"), pill("up", "Up sale")), h("label", { class: "jp-sale-ctl" }, h("span", { text: "$" }), amt), st);
 }
@@ -33136,7 +33141,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 604;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 605;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
