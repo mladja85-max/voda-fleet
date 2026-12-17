@@ -11738,6 +11738,8 @@ function dryPhotos(d, V) {
     .filter(f => f[3] === "img" || (f[3] === "file" && /\.(jpe?g|png|heic|heif|webp)$/i.test(f[2] || "")))
     .sort((a, b) => String(a[5] || "").localeCompare(String(b[5] || "")) || String(a[2] || "").localeCompare(String(b[2] || "")));
 }
+/** The texts kept (read here or in the background): one the background couldn't read ("\u0001…") is read here instead. */
+const dryReadsOk = reads => { const out = {}; Object.entries(reads || {}).forEach(([k, v]) => { if (!String(v).startsWith("\u0001")) out[k] = v; }); return out; };
 async function dryOpen() {
   const key = calJob.key, d = calJob.data[key];
   if (!d || !d.ok) return;
@@ -11750,7 +11752,7 @@ async function dryOpen() {
   if (dry !== st) return;
   try {
     const o = await api("dryLog", { k, files: st.files.map(jpFileKey) }, 90000);
-    st.reads = o.reads || {};
+    st.reads = dryReadsOk(o.reads);
     st.pics = o.pics || []; dryPicsOf[k] = st.pics;
     if (o.data) st.data = Object.assign(st.data, o.data);
     st.saved = o.data && o.data.at ? `Saved ${new Date(o.data.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${o.data.by ? ` by ${o.data.by}` : ""}` : "";
@@ -11802,7 +11804,7 @@ function dryDraw(force) {
       h("div", null, h("b", { text: "Phone #: " }), titanPhone(d.phone || "") || d.phone || "–"), h("div", null, h("b", { text: "Date: " }), rng));
     const status = h("div", { class: "dry-status", id: "dryStatus" },
       st.going ? h("div", null, h("b", { text: `Reading the photos · ${st.n} of ${st.total}` }), h("div", { class: "jp-dl-bar" }, h("span", { style: `width:${st.total ? Math.round(st.n / st.total * 100) : 0}%` })),
-        h("small", { class: "meta", text: "Each photo is read once (then kept). You can leave this page: what's read is saved." })) : null,
+        h("small", { class: "meta", text: "Each photo is read once (then kept). You can leave this page: what's read is saved. New photos on Restoration jobs are read in the background every 15 minutes." })) : null,
       h("p", { class: "meta" }, `${st.files.length} photo${st.files.length === 1 ? "" : "s"} on the job · ${readN} read · ${used.length} with readings`,
         look.length ? h("span", { class: "dry-warn", text: ` · ${look.length} to look at` }) : null,
         failN ? h("span", { class: "dry-warn", text: ` · ${failN} couldn't be read (Read again)` }) : null),
@@ -11986,7 +11988,7 @@ function jpDryPicsEl(d, V) {
 async function dryOpen2(st) {
   const fs = dryPhotos(st.d, st.V); if (fs) st.files = fs;
   dryDraw();
-  try { const o = await api("dryLog", { k: st.key, files: st.files.map(jpFileKey) }, 90000); Object.assign(st.reads, o.reads || {}); } catch (e) { st.err = titanErr(e || {}); }
+  try { const o = await api("dryLog", { k: st.key, files: st.files.map(jpFileKey) }, 90000); Object.assign(st.reads, dryReadsOk(o.reads)); } catch (e) { st.err = titanErr(e || {}); }
   if (dry === st) { dryDraw(); dryReadAll(st); }
 }
 /** The job page's Activity: everything that happened on the job, newest first (ServiceTitan's History as near as its API
@@ -32896,7 +32898,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 592;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 593;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
