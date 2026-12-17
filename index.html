@@ -765,6 +765,8 @@ td.dry-miss { background: #fff4e5; }
 .dry-pctl select, .dry-date { font-size: 12px; padding: 3px 6px; border: 1px solid #cfd4da; border-radius: 6px; background: #fff; color: #202124; max-width: 180px; }
 .dry-vals { font-variant-numeric: tabular-nums; }
 .jp-dry { border-color: #1a56db; color: #1a56db; } .jp-fbtns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.sl-part { border: 1px solid #c9d5f5; background: #f4f7fe; border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.sl-part[hidden] { display: none; } .sl-part label { font-weight: 600; } .sl-partrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .jp-dlbox { position: fixed; right: 16px; bottom: 16px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 32px)); }
 .jp-dl { background: var(--surface, #fff); color: var(--ink, #202124); border: 1px solid var(--line, #dadce0); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .18); display: flex; flex-direction: column; gap: 6px; }
 .jp-dl-top { display: flex; align-items: center; gap: 8px; } .jp-dl-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -15481,6 +15483,7 @@ const supOk = () => apiLevel >= SUP_API;
 let supHistOpen = false;                                 // History open: stays open when the list is drawn again (a price put in)
 const SUP_PAID_API = 120;                               // ... and the price paid on an order
 const SUP_FROM_API = 173;                               // ... and where it was ordered, and the day
+const SUP_GOT_API = 328;                                // ... and only some of an order received (the rest still on the way)
 /** What an order cost in all, and each when there's more than one ("$24.00 paid · $12.00 each"), or "". */
 const supPaidText = r => (r.paid === null || r.paid === undefined || r.paid === "" ? "" : `${lbCash(Number(r.paid))} paid` + (Number(r.qty) > 1 ? ` · ${lbCash(Number(r.paid) / Number(r.qty))} each` : ""));
 const SUP_OTHER = "other", SUP_OTHER_API = 68, SUP_OTHER_COLOR = "#475569", SUP_OTHER_MAX = 120;
@@ -16070,11 +16073,17 @@ function ordRow(r, admin) {
 function supApply(data) {
   if (!supplies || !session) return;
   const now = new Date().toISOString(), by = session.name;
-  for (const r of supplies.requests) {
+  for (const r of supplies.requests.slice()) {
     if (!data.ids.includes(r.id)) continue;
     if (data.qty) r.qty = data.qty;
     if ("paid" in data) r.paid = data.paid === "" ? null : data.paid;
     if ("from" in data) r.from = data.from;
+    if (data.got && r.status === "Ordered" && data.got < r.qty) {   // only some came: the rest a line of its own, still on the way
+      const rest = Object.assign({}, r, { id: `tmp-split-${r.id}`, qty: r.qty - data.got, pending: true });
+      if (r.paid !== null && r.paid !== undefined && r.paid !== "") { const part = Math.round(Number(r.paid) * data.got / r.qty * 100) / 100; rest.paid = Math.round((Number(r.paid) - part) * 100) / 100; r.paid = part; }
+      r.qty = data.got;
+      supplies.requests.splice(supplies.requests.indexOf(r) + 1, 0, rest);
+    }
     if (data.status && data.status !== r.status) {
       if (data.status === "To order") Object.assign(r, { orderedAt: "", orderedBy: "", closedAt: "", closedBy: "" });
       else if (data.status === "Ordered") Object.assign(r, { orderedAt: now, orderedBy: by, closedAt: "", closedBy: "" });
@@ -16125,6 +16134,7 @@ async function supFlush() {
     if (e && e.supplies) noteSupplies(e.supplies);
     else {   // back as they were, then the changes still waiting
       batch.slice().reverse().forEach(x => x.prev.forEach(p => { const i = supplies.requests.findIndex(r => r.id === p.id); if (i >= 0) supplies.requests[i] = p; }));
+      supplies.requests = supplies.requests.filter(r => !String(r.id).startsWith("tmp-split-"));   // (a split that didn't save)
       supQ.forEach(x => supApply(x.data));
       store.set(K_SUP, supplies);
     }
@@ -16194,6 +16204,7 @@ function openSupLine(id) {
       if (v !== (has ? Math.round(Number(r.paid) * 100) / 100 : "")) data.paid = v;
     }
     if (status && status !== r.status) data.status = status;
+    if (got && status === "Received") data.got = got;
     if (fIn) {
       const f = fIn.value.replace(/\s+/g, " ").trim();
       if (f !== (r.from || "")) data.from = f;
@@ -16208,6 +16219,29 @@ function openSupLine(id) {
     if (data.qty || data.status || "paid" in data || "from" in data || data.orderedOn) supChange(data, msg || `${r.product}: saved`);
   };
   const b = (text, cls, onclick, idv) => h("button", { class: "btn" + (cls ? " " + cls : ""), type: "button", id: idv || null, text, onclick });
+  // only some came: how many; those received, the rest stays on the way (a line of its own), the price split by how many
+  const partOk = r.status === "Ordered" && (!apiLevel || apiLevel >= SUP_GOT_API);
+  const gIn = h("input", { id: "sl-got", type: "text", inputmode: "numeric", pattern: "[0-9]*", maxlength: "3", autocomplete: "off", style: "width:70px;text-align:center;font-weight:700;font-size:1.1rem" });
+  const partNote = h("small", { class: "meta", id: "sl-gotnote" });
+  const partOf = () => {
+    const q = qtyNow(), g = parseInt(String(gIn.value).replace(/\D/g, ""), 10), v = pIn ? paidNow() : "";
+    const ofEl = $("sl-gotof"); if (ofEl) ofEl.textContent = `of ${q || "?"}`;
+    if (!(g >= 1 && q > g)) { partNote.textContent = q > 1 ? `1 to ${q - 1}: the rest stays on the way.` : "Change How many first (the whole order)."; return; }
+    const part = v !== "" && isFinite(v) ? Math.round(v * g / q * 100) / 100 : null;
+    partNote.textContent = `${g} received${part !== null ? ` (${lbCash(part)})` : ""} · ${q - g} still on the way${part !== null ? ` (${lbCash(Math.round((v - part) * 100) / 100)})` : ""}`;
+  };
+  gIn.addEventListener("input", () => { err.textContent = ""; partOf(); });
+  gIn.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("sl-gotgo").click(); } });
+  const partBox = h("div", { class: "sl-part", id: "sl-part", hidden: true },
+    h("label", { for: "sl-got", text: "How many came?" }),
+    h("div", { class: "sl-partrow" }, gIn, h("span", { id: "sl-gotof", class: "meta" }),
+      b("✓ Received these", "primary", () => {
+        const q = qtyNow(), g = parseInt(String(gIn.value).replace(/\D/g, ""), 10);
+        if (!(g >= 1 && q > g)) { err.textContent = q > 1 ? `How many came: 1 to ${q - 1} (all ${q}: Mark received).` : "How many: the whole order first."; return; }
+        got = g; go("Received", `${r.product}: ${g} received, ${q - g} still on the way`);
+      }, "sl-gotgo")),
+    partNote);
+  let got = 0;
   openDialog(
     h("h3", { id: "dlgTitle", text: r.product }),
     h("p", { text: `${r.status}${r.status === "Ordered" ? " " + supDay(r.orderedAt) : ""} · asked by ${r.reportedBy || "?"} ${supWhen(r.reportedAt)}` }),
@@ -16219,9 +16253,11 @@ function openSupLine(id) {
       h("div", { class: "field" }, h("label", { for: "sl-from", text: "Where it was ordered" }), fIn, h("datalist", { id: "sl-from-list" }, places.map(x => h("option", { value: x })))),
       h("div", { class: "field" }, h("label", { for: "sl-on", text: r.status === "To order" ? "Order date (when it's marked ordered)" : "Order date" }), dIn)) : null,
     err,
+    partBox,
     h("div", { class: "sl-acts" },
       r.status === "To order" ? b("✓ Mark ordered", "primary", () => go("Ordered", `${r.product}: ordered`), "sl-ordered") : null,
       r.status === "Ordered" ? b("✓ Mark received", "primary", () => go("Received", `${r.product}: received`), "sl-received") : null,
+      partOk ? b("Received only some", "", () => { partBox.hidden = !partBox.hidden; if (!partBox.hidden) { gIn.value = ""; partOf(); gIn.focus(); } }, "sl-some") : null,
       r.status === "Ordered" ? b("Not ordered after all", "", () => go("To order", `${r.product}: back to To order`), "sl-back") : null),
     h("div", { class: "dlg-foot" },
       r.status === "Received" ? h("span") : b("Remove from list", "ghost danger", () => go("Removed", `${r.product}: removed from the list`), "sl-remove"),
@@ -32958,7 +32994,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 595;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 596;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
