@@ -11491,7 +11491,7 @@ async function jpFilesZip(files, d) {
    Each photo is made small here and read by Google's OCR (through the script: Drive, nothing kept there); the text is
    kept, so a photo is read once. The rooms (named differently on the photos) grouped by themselves, to rename or put
    together; any photo's day, room or kind fixed; any number typed. All of it saved with the job. ---------- */
-const DRY_API = 325, DRY_PART = 6, DRY_PAR = 2, DRY_SIDE = 1600;
+const DRY_API = 325, DRY_PART = 3, DRY_PAR = 2, DRY_SIDE = 1600;   // (3 a time: a slow or failed batch costs 3 photos, not 6)
 let dry = null;   // the dry log open: { key, d, ev, V, files, reads, fail, data, going, n, total, saving, savedAt, err }
 const dryIsJob = d => !!d && /restor|water|mold|flood|dry/i.test(`${d.bu || ""} ${d.type || ""}`);
 const dryOk = (d, est) => !est && dryIsJob(d) && !!d.job && (!apiLevel || apiLevel >= DRY_API);
@@ -11739,7 +11739,7 @@ async function dryReadPart(st, part) {
   }));
   if (!items.length || dry !== st) return;
   let o;
-  try { o = await api("dryOcr", { items }, 330000); }
+  try { o = await api("dryOcr", { items }, 150000); }
   catch (e) { if (e && (e.error === "bad_code" || e.error === "signed_out")) throw e; items.forEach(([k]) => { st.fail[k] = "ocr"; }); return; }
   Object.assign(st.reads, o.reads || {});
   (o.failed || []).forEach(([k, why]) => { st.fail[k] = why === "too_big" ? "big" : "ocr"; });
@@ -11760,6 +11760,13 @@ async function dryReadAll(st) {
     }
   };
   await Promise.all(Array.from({ length: Math.min(DRY_PAR, queue.length) }, worker));
+  // the ones that failed (Google busy, a slow answer): once more, one at a time
+  const again = todo.filter(f => ["ocr", "get", "busy"].includes(st.fail[jpFileKey(f)]));
+  if (again.length && dry === st && !st.err && !st.retried) {
+    st.retried = true; again.forEach(f => { delete st.fail[jpFileKey(f)]; });
+    queue.push(...again.map(f => [f])); st.total += again.length;
+    await worker();
+  }
   st.going = false;
   if (dry === st) dryDraw();
 }
@@ -29911,23 +29918,48 @@ async function openPcAssign() {
     }));
   } catch (e) { box.replaceChildren(h("p", { class: "dlg-err", text: errText(e, "The CSRs") })); }
 }
-/** A call marked (or taken back: "clear"), on the screen at once; put back as it was when it couldn't be saved. */
+/** A call marked (or taken back: "clear"), on the screen at once; put back as it was when it couldn't be saved. Marks
+ *  clicked while one is saving wait and go together in one save (the script reads and counts once for all of them). */
+const PC_BATCH_API = 329;
+let pcQ = [], pcQBusy = false;   // marks waiting to be saved: { r, g, res, cb, was }
 async function pcMark(r, g, res, cb) {
   pcSure = ""; clearTimeout(pcSureTimer); pcCbOpen = "";
   const was = r.m;
   r.m = res === "clear" ? null : Object.assign({ r: res, who: session ? session.name || "" : "", at: new Date().toISOString(), saving: true }, cb || {});
   renderOffice();
+  pcQ.push({ r, g, res, cb, was });
+  pcFlush();
+}
+const pcMarkErr = e => (e && e.error === "locked" ? "That call was marked on an earlier day: it stays as it is. Ask Mike to change it."
+  : e && e.error === "not_yours" ? "That group is picked for someone else now: it wasn't marked."
+  : e && e.error === "offline" ? "No connection: that call wasn't marked. Try again when you're back online." : "That call wasn't marked. " + errText(e, "The mark"));
+async function pcFlush() {
+  if (pcQBusy || !pcQ.length) return;
+  pcQBusy = true;
+  const batch = apiLevel && apiLevel < PC_BATCH_API ? pcQ.splice(0, 1) : pcQ.splice(0, 40);
+  const fail = (x, e) => { if (x.r.m && x.r.m.saving) x.r.m = e && e.error === "locked" && e.m ? e.m : x.was; };
   try {
-    const out = await api("pcMark", Object.assign({ id: r.id, g, last: r.last, r: res }, cb || {}));
-    r.m = out.m && out.m.r ? out.m : null;
-    ofPcPatch(out.of);   // her Past clients numbers on Office Calls, counted again
-  } catch (e) {
-    r.m = e && e.error === "locked" && e.m ? e.m : was;
-    toast(e && e.error === "locked" ? "That call was marked on an earlier day: it stays as it is. Ask Mike to change it."
-      : e && e.error === "not_yours" ? "That group is picked for someone else now: it wasn't marked."
-      : e && e.error === "offline" ? "No connection: that call wasn't marked. Try again when you're back online." : "That call wasn't marked. " + errText(e, "The mark"));
-  }
+    if (batch.length === 1) {   // one mark: as before (an older script too)
+      const x = batch[0];
+      try { const out = await api("pcMark", Object.assign({ id: x.r.id, g: x.g, last: x.r.last, r: x.res }, x.cb || {})); x.r.m = out.m && out.m.r ? out.m : null; ofPcPatch(out.of); }
+      catch (e) { fail(x, e); toast(pcMarkErr(e)); }
+    } else {
+      try {
+        const out = await api("pcMark", { marks: batch.map(x => Object.assign({ id: x.r.id, g: x.g, last: x.r.last, r: x.res }, x.cb || {})) });
+        const bad = [];
+        batch.forEach((x, i) => {
+          const o = (out.ms || [])[i];
+          const later = batch.slice(i + 1).some(y => y.r === x.r) || pcQ.some(y => y.r === x.r);   // (marked again since: that one shows)
+          if (o && o.ok) { if (!later) x.r.m = o.m && o.m.r ? o.m : null; }
+          else { if (!later) fail(x, o); bad.push(o); }
+        });
+        ofPcPatch(out.of);   // her Past clients numbers on Office Calls, counted again (once)
+        if (bad.length) toast(bad.length === 1 ? pcMarkErr(bad[0]) : `${bad.length} calls weren't marked. ${pcMarkErr(bad[0])}`);
+      } catch (e) { batch.forEach(x => fail(x, e)); toast(batch.length > 1 ? `${batch.length} calls weren't marked. ${pcMarkErr(e)}` : pcMarkErr(e)); }
+    }
+  } finally { pcQBusy = false; }
   if (pcShowing()) renderOffice();
+  pcFlush();
 }
 /** May this mark still be changed: made today (once its day is over it stays as it is), or by an admin. */
 const pcMarkOpen = m => isAdmin() || !m.at || lbDayKey(new Date(m.at)) === lbToday();
@@ -32994,7 +33026,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 596;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 597;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

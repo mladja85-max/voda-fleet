@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 328;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 329;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8587,18 +8587,12 @@ function dryAll_(reqs) { try { return UrlFetchApp.fetchAll(reqs); } catch (e) { 
 /** The texts kept (a photo read again: the newest only). "\u0001why": read in the background and couldn't be (the app
  *  tries it itself, made small its way). */
 function dryKeep_(reads) {
+  // no lock: each row added on its own (Sheets never lets two of them land on the same row), so a dry log read never
+  // waits for — or holds up — anything else that's saving. A photo read again: a newer row (the newest counts).
   const keys = Object.keys(reads);
   if (!keys.length) return;
-  withTabLock_(function () {
-    const sh = drySheet_(DRY_READS_TAB, DRY_READS_COLS, true), now = new Date(), n = sh.getLastRow() - 1;
-    if (n > 0) {
-      const ks = sh.getRange(2, 1, n, 1).getValues();
-      for (let i = ks.length - 1; i >= 0; i--) if (Object.prototype.hasOwnProperty.call(reads, String(ks[i][0]))) sh.deleteRow(i + 2);
-    }
-    const at = sh.getLastRow() + 1;
-    sh.getRange(at, 1, keys.length, 1).setNumberFormat("@");
-    sh.getRange(at, 1, keys.length, 3).setValues(keys.map(function (x) { return [x, now, reads[x] || " "]; }));
-  });
+  const sh = drySheet_(DRY_READS_TAB, DRY_READS_COLS, true), now = new Date();
+  keys.forEach(function (x) { const t = String(reads[x] || " "); sh.appendRow([x, now, /^[=+\-@]/.test(t) ? "'" + t : t]); });
 }
 /* ---- In the background (every 15 minutes, 6 AM to 10 PM): the photos added to Restoration jobs with a visit in the
    last 3 weeks, read as they come in, so a dry log opens already filled. A photo over 2 MB: made small by Drive (its
@@ -14159,29 +14153,49 @@ function pcPeriod_(K, per, from, to, today, start) {
  *  changed or taken back (locked), except by an Admin, or a call-back (cb: the day to call again, and a note of what the
  *  client said): it's marked again when they're called back. */
 function pcMark_(req, user) {
+  // several marks at once (clicked one after another while the one before was saving): the tab read once, the rows
+  // added together and the Office numbers counted once — one short wait for everyone instead of one per click
+  if (Array.isArray(req.marks)) {
+    const list = req.marks.slice(0, PC_MARKS_MAX), rows = [], out = [];
+    const ctx = { rows: null };
+    list.forEach(function (x) { const o = pcMarkOne_(x && typeof x === "object" ? x : {}, user, ctx); out.push(o.ok ? { ok: true, m: o.m } : o); if (o.ok) rows.push(o.row); });
+    if (rows.length) pcMarkWrite_(rows);
+    let of = null;
+    if (rows.length) { try { of = ofPcSync_(Utilities.formatDate(tmNow_(), Session.getScriptTimeZone(), "yyyy-MM-dd")); } catch (e) { of = null; } }
+    return { ok: true, ms: out, of: of };
+  }
+  const o = pcMarkOne_(req, user, { rows: null });
+  if (!o.ok) return o;
+  pcMarkWrite_([o.row]);
+  // Office Calls: her Past clients numbers for today, counted again
+  let of = null;
+  try { of = ofPcSync_(Utilities.formatDate(tmNow_(), Session.getScriptTimeZone(), "yyyy-MM-dd")); } catch (e) { of = null; }
+  return { ok: true, m: o.m, of: of };
+}
+const PC_MARKS_MAX = 40;
+function pcMarkWrite_(rows) {
+  const s = pcSheet_(PC_CALLS, PC_CALL_COLS), first = Math.max(2, s.getLastRow() + 1);
+  if (s.getMaxRows() < first + rows.length - 1) s.insertRowsAfter(s.getMaxRows(), rows.length + 200);
+  s.getRange(first, 1, rows.length, PC_CALL_COLS.length).setNumberFormat("@").setValues(rows);
+}
+/** One mark checked: { ok, m, row } (its row to add), or { ok: false, error }. ctx.rows: the tab, read once. */
+function pcMarkOne_(req, user, ctx) {
   const c = String(req.id || ""), g = Number(req.g), last = String(req.last || ""), r = String(req.r || "");
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(c) || PC_GROUPS.indexOf(g) < 0 || !/^\d{4}-\d{2}-\d{2}$/.test(last) || !Object.prototype.hasOwnProperty.call(PC_RESULTS, r)) return { ok: false, error: "bad_request" };
   if (pcMine_(user, pcAssign_()).indexOf(g) === -1) return { ok: false, error: "not_yours" };   // another CSR's group
   const tz = Session.getScriptTimeZone(), when = tmNow_(), at = when.toISOString(), today = Utilities.formatDate(when, tz, "yyyy-MM-dd");
-  const s = pcSheet_(PC_CALLS, PC_CALL_COLS);
   if (user.role !== "admin") {
     // once the day it was marked is over, a call's mark stays as it is (a client not marked carries over until marked)
     let last_ = null;
-    pcRows_(PC_CALLS, PC_CALL_COLS.length).forEach(function (x) { if (String(x[2]) === c && Number(x[3]) === g && pcDay_(x[4], tz) === last) last_ = x; });
+    (ctx.rows || (ctx.rows = pcRows_(PC_CALLS, PC_CALL_COLS.length))).forEach(function (x) { if (String(x[2]) === c && Number(x[3]) === g && pcDay_(x[4], tz) === last) last_ = x; });
     if (last_ && String(last_[5] || "") && String(last_[5]) !== "cb" && pcDay_(last_[1], tz) < today) return { ok: false, error: "locked", m: { r: String(last_[5]), who: String(last_[6] || ""), at: last_[0] instanceof Date ? last_[0].toISOString() : String(last_[0] || "") } };
   }
   // a call-back: on a day after today (a year at most), with a short note of what the client said
   const cb = r === "cb" ? String(req.cb || "") : "", note = r === "cb" ? String(req.note || "").replace(/\s+/g, " ").trim().slice(0, 140) : "";
   if (r === "cb" && (!/^\d{4}-\d{2}-\d{2}$/.test(cb) || cb <= today || cb > tmAddDays_(today, 366))) return { ok: false, error: "bad_value", field: "cb" };
-  const first = Math.max(2, s.getLastRow() + 1);
-  if (s.getMaxRows() < first) s.insertRowsAfter(s.getMaxRows(), 200);
-  s.getRange(first, 1, 1, PC_CALL_COLS.length).setNumberFormat("@").setValues([[at, today, c, String(g), last, r === "clear" ? "" : r, user.name, cb, note]]);
   const m = { r: r === "clear" ? "" : r, who: user.name, at: at };
   if (cb) { m.cb = cb; m.note = note; m.day = today; }
-  // Office Calls: her Past clients numbers for today, counted again
-  let of = null;
-  try { of = ofPcSync_(today); } catch (e) { of = null; }
-  return { ok: true, m: m, of: of };
+  return { ok: true, m: m, row: [at, today, c, String(g), last, r === "clear" ? "" : r, user.name, cb, note] };
 }
 /* ---- Past clients → Office Calls: each CSR's "Past clients (6M, 1Y, 18M, 2Y, 3Y)" and "Booked from past clients"
    aren't typed (from PC_AUTO_FROM on, the day this started; days before keep what was typed): they're the clients she
