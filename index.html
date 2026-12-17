@@ -716,6 +716,13 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .gate code { font-size: .9em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .loading { color: var(--muted); padding: 24px 4px; }
 
+.jp-sale-menu { position: relative; display: inline-block; }
+.jp-sale-menu > summary { list-style: none; cursor: pointer; } .jp-sale-menu > summary::-webkit-details-marker { display: none; }
+.jp-sale-menu > summary:hover { filter: brightness(.96); outline: 1px solid currentColor; }
+.jp-sale-caret { opacity: .7; }
+.jp-sale-pop { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; background: var(--surface, #fff); border: 1px solid #dadce0; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.16); padding: 4px; min-width: 200px; }
+.jp-sale-mi { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 13px; padding: 7px 10px; border-radius: 6px; cursor: pointer; color: inherit; }
+.jp-sale-mi:hover:not(:disabled) { background: #e8f0fe; color: #1a56db; } .jp-sale-mi:disabled { opacity: .5; cursor: default; }
 #dryPg { z-index: 950; }
 .jp-dryt { position: relative; } .jp-dryt > .ff-tile { width: 100%; }
 .jp-drydel { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 8px; background: rgba(255,255,255,.92); box-shadow: 0 1px 4px rgba(0,0,0,.25); cursor: pointer; font-size: 14px; padding: 4px 7px; }
@@ -12095,15 +12102,46 @@ function saleLink(p) {
   return href ? h("a", { href, target: p.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", text: `#${p.num || "–"} ↗` }) : h("span", { text: `#${p.num || "–"}` });
 }
 /** The flag under a line item of the invoice (and, for a possible sale, the Admin's tick and amount). */
+const SALE_ADD_API = 331;   // (a sale added by hand to a booked line, and taken back)
+/** A line that isn't a technician's sale (booked by the office, more of a booked service, the same as before) that an Admin
+ *  added as a sale anyway: it has a kept record. */
+const saleByHand = l => !!l && ["booked", "more", "repeat"].includes(l.flag) && !!l.kept;
+/** An Admin: a sale added by hand to a line that isn't one (it then shows Add-on / Up sale / $ like a possible sale, to be
+ *  approved), or taken back. */
+async function saleHand(l, z, add) {
+  const key = `${z.job}|${l.id}`;
+  if (calJob.saleSaving.has(key)) return;
+  calJob.saleSaving.add(key); calJobDraw();
+  try {
+    const r = await api("techSaleSet", add ? { sys: "st", job: z.job, item: l.id, name: l.name, ok: false, cents: l.cents, type: "add", techs: (z.techs || []).map(t => t[0]) }
+      : { sys: "st", job: z.job, item: l.id, del: true });
+    l.kept = r.kept || null;
+    jpSalesApply(prec.ctx, z.job);
+    toast(add ? "Added as a sale: approve it as an Add-on or an Up sale" : "Not a sale: back as it was");
+  } catch (e) { toast(`Not saved: ${errText(e, "try again")}`); }
+  calJob.saleSaving.delete(key);
+  if ($("jobPg")) calJobDraw();
+}
 function saleFlagEl(l, sd, z) {
   if (!l || !l.flag) return null;
-  const cls = { booked: "of", more: "no", repeat: "no", check: "mi", sale: "ok" }[l.flag] || "no";
-  const words = l.flag === "repeat" ? ["Not a sale · same as before: ", saleRef(l.ref)]
+  const hand = saleByHand(l);
+  const cls = hand ? "ok" : { booked: "of", more: "no", repeat: "no", check: "mi", sale: "ok" }[l.flag] || "no";
+  const words = hand ? [`✓ Sale (added by hand) · was: ${l.flag === "repeat" ? "the same as before" : SALE_WORD[l.flag] || ""}`]
+    : l.flag === "repeat" ? ["Not a sale · same as before: ", saleRef(l.ref)]
     : l.flag === "check" ? [`Had ${l.label.toLowerCase()} here before (`, saleRef(l.ref), `) · ${l.areas.length ? "their areas" : "areas"} not listed: check`]
     : l.flag === "sale" ? [`✓ Possible sale · ${l.areas.length ? `${saleAreas(l.areas)}: ` : ""}no ${l.label.toLowerCase()} here in 2 years${l.ref ? "" : ""}`]
     : [SALE_WORD[l.flag] || ""];
-  const tag = h("span", { class: `jp-sale-f ${cls}` }, ...words);
-  if (l.flag !== "sale" && l.flag !== "check") return h("div", { class: "jp-sale", "data-item": l.id }, tag);
+  // an Admin: the flag of a line that isn't a sale opens a small menu: Add sale (or, once added: Not a sale)
+  const menuOk = isAdmin() && ["booked", "more", "repeat"].includes(l.flag) && (!apiLevel || apiLevel >= SALE_ADD_API);
+  const busyH = calJob.saleSaving.has(`${z.job}|${l.id}`);
+  const tag = menuOk ? h("details", { class: "jp-sale-menu" },
+      h("summary", { class: `jp-sale-f ${cls}`, title: hand ? "Added as a sale by hand: tap for options" : "Not a technician's sale: tap to add it as a sale" }, ...words, h("span", { class: "jp-sale-caret", "aria-hidden": "true", text: " ▾" })),
+      h("div", { class: "jp-sale-pop", role: "menu" },
+        hand ? h("button", { type: "button", role: "menuitem", class: "jp-sale-mi", disabled: busyH || (l.kept && l.kept.ok), title: l.kept && l.kept.ok ? "Approved: take the approval back first" : "",
+            onclick: e => { e.currentTarget.closest("details").open = false; saleHand(l, z, false); } }, "✕ Not a sale (as it was)")
+          : h("button", { type: "button", role: "menuitem", class: "jp-sale-mi", disabled: busyH, onclick: e => { e.currentTarget.closest("details").open = false; saleHand(l, z, true); } }, "＋ Add sale")))
+    : h("span", { class: `jp-sale-f ${cls}` }, ...words);
+  if (l.flag !== "sale" && l.flag !== "check" && !hand) return h("div", { class: "jp-sale", "data-item": l.id }, tag);
   const k = l.kept, money = c => lbCash((c || 0) / 100);
   if (!isAdmin()) return h("div", { class: "jp-sale", "data-item": l.id }, tag,
     h("span", { class: "jp-sale-st meta", text: k && k.ok ? `Approved as ${k.type === "up" ? "an up sale" : "an add-on"}: ${money(k.cents)}${k.by ? ` · ${k.by}` : ""}` : "Not approved yet" }));
@@ -12131,6 +12169,7 @@ function saleFlagEl(l, sd, z) {
   return h("div", { class: "jp-sale", "data-item": l.id }, tag,
     h("span", { class: "jp-sale-pills", role: "group", "aria-label": "Approve as" }, pill("add", "Add-on"), pill("up", "Up sale")), h("label", { class: "jp-sale-ctl" }, h("span", { text: "$" }), amt), st);
 }
+document.addEventListener("click", e => { document.querySelectorAll("details.jp-sale-menu[open]").forEach(d => { if (!d.contains(e.target)) d.open = false; }); });
 /* The job page's folds (Booked by…, Sale to check + previous services, the address's past 2 years): closed to save space,
    a click opens one; each stays as it was left (open or closed) on every job, on this device. */
 const K_JP_FOLD = "voda.jpFold";
@@ -12148,8 +12187,8 @@ function salePanelEl(sd, z) {
   if (!sd) return jpFold("sale", "jpSales", T, err ? "not read" : busy ? "reading…" : "", err ? h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${err}` }) : h("p", { class: "loading", text: busy ? "Reading the past 2 years at this address…" : "" }));
   if (!sd.ok) return jpFold("sale", "jpSales", T, "not read", h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${titanErr(sd)}` }));
   if (sd.skip) return null;   // (Restoration and Repairs: not checked for technicians' sales)
-  const L = sd.lines || [], pend = L.filter(l => (l.flag === "sale" || l.flag === "check") && !(l.kept && l.kept.ok));
-  const ok = L.filter(l => l.kept && l.kept.ok), no = L.filter(l => l.flag === "repeat" || l.flag === "more");
+  const L = sd.lines || [], pend = L.filter(l => (l.flag === "sale" || l.flag === "check" || saleByHand(l)) && !(l.kept && l.kept.ok));
+  const ok = L.filter(l => l.kept && l.kept.ok), no = L.filter(l => (l.flag === "repeat" || l.flag === "more") && !saleByHand(l));
   const techs = (z.techs || []).map(t => t[0]).join(", ");
   const P = sd.past || [], okC = ok.reduce((a, l) => a + l.kept.cents, 0), pendC = pend.reduce((a, l) => a + l.cents, 0);
   const right = pend.length ? `${pend.length} to check · ${money(pendC)}` : okC ? `approved ${money(okC)}` : "";
@@ -33029,7 +33068,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 598;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 599;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

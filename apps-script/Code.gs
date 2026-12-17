@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 330;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 331;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7694,6 +7694,12 @@ function techSaleSet_(req, user) {
   if (cents < 0 || cents > 100000000) return { ok: false, error: "bad_request" };
   const techs = (Array.isArray(req.techs) ? req.techs : []).map(function (x) { return String(x || "").replace(/\s+/g, " ").trim().slice(0, 60); }).filter(Boolean).slice(0, 10).join(", ");
   const type = String(req.type || "") === "up" ? "up" : "add";
+  if (req.del === true) return withTabLock_(function () {   // a sale added by hand to a booked line, taken back: its row off
+    const sh = saleSheet_(false), n = sh ? sh.getLastRow() - 1 : 0, key = sys + "|" + job + "|" + item;
+    if (n > 0) { const keys = sh.getRange(2, 1, n, 1).getValues(); for (let i = keys.length - 1; i >= 0; i--) if (String(keys[i][0]) === key) sh.deleteRow(i + 2); }
+    try { CacheService.getScriptCache().remove("csale3_" + job); } catch (e) { /* only a speed-up */ }
+    return { ok: true, item: item, kept: null };
+  });
   const row = [sys + "|" + job + "|" + item, sys, job, item, String(req.name || "").replace(/\s+/g, " ").trim().slice(0, 120), techs, cents / 100, req.ok === true, String(user.name || user.username || ""), new Date(), type];
   return withTabLock_(function () {
     const sh = saleSheet_(true), n = sh.getLastRow() - 1;
@@ -7701,7 +7707,7 @@ function techSaleSet_(req, user) {
     const keys = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
     const at = keys.indexOf(row[0]);
     if (at > -1) sh.getRange(at + 2, 1, 1, SALE_COLS.length).setValues([row]); else sh.appendRow(row);
-    try { CacheService.getScriptCache().remove("csale2_" + job); } catch (e) { /* only a speed-up */ }
+    try { CacheService.getScriptCache().remove("csale3_" + job); } catch (e) { /* only a speed-up */ }
     return { ok: true, item: item, kept: { ok: row[7], cents: cents, by: row[8], at: row[9].toISOString(), type: type } };
   });
 }
@@ -7711,7 +7717,7 @@ function techSaleSet_(req, user) {
 function calSales_(req) {
   const job = String(req.job || "");
   if (String(req.sys || "") !== "st" || !/^\d{1,15}$/.test(job)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "csale2_" + job;
+  const cache = CacheService.getScriptCache(), ck = "csale3_" + job;
   let out = null;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { out = JSON.parse(c); } catch (e) { out = null; } } }
   if (!out) {
@@ -7818,8 +7824,9 @@ function calSalesRead_(job) {
   // each line: booked, the same service as booked, done here before, or a possible sale
   const lines = cur.map(function (c) {
     const l = { id: c.id, name: c.name, cents: c.cents, kind: c.kind, label: c.label, areas: c.areas, flag: "", ref: null };
-    if (!c.kind || c.cents <= 0) return l;
-    if (c.booked) { l.flag = "booked"; return l; }
+    if (c.cents <= 0) return l;
+    if (c.booked) { l.flag = "booked"; return l; }   // every line the office booked (any service): not a tech sale
+    if (!c.kind) return l;
     if (bookedKinds[c.kind]) { l.flag = "more"; return l; }
     let unknown = null;
     for (let i = 0; i < past.length; i++) {
