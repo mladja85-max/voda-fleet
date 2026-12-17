@@ -716,6 +716,45 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .gate code { font-size: .9em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 .loading { color: var(--muted); padding: 24px 4px; }
 
+#dryPg { z-index: 950; }
+.dry-body { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 48px; }
+.dry-head { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 16px; background: var(--surface, #fff); border: 1px solid #e3e6ea; border-radius: 10px; padding: 12px 14px; font-size: 14px; }
+.dry-status p { margin: 4px 0; } .dry-status .jp-dl-bar { max-width: 420px; margin: 6px 0; }
+.dry-card { padding: 14px; }
+.dry-title { text-align: center; font-size: 16px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 10px; }
+.dry-scroll { overflow-x: auto; }
+.dry-tbl { border-collapse: collapse; min-width: 100%; font-size: 13px; }
+.dry-tbl th, .dry-tbl td { border: 1px solid #cfd4da; padding: 0; text-align: center; }
+.dry-tbl thead th { background: #f3f5f8; padding: 4px 6px; font-weight: 700; }
+.dry-tbl th.dry-day { white-space: nowrap; padding: 4px 10px; font-weight: 700; background: #f3f5f8; }
+.dry-c { white-space: nowrap; }
+.dry-in { width: 52px; border: 0; background: transparent; text-align: center; font: inherit; padding: 7px 2px; color: inherit; }
+.dry-in:focus { outline: 2px solid #1a56db; outline-offset: -2px; background: #fff; }
+td.dry-rh .dry-in { color: #3b6fd8; } td.dry-t .dry-in { color: #d93025; } td.dry-gpp .dry-in { color: #5f6368; }
+.dry-calc .dry-in { font-style: italic; }
+.dry-typed .dry-in { font-weight: 700; background: #e8f0fe; }
+td.dry-miss { background: #fff4e5; }
+.dry-ph { border: 0; background: none; cursor: pointer; font-size: 12px; padding: 0 4px 0 0; opacity: .75; }
+.dry-ph:hover { opacity: 1; }
+.dry-warn { color: #b06000; }
+.dry-key { font-size: 12px; } .dry-calc-k { font-style: italic; font-weight: 600; } .dry-typed-k { color: #1a56db; font-weight: 700; } .dry-miss-k { background: #fff4e5; padding: 0 5px; font-weight: 700; }
+.dry-add { display: flex; gap: 8px; align-items: center; }
+.dry-groups { display: flex; flex-direction: column; gap: 10px; }
+.dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
+.dry-raws { display: flex; flex-wrap: wrap; gap: 6px; }
+.dry-raw { display: inline-flex; gap: 4px; align-items: center; background: #f3f5f8; border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; }
+.dry-move { font-size: 12px; border: 0; background: transparent; color: #1a56db; cursor: pointer; }
+.dry-plist { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
+.dry-p { display: flex; gap: 10px; border: 1px solid #e3e6ea; border-radius: 10px; padding: 8px; background: var(--surface, #fff); }
+.dry-p.look { border-color: #f0b429; }
+.dry-thumb { width: 84px; height: 84px; flex: none; border: 0; padding: 0; border-radius: 8px; overflow: hidden; background: #eef0f3; cursor: pointer; }
+.dry-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dry-pinfo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dry-pctl { display: flex; flex-wrap: wrap; gap: 6px; }
+.dry-pctl select, .dry-date { font-size: 12px; padding: 3px 6px; border: 1px solid #cfd4da; border-radius: 6px; background: #fff; color: #202124; max-width: 180px; }
+.dry-vals { font-variant-numeric: tabular-nums; }
+.jp-dry { border-color: #1a56db; color: #1a56db; }
 .jp-dlbox { position: fixed; right: 16px; bottom: 16px; z-index: 1000; display: flex; flex-direction: column; gap: 8px; width: min(360px, calc(100vw - 32px)); }
 .jp-dl { background: var(--surface, #fff); color: var(--ink, #202124); border: 1px solid var(--line, #dadce0); border-radius: 12px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, .18); display: flex; flex-direction: column; gap: 6px; }
 .jp-dl-top { display: flex; align-items: center; gap: 8px; } .jp-dl-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -11432,6 +11471,416 @@ async function jpFilesZip(files, d) {
   calJob.zipBusy = "";
   if ($("jobPg")) calJobDraw();
 }
+/* ---------- Dry log (Restoration jobs): the readings on the job's photos — each dehumidifier's screen (Inlet: the
+   room's air; Outlet: what the dehumidifier puts out) and the meter outside — by day and room, as the dry log sheet.
+   Each photo is made small here and read by Google's OCR (through the script: Drive, nothing kept there); the text is
+   kept, so a photo is read once. The rooms (named differently on the photos) grouped by themselves, to rename or put
+   together; any photo's day, room or kind fixed; any number typed. All of it saved with the job. ---------- */
+const DRY_API = 325, DRY_PART = 6, DRY_PAR = 2, DRY_SIDE = 1600;
+let dry = null;   // the dry log open: { key, d, ev, V, files, reads, fail, data, going, n, total, saving, savedAt, err }
+const dryIsJob = d => !!d && /restor|water|mold|flood|dry/i.test(`${d.bu || ""} ${d.type || ""}`);
+const dryOk = (d, est) => !est && dryIsJob(d) && !!d.job && (!apiLevel || apiLevel >= DRY_API);
+/** °F and RH% → grains per pound (the air's water), at sea level. */
+function dryGpp(t, rh) {
+  if (!(t > -40 && t < 200) || !(rh >= 0 && rh <= 100)) return null;
+  const c = (t - 32) * 5 / 9, ps = 0.61094 * Math.exp(17.625 * c / (c + 243.04)), pw = rh / 100 * ps;
+  return Math.round(7000 * 0.62198 * pw / (101.325 - pw) * 10) / 10;
+}
+const DRY_MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const DRY_ROOM_W = new Set(("bedroom bedrooms bed master primary guest kids nursery bath bathroom bathrooms powder restroom laundry utility hvac mechanical furnace boiler " +
+  "basement kitchen living family dining den office study hall hallway foyer entry entryway closet garage attic crawl crawlspace stair stairs stairway loft mudroom " +
+  "pantry sunroom porch rec recreation game media theater storage upper lower main floor level room first second third 1st 2nd 3rd ground upstairs downstairs " +
+  "front back rear left right great bonus outside exterior outdoor outdoors wine gym workshop").split(" "));
+const DRY_NOISE = /\b(job|inlet|outlet|gpp|setup|hose|drain|cord|press|transport|filter|extech|meter|thermometer|humidity|alarm|mode|zero|moist|cond|irt|pinless|flir|company|apo|instruments|operation|shutdown|circuit|upright|servicing|grain|display|settings|depression|plug|uncoil|fitting|grounded|coil|strap|tray|kink|capacity|humidistat|target|advance)\b/i;
+const DRY_DATE = /(?<![\d/])(\d{1,2})\s?[\/\-.]\s?(\d{1,2})\s?[\/\-.]\s?(\d{4}|\d{2})(?![\d])/;
+/** A day as yyyy-mm-dd (or ""). */
+const dryYmd = (y, m, dd) => (m >= 1 && m <= 12 && dd >= 1 && dd <= 31 && y > 2000 && y < 2100 ? `${y}-${String(m).padStart(2, "0")}-${String(dd).padStart(2, "0")}` : "");
+const dryNum = s => { const n = Number(String(s).replace(",", ".")); return isFinite(n) ? n : null; };
+/** What a photo's text says: { day, dayHow ("photo" written on it, "screen" the dehumidifier's, "added" when it was
+ *  added), room (as written), kind ("dehu", "meter" or ""), a: the room's air { t, rh, gpp, calc }, d: the
+ *  dehumidifier's (Outlet), check: [why to look at it] }. fileDay: when the photo was added (yyyy-mm-dd). */
+function dryParse(text, fileDay) {
+  const raw = String(text || "").replace(/\r/g, "").replace(/[º˚]/g, "°").replace(/\b(\d) (\d)(?=\s?[\/\-.]\s?\d)/g, "$1$2");
+  const out = { day: "", dayHow: "", room: "", kind: "", a: null, d: null, check: [] };
+  if (!raw.trim()) return out;
+  const fy = Number(String(fileDay || "").slice(0, 4)) || new Date().getFullYear(), fm = Number(String(fileDay || "").slice(5, 7)) || 0;
+  // the day: written on the photo, else the dehumidifier's screen ("Mon Oct 12"), else when it was added
+  const m = DRY_DATE.exec(raw);
+  if (m) { const y = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3]); out.day = dryYmd(y, Number(m[1]), Number(m[2])); if (out.day) out.dayHow = "photo"; }
+  if (!out.day) {
+    const s = /\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(\d{1,2})\b/i.exec(raw);
+    if (s) { const mo = DRY_MON[s[1].toLowerCase()]; out.day = dryYmd(fm && mo > fm + 1 ? fy - 1 : fy, mo, Number(s[2])); if (out.day) out.dayHow = "screen"; }
+  }
+  if (!out.day && fileDay) { out.day = String(fileDay).slice(0, 10); out.dayHow = "added"; out.check.push("No date on the photo: the day it was added"); }
+  // the room: the lines written on the photo that name a room (not the screen's or the sticker's words)
+  const words = [];
+  raw.split("\n").forEach(line => {
+    let l = line.replace(DRY_DATE, " ").replace(/\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d{1,2}\b/ig, " ").trim();
+    if (!l || DRY_NOISE.test(l) || l.length > 48) return;
+    const ws = (l.toLowerCase().match(/[a-z0-9]+/g) || []);
+    if (!ws.some(w => DRY_ROOM_W.has(w) || /^(bed|bath)/.test(w))) return;
+    (l.match(/[A-Za-z0-9]+/g) || []).forEach(w => { if (!/^(dehu|dehus|dehumidifier|dehumidifiers|in|at|the|reading|readings)$/i.test(w) && !/^\d+$/.test(w)) words.push(w); });
+  });
+  const seen = new Set();
+  out.room = words.filter(w => { const k = w.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).join(" ").slice(0, 48);
+  if (/\b(outside|exterior|outdoors?)\b/i.test(raw)) out.room = "Outside";
+  // the numbers: "91.1°F 25%" pairs and "56 GPP" (not the "Δ8 GPP" difference)
+  const pairs = [], gpps = [];
+  const pre = /(\d{2,3}(?:[.,]\d)?)\s*°?\s*[FfE]\b\s*[,;:]?\s*(\d{1,3}(?:[.,]\d)?)\s*%/g;
+  let x;
+  while ((x = pre.exec(raw))) { const t = dryNum(x[1]), rh = dryNum(x[2]); if (t >= 32 && t <= 140 && rh >= 0 && rh <= 100) pairs.push({ t, rh, at: x.index }); }
+  // (not the "Δ8 GPP" difference, often read as "A8 GPP")
+  const noDelta = raw.replace(/[Δ∆△]\s*\d{1,3}\s*G\s?P\s?P/gi, m => " ".repeat(m.length)).replace(/(^|[^A-Za-z])A\s?\d{1,2}\s*G\s?P\s?P/g, m => " ".repeat(m.length));
+  const gre = /(?<![\w.])(\d{1,3}(?:[.,]\d)?)\s*G\s?P\s?P/gi;
+  while ((x = gre.exec(noDelta))) { const n = dryNum(x[1]); if (n != null && n >= 1 && n <= 200) gpps.push({ g: n, at: x.index }); }
+  const dehu = /\b(inlet|outlet)\b/i.test(raw) || pairs.length >= 2 || (pairs.length && /\bdehu/i.test(raw));
+  const meter = !dehu && (/\b(extech|humidity meter|moist)\b/i.test(raw) || /\bRH\s*%/i.test(raw) || out.room === "Outside");
+  const side = (p, gp) => { const calc = dryGpp(p.t, p.rh); return { t: p.t, rh: p.rh, gpp: gp != null ? gp : calc, calc: gp == null && calc != null }; };
+  if (dehu) {
+    out.kind = "dehu";
+    if (pairs.length >= 2) {
+      const [p, q] = pairs.slice(0, 2), inl = p.rh >= q.rh ? p : q, outl = inl === p ? q : p;
+      const gs = gpps.slice(0, 2).map(g => g.g).sort((a, b) => b - a);
+      let gi = gs.length === 2 ? gs[0] : null, go = gs.length === 2 ? gs[1] : null;
+      if (gs.length === 1) { const ci = dryGpp(inl.t, inl.rh), co = dryGpp(outl.t, outl.rh); if (Math.abs(gs[0] - ci) <= Math.abs(gs[0] - co)) gi = gs[0]; else go = gs[0]; }
+      out.a = side(inl, gi); out.d = side(outl, go);
+    } else if (pairs.length === 1) {
+      const p = pairs[0], c = dryGpp(p.t, p.rh), gs = gpps.map(g => g.g).sort((a, b) => b - a);
+      let isIn = null, gp = null;
+      if (gs.length >= 2) { isIn = Math.abs(c - gs[0]) <= Math.abs(c - gs[1]); gp = isIn ? gs[0] : gs[1]; }
+      else {
+        const lo = raw.slice(0, p.at).toLowerCase(), ii = lo.lastIndexOf("inlet"), oi = lo.lastIndexOf("outlet");
+        isIn = ii >= 0 || oi >= 0 ? ii > oi : null;
+        if (gs.length === 1 && Math.abs(gs[0] - c) <= 12) gp = gs[0];
+      }
+      if (isIn === false) out.d = side(p, gp); else out.a = side(p, gp);
+      if (isIn === null) out.check.push("Only one reading read: check whether it's the Inlet or the Outlet");
+      if (gs.length >= 2) { if (isIn) out.d = { t: null, rh: null, gpp: gs[1], calc: false }; else out.a = { t: null, rh: null, gpp: gs[0], calc: false }; }
+      out.check.push("Some numbers couldn't be read");
+    } else {
+      const gs = gpps.map(g => g.g).sort((a, b) => b - a);
+      if (gs.length >= 1) out.a = { t: null, rh: null, gpp: gs[0], calc: false };
+      if (gs.length >= 2) out.d = { t: null, rh: null, gpp: gs[1], calc: false };
+      out.check.push(gs.length ? "Some numbers couldn't be read" : "The numbers couldn't be read");
+    }
+  } else if (meter) {
+    out.kind = "meter";
+    const dec = "(\\d{1,3}[.,]\\d)";
+    const rh = new RegExp(`${dec}\\s*(?:\\n\\s*)?RH\\s*%|RH\\s*%?\\s*(?:\\n\\s*)?${dec}`, "i").exec(raw);
+    const gp = new RegExp(`GPP\\s*(?:\\n\\s*)?${dec}|${dec}\\s*(?:\\n\\s*)?GPP`, "i").exec(raw);
+    const tt = new RegExp(`${dec}\\s*°?\\s*F\\b`).exec(raw);
+    const v = { t: tt ? dryNum(tt[1]) : null, rh: rh ? dryNum(rh[1] || rh[2]) : null, gpp: gp ? dryNum(gp[1] || gp[2]) : null, calc: false };
+    if (v.t != null && !(v.t >= 0 && v.t <= 140)) v.t = null;
+    if (v.rh != null && !(v.rh >= 0 && v.rh <= 100)) v.rh = null;
+    if (v.gpp != null && !(v.gpp >= 1 && v.gpp <= 200)) v.gpp = null;
+    if (v.gpp == null && v.t != null && v.rh != null) { v.gpp = dryGpp(v.t, v.rh); v.calc = true; }
+    out.a = v;
+    if (v.t == null || v.rh == null || v.gpp == null) out.check.push(v.t == null && v.rh == null && v.gpp == null ? "The meter's numbers couldn't be read" : "Some numbers couldn't be read");
+  }
+  if (out.kind && !out.room) out.check.push("No room written on the photo");
+  return out;
+}
+/* ---- rooms: named differently on the photos ("Master bedroom", "Upper floor master bedroom") → one room each ---- */
+const DRY_SKIP_W = new Set("upper lower main floor level basement first second third 1st 2nd 3rd ground downstairs upstairs the room area in of on".split(" "));
+const DRY_SYN = { hvac: "utility", mechanical: "utility", furnace: "utility", boiler: "utility", primary: "master", bath: "bathroom", restroom: "bathroom", bed: "bedroom", bedrooms: "bedroom", bathrooms: "bathroom", exterior: "outside", outdoor: "outside", outdoors: "outside", hall: "hallway" };
+const dryTitle = s => String(s || "").toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/\bHvac\b/g, "HVAC");
+const dryRawKey = s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function dryRoomKey(name) {
+  const ws = dryRawKey(name).split(" ").filter(Boolean);
+  if (ws.some(w => DRY_SYN[w] === "outside" || w === "outside")) return "outside";
+  const core = [...new Set(ws.filter(w => !DRY_SKIP_W.has(w)).map(w => DRY_SYN[w] || w))].sort();
+  return core.length ? core.join(" ") : ws.join(" ");
+}
+/** The rooms as written (raw key → { name, n, first }) → raw key → the room it goes in (its name), by themselves:
+ *  the same core words together; a plain one ("Bedroom") into the only one that has it ("Master Bedroom"). */
+function dryAutoRooms(raws) {
+  const groups = new Map();
+  Object.entries(raws).forEach(([rk, r]) => { const k = dryRoomKey(r.name); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(rk); });
+  [...groups.keys()].forEach(k => {
+    if (k === "outside" || k.includes(" ") || !groups.has(k)) return;
+    const bigger = [...groups.keys()].filter(o => o !== k && o.split(" ").includes(k));
+    if (bigger.length === 1) { groups.get(bigger[0]).push(...groups.get(k)); groups.delete(k); }
+  });
+  const out = {};
+  groups.forEach((list, k) => {
+    // its name: the one written most often (the same: the shortest, then the first day's)
+    const best = list.map(rk => raws[rk]).sort((a, b) => b.n - a.n || a.name.length - b.name.length || String(a.first).localeCompare(String(b.first)))[0];
+    const name = k === "outside" ? "Outside" : dryTitle(best.name);
+    list.forEach(rk => { out[rk] = name; });
+  });
+  return out;
+}
+/* ---- the log: every photo's reading (as read, then as fixed) → the table ---- */
+function dryRows(st) {
+  const data = st.data, fix = data.fix || {}, raws = {}, list = [];
+  st.files.forEach(f => {
+    const k = jpFileKey(f), text = st.reads[k];
+    if (text == null) return;
+    const p = dryParse(text, f[5]);
+    const fx = fix[k] || {};
+    const r = Object.assign({ key: k, f }, p, { kind: fx.kind === "skip" ? "" : fx.kind === "dehu" ? "dehu" : fx.kind === "air" || fx.kind === "out" ? "meter" : p.kind });
+    if (fx.day) { r.day = fx.day; r.dayHow = "fixed"; r.check = r.check.filter(c => !/date/i.test(c)); }
+    if (fx.kind === "out") r.room = "Outside";
+    if (fx.room) { r.fixedRoom = fx.room; r.check = r.check.filter(c => !/room/i.test(c)); }
+    if (r.kind === "meter" && !r.a) r.a = { t: null, rh: null, gpp: null, calc: false };
+    if (r.kind === "dehu" && !r.a && !r.d) { r.a = { t: null, rh: null, gpp: null, calc: false }; r.d = { t: null, rh: null, gpp: null, calc: false }; }
+    if (r.kind && !r.fixedRoom && r.room) { const rk = dryRawKey(r.room); raws[rk] = raws[rk] || { name: r.room, n: 0, first: r.day }; raws[rk].n++; if (r.day < raws[rk].first) raws[rk].first = r.day; }
+    list.push(r);
+  });
+  const auto = dryAutoRooms(raws), named = data.rooms || {};
+  list.forEach(r => { r.roomName = r.fixedRoom || (r.room ? named[dryRawKey(r.room)] || auto[dryRawKey(r.room)] || dryTitle(r.room) : "No room on the photo"); });
+  return { list, raws, auto };
+}
+/** The table: { days, aRooms, dRooms, cell(day, room, t, field) → { v, how, photos } }. */
+function dryTable(st, rows) {
+  const data = st.data, cells = data.cells || {}, by = new Map(), first = new Map();
+  rows.list.forEach(r => {
+    if (!r.kind || !r.day) return;
+    [["a", r.a], ["d", r.kind === "dehu" ? r.d : null]].forEach(([t, v]) => {
+      if (!v) return;
+      const k = `${r.day}|${r.roomName}|${t}`;
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(Object.assign({ r }, v));
+      if (!first.has(`${t}|${r.roomName}`) || r.day < first.get(`${t}|${r.roomName}`)) first.set(`${t}|${r.roomName}`, r.day);
+    });
+  });
+  const days = new Set(Object.keys(data.days || {}));
+  by.forEach((v, k) => days.add(k.split("|")[0]));
+  Object.keys(cells).forEach(k => { const [day, room, t] = k.split("|"); days.add(day); if (!first.has(`${t}|${room}`)) first.set(`${t}|${room}`, day); });
+  const rooms = t => [...first.entries()].filter(([k]) => k.startsWith(`${t}|`)).map(([k, day]) => [k.slice(2), day])
+    .sort((a, b) => (a[0] === "Outside") - (b[0] === "Outside") || String(a[1]).localeCompare(String(b[1])) || a[0].localeCompare(b[0])).map(x => x[0]);
+  const aRooms = rooms("a"); if (!aRooms.includes("Outside")) aRooms.push("Outside");
+  const cell = (day, room, t, field) => {
+    const ck = `${day}|${room}|${t}|${field}`, src = by.get(`${day}|${room}|${t}`) || [];
+    const hit = src.find(x => x[field] != null);
+    if (Object.prototype.hasOwnProperty.call(cells, ck)) return { v: cells[ck], how: "typed", photos: src.map(x => x.r) };
+    if (hit) return { v: String(hit[field]), how: field === "gpp" && hit.calc ? "calc" : "photo", photos: src.map(x => x.r) };
+    if (field === "gpp") {   // none read or typed: worked out from the RH and °F (read or typed)
+      const a = cell(day, room, t, "rh").v, b = cell(day, room, t, "t").v, g = a !== "" && b !== "" ? dryGpp(Number(b), Number(a)) : null;
+      if (g != null) return { v: String(g), how: "calc", photos: src.map(x => x.r) };
+    }
+    return { v: "", how: src.length ? "miss" : "", photos: src.map(x => x.r) };
+  };
+  return { days: [...days].filter(Boolean).sort(), aRooms, dRooms: rooms("d").filter(x => x !== "Outside"), cell };
+}
+/* ---- reading the photos ---- */
+async function dryShrink(b64, mime) {
+  const blob = await (await fetch(`data:${mime || "image/jpeg"};base64,${b64}`)).blob();
+  let img, url = "";
+  try { img = await createImageBitmap(blob); }
+  catch (e) { url = URL.createObjectURL(blob); img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; }); }
+  try {
+    const w = img.width, hh = img.height, s = Math.min(1, DRY_SIDE / Math.max(w, hh)), cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(w * s)); cv.height = Math.max(1, Math.round(hh * s));
+    cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+    for (const q of [0.85, 0.7, 0.55]) { const out = cv.toDataURL("image/jpeg", q).split(",")[1] || ""; if (out.length * 0.75 < 1.9 * 1024 * 1024) return out; }
+    return "";
+  } finally { if (url) URL.revokeObjectURL(url); if (img && img.close) img.close(); }
+}
+async function dryReadPart(st, part) {
+  const keyOf = jpFileKey, mark = (f, why) => { st.fail[keyOf(f)] = why; };
+  let r;
+  try { r = await api("finderZip", { files: part.map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]), each: true, par: true }, 330000); }
+  catch (e) { if (e && (e.error === "bad_code" || e.error === "signed_out")) throw e; part.forEach(f => mark(f, "get")); return; }
+  (r.skipped || []).forEach(([i]) => { if (part[i]) mark(part[i], "get"); });
+  (r.left || []).forEach(i => { if (part[i]) mark(part[i], "big"); });
+  const items = [];
+  await Promise.all((r.files || []).map(async (x, j) => {
+    const f = part[(r.done || [])[j]];
+    if (!f) return;
+    try { const b = await dryShrink(x[2], x[1]); if (b) items.push([keyOf(f), b]); else mark(f, "open"); }
+    catch (e) { mark(f, "open"); }
+  }));
+  if (!items.length || dry !== st) return;
+  let o;
+  try { o = await api("dryOcr", { items }, 330000); }
+  catch (e) { if (e && (e.error === "bad_code" || e.error === "signed_out")) throw e; items.forEach(([k]) => { st.fail[k] = "ocr"; }); return; }
+  Object.assign(st.reads, o.reads || {});
+  (o.failed || []).forEach(([k, why]) => { st.fail[k] = why === "too_big" ? "big" : "ocr"; });
+}
+async function dryReadAll(st) {
+  if (st.going) return;
+  const todo = st.files.filter(f => st.reads[jpFileKey(f)] == null && !st.fail[jpFileKey(f)]);
+  if (!todo.length) return;
+  st.going = true; st.n = 0; st.total = todo.length; st.err = ""; dryDraw();
+  const queue = []; for (let i = 0; i < todo.length; i += DRY_PART) queue.push(todo.slice(i, i + DRY_PART));
+  const worker = async () => {
+    while (queue.length && dry === st) {
+      const part = queue.shift();
+      try { await dryReadPart(st, part); }
+      catch (e) { st.err = titanErr(e || {}); queue.length = 0; if (e && (e.error === "bad_code" || e.error === "signed_out")) { signOut("Your sign-in ended. Please sign in again."); } }
+      st.n += part.length;
+      if (dry === st) dryDraw();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DRY_PAR, queue.length) }, worker));
+  st.going = false;
+  if (dry === st) dryDraw();
+}
+/* ---- open, save, close ---- */
+function dryJobKey(d, V) {
+  if (d.sys === "st" && d.project) return `st:p${d.project}`;
+  const jobs = V.map(v => String(v.job || "")).concat(String(d.job || "")).filter(Boolean).sort((a, b) => a.length - b.length || a.localeCompare(b));
+  return `${d.sys}:j${jobs[0] || ""}`;
+}
+/** The job's photos (every visit's, the project's): images only. null: not read yet. */
+function dryPhotos(d, V) {
+  const g = titanF.sel;
+  if (!g) return [];
+  const fk = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`, all = titanF.files[fk];
+  if (!all) { if (!findFilesBusy.has(fk)) findFilesLoad(g); return null; }
+  if (!all.ok) return [];
+  const jobs = new Set(V.map(v => String(v.job || "")).filter(Boolean)); if (d.job) jobs.add(String(d.job));
+  return (all.files || []).filter(f => f[0] === d.sys && (jobs.has(String(f[7] || "")) || (d.sys === "st" && d.project && f[8] === String(d.project))))
+    .filter(f => f[3] === "img" || (f[3] === "file" && /\.(jpe?g|png|heic|heif|webp)$/i.test(f[2] || "")))
+    .sort((a, b) => String(a[5] || "").localeCompare(String(b[5] || "")) || String(a[2] || "").localeCompare(String(b[2] || "")));
+}
+async function dryOpen() {
+  const key = calJob.key, d = calJob.data[key];
+  if (!d || !d.ok) return;
+  const P = d.proj && Array.isArray(d.proj.visits) && d.proj.visits.length ? d.proj : { visits: [{ job: d.job, day: d.day }] };
+  const V = P.visits, k = dryJobKey(d, V);
+  const st = { key: k, d, V, files: [], reads: {}, fail: {}, data: { rooms: {}, fix: {}, cells: {}, days: {} }, going: false, n: 0, total: 0, loaded: false, err: "", show: "", saved: "" };
+  dry = st; dryDraw();
+  // the photos (read with the client's), then what's kept, then the ones not read yet
+  for (let i = 0; i < 240 && dry === st; i++) { const fs = dryPhotos(d, V); if (fs) { st.files = fs; break; } await new Promise(r => setTimeout(r, 500)); }
+  if (dry !== st) return;
+  try {
+    const o = await api("dryLog", { k, files: st.files.map(jpFileKey) }, 90000);
+    st.reads = o.reads || {};
+    if (o.data) st.data = Object.assign(st.data, o.data);
+    st.saved = o.data && o.data.at ? `Saved ${new Date(o.data.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${o.data.by ? ` by ${o.data.by}` : ""}` : "";
+  } catch (e) { st.err = titanErr(e || {}); }
+  st.loaded = true;
+  if (dry !== st) return;
+  dryDraw();
+  if (!st.err) dryReadAll(st);
+}
+let dryT = 0;
+function drySave(st) {
+  clearTimeout(dryT); st.saved = "Saving…"; dryHead(st);
+  dryT = setTimeout(async () => {
+    try { const o = await api("dryLogSave", { k: st.key, data: st.data }, 60000); st.saved = `Saved ${new Date(o.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`; }
+    catch (e) { st.saved = `Not saved: ${titanErr(e || {})}`; }
+    if (dry === st) dryHead(st);
+  }, 900);
+}
+function dryHead(st) { const x = $("drySaved"); if (x) x.textContent = st.saved || ""; }
+function dryClose() { const x = $("dryPg"); if (x) x.remove(); dry = null; }
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dryPg") && !(ffv.box && ffv.box.isConnected)) { e.stopImmediatePropagation(); dryClose(); } }, true);
+/* ---- the page ---- */
+const dryMd = x => (x ? `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}/${x.slice(2, 4)}` : "");
+function dryDraw(force) {
+  const st = dry;
+  if (!st) return;
+  const fa = document.activeElement, was = $("dryPg");
+  if (!force && was && fa && was.contains(fa) && /^(INPUT|SELECT)$/.test(fa.tagName)) { st.pend = true; return; }   // typing: drawn once they're done
+  st.pend = false;
+  const d = st.d, old = was, keep = old ? old.querySelector(".jp-body") : null, top = keep ? keep.scrollTop : 0;
+  const num = String(d.jobNum || (d.sys === "hc" ? String(d.num || "").split("-")[0] : d.num) || "");
+  const bar = h("div", { class: "jp-top" },
+    h("button", { class: "btn small jp-back", type: "button", id: "dryBack", onclick: dryClose }, "‹ Back"),
+    h("h2", { class: "jp-title" }, "DRY LOG", h("span", { class: "jp-dot", text: " • " }), `Job #${num} · ${d.client || "–"}`),
+    h("span", { class: "jp-acts" }, h("span", { class: "meta", id: "drySaved", text: st.saved || "" }),
+      h("button", { class: "btn small", type: "button", id: "dryAgain", disabled: st.going || !st.loaded, title: "Read the photos that couldn't be read, and any added since",
+        onclick: () => { st.fail = {}; st.err = ""; dryOpen2(st); } }, st.going ? "Reading…" : "Read again"),
+      h("button", { class: "jp-x", type: "button", id: "dryClose", "aria-label": "Close", onclick: dryClose }, "✕")));
+  let body;
+  if (!st.loaded) body = h("div", { class: "jp-body" }, h("p", { class: "loading", text: st.files.length ? "Reading what's saved…" : "Finding the job's photos…" }));
+  else {
+    const rows = dryRows(st), T = dryTable(st, rows), used = rows.list.filter(r => r.kind), look = used.filter(r => r.check.length);
+    const failN = Object.keys(st.fail).length, readN = Object.keys(st.reads).filter(k => st.files.some(f => jpFileKey(f) === k)).length;
+    const days = T.days, rng = days.length ? `${dryMd(days[0])} – ${dryMd(days[days.length - 1])}` : "–";
+    const head = h("div", { class: "dry-head" },
+      h("div", null, h("b", { text: "Name: " }), d.client || "–"), h("div", null, h("b", { text: "Address: " }), d.address || "–"),
+      h("div", null, h("b", { text: "Phone #: " }), titanPhone(d.phone || "") || d.phone || "–"), h("div", null, h("b", { text: "Date: " }), rng));
+    const status = h("div", { class: "dry-status", id: "dryStatus" },
+      st.going ? h("div", null, h("b", { text: `Reading the photos · ${st.n} of ${st.total}` }), h("div", { class: "jp-dl-bar" }, h("span", { style: `width:${st.total ? Math.round(st.n / st.total * 100) : 0}%` })),
+        h("small", { class: "meta", text: "Each photo is read once (then kept). You can leave this page: what's read is saved." })) : null,
+      h("p", { class: "meta" }, `${st.files.length} photo${st.files.length === 1 ? "" : "s"} on the job · ${readN} read · ${used.length} with readings`,
+        look.length ? h("span", { class: "dry-warn", text: ` · ${look.length} to look at` }) : null,
+        failN ? h("span", { class: "dry-warn", text: ` · ${failN} couldn't be read (Read again)` }) : null),
+      st.err ? h("p", { class: "dlg-err", text: st.err }) : null);
+    const table = (t, title, rooms) => {
+      if (!rooms.length) return null;
+      const set = (day, room, field, v) => {
+        const ck = `${day}|${room}|${t}|${field}`, c = T.cell(day, room, t, field);
+        v = String(v).trim();
+        if (v !== "" && !/^\d{1,3}(?:\.\d{1,2})?$/.test(v)) { toast("A number, like 71.3"); dryDraw(true); return; }
+        if (c.how !== "typed" && v === c.v) return;
+        st.data.cells[ck] = v; drySave(st); dryDraw(true);
+      };
+      return h("section", { class: "jp-card dry-card", id: `dry${t === "a" ? "Amb" : "Dehu"}` },
+        h("h3", { class: "dry-title", text: title }),
+        h("div", { class: "dry-scroll" }, h("table", { class: "dry-tbl" },
+          h("thead", null, h("tr", null, h("th", { class: "dry-day", rowspan: "2", text: "Date" }), rooms.map(r => h("th", { colspan: "3", class: "dry-room", text: r }))),
+            h("tr", null, rooms.flatMap(() => ["RH", "T", "GPP"].map((x, i) => h("th", { class: `dry-f dry-${["rh", "t", "gpp"][i]}`, text: x }))))),
+          h("tbody", null, days.map(day => h("tr", { "data-day": day }, h("th", { class: "dry-day", text: dryMd(day) }),
+            rooms.flatMap(room => ["rh", "t", "gpp"].map(field => {
+              const c = T.cell(day, room, t, field), ph = field === "gpp" ? c.photos : [];
+              return h("td", { class: `dry-c dry-${field} ${c.how ? `dry-${c.how}` : ""}`, "data-room": room },
+                h("input", { class: "dry-in", inputmode: "decimal", value: c.v, placeholder: c.how === "miss" ? "?" : "", "aria-label": `${room} ${field.toUpperCase()} ${dryMd(day)}`,
+                  title: c.how === "calc" ? "Worked out from °F and RH (the GPP isn't on the photo)" : c.how === "typed" ? "Typed" : c.how === "miss" ? "On a photo but not read: type it" : "",
+                  onchange: e => set(day, room, field, e.target.value) }),
+                ph.length ? h("button", { type: "button", class: "dry-ph", title: `See the photo${ph.length > 1 ? "s" : ""}`, "aria-label": `See the photo of ${room} ${dryMd(day)}`,
+                  onclick: () => findView(ph.map(r => r.f), 0) }, "📷") : null);
+            }))))))));
+    };
+    // add a day (none of the photos have it)
+    const addDay = h("div", { class: "dry-add" }, h("input", { type: "date", id: "dryNewDay", class: "dry-date" }),
+      h("button", { class: "btn small", type: "button", id: "dryAddDay", onclick: () => { const v = $("dryNewDay").value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return; st.data.days[v] = 1; drySave(st); dryDraw(true); } }, "+ Add a day"));
+    // the rooms: put together by themselves; rename one, or put it in another
+    const groups = new Map();
+    Object.entries(rows.raws).forEach(([rk, r]) => { const name = (st.data.rooms || {})[rk] || rows.auto[rk] || dryTitle(r.name); if (!groups.has(name)) groups.set(name, []); groups.get(name).push([rk, r]); });
+    const gNames = [...groups.keys()];
+    const roomsEl = jpFold("dryRooms", "dryRooms", `Rooms · ${gNames.length}`, h("small", { class: "meta", text: "as written on the photos, put together" }),
+      gNames.length ? h("div", { class: "dry-groups" }, gNames.map(name => h("div", { class: "dry-g", "data-room": name },
+        h("input", { class: "dry-gname", value: name, "aria-label": `Rename ${name}`,
+          onchange: e => { const v = e.target.value.replace(/\s+/g, " ").trim().slice(0, 40); if (!v) { e.target.value = name; return; } groups.get(name).forEach(([rk]) => { st.data.rooms[rk] = v; }); drySave(st); dryDraw(true); } }),
+        h("div", { class: "dry-raws" }, groups.get(name).map(([rk, r]) => h("span", { class: "dry-raw" }, h("span", { text: `${dryTitle(r.name)} · ${r.n}` }),
+          gNames.length > 1 ? h("select", { class: "dry-move", "aria-label": `Put ${r.name} in another room`, onchange: e => { if (!e.target.value) return; st.data.rooms[rk] = e.target.value; drySave(st); dryDraw(true); } },
+            h("option", { value: "", text: "Move to…" }), gNames.filter(n => n !== name).map(n => h("option", { value: n, text: n }))) : null)))))) : h("p", { class: "meta", text: "No rooms written on the photos yet." }));
+    // the photos: each one's day, room and kind (fix any)
+    const kindOf = r => { const fx = (st.data.fix || {})[r.key] || {}; return fx.kind || (r.kind === "dehu" ? "dehu" : r.kind === "meter" ? (r.room === "Outside" ? "out" : "air") : "skip"); };
+    const allRooms = [...new Set(rows.list.map(r => r.roomName).concat(T.aRooms, T.dRooms))].filter(x => x && x !== "No room on the photo");
+    const setFix = (r, what, v) => { const fx = Object.assign({}, st.data.fix[r.key] || {}); if (v) fx[what] = v; else delete fx[what]; if (Object.keys(fx).length) st.data.fix[r.key] = fx; else delete st.data.fix[r.key]; drySave(st); dryDraw(true); };
+    const vals = v => (v ? [v.t != null ? `${v.t}°F` : "?°F", v.rh != null ? `${v.rh}%` : "?%", v.gpp != null ? `${v.gpp}${v.calc ? "*" : ""} GPP` : "? GPP"].join(" ") : "");
+    const photoRow = r => h("div", { class: "dry-p" + (r.check.length ? " look" : ""), "data-key": r.key },
+      h("button", { type: "button", class: "dry-thumb", title: "See the photo", onclick: () => findView(rows.list.map(x => x.f), rows.list.indexOf(r)) }, (() => { const t = findTile(r.f, [r.f]); return t.querySelector("img") || h("span", { text: "📷" }); })()),
+      h("div", { class: "dry-pinfo" },
+        h("div", { class: "dry-pctl" },
+          h("input", { type: "date", class: "dry-date", value: r.day || "", "aria-label": "Day", onchange: e => setFix(r, "day", e.target.value) }),
+          h("select", { class: "dry-kind", "aria-label": "What it is", onchange: e => setFix(r, "kind", e.target.value === (r.kind === "dehu" ? "dehu" : r.kind === "meter" ? (r.room === "Outside" ? "out" : "air") : "skip") ? "" : e.target.value) },
+            [["dehu", "Dehumidifier"], ["air", "Room air (meter)"], ["out", "Outside"], ["skip", "Not a reading"]].map(([v, t]) => h("option", { value: v, text: t, selected: kindOf(r) === v }))),
+          kindOf(r) === "skip" || kindOf(r) === "out" ? null : h("select", { class: "dry-room-s", "aria-label": "Room", onchange: e => setFix(r, "room", e.target.value === "__new" ? (prompt("Room name") || "").trim().slice(0, 40) : e.target.value) },
+            h("option", { value: "", text: r.fixedRoom ? `(as written: ${r.room ? dryTitle(r.room) : "none"})` : r.roomName, selected: !r.fixedRoom }),
+            allRooms.filter(x => x !== r.roomName || r.fixedRoom).map(x => h("option", { value: x, text: x, selected: r.fixedRoom === x })), h("option", { value: "__new", text: "New room…" }))),
+        r.kind ? h("small", { class: "dry-vals", text: r.kind === "dehu" ? `In ${vals(r.a) || "–"} · Out ${vals(r.d) || "–"}` : vals(r.a) }) : null,
+        r.check.length ? h("small", { class: "dry-warn", text: r.check.join(" · ") }) : null,
+        r.dayHow === "screen" ? h("small", { class: "meta", text: "Day from the dehumidifier's screen" }) : null));
+    const withR = rows.list.filter(r => r.kind), noR = rows.list.filter(r => !r.kind);
+    const photosEl = jpFold("dryPhotos", "dryPhotos", `Photos with readings · ${withR.length}`, look.length ? h("small", { class: "dry-warn", text: `${look.length} to look at` }) : null,
+      withR.length ? h("div", { class: "dry-plist" }, withR.map(photoRow)) : h("p", { class: "meta", text: st.going ? "Reading…" : "None yet." }));
+    const otherEl = noR.length ? jpFold("dryOther", "dryOther", `Other photos · ${noR.length}`, h("small", { class: "meta", text: "no readings found: set one as a reading if it is" }),
+      h("div", { class: "dry-plist" }, noR.map(photoRow))) : null;
+    body = h("div", { class: "jp-body dry-body" }, head, status,
+      days.length || T.aRooms.length > 1 ? [table("a", "Ambient moisture", T.aRooms), table("d", "Dehumidifiers", T.dRooms), addDay]
+        : h("p", { class: "meta", id: "dryNone", text: st.going ? "The readings show here as the photos are read." : "No readings found on the photos yet." }),
+      h("p", { class: "meta dry-key" }, h("span", { class: "dry-calc-k", text: "Italic" }), " GPP: worked out from °F and RH (not on the photo) · ", h("span", { class: "dry-typed-k", text: "Blue" }), ": typed · ", h("span", { class: "dry-miss-k", text: "?" }), ": on a photo but not read · 📷 the photo"),
+      roomsEl, photosEl, otherEl);
+  }
+  const pg = h("div", { class: "jobpg hub-ov", id: "dryPg", role: "dialog", "aria-label": "Dry log",
+    onfocusout: () => setTimeout(() => { if (dry === st && st.pend) dryDraw(); }, 60) }, bar, body);
+  if (old) old.replaceWith(pg); else document.body.appendChild(pg);
+  const nb = pg.querySelector(".jp-body"); if (nb && top) nb.scrollTop = top;
+}
+/** Read again: what's kept (another device may have read some), then the photos not read. */
+async function dryOpen2(st) {
+  const fs = dryPhotos(st.d, st.V); if (fs) st.files = fs;
+  dryDraw();
+  try { const o = await api("dryLog", { k: st.key, files: st.files.map(jpFileKey) }, 90000); Object.assign(st.reads, o.reads || {}); } catch (e) { st.err = titanErr(e || {}); }
+  if (dry === st) { dryDraw(); dryReadAll(st); }
+}
 /** The job page's Activity: everything that happened on the job, newest first (ServiceTitan's History as near as its API
  *  has it; Housecall Pro: what its API has). Read when the page opens; tabs by kind. */
 const ACT_API = 268;   // the Google script that reads it (269: files left out, login names, the invoice's status)
@@ -11652,6 +12101,7 @@ function calJobDraw() {
     onclick: () => { if (calJob.from && !calJob.fromAuto) { const e = calJob.from; calJob.from = null; calJobOpen(e); return; } if (history.state && history.state.ov) history.back(); else calJobClose(); } }, "‹ Back"), title,
     h("span", { class: "jp-acts" },
       crmUrl ? h("a", { class: "btn small", href: crmUrl, target: ev[0] === "hc" || hcOnly ? "_blank" : titanTarget(), rel: "noopener noreferrer", id: "jpCrm" }, `Open in ${crmName} ↗`) : null,
+      d && d.ok && dryOk(d, est) ? h("button", { class: "btn small jp-dry", type: "button", id: "jpDry", title: "The dry log, filled from the job's photos (dehumidifiers, the meter outside)", onclick: dryOpen }, "💧 Dry log") : null,
       h("button", { class: "btn small", type: "button", id: "jpAgain", disabled: busy, onclick: () => calJobOpen(ev, true) }, busy ? "Reading…" : "Read again"),
       h("button", { class: "jp-x", type: "button", id: "jpClose", "aria-label": "Close", onclick: calJobClose }, "✕")));
   let body;
@@ -32327,7 +32777,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 590;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 591;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
