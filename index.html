@@ -1168,6 +1168,8 @@ details.ord-closed .ord-qty { font-size: 1.05rem; color: var(--muted); }
 .trc-table tr.trc-tot { font-weight: 700; border-top: 2px solid var(--line); }
 .trc-tick { color: var(--accent); font-weight: 800; }
 /* Referral Partners: a line a partner (tap: its jobs); phone: name, then the numbers */
+.rp-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; } .rp-links .rp-crm { padding: 0; } .rp-links .rp-crm a { display: inline-block; padding: 5px 12px; color: inherit; text-decoration: none; }
+a.rp-inv { color: var(--accent); text-decoration: underline; }
 .rp-row { display: grid; grid-template-columns: minmax(0, 2fr) repeat(5, minmax(0, 1fr)); gap: 4px 12px; align-items: baseline; padding: 8px 12px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .rp-row > span { display: flex; flex-direction: column; min-width: 0; }
 .rp-row > span:not(:first-child) { text-align: right; align-items: flex-end; }
@@ -23367,6 +23369,26 @@ function repPayTag(j, today) {
 /* ---- the screen ---- */
 /** Where a Repairs job comes from: ServiceTitan (its id "st-…", from Dec 7 on) or Housecall Pro. */
 const repSys = j => (/^st-/.test(String((j && j.id) || "")) ? "ServiceTitan" : "Housecall Pro");
+/* A Repairs job's page in VODA Hub (the Calendar's job page: its invoice, visits, files), and the job in ServiceTitan or
+   Housecall Pro. The page needs Calendar access; without it only the CRM link shows. */
+function repJobEv(j) {
+  const id = String((j && j.id) || ""), st = /^st-(\d{1,15})$/.exec(id);
+  if (st) return ["st", "", st[1], "", "", "", j.client || "", "", [], "", "j", "", String(j.inv || "")];
+  return id && !/^st-/.test(id) ? ["hc", id, id, "", "", "", j.client || "", "", [], "", "j", "", String(j.inv || "")] : null;
+}
+function repOpenPage(j, ev) {
+  if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+  const e = repJobEv(j);
+  if (!e) return;
+  if (dlg.open) { if (dlgDirty && !window.confirm("Leave without saving what you typed?")) return; closeDialog(); }
+  calJobOpen(e);
+}
+const repPageOk = j => !!repJobEv(j) && calCan();
+function repJobLinks(j) {
+  return h("p", { class: "rp-links", id: "repJobLinks" },
+    repPageOk(j) ? h("button", { class: "btn small primary", type: "button", id: "repJobPage", title: "Its page in VODA Hub: the invoice, visits, files, payments", onclick: ev => repOpenPage(j, ev) }, "Job page ›") : null,
+    j.id ? h("span", { class: "btn small rp-crm" }, hcpLink("job", j.id, `Open in ${repSys(j)} ↗`)) : null);
+}
 function renderRepairs(box) {
   const title = secTitle("Repairs Payroll");
   const top = repInLb() ? h("div", { class: "lb-tabrow" }, lbTabsEl("repairs")) : title ? h("div", { class: "lb-top" }, title) : null;
@@ -23453,7 +23475,9 @@ function renderRepairs(box) {
     const row = j => {
       const x = repSplit(j);
       return h("tr", { class: (j.gone ? "gone " : "") + (j.day > today ? "future" : ""), "data-job": j.id, tabindex: "0", onclick: () => openRepJob(j.id) },
-        h("th", null, j.client || repStreetText(j.addr).split(",")[0] || "(no name)", h("small", { text: `${dt(j.day)}${j.addr ? ` · ${repTown(j.addr)}` : ""}${j.inv ? ` · #${j.inv}${repNewJob(j) ? "" : " (a later visit)"}` : ""}${j.gone ? ` · not in ${repSys(j)} any more` : ""}` })),
+        h("th", null, j.client || repStreetText(j.addr).split(",")[0] || "(no name)", h("small", null, `${dt(j.day)}${j.addr ? ` · ${repTown(j.addr)}` : ""}${j.inv ? " · " : ""}`,
+          j.inv ? (repPageOk(j) ? h("a", { href: "#", class: "rp-inv", title: "Its page in VODA Hub", onclick: ev => repOpenPage(j, ev) }, `#${j.inv}`) : `#${j.inv}`) : null,
+          `${j.inv && !repNewJob(j) ? " (a later visit)" : ""}${j.gone ? ` · not in ${repSys(j)} any more` : ""}`)),
         h("td", null, lbCash(j.c / 100), x.fee && !x.feeIn ? h("small", { text: `${lbCash(x.fee / 100)} card fee not split` }) : null),
         h("td", null, repPayTag(j, today), j.owes > 0 ? h("small", { text: `${lbCash(j.owes / 100)} ${j.paid > 0 ? "left" : "owed"}` }) : null),
         h("td", { class: "cc" }, lbCash((j.c - x.fee) / 100), x.fee ? h("small", { text: `− ${lbCash(x.fee / 100)} card fee` }) : null),
@@ -23592,6 +23616,7 @@ function openRepJob(id) {
   openDialog(h("div", { class: "rp-dlg" },
     h("h3", { id: "dlgTitle", text: `${j.client || repStreetText(j.addr).split(",")[0] || "Repair job"} · ${lbCash(j.c / 100)}` }),
     h("p", { class: "meta", text: [lbDayText(j.day), j.addr, j.inv ? `${repSys(j)} #${j.inv}` : "", j.type].filter(Boolean).join(" · ") }),
+    repJobLinks(j),
     j.gone ? h("p", { class: "dlg-err", text: `This job isn't in ${repSys(j)} with the Monumental tag on that day any more (canceled, moved or untagged). It's kept because something was typed for it.` }) : null,
     h("h4", { text: `From ${repSys(j)}` }),
     h("div", { class: "rp-hcp", id: "repHcp" }, line("Charged", lbCash(j.c / 100)),
@@ -32181,7 +32206,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 584;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 585;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
