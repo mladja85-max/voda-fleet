@@ -723,6 +723,8 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .jp-sale-pop { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; background: var(--surface, #fff); border: 1px solid #dadce0; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.16); padding: 4px; min-width: 200px; }
 .jp-sale-mi { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 13px; padding: 7px 10px; border-radius: 6px; cursor: pointer; color: inherit; }
 .jp-sale-mi:hover:not(:disabled) { background: #e8f0fe; color: #1a56db; } .jp-sale-mi:disabled { opacity: .5; cursor: default; }
+.jp-prod-band .jp-unimp { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.55); }
+.jp-prod-band .jp-unimp:hover { background: rgba(255,255,255,.14); }
 #dryPg { z-index: 950; }
 .jp-dryt { position: relative; } .jp-dryt > .ff-tile { width: 100%; }
 .jp-drydel { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 8px; background: rgba(255,255,255,.92); box-shadow: 0 1px 4px rgba(0,0,0,.25); cursor: pointer; font-size: 14px; padding: 4px 7px; }
@@ -11249,6 +11251,31 @@ function precImport(ctx) {
   calJobDraw();
   precSave(ctx, false, imp);
 }
+/** Remove import: what Import put on the Leaderboard for this job taken off again (after asking). By job: each tech's
+ *  numbers for this job (and anything typed in them since) come off his day. A whole day: the jobs and revenue the last
+ *  import added come off each tech's day. A record is saved, so the page shows it was taken off. */
+function precUnimport(ctx, lastImp) {
+  if (!ctx || !lastImp) return;
+  const who = ctx.teams.join(", ");
+  if (!confirm(ctx.jk ? `Remove this job's numbers from ${who}'s day on Revenue & sales? (Jobs, work day, revenue, # of techs and sales typed for this job.)`
+    : `Take what the import added (${lastImp.imp.map(x => `${x[0]}: ${x[1]} job${x[1] === 1 ? "" : "s"}, ${precMoney((x[2] || 0) * 100)}`).join("; ")}) off the day on Revenue & sales?`)) return;
+  if (ctx.jk) {
+    for (const team of ctx.teams) jpLineSave(ctx.day, team, ctx.jk, x => { x.j = 0; x.d = 0; x.v = null; x.nt = null; x.s = [null, null, null, null]; x.sj = null; });
+  } else {
+    const d = lbDayDoc(ctx.day), patch = {};
+    for (const x of lastImp.imp) {
+      const team = ctx.teams.find(t => t.toLowerCase() === String(x[0]).toLowerCase()) || x[0];
+      const e = lbEntry((d.t || {})[team], LB_TRUCK.length).slice(0, 4);
+      while (e.length < 4) e.push(null);
+      const j = Math.max(0, (e[0] || 0) - (x[1] || 0)), v = Math.max(0, lbRound2((e[2] || 0) - (x[2] || 0)));
+      patch[team] = lbEntry(j || v ? [j || null, e[1], v || null, e[3]] : [null, null, null, null], LB_TRUCK.length);
+    }
+    lbQueue(ctx.day.slice(0, 7), { days: { [ctx.day]: { t: patch } } });
+  }
+  toast("Import removed: this job is off Revenue & sales");
+  calJobDraw();
+  precSave(ctx, false);
+}
 function calJobProd(z, more) {
   const day = z && z.day;
   if (!day) return null;
@@ -11293,7 +11320,9 @@ function calJobProd(z, more) {
     h("button", { class: "btn small", type: "button", id: "jpImport", disabled: prec.saving, onclick: () => precImport(prec.ctx),
       title: jk ? `Fills in this job for ${solo ? "the technician" : "each technician"}: Jobs ${!ctx.first || ctx.first === ctx.job ? "1" : "0 (a later visit of the same job)"}, 1 work day, # of techs ${nT}, revenue ${solo ? precMoney(ctx.cents) : `${precMoney(impRev * 100)} each (${precMoney(ctx.cents)} split by ${nT})`}, and adds it to his day on Revenue & sales. Change anything after. Again: back to the invoice as it is now.` : `Adds this job to ${solo ? "the technician's" : "each technician's"} day: 1 job, Work day 1 (never more than 1 a day), # of techs ${nT}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Imported before: only what's missing or changed.` },
       !impThere ? `Import this job${solo || jk ? ` · ${precMoney(ctx.cents)}` : ""}`
-        : impSame ? "Import again" : `Import again${solo || jk ? `: ${precMoney(((lastImp.imp[0] || [])[2] || 0) * 100 * (jk ? nT : 1))} → ${precMoney(ctx.cents)}` : ""}`)];
+        : impSame ? "Import again" : `Import again${solo || jk ? `: ${precMoney(((lastImp.imp[0] || [])[2] || 0) * 100 * (jk ? nT : 1))} → ${precMoney(ctx.cents)}` : ""}`),
+    impThere ? h("button", { class: "btn small jp-unimp", type: "button", id: "jpUnimport", disabled: prec.saving, title: "Take what Import put on Revenue & sales for this job off again",
+      onclick: () => precUnimport(prec.ctx, lastImp) }, "Remove import") : null];
   return box(canRec ? h("div", { class: "jp-prec-bar" },
       h("button", { class: "btn small primary", type: "button", id: "jpPrecSave", disabled: prec.saving, onclick: () => precSave(prec.ctx, false) }, prec.saving ? "Saving…" : "Save"), ...impBtn,
       h("span", { class: "meta", text: prec.err[ctx.k] ? prec.err[ctx.k] : !recs ? "Reading what was saved…" : last ? `Last saved ${lbDayText(last.at.slice(0, 10))}, ${fmtTime(new Date(last.at))}${last.by ? ` by ${last.by}` : ""}${recs.length > 1 ? ` · ${recs.length} saves` : ""}` : "Not saved yet · it saves by itself when you leave the job" })) : null,
@@ -33081,7 +33110,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 600;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 601;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
