@@ -3546,6 +3546,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-sec-body .jp-sale-past { margin-bottom: 4px; } .jp-sale-who { margin: 0; }
 .jp-vs-tbl tfoot td { border-top: 2px solid var(--line); border-bottom: 0; font-weight: 700; padding-top: 8px; }
 .jp-bk-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 1fr); gap: 8px 28px; align-items: start; }
+.jp-sale-pv.old { opacity: .6; } .jp-sale-oldnote { font-size: 12px; }
 .jp-sale-kind { font: inherit; font-size: 12px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
 .jp-sale-pan { display: grid; gap: 4px; align-content: start; border-left: 1px solid var(--line); padding-left: 20px; min-width: 0; } .jp-sale-pan .jp-sub { margin: 0 0 2px; } .jp-sale-ph { margin-top: 10px !important; }
 .jp-sale-past { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; padding-right: 4px; } .jp-sale-pv { border-top: 1px solid var(--line); padding-top: 5px; } .jp-sale-pv small { display: block; line-height: 1.35; }
@@ -11432,11 +11433,14 @@ function salePanelEl(sd, z) {
     pend.length ? h("div", { class: "jp-prow" }, h("span", { class: "meta", text: `To check: ${pend.length} possible sale${pend.length === 1 ? "" : "s"}` }), h("b", { text: money(pendC) })) : null,
     no.length ? h("p", { class: "meta jp-sale-no", text: `Not counted: ${no.map(l => `${l.label} (${l.flag === "more" ? "more of a booked service" : `same as ${saleDay(l.ref && l.ref.day)}`})`).join(", ")}` }) : null,
     !L.some(l => l.flag) ? h("p", { class: "meta", text: "No add-ons to check on this visit." }) : null,
-    jpFold("past", "jpSalePastF", `${sd.addr || "This address"} · past 2 years · ${P.length}`, "",
-    P.length ? h("div", { class: "jp-sale-past", id: "jpSalePast" }, P.map(p => h("div", { class: "jp-sale-pv" },
+    jpFold("past", "jpSalePastF", sd.years ? `${sd.addr || "This address"} · all visits · ${P.length + (sd.more || 0)}` : `${sd.addr || "This address"} · past 2 years · ${P.length}`,
+      sd.years && P.length ? `since ${String(P[P.length - 1].day || "").slice(0, 4)}` : "",
+    [P.length ? h("div", { class: "jp-sale-past", id: "jpSalePast" }, P.map(p => h("div", { class: "jp-sale-pv" + (p.old ? " old" : ""), title: p.old ? `More than ${sd.years || 2} years ago: shown, not used to check a sale` : "" },
       h("div", { class: "jp-prow" }, h("span", null, saleLink(p), h("span", { class: "meta", text: ` · ${saleDay(p.day)} · ${p.sys === "hc" ? "Housecall Pro" : "ServiceTitan"}` })), h("b", { text: p.cents ? money(p.cents) : "" })),
       h("small", { class: "meta", text: (p.items || []).length ? p.items.map(x => `${x[0]}${x[1] && x[1].length ? ` (${saleAreas(x[1])})` : ""}`).filter((x, i, a) => a.indexOf(x) === i).join(" · ") : "Nothing to compare on it" }))))
-      : h("p", { class: "meta", text: "No visits here in the past 2 years." })),
+      : h("p", { class: "meta", text: sd.years ? "No visits here on record (Housecall Pro and ServiceTitan)." : "No visits here in the past 2 years." }),
+      sd.more ? h("p", { class: "meta", text: `…and ${sd.more} older` }) : null,
+      sd.years && P.some(p => p.old) ? h("p", { class: "meta jp-sale-oldnote", text: `Visits more than ${sd.years} years ago (faded) are shown, but a sale is checked against the last ${sd.years} years only.` }) : null]),
     sd.read && (sd.read.errs || []).length ? h("p", { class: "meta", text: `Not read: ${[...new Set(sd.read.errs)].map(x => x === "hc" ? "Housecall Pro" : "ServiceTitan").join(", ")}.` }) : null]);
 }
 async function calActLoad(sys, job, fresh) {
@@ -32174,7 +32178,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 582;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 583;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
