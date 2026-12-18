@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 333;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 334;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8739,7 +8739,8 @@ function dryPicSave_(req, user) {
   try { bytes = Utilities.base64Decode(png); } catch (e) { return { ok: false, error: "bad_request" }; }
   if (!bytes.length || bytes.length > DRY_PIC_MAX) return { ok: false, error: "too_big" };
   const now = new Date(), by = String(user.name || user.id || "").slice(0, 60);
-  const name = (String(req.name || "Dry log").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 90) || "Dry log") + " - " + Utilities.formatDate(now, Session.getScriptTimeZone(), "yyyy-MM-dd HH.mm") + ".png";
+  // its name as the app gives it ("Dry Log - Karen Snow - 8895 McNair Drive Alexandria VA 22309"); when it was saved is kept beside it
+  const name = (String(req.name || "Dry log").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 150) || "Dry log") + ".png";
   const f = hubSub_("DRY_FOLDER_ID").createFile(Utilities.newBlob(bytes, "image/png", name));
   const pic = [f.getId(), now.toISOString(), by, name];
   return withTabLock_(function () {
