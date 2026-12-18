@@ -11702,19 +11702,29 @@ const dryNum = s => { const n = Number(String(s).replace(",", ".")); return isFi
 /** A handheld meter's numbers in a photo's text: { rh: [], gpp: [], t: [] }. RH and GPP by the label next to each
  *  (the label above the number first: "RH%" / "GPP" on its screen), °F by its "°F"; a date, a model number: not. */
 function dryMeterNums(raw) {
-  const nums = [], labs = [], out = { rh: [], gpp: [], t: [] };
+  const nums = [], labs = [], out = { rh: [], gpp: [], t: [], u: [] };   // u: a big number with no label read next to it
   const nre = /(?<![\w.,\/-])(\d{1,3}(?:[.,]\d)?)(?![\d\/]|[.,]\d)(\s*°?\s*[FfE](?![a-z])|\s*°)?/g, lre = /RH\s*%|\bGPP\b/gi;
   let x;
   while ((x = lre.exec(raw))) labs.push({ k: /gpp/i.test(x[0]) ? "gpp" : "rh", at: x.index, end: x.index + x[0].length });
   while ((x = nre.exec(raw))) nums.push({ v: dryNum(x[1]), dec: /[.,]/.test(x[1]), deg: !!x[2], at: x.index, end: x.index + x[1].length });
+  // each label once: the one just above a number first (the meter's screen), then one just below
+  const lab = new Map(), taken = new Set();
+  nums.forEach((n, i) => {
+    if (n.deg) return;
+    const prevN = i ? nums[i - 1].end : -1;
+    const l = labs.filter(x => x.end <= n.at && x.at > prevN && n.at - x.end <= 14).pop();
+    if (l) { lab.set(i, l); taken.add(l); }
+  });
+  nums.forEach((n, i) => {
+    if (n.deg || lab.has(i)) return;
+    const nextN = i < nums.length - 1 ? nums[i + 1].at : Infinity;
+    const l = labs.find(x => !taken.has(x) && x.at >= n.end && x.at < nextN && x.at - n.end <= 14);
+    if (l) { lab.set(i, l); taken.add(l); }
+  });
   nums.forEach((n, i) => {
     if (n.deg) { if (n.dec && n.v >= 32 && n.v <= 140) out.t.push(n.v); return; }
-    // its label: just before it (nothing else between), else just after it
-    const prevN = i ? nums[i - 1].end : -1, nextN = i < nums.length - 1 ? nums[i + 1].at : Infinity;
-    const before = labs.filter(l => l.end <= n.at && l.at > prevN && n.at - l.end <= 14).pop();
-    const after = before ? null : labs.find(l => l.at >= n.end && l.at < nextN && l.at - n.end <= 14);
-    const l = before || after;
-    if (!l) return;
+    const l = lab.get(i);
+    if (!l) { if ((n.dec || n.v >= 100) && n.v >= 1 && n.v <= 200) out.u.push(n.v); return; }
     if (l.k === "rh" && n.dec && n.v >= 1 && n.v <= 100) out.rh.push(n.v);
     if (l.k === "gpp" && (n.dec || n.v >= 100) && n.v >= 1 && n.v <= 200) out.gpp.push(n.v);
   });
@@ -11758,7 +11768,7 @@ function dryParse(text, fileDay) {
   const gre = /(?<![\w.])(\d{1,3}(?:[.,]\d)?)\s*G\s?P\s?P/gi;
   while ((x = gre.exec(noDelta))) { const n = dryNum(x[1]); if (n != null && n >= 1 && n <= 200) gpps.push({ g: n, at: x.index }); }
   const dehu = /\b(inlet|outlet)\b/i.test(raw) || pairs.length >= 2 || (pairs.length && /\bdehu/i.test(raw));
-  const meter = !dehu && (/\b(extech|humidity meter|moist)\b/i.test(raw) || /\bRH\s*%/i.test(raw) || out.room === "Outside");
+  const meter = !dehu && (/\b(extech|humidity meter|moist)\b/i.test(raw) || /\bRH\s*%/i.test(raw) || out.room === "Outside" || /\bdehu/i.test(raw) || /\d[.,]\d\s*°?\s*F\b/.test(raw));
   const side = (p, gp) => { const calc = dryGpp(p.t, p.rh); return { t: p.t, rh: p.rh, gpp: gp != null ? gp : calc, calc: gp == null && calc != null }; };
   if (dehu) {
     out.kind = "dehu";
@@ -11794,37 +11804,60 @@ function dryParse(text, fileDay) {
     // it, or its °F far apart): the room's air (top row) has the higher RH and GPP and the cooler °F; the dehumidifier's
     // (bottom row) the lower and the hotter: Ambient and Dehumidifiers. T: the RH photo's (the lower of each pair).
     const v = dryMeterNums(raw);
-    const air = x => (x.t != null || x.rh != null || x.gpp != null ? x : null);
-    const fill = x => { if (x.gpp == null && x.t != null && x.rh != null) { x.gpp = dryGpp(x.t, x.rh); x.calc = x.gpp != null; } return x; };
     const ts = v.t.slice().sort((p, q) => p - q);
     let cut = -1;
     for (let i = 1; i < ts.length; i++) if (ts[i] - ts[i - 1] >= 5 && (cut < 0 || ts[i] - ts[i - 1] > ts[cut] - ts[cut - 1])) cut = i;
-    const pair = v.rh.length >= 2 || v.gpp.length >= 2 || /\bdehu/i.test(raw) || cut > 0;
-    if (!v.rh.length && !v.gpp.length) { out.kind = ""; return out; }   // a °F alone (the material moisture, INT/REL MOIST): not the air
-    if (!pair) {
-      const x = fill({ t: ts.length ? ts[0] : null, rh: v.rh.length ? v.rh[0] : null, gpp: v.gpp.length ? v.gpp[0] : null, calc: false });
-      out.a = x;
-      if (x.t == null || x.rh == null || x.gpp == null) out.check.push("Some numbers couldn't be read");
-    } else {
-      out.kind = "dehu";
-      const A = { t: null, rh: null, gpp: null, calc: false }, D = { t: null, rh: null, gpp: null, calc: false }, lone = [];
-      if (cut > 0) { A.t = ts[0]; D.t = ts[cut]; } else if (ts.length) lone.push(["t", ts[0]]);
-      for (const f of ["rh", "gpp"]) {
-        const l = v[f].slice().sort((p, q) => q - p);
-        if (l.length >= 2) { A[f] = l[0]; D[f] = l[l.length - 1]; } else if (l.length) lone.push([f, l[0]]);
+    const big = v.rh.length + v.gpp.length + v.u.length;
+    const pair = v.rh.length >= 2 || v.gpp.length >= 2 || /\bdehu/i.test(raw) || cut > 0 || big >= 3;
+    if (!big) { out.kind = ""; return out; }   // a °F alone (the material moisture, INT/REL MOIST): not the air
+    const blank = () => ({ t: null, rh: null, gpp: null, calc: false });
+    const sides = pair ? [blank(), blank()] : [blank()];
+    if (pair) { if (cut > 0) { sides[0].t = ts[0]; sides[1].t = ts[cut]; } } else if (ts.length) sides[0].t = ts[0];
+    // the big numbers into RH and GPP, each side: by their labels where read; the rest (no label: the OCR often misses
+    // the small "RH%" and "GPP") where they fit — a side's RH at its °F gives its GPP (within 4); the room's air (side 0)
+    // the higher RH and GPP. Nothing that fits: left for typing ("?")
+    const slots = [];
+    sides.forEach((S, i) => { slots.push([i, "rh"], [i, "gpp"]); });
+    const vals = [...v.rh.map(n => ["rh", n]), ...v.gpp.map(n => ["gpp", n]), ...v.u.map(n => ["", n])].slice(0, 8);
+    let best = null;
+    const tryIt = (k, used, put) => {
+      if (k === slots.length) {
+        const T = sides.map(S => Object.assign({}, S));
+        put.forEach((vi, si) => { if (vi >= 0) T[slots[si][0]][slots[si][1]] = vals[vi][1]; });
+        let err = 0, n = 0;
+        for (const x of T) {
+          if (x.rh != null && x.rh > 100) return;
+          if (x.t != null && x.rh != null && x.gpp != null) { const e = Math.abs(dryGpp(x.t, x.rh) - x.gpp); if (e > 4) return; err += e; }
+          n += (x.rh != null) + (x.gpp != null);
+        }
+        if (T.length === 2) { if (T[0].rh != null && T[1].rh != null && T[0].rh <= T[1].rh) return; if (T[0].gpp != null && T[1].gpp != null && T[0].gpp <= T[1].gpp) return; }
+        // an unlabeled number placed: its side checked (°F, RH and GPP all there and fitting), or no doubt what it is
+        // (the other kind's places all taken by labeled numbers)
+        for (let si = 0; si < slots.length; si++) {
+          const vi = put[si]; if (vi < 0 || vals[vi][0]) continue;
+          const x = T[slots[si][0]], o = slots[si][1] === "rh" ? "gpp" : "rh";
+          const checked = x.t != null && x.rh != null && x.gpp != null;
+          const sure = slots.every(([, f], sj) => f !== o || (put[sj] >= 0 && vals[put[sj]][0] === o));
+          if (!checked && !sure) return;
+        }
+        if (!best || n > best.n) best = { n, all: [T] }; else if (n === best.n) best.all.push(T);
+        return;
       }
-      // one number of a pair read: where it fits (its side's GPP from °F and RH), else left for typing
-      for (const [f, n] of lone) {
-        const fit = S => { const x = Object.assign({}, S, { [f]: n }); return x.t != null && x.rh != null && x.gpp != null ? Math.abs(dryGpp(x.t, x.rh) - x.gpp) : null; };
-        const fa = fit(A), fd = fit(D);
-        if (fa != null && fd != null && Math.abs(fa - fd) >= 3) (fa < fd ? A : D)[f] = n;
-        else if (fa != null && fd == null && fa <= 4) A[f] = n;
-        else if (fd != null && fa == null && fd <= 4) D[f] = n;
-      }
-      out.a = air(fill(A)); out.d = air(fill(D));
-      if (!out.a && !out.d) { out.a = A; out.d = D; }
-      if ([A, D].some(x => x.t == null || x.rh == null || x.gpp == null)) out.check.push("Some numbers couldn't be read");
-    }
+      const [, f] = slots[k];
+      tryIt(k + 1, used, put.concat(-1));
+      vals.forEach(([lk], vi) => { if (!used.has(vi) && (!lk || lk === f)) { used.add(vi); tryIt(k + 1, used, put.concat(vi)); used.delete(vi); } });
+    };
+    tryIt(0, new Set(), []);
+    // the most numbers placed; two ways to place them (can't tell): only what all of them agree on
+    const T = !best ? sides : best.all[0].map((x, i) => { const y = Object.assign({}, x);
+      for (const f of ["rh", "gpp"]) if (best.all.some(o => o[i][f] !== x[f])) y[f] = null;
+      return y; });
+    // no RH or GPP placed (a °F alone, the material moisture meter: INT / REL MOIST): not the air
+    // (a collage at a dehumidifier with nothing placed: kept, to type — "to look at")
+    if (!T.some(x => x.rh != null || x.gpp != null) && (!pair || /\b(int|rel)\s*moist\b/i.test(raw))) { out.kind = ""; out.a = null; out.d = null; return out; }
+    T.forEach(x => { if (x.gpp == null && x.t != null && x.rh != null) { x.gpp = dryGpp(x.t, x.rh); x.calc = x.gpp != null; } });
+    if (pair) { out.kind = "dehu"; out.a = T[0]; out.d = T[1]; } else out.a = T[0];
+    if (T.some(x => x.t == null || x.rh == null || x.gpp == null)) out.check.push("Some numbers couldn't be read");
   }
   if (out.kind && !out.room) out.check.push("No room written on the photo");
   return out;
@@ -12106,7 +12139,10 @@ function dryDraw(force) {
         h("small", { class: "meta", text: "Each photo is read once (then kept). You can leave this page: what's read is saved. New photos on Restoration jobs are read in the background every 15 minutes." })) : null,
       h("p", { class: "meta" }, `${st.files.length} photo${st.files.length === 1 ? "" : "s"} on the job · ${readN} read · ${used.length} with readings`,
         look.length ? h("span", { class: "dry-warn", text: ` · ${look.length} to look at` }) : null,
-        failN ? h("span", { class: "dry-warn", text: ` · ${failN} couldn't be read (Read again)` }) : null),
+        failN ? h("span", { class: "dry-warn", text: ` · ${failN} couldn't be read (Read again)` }) : null,
+        isAdmin() && readN ? h("button", { class: "btn small ghost dry-copytext", type: "button", id: "dryCopyText", title: "Every photo's text as Google's OCR read it (no photos): to send when the readings come out wrong",
+          onclick: () => { const t = st.files.map(f => { const k = jpFileKey(f), x = st.reads[k]; return x == null ? "" : `=== ${f[1] || k} (${f[5] || ""})\n${x}`; }).filter(Boolean).join("\n\n");
+            (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast("The text read is copied: paste it in the chat"), () => downloadFile(`dry-log-text-${st.key || "job"}.txt`, t, "text/plain")); } }, "Copy text read") : null),
       st.err ? h("p", { class: "dlg-err", text: st.err }) : null);
     const table = (t, title, rooms) => {
       if (!rooms.length) return null;
@@ -33550,7 +33586,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 629;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 630;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
