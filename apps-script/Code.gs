@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 335;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 336;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7959,8 +7959,8 @@ function bdm_(req) {
   const from = String(req.from || ""), to0 = String(req.to || "");
   if (!okDay(from) || !okDay(to0) || to0 < from || (Date.parse(to0) - Date.parse(from)) / 864e5 > BDM_DAYS) return { ok: false, error: "bad_request" };
   const to = to0 > today ? today : to0;
-  const cache = CacheService.getScriptCache(), ck = "bdm2_" + from + "_" + to;
-  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const cache = CacheService.getScriptCache(), ck = "bdm3_" + from + "_" + to;
+  if (!req.fresh) { const c = bdmCacheGet_(cache, ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys" };
   PRE_ = {};
@@ -8001,7 +8001,7 @@ function bdm_(req) {
     return { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { customerId: x.customerId, invoicedOnOrAfter: new Date(s2[0].getTime() - 864e5).toISOString(), pageSize: 100, page: 1 } }; }), k);
   const leads = raw.map(function (x) {
     const nr = titanAll_("/crm/v2/tenant/{tenant}/leads/" + x.id + "/notes", { pageSize: 50 }, k, 1);
-    const notes = nr.error ? null : nr.list.filter(Boolean).map(function (n) { return [String(n.createdOn || n.modifiedOn || ""), who(n.createdById), stText_(n.text || n.note || "").slice(0, 160)]; })
+    const notes = nr.error ? null : nr.list.filter(Boolean).map(function (n) { return [String(n.createdOn || n.modifiedOn || ""), who(n.createdById), stText_(n.text || n.note || "").slice(0, 400)]; })
       .sort(function (a, b) { return b[0].localeCompare(a[0]); });
     const st = /convert/i.test(String(x.status || "")) ? "won" : /dismiss/i.test(String(x.status || "")) ? "dismissed" : "open";
     // its kind: the lead's tags and its customer's tags (the lead page has no way to tag it)
@@ -8009,7 +8009,9 @@ function bdm_(req) {
       .filter(function (t, i, a) { return t && a.indexOf(t) === i; });
     const out = { id: String(x.id), st: st, day: findDay_(x.createdOn, tz), by: who(x.createdById), cust: cust[String(x.customerId)] || stText_(x.summary || "").slice(0, 60),
       camp: mkt.camp[String(x.campaignId)] || "", bu: (names.bu || {})[String(x.businessUnitId)] || "", jt: (names.jt || {})[String(x.jobTypeId)] || "",
-      tags: tags, fu: findDay_(x.followUpDate, tz), notes: notes ? notes.length : null, last: notes && notes[0] ? [findDay_(notes[0][0], tz), notes[0][1], notes[0][2]] : null, job: null, cents: 0 };
+      tags: tags, fu: findDay_(x.followUpDate, tz), notes: notes ? notes.length : null, last: notes && notes[0] ? [findDay_(notes[0][0], tz), notes[0][1], notes[0][2].slice(0, 160)] : null, job: null, cents: 0,
+      // its notes (newest first, 15 at most): the app reads them — the next step's day, calls / emails / visits, lost or hot, the contact
+      nl: notes ? notes.slice(0, 15).map(function (n) { return [findDay_(n[0], tz), n[1], n[2]]; }) : null };
     const j = jobOf[x.id];
     if (j) {
       const s2 = span(j);
@@ -8021,8 +8023,24 @@ function bdm_(req) {
     return out;
   });
   const res = { ok: true, from: from, to: to, at: new Date().toISOString(), leads: leads, more: more, seen: raw[0] ? Object.keys(raw[0]).slice(0, 40) : [] };
-  try { const t = JSON.stringify(res); if (t.length < 95000) cache.put(ck, t, 600); } catch (e) { /* only a speed-up */ }
+  try { bdmCachePut_(cache, ck, JSON.stringify(res), 600); } catch (e) { /* only a speed-up */ }
   return res;
+}
+/** The leads with their notes can be more than one cache entry holds (100 KB): kept in parts (90 KB each, 20 at most). */
+function bdmCachePut_(cache, ck, t, secs) {
+  const n = Math.ceil(t.length / 90000);
+  if (n > 20) return;
+  const o = {}; o[ck] = "parts:" + n;
+  for (let i = 0; i < n; i++) o[ck + "_" + i] = t.slice(i * 90000, (i + 1) * 90000);
+  cache.putAll(o, secs);
+}
+function bdmCacheGet_(cache, ck) {
+  const head = cache.get(ck);
+  const m = /^parts:(\d+)$/.exec(String(head || ""));
+  if (!m) return null;
+  const keys = []; for (let i = 0; i < Number(m[1]); i++) keys.push(ck + "_" + i);
+  const got = cache.getAll(keys), parts = keys.map(function (k) { return got[k]; });
+  return parts.every(function (x) { return x != null; }) ? parts.join("") : null;
 }
 /* ---------- Production records: each Save of a job's Production (or leaving the job with numbers typed) is kept: who, when,
    the visit's invoice and its line items then, the project's total then, and each technician's numbers (Jobs, Work day,
