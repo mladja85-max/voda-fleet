@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 336;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 337;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7618,6 +7618,30 @@ function calStActivity_(id) {
   });
   // notes
   rows(got[5], "notes").forEach(function (n) { if (n && n.text) add(n.createdOn, who(n.createdById), "Note: " + findDesc_(n.text).slice(0, 280), "n"); });
+  // calls (Contact Center Pro / ServiceTitan's phones): the customer's calls, or the calls on this job, from 2 weeks
+  // before it was booked to 2 months after it was done (or now)
+  const custId = j.customerId != null ? String(j.customerId) : "", jnum = String(j.jobNumber || "");
+  if (custId || jnum) {
+    const t0 = Date.parse(j.createdOn || "") || Date.now(), tEnd = Math.min(Date.now(), (Date.parse(j.completedOn || "") || Date.now()) + 60 * 864e5);
+    const q = { createdOnOrAfter: new Date(t0 - 14 * 864e5).toISOString(), createdBefore: new Date(tEnd + 864e5).toISOString(), pageSize: 500 };
+    let cr = titanAll_("/telecom/v3/tenant/{tenant}/calls", q, k, 6);
+    if (cr.error === "st_not_found") cr = titanAll_("/telecom/v2/tenant/{tenant}/calls", q, k, 6);   // an older address for it
+    if (cr.error) errs.push("calls");
+    else {
+      const seenC = {}, TYPE = { b: "booked", u: "unbooked", a: "abandoned", n: "not a lead", x: "excused" };
+      const nm = function (o) { return String((o && typeof o === "object" ? o.name : o) || "").replace(/\s+/g, " ").trim().slice(0, 60); };
+      cr.list.forEach(function (x) {
+        if (!x) return;
+        const c = x.leadCall && typeof x.leadCall === "object" ? x.leadCall : x, cid = String(c.id != null ? c.id : x.id);
+        const cust = c.customer || x.customer, onJob = jnum && String(x.jobNumber || c.jobNumber || "") === jnum;
+        if (seenC[cid] || c.active === false || !(onJob || (custId && cust && String(cust.id) === custId))) return;
+        seenC[cid] = 1;
+        const out = /out/i.test(String(c.direction || "")), secs = titanSecs_(c.duration), ty = TYPE[titanCallType_(c)] || "";
+        const len = secs ? (secs >= 60 ? Math.floor(secs / 60) + "m " : "") + (secs % 60) + "s" : "";
+        add(c.receivedOn || c.createdOn || x.createdOn, nm(c.agent) || nm(c.createdBy), [out ? "Outbound call" : "Inbound call", len, ty, nm(c.reason), onJob ? "" : "not linked to this job"].filter(Boolean).join(" · "), "c");
+      });
+    }
+  }
   return { ok: true, sys: "st", job: id, list: list, errs: errs, seen: seen };
 }
 /** Housecall Pro (jobs before December 1): what its API has — made, on my way, started, finished, the invoice sent,
