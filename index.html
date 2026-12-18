@@ -9613,13 +9613,16 @@ function rcptParse(text, today) {
  *  a short write-up for the note and what was replaced; null when it isn't laid out that way.
  *  "Made Supply Co · invoice S1111111.002 / APEX 570 (SN 9999) / • 100 hour service completed, oil change and full diagnostic / … / Total $1,286.23" */
 function rcptInvoice(lines, num, money, shopName) {
-  const ITEM = /^(\d+(?:\.\d+)?)\s*([a-z]{1,3})\s+\d+(?:\.\d+)?\s*[a-z]{1,3}\s+(?:\^?[\w-]+|N\/A)\s+T?\s*([\d,]+\.\d+)\/([a-z]{1,3})\s+([\d,]+\.\d{2})$/i;
+  // an item line: "1ea 1ea 1640-3976 T 164.950/ea 164.95" (Google's reading can leave out the part # or the amount, or
+  // put what it is after it: "7hr 7hr N/A T 145.000/hr 1015.00 ^2645-6691 LABOR JAMES C")
+  const ITEM = /^(\d+(?:\.\d+)?)\s*([a-z]{1,3})\s+(?:\d+(?:\.\d+)?\s*[a-z]{1,3}\s+)?(?:(?:\^?[\w-]*\d[\w-]*|N\/A)\s+)?(?:T\s+)?([\d,]+\.\d+)\s*\/\s*([a-z]{1,3})\b(?:\s+-?\$?([\d,]+\.\d{2})\b)?(?:\s+(.*))?$/i;
   const items = [];
-  lines.forEach((l, i) => { const m = l.match(ITEM); if (m) items.push({ i, qty: num(m[1]), unit: m[4].toLowerCase(), price: num(m[3]), ext: num(m[5]) }); });
-  if (!items.length) return null;
+  lines.forEach((l, i) => { const m = l.match(ITEM); if (!m) return;
+    const qty = num(m[1]), price = num(m[3]), ext = m[5] ? num(m[5]) : Math.round(qty * price * 100) / 100;
+    items.push({ i, qty, unit: m[4].toLowerCase(), price, ext, after: String(m[6] || "").replace(/^\^?[\w-]*\d[\w-]*\s+/, "").trim() }); });
   const nice = x => x.toLowerCase().replace(/\s+/g, " ").replace(/(^|[.!?]\s+)([a-z])/g, (a, b, c) => b + c.toUpperCase()).trim();
-  const usd = n => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const stop = l => ITEM.test(l) || /^\*{3,}|^-{5,}|serial #|printed by|continued on|^(ser|tag|hrs?|hours|description)\s*#?:/i.test(l) || /^invoice$/i.test(l);
+  const usd = n => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, "");   // $145, $1,015, $16.25
+  const stop = l => ITEM.test(l) || /^\^?\d{3,}-\d{3,}\s+service work\b/i.test(l) || /^\*{3,}|^-{5,}|serial #|printed by|continued on|^(ser|tag|hrs?|hours|description)\s*#?:/i.test(l) || /^invoice$/i.test(l);
   const head = [];
   // the shop and the invoice #
   const shop = shopName || "";
@@ -9646,7 +9649,7 @@ function rcptInvoice(lines, num, money, shopName) {
   // the parts (the line under each item), then the labor
   const parts = [], labor = [];
   items.forEach(it => {
-    const desc = [lines[it.i + 1] || "", lines[it.i + 2] || ""].filter(x => x && !stop(x) && !/^-|^\*|item not returnable/i.test(x));
+    const desc = it.after ? [it.after] : [lines[it.i + 1] || "", lines[it.i + 2] || ""].map(x => x.replace(/^\^?[\w-]*\d[\w-]*\s+(?=[a-z])/i, "")).filter(x => x && !stop(x) && !/^-|^\*|item not returnable/i.test(x));
     // short: the first line, its first two parts ("Kubota gasket, valve cover 4 bolt"; "R32 refrigerant, type hfo"), shop supplies by that name
     let what = (desc[0] || "").replace(/^\^?[\w-]+\s+(?=labor)/i, "");
     what = /miscellaneous hardware|shop supplies/i.test(what) ? "Shop supplies" : nice(what.split(/,\s*/).slice(0, 2).join(", ").replace(/[,\s]+$/, "").slice(0, 40));
@@ -9659,6 +9662,7 @@ function rcptInvoice(lines, num, money, shopName) {
   const tot = re => { let v = null; lines.forEach(l => { if (re.test(l)) { const a = money(l); if (a.length) v = a[a.length - 1]; } }); return v; };
   const sub = tot(/^subtotal\b/i), tax = tot(/^tax\b/i), paid = tot(/amount paid|^total\b|grand total/i);
   const total = isNum(paid) && paid > 0 ? paid : isNum(sub) && isNum(tax) ? Math.round((sub + tax) * 100) / 100 : sub;
+  if (!items.length && !notes.length && !eq.length) return null;
   const sum = isNum(total) ? (isNum(sub) && isNum(tax) && tax > 0 ? `Subtotal ${usd(sub)} + tax ${usd(tax)} = ${usd(total)}` : `Total ${usd(total)}`) : "";
   // the note holds 500 characters: the parts' prices go first, then the found/done lines are cut short, then the last of them
   let priced = true, cut = 0, keep = notes.length;
@@ -33262,7 +33266,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 617;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 618;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
