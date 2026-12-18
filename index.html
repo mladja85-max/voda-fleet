@@ -12642,13 +12642,17 @@ async function calActLoad(sys, job, fresh) {
   calJob.actBusy.delete(k);
   if ($("jobPg")) calJobDraw();
 }
-function calActEl(sys, job, notes) {
+function calActEl(sys, job, notes, est) {
   if (!job || (apiLevel && apiLevel < ACT_API)) return null;
   const k = `${sys}|${job}`, a = calJob.act[k], err = calJob.actErr[k], busy = calJob.actBusy.has(k);
   if (!a && !err && !busy) setTimeout(() => calActLoad(sys, job), 0);
   // Invoice sent: only an invoice actually sent (made, its line items, changed, "not sent yet": under Events)
   const isSent = x => x[3] === "i" && /\b(sent|opened|emailed)\b/i.test(x[2]) && !/\bnot (?:sent|emailed)\b/i.test(x[2]);
-  const list = a && a.ok ? (a.list || []).filter(x => x[3] !== "f").map(x => (x[3] === "i" && !isSent(x) ? [x[0], x[1], x[2], "e"] : x)) : [], kinds = new Set(list.map(x => x[3]));
+  // an estimate (a job made only to dispatch the estimate): ServiceTitan's automatic invoice ($0, not sent) isn't one —
+  // left out; it's "the estimate" that was booked
+  const autoInv = x => est && x[3] === "i" && !isSent(x) && !/\$(?!0\.00\b)\d/.test(x[2]);
+  const list = a && a.ok ? (a.list || []).filter(x => x[3] !== "f" && !autoInv(x)).map(x => (est && x[3] === "e" && /^Booked the job\b/.test(x[2]) ? [x[0], x[1], x[2].replace(/^Booked the job/, "Booked the estimate"), "e"]
+    : x[3] === "i" && !isSent(x) ? [x[0], x[1], x[2], "e"] : x)) : [], kinds = new Set(list.map(x => x[3]));
   // a tab's count: the things, not their events (an invoice sent twice: 1; an estimate made and changed: 1)
   const thingOf = x => (x[3] === "i" ? (/#\s?([\w-]+)/.exec(x[2]) || [])[1] || x[2]
     : x[3] === "s" ? String(x[2]).replace(/^Estimate [a-z]+:\s*/i, "").replace(/\s*(?:·.*|\$[\d,.]+.*)$/, "").trim().toLowerCase() : null);
@@ -12933,7 +12937,7 @@ function calJobDraw() {
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
         EO ? null : bookCard, ...[].concat(work), prod, EO ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
-        EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || ""), d.notes))));
+        EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || ""), d.notes, est))));
   }
   // (Esc: the document's own listener — a photo open over the page closes first, the page stays)
   const pg = h("div", { class: "jobpg hub-ov", id: "jobPg", role: "dialog", "aria-label": `${word} ${num}` }, bar, body);
