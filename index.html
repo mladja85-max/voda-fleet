@@ -12124,7 +12124,9 @@ async function dryOpen2(st) {
 const ACT_API = 268;   // the Google script that reads it (269: files left out, login names, the invoice's status)
 const ACT_KINDS = [["all", "All"], ["e", "Events"], ["i", "Invoice"], ["s", "Estimates"], ["p", "Payments"], ["n", "Notes"]];
 const ACT_ERRS = { history: "job history", assignments: "technicians assigned", appointments: "appointments", invoice: "the invoice", estimates: "estimates", notes: "notes", files: "files (Forms scope)", payments: "payments" };
-/* ---------- A technician's sales on a visit: each add-on checked against the address's past 2 years (both CRMs) ----------
+/** How far back a sale is checked: every visit on record (the server says "all"; an older one said 2 years). */
+const saleSpan = sd => { const y = sd && sd.years; return y === "all" ? "on record" : `in ${y || 2} years`; };
+/* ---------- A technician's sales on a visit: each add-on checked against every visit on record at the address (both CRMs) ----------
    On the invoice: under each line, booked / the same as before / a possible sale (an Admin ticks it and can change the
    amount it counts for). Beside Booked: the technician's sales on the visit, and every visit to the address in 2 years. */
 const SALE_API = 275;
@@ -12194,7 +12196,7 @@ function saleFlagEl(l, sd, z) {
   const words = hand ? [`✓ Sale (added by hand) · was: ${l.flag === "repeat" ? "the same as before" : SALE_WORD[l.flag] || ""}`]
     : l.flag === "repeat" ? ["Not a sale · same as before: ", saleRef(l.ref)]
     : l.flag === "check" ? [`Had ${l.label.toLowerCase()} here before (`, saleRef(l.ref), `) · ${l.areas.length ? "their areas" : "areas"} not listed: check`]
-    : l.flag === "sale" ? [`✓ Possible sale · ${l.areas.length ? `${saleAreas(l.areas)}: ` : ""}no ${l.label.toLowerCase()} here in 2 years${l.ref ? "" : ""}`]
+    : l.flag === "sale" ? [`✓ Possible sale · ${l.areas.length ? `${saleAreas(l.areas)}: ` : ""}no ${l.label.toLowerCase()} here ${saleSpan(sd)}${l.ref ? "" : ""}`]
     : [SALE_WORD[l.flag] || ""];
   // an Admin: the flag of a line that isn't a sale opens a small menu: Add sale (or, once added: Not a sale)
   const menuOk = isAdmin() && ["booked", "more", "repeat"].includes(l.flag) && (!apiLevel || apiLevel >= SALE_ADD_API);
@@ -12243,7 +12245,7 @@ function jpFold(key, id, head, right, body) {
 function salePanelEl(sd, z) {
   const err = calJob.salesErr[z.job], busy = calJob.salesBusy.has(z.job), money = c => lbCash((c || 0) / 100);
   const T = "Sale to check + previous services";
-  if (!sd) return jpFold("sale", "jpSales", T, err ? "not read" : busy ? "reading…" : "", err ? h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${err}` }) : h("p", { class: "loading", text: busy ? "Reading the past 2 years at this address…" : "" }));
+  if (!sd) return jpFold("sale", "jpSales", T, err ? "not read" : busy ? "reading…" : "", err ? h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${err}` }) : h("p", { class: "loading", text: busy ? "Reading every visit on record at this address…" : "" }));
   if (!sd.ok) return jpFold("sale", "jpSales", T, "not read", h("p", { class: "dlg-err", text: `The past visits couldn't be read: ${titanErr(sd)}` }));
   if (sd.skip) return null;   // (Restoration and Repairs: not checked for technicians' sales)
   const L = sd.lines || [], pend = L.filter(l => (l.flag === "sale" || l.flag === "check" || saleByHand(l)) && !(l.kept && l.kept.ok));
