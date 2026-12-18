@@ -1831,6 +1831,7 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .jp-prod-band .jp-prec-bar { margin: 0 0 0 auto; } .jp-prod-band .jp-prec-bar .meta { color: #fff; }
 .jp-prod-band #jpPrecSave { background: #fff; color: #0c447c; border-color: #fff; } .jp-prod-band #jpImport { background: transparent; color: #fff; border-color: #fff; }
 .jp-prod-band .jp-imp-done { color: #fff; }
+.dry-dayfix { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 0; } .dry-dayb { font: inherit; font-size: 12px; padding: 3px 9px; border: 1px solid #c58a00; color: #8a5a00; background: #fff8e6; border-radius: 6px; cursor: pointer; } .dry-dayb:hover { background: #ffefc2; }
 /* the band in one line on a computer: name and day on the left, Save, Import and the last save on the right */
 @media (min-width: 900px) { .jp-prod-band { flex-wrap: nowrap; } .jp-prod-band .jp-h { flex: 0 0 auto; white-space: nowrap; }
   .jp-prod-band .jp-prec-bar { flex-wrap: nowrap; min-width: 0; white-space: nowrap; } .jp-prod-band .jp-prec-bar .btn { flex: 0 0 auto; }
@@ -11732,13 +11733,17 @@ function dryRoomHead(st, rows, room, span) {
 /* ---- the log: every photo's reading (as read, then as fixed) → the table ---- */
 function dryRows(st) {
   const data = st.data, fix = data.fix || {}, raws = {}, list = [];
+  const visitDay = new Map((st.V || []).filter(v => v.job && v.day).map(v => [String(v.job), String(v.day).slice(0, 10)]));
   st.files.forEach(f => {
     const k = jpFileKey(f), text = st.reads[k];
     if (text == null) return;
     const p = dryParse(text, f[5]);
     const fx = fix[k] || {};
     const r = Object.assign({ key: k, f }, p, { kind: fx.kind === "skip" ? "" : fx.kind === "dehu" ? "dehu" : fx.kind === "air" || fx.kind === "out" ? "meter" : p.kind });
-    if (fx.day) { r.day = fx.day; r.dayHow = "fixed"; r.check = r.check.filter(c => !/date/i.test(c)); }
+    // the day on the photo (or the dehumidifier's screen) isn't its visit's: added to the wrong visit, or the date mistyped
+    const vd = visitDay.get(String(f[7] || ""));
+    if (r.kind && vd && r.day && r.day !== vd && (r.dayHow === "photo" || r.dayHow === "screen")) { r.visitDay = vd; r.check.push(`The photo's date (${dryMd(r.day)}) isn't its visit's (${dryMd(vd)})`); }
+    if (fx.day) { r.day = fx.day; r.dayHow = "fixed"; r.visitDay = ""; r.check = r.check.filter(c => !/date/i.test(c)); }
     if (fx.kind === "out") r.room = "Outside";
     if (fx.room) { r.fixedRoom = fx.room; r.check = r.check.filter(c => !/room/i.test(c)); }
     if (r.kind === "meter" && !r.a) r.a = { t: null, rh: null, gpp: null, calc: false };
@@ -11990,6 +11995,9 @@ function dryDraw(force) {
             allRooms.filter(x => x !== r.roomName || r.fixedRoom).map(x => h("option", { value: x, text: x, selected: r.fixedRoom === x })), h("option", { value: "__new", text: "New room…" }))),
         r.kind ? h("small", { class: "dry-vals", text: r.kind === "dehu" ? `In ${vals(r.a) || "–"} · Out ${vals(r.d) || "–"}` : vals(r.a) }) : null,
         r.check.length ? h("small", { class: "dry-warn", text: r.check.join(" · ") }) : null,
+        r.visitDay ? h("div", { class: "dry-dayfix" },
+          h("button", { type: "button", class: "dry-dayb", text: `Keep ${dryMd(r.day)}`, title: "The photo's date is right (added to the wrong visit)", onclick: () => setFix(r, "day", r.day) }),
+          h("button", { type: "button", class: "dry-dayb", text: `Use ${dryMd(r.visitDay)}`, title: "The visit's day is right (the date on the photo is wrong)", onclick: () => setFix(r, "day", r.visitDay) })) : null,
         r.dayHow === "screen" ? h("small", { class: "meta", text: "Day from the dehumidifier's screen" }) : null));
     const withR = rows.list.filter(r => r.kind), noR = rows.list.filter(r => !r.kind);
     const photosEl = jpFold("dryPhotos", "dryPhotos", `Photos with readings · ${withR.length}`, look.length ? h("small", { class: "dry-warn", text: `${look.length} to look at` }) : null,
@@ -33155,7 +33163,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 609;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 610;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
