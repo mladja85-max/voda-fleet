@@ -11567,7 +11567,7 @@ const DRY_MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8
 const DRY_ROOM_W = new Set(("bedroom bedrooms bed master primary guest kids nursery bath bathroom bathrooms powder restroom laundry utility hvac mechanical furnace boiler " +
   "basement kitchen living family dining den office study hall hallway foyer entry entryway closet garage attic crawl crawlspace stair stairs stairway loft mudroom " +
   "pantry sunroom porch rec recreation game media theater storage upper lower main floor level room first second third 1st 2nd 3rd ground upstairs downstairs " +
-  "front back rear left right great bonus outside exterior outdoor outdoors wine gym workshop").split(" "));
+  "front back rear left right great bonus outside exterior outdoor outdoors wine gym workshop open area side").split(" "));
 const DRY_NOISE = /\b(job|inlet|outlet|gpp|setup|hose|drain|cord|press|transport|filter|extech|meter|thermometer|humidity|alarm|mode|zero|moist|cond|irt|pinless|flir|company|apo|instruments|operation|shutdown|circuit|upright|servicing|grain|display|settings|depression|plug|uncoil|fitting|grounded|coil|strap|tray|kink|capacity|humidistat|target|advance)\b/i;
 const DRY_DATE = /(?<![\d/])(\d{1,2})\s?[\/\-.]\s?(\d{1,2})\s?[\/\-.]\s?(\d{4}|\d{2})(?![\d])/;
 /** A day as yyyy-mm-dd (or ""). */
@@ -11678,10 +11678,21 @@ function dryAutoRooms(raws) {
     const bigger = [...groups.keys()].filter(o => o !== k && o.split(" ").includes(k));
     if (bigger.length === 1) { groups.get(bigger[0]).push(...groups.get(k)); groups.delete(k); }
   });
+  // a word mistyped on the photo ("Basaopen Area"): into the room whose words are all in it ("Basement Open Area")
+  const known = w => DRY_ROOM_W.has(w) || DRY_SKIP_W.has(w) || !!DRY_SYN[w] || /^(bed|bath)/.test(w);
+  [...groups.keys()].forEach(k => {
+    if (k === "outside" || !groups.has(k) || k.split(" ").every(known)) return;
+    const letters = k.replace(/ /g, "");
+    const fits = [...groups.keys()].filter(o => o !== k && o !== "outside" && o.split(" ").every(known) && o.split(" ").every(w => w.length >= 3 && letters.includes(w)));
+    const most = Math.max(0, ...fits.map(o => o.split(" ").length)), top = fits.filter(o => o.split(" ").length === most);
+    if (top.length === 1) { groups.get(top[0]).push(...groups.get(k)); groups.delete(k); }
+  });
   const out = {};
   groups.forEach((list, k) => {
     // its name: the one written most often (the same: the shortest, then the first day's)
-    const best = list.map(rk => raws[rk]).sort((a, b) => b.n - a.n || a.name.length - b.name.length || String(a.first).localeCompare(String(b.first)))[0];
+    // (one with a word mistyped on it never names the room when there's one spelled right)
+    const typo = r => (dryRawKey(r.name).split(" ").every(known) ? 0 : 1);
+    const best = list.map(rk => raws[rk]).sort((a, b) => typo(a) - typo(b) || b.n - a.n || a.name.length - b.name.length || String(a.first).localeCompare(String(b.first)))[0];
     const name = k === "outside" ? "Outside" : dryTitle(best.name);
     list.forEach(rk => { out[rk] = name; });
   });
@@ -33144,7 +33155,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 608;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 609;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
