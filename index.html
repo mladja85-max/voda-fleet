@@ -3580,7 +3580,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-steps { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 4px; text-align: center; }
 .jp-step { display: grid; justify-items: center; gap: 3px; color: #9aa0a6; } .jp-step b { font-size: 11px; font-weight: 500; letter-spacing: .02em; text-transform: uppercase; } .jp-step small { font-size: 10.5px; white-space: pre-line; color: #5f6368; }
 .jp-sico { width: 34px; height: 34px; border-radius: 50%; background: #e8eaed; color: #9aa0a6; display: grid; place-items: center; } .jp-sico .ce-ico { width: 16px; height: 16px; }
-.jp-step.on { color: #1d4ed8; } .jp-step.on .jp-sico { background: #1d4ed8; color: #fff; }
+.jp-step a.jp-step-a { color: #1d4ed8; text-decoration: underline; font-weight: 600; } .jp-step.on { color: #1d4ed8; } .jp-step.on .jp-sico { background: #1d4ed8; color: #fff; }
 .jp-step.owed, :root[data-theme="dark"] .jp-step.owed { color: #d93025; } .jp-step.owed .jp-sico, :root[data-theme="dark"] .jp-step.owed .jp-sico { background: #d93025; color: #fff; } .jp-step.owed small { color: #a50e0e; }
 :root[data-theme="dark"] .jp-step.owed small { color: #f28b82; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .jp-step.owed { color: #ee675c; } :root:not([data-theme="light"]) .jp-step.owed .jp-sico { background: #d93025; color: #fff; } :root:not([data-theme="light"]) .jp-step.owed small { color: #f28b82; } }
@@ -12465,7 +12465,11 @@ function calJobDraw() {
       d.sys === "st" && d.custId ? jpHcpOnlyEl(d.custId) : null);
     // the steps of the visit
     const pays = (d.pays && z.inv && d.pays[String(z.inv)]) || [], sentKnown = !!d.sent && !!z.inv, sent = sentKnown && !!d.sent[String(z.inv)];
-    const step = (ico, label, sub, on, cls) => h("div", { class: "jp-step" + (on ? " on" : "") + (cls ? ` ${cls}` : "") }, h("i", { class: "jp-sico" }, calIco(ico)), h("b", { text: label }), h("small", { text: sub || "" }));
+    const step = (ico, label, sub, on, cls) => h("div", { class: "jp-step" + (on ? " on" : "") + (cls ? ` ${cls}` : "") }, h("i", { class: "jp-sico" }, calIco(ico)), h("b", { text: label }),
+      typeof sub === "string" || sub == null ? h("small", { text: sub || "" }) : h("small", null, ...sub));
+    // the invoice's number: a link to it in the CRM (as the Invoice card's)
+    const invLink = () => h("a", { class: "jp-step-a", id: "jpStepInv", href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer",
+      title: `Open the invoice in ${z.sys === "hc" ? "Housecall Pro" : "ServiceTitan"}`, text: `#${z.invNum}` });
     const EO = est && d.estOnly ? d.estOnly : null;   // an estimate by itself (made at the address, no visit): its own steps
     const eoHow = EO ? (d.options || []).map(o => o.how || "") : [];
     const steps = EO ? h("div", { class: "jp-card jp-steps", id: "jpSteps" },
@@ -12478,7 +12482,7 @@ function calJobDraw() {
       step("n", "Finish", z.done ? z.done + (z.on ? ` · ${findVisitTime(z.on)}` : "") : "", !!z.done),
       // an estimate: sent to the client or not (as the Calendar's Estimates not sent tells it), blue once sent
       est && d.estSent !== undefined ? h("div", { id: "jpEstStep", style: "display:contents" }, step("d", "Estimate", `#${num || "–"}\n${d.estSent === "y" ? `sent${d.estHow && d.estHow !== "marked sent" ? ` · ${d.estHow}` : ""}` : d.estSent === "n" ? "not sent" : "not known yet"}`, d.estSent === "y", d.estSent === "n" ? "notsent" : "")) : null,
-      est ? null : step("d", "Invoice", z.invNum ? `#${z.invNum}${sentKnown ? (sent ? "\nsent" : "\nnot sent") : ""}` : "", !!z.inv && (!sentKnown || sent)),
+      est ? null : step("d", "Invoice", z.invNum ? (z.inv ? [invLink(), sentKnown ? (sent ? "\nsent" : "\nnot sent") : ""] : `#${z.invNum}${sentKnown ? (sent ? "\nsent" : "\nnot sent") : ""}`) : "", !!z.inv && (!sentKnown || sent)),
       est ? null : step("a", "Pay", z.inv ? (jpDueLater(z) ? `${money(z.due)}\n${jpLaterWord(z)}` : z.due > 0 ? `Due ${money(z.due)}` : z.cents ? ["Paid", pays.length ? `${pays[pays.length - 1][0]} · ${pays[pays.length - 1][2] ? lbDayText(pays[pays.length - 1][2]) : ""}` : ""].filter(Boolean).join("\n") : "") : "", !!(z.inv && z.cents && !z.due), z.inv && jpDueNow(z) ? "owed" : ""));   // Pay: blue when paid in full, red while money is due (as Payments)
     // how it was paid: each payment's way (Zelle, Credit Card, Check…), amount, day, its reference (never a card or account #)
     // paid in full: blue; money still due: red; no invoice (or nothing to pay): as it was
@@ -33176,7 +33180,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 614;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 615;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
