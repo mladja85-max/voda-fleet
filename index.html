@@ -761,6 +761,10 @@ td.dry-miss { background: #fff4e5; }
 .dry-groups { display: flex; flex-direction: column; gap: 10px; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
+.jp-ins { display: grid; gap: 6px; padding: 4px 2px; }
+.jp-ins-r { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: baseline; }
+.jp-ins-src { margin-top: 6px; }
+@media (max-width: 560px) { .jp-ins-r { grid-template-columns: 100px 1fr; } }
 .bdm-flag { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; vertical-align: 1px; }
 .bdm-flag.lost { background: #fde8e8; color: #b42318; } .bdm-flag.hot { background: #fff1db; color: #b54708; }
 .bdm-who, .bdm-kinds, .bdm-fromnote { display: block; color: var(--muted); font-size: 11.5px; }
@@ -12432,7 +12436,56 @@ async function dryOpen2(st) {
 /** The job page's Activity: everything that happened on the job, newest first (ServiceTitan's History as near as its API
  *  has it; Housecall Pro: what its API has). Read when the page opens; tabs by kind. */
 const ACT_API = 268;   // the Google script that reads it (269: files left out, login names, the invoice's status)
-const ACT_KINDS = [["all", "All"], ["e", "Events"], ["i", "Invoice"], ["s", "Estimates"], ["p", "Payments"], ["n", "Notes"]];
+// (a tab shows only when it has something: Calls and Texts once the job's calls and texts are read)
+const ACT_KINDS = [["all", "All"], ["n", "Notes"], ["ins", "Insurance info"], ["p", "Payments"], ["i", "Invoice sent"], ["c", "Calls"], ["t", "Texts"], ["s", "Estimates"], ["e", "Events"]];
+/* ---- Insurance info: read from the job's notes that talk about insurance (a claim, a carrier, an adjuster): the carrier,
+   claim #, policy #, the adjuster, phones (office, cell, fax, ext.), email, address, website, date of loss, deductible.
+   Read here, nothing sent anywhere; each with the note it came from. ---- */
+const INS_WORDS = /\b(insurance|insurer|carrier|claim|adjuster|adjustor|policy|deductible|date of loss|underwriter)\b/i;
+const INS_CARRIERS = ["State Farm", "Allstate", "USAA", "Liberty Mutual", "Nationwide", "Travelers", "Erie", "Progressive", "Farmers", "GEICO", "Chubb", "Mutual Benefit Group", "Amica",
+  "The Hartford", "Hartford", "Encompass", "Lemonade", "Assurant", "Homesite", "MetLife", "Safeco", "Kemper", "Cincinnati", "Selective", "Penn National", "Harford Mutual", "Hanover",
+  "American Family", "Auto-Owners", "Westfield", "Erie Insurance", "Frederick Mutual", "Donegal", "Plymouth Rock", "Universal Property", "Openly", "Kin", "Hippo", "Branch", "Foremost", "Stillwater"];
+function jpInsurance(notes) {
+  const src = (notes || []).filter(n => n && n[2] && INS_WORDS.test(n[2]));
+  if (!src.length) return null;
+  const f = { carrier: "", claim: "", policy: "", adjuster: "", title: "", phones: [], email: "", address: "", web: "", loss: "", deductible: "", from: src.map(n => n[1]).filter(Boolean) };
+  const val = s => String(s || "").replace(/\s+/g, " ").trim().replace(/[.,;]+$/, "");
+  src.forEach(([, , t0]) => {
+    const t = String(t0).replace(/\r/g, "");
+    let m;
+    if (!f.carrier && (m = /\b(?:[Ii]nsurance(?: [Cc]ompany| [Cc]arrier)?|[Cc]arrier|[Ii]nsurer)\s*(?:is|:|-|was)\s*([A-Z][\w&'-]*(?:[ \t]+(?:of|&|[A-Z][\w&'-]*)){0,4})/.exec(t))) f.carrier = val(m[1]);
+    if (!f.carrier) { const c = INS_CARRIERS.find(c => new RegExp(`\\b${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(t)); if (c) f.carrier = c; }
+    if (!f.claim && (m = /\bclaim\s*(?:number|no\.?|num|#)\s*(?:is|:|-)?\s*#?\s*([A-Z0-9][A-Z0-9-]*(?:\s[0-9][0-9-]*)?)/i.exec(t))) f.claim = val(m[1]);
+    if (!f.policy && (m = /\bpolicy\s*(?:number|no\.?|num|#)\s*(?:is|:|-)?\s*#?\s*([A-Z0-9][A-Z0-9-]*(?:\s[0-9][0-9-]*)?)/i.exec(t))) f.policy = val(m[1]);
+    if (!f.adjuster && (m = /\b(?:[Dd]esk |[Ff]ield |[Ii]ndependent )?(?:[Aa]djuster|[Aa]djustor|[Cc]laims? [Rr]ep(?:resentative)?)(?:'s name)?\s*(?:is|:|-|name is)?\s*([A-Z][a-z]+(?:[ \t][A-Z]\.)?[ \t][A-Z][a-z'-]+)/.exec(t))) f.adjuster = val(m[1]);
+    if (!f.title && (m = /\b(Claims? Representative|Desk Adjuster|Field Adjuster|Independent Adjuster|Adjuster|Claims? Specialist|Claims? Examiner)(?![a-z])/.exec(t))) f.title = m[1];
+    const pre = /(?:^|[\s(|,;])(O|C|M|F|P|T|D|Office|Cell|Mobile|Fax|Phone|Direct|Main|Toll[- ]free)?\s*[:.]?\s*(\(?\d{3}\)?[-.\s]?\d{3}[-.\s]\d{4})(?:\s*(?:ext\.?|x)\s*(\d{1,6}))?/gi;
+    while ((m = pre.exec(t))) {
+      const kind = ({ o: "Office", c: "Cell", m: "Cell", mobile: "Cell", cell: "Cell", f: "Fax", fax: "Fax", d: "Direct", direct: "Direct", main: "Main" })[String(m[1] || "").toLowerCase()] || (m[1] ? val(m[1]) : "Phone");
+      const n = m[2].replace(/\D/g, ""), num = `(${n.slice(0, 3)}) ${n.slice(3, 6)}-${n.slice(6)}`;
+      if (!f.phones.some(p => p.num === num && p.ext === (m[3] || ""))) f.phones.push({ kind, num, ext: m[3] || "" });
+    }
+    if (!f.email && (m = /(?:mailto:)?([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/i.exec(t))) f.email = m[1];
+    if (!f.web && (m = /\b((?:https?:\/\/)?www\.[\w-]+(?:\.[\w-]+)+[^\s)]*)/i.exec(t))) f.web = m[1].replace(/^https?:\/\//, "");
+    if (!f.address && (m = /(?:^|\|)[ \t]*(\d{1,6}[ \t]+[A-Za-z0-9.' ]+?(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Way|Court|Ct|Pike|Parkway|Pkwy)\b[^\n]{0,80}?\b[A-Z]{2}[ \t]+\d{5}(?:-\d{4})?)/m.exec(t))) f.address = val(m[1]);
+    if (!f.address && (m = /((?:P\.?\s?O\.?\s?Box\s+\d+)[^\n]{0,60}?\b[A-Z]{2}\s+\d{5})/i.exec(t))) f.address = val(m[1]);
+    if (!f.loss && (m = /\b(?:date of loss|DOL|loss date)\s*(?:is|:|-|was)?\s*(\d{1,2}\/\d{1,2}\/\d{2,4}|[A-Z][a-z]+\.? \d{1,2},? \d{4})/i.exec(t))) f.loss = m[1];
+    if (!f.deductible && (m = /\bdeductible\s*(?:is|of|:|-|was)?\s*(\$\s?[\d,]+(?:\.\d{2})?)/i.exec(t))) f.deductible = m[1].replace(/\s/g, "");
+  });
+  const any = f.carrier || f.claim || f.policy || f.adjuster || f.phones.length || f.email;
+  return any ? f : null;
+}
+function jpInsEl(f) {
+  const tel = p => h("a", { href: `tel:${p.num.replace(/\D/g, "")}${p.ext ? `,${p.ext}` : ""}`, text: `${p.num}${p.ext ? ` ext. ${p.ext}` : ""}` });
+  const row = (k, v) => (v ? h("div", { class: "jp-ins-r" }, h("span", { class: "meta", text: k }), typeof v === "string" ? h("b", { text: v }) : v) : null);
+  return h("div", { class: "jp-ins", id: "jpIns" },
+    row("Carrier", f.carrier), row("Claim #", f.claim), row("Policy #", f.policy),
+    row(f.title || "Adjuster", f.adjuster), row("Date of loss", f.loss), row("Deductible", f.deductible),
+    f.phones.map(p => row(p.kind, tel(p))),
+    row("Email", f.email ? h("a", { href: `mailto:${f.email}`, text: f.email }) : null),
+    row("Address", f.address), row("Website", f.web ? h("a", { href: `https://${f.web}`, target: "_blank", rel: "noopener noreferrer", text: f.web }) : null),
+    h("p", { class: "meta jp-ins-src", text: "Read from the job's notes that talk about insurance: check it against the claim's papers." }));
+}
 const ACT_ERRS = { history: "job history", assignments: "technicians assigned", appointments: "appointments", invoice: "the invoice", estimates: "estimates", notes: "notes", files: "files (Forms scope)", payments: "payments" };
 /** How far back a sale is checked: every visit on record (the server says "all"; an older one said 2 years). */
 const saleSpan = sd => { const y = sd && sd.years; return y === "all" ? "on record" : `in ${y || 2} years`; };
@@ -12589,11 +12642,14 @@ async function calActLoad(sys, job, fresh) {
   calJob.actBusy.delete(k);
   if ($("jobPg")) calJobDraw();
 }
-function calActEl(sys, job) {
+function calActEl(sys, job, notes) {
   if (!job || (apiLevel && apiLevel < ACT_API)) return null;
   const k = `${sys}|${job}`, a = calJob.act[k], err = calJob.actErr[k], busy = calJob.actBusy.has(k);
   if (!a && !err && !busy) setTimeout(() => calActLoad(sys, job), 0);
   const list = a && a.ok ? (a.list || []).filter(x => x[3] !== "f") : [], kinds = new Set(list.map(x => x[3]));
+  // Insurance info: from the job's private notes (whole), else the notes in its Activity
+  const ins = jpInsurance((notes || []).length ? notes.map(n => [n[0], n[1], n[2]]) : list.filter(x => x[3] === "n").map(x => [x[1], x[0], String(x[2]).replace(/^Note:\s*/, "")]));
+  if (ins) kinds.add("ins");
   const on = kinds.has(calJob.actKind) ? calJob.actKind : "all", shown = on === "all" ? list : list.filter(x => x[3] === on);
   const when = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${fmtTime(d)}`; };
   const seen = a && a.seen && a.seen.history;
@@ -12602,11 +12658,12 @@ function calActEl(sys, job) {
       h("button", { class: "btn small", type: "button", id: "jpActAgain", disabled: busy, onclick: () => calActLoad(sys, job, true) }, busy ? "Reading…" : "Read again")),
     list.length ? h("div", { class: "jp-act-tabs", role: "tablist" }, ACT_KINDS.filter(([kk]) => kk === "all" || kinds.has(kk)).map(([kk, label]) =>
       h("button", { type: "button", role: "tab", class: "jp-act-tab", "data-k": kk, "aria-selected": String(on === kk), onclick: () => { calJob.actKind = kk; calJobDraw(); } },
-        `${label} (${kk === "all" ? list.length : list.filter(x => x[3] === kk).length})`))) : null,
+        kk === "ins" ? label : `${label} (${kk === "all" ? list.length : list.filter(x => x[3] === kk).length})`))) : null,
     !a && !err ? h("p", { class: "loading", text: "Reading everything that happened on this job…" })
       : err ? h("p", { class: "dlg-err", text: err })
       : !a.ok ? h("p", { class: "dlg-err", text: `It couldn't be read: ${titanErr(a)}` })
       : !list.length ? h("p", { class: "meta", text: "Nothing yet." })
+      : on === "ins" ? jpInsEl(ins)
       : h("ol", { class: "jp-act-list", id: "jpActList" }, shown.map(x => h("li", { class: `jp-act-i k-${x[3]}` },
           h("span", { class: "jp-act-av", "aria-hidden": "true", text: x[1] ? x[1].split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase() : "·" }),
           h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }))))),
@@ -12870,7 +12927,7 @@ function calJobDraw() {
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
         EO ? null : bookCard, ...[].concat(work), prod, EO ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
-        EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || "")))));
+        EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || ""), d.notes))));
   }
   // (Esc: the document's own listener — a photo open over the page closes first, the page stays)
   const pg = h("div", { class: "jobpg hub-ov", id: "jobPg", role: "dialog", "aria-label": `${word} ${num}` }, bar, body);
@@ -33661,7 +33718,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 633;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 634;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
