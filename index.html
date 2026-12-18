@@ -11652,6 +11652,9 @@ function dryParse(text, fileDay) {
     if (v.rh != null && !(v.rh >= 0 && v.rh <= 100)) v.rh = null;
     if (v.gpp != null && !(v.gpp >= 1 && v.gpp <= 200)) v.gpp = null;
     if (v.gpp == null && v.t != null && v.rh != null) { v.gpp = dryGpp(v.t, v.rh); v.calc = true; }
+    // a meter with no numbers read (most often the material moisture, pins in a wall or baseboard): not a room air
+    // reading; one that's room air is typed in the table (or set to "Room air (meter)" on its card)
+    if (v.t == null && v.rh == null && v.gpp == null) { out.kind = ""; return out; }
     out.a = v;
     if (v.t == null || v.rh == null || v.gpp == null) out.check.push(v.t == null && v.rh == null && v.gpp == null ? "The meter's numbers couldn't be read" : "Some numbers couldn't be read");
   }
@@ -11761,7 +11764,7 @@ function dryTable(st, rows) {
   rows.list.forEach(r => {
     if (!r.kind || !r.day) return;
     [["a", r.a], ["d", r.kind === "dehu" ? r.d : null]].forEach(([t, v]) => {
-      if (!v) return;
+      if (!v || (v.t == null && v.rh == null && v.gpp == null)) return;   // no numbers: its photo isn't under a cell
       const k = `${r.day}|${r.roomName}|${t}`;
       if (!by.has(k)) by.set(k, []);
       by.get(k).push(Object.assign({ r }, v));
@@ -33163,7 +33166,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 610;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 611;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
