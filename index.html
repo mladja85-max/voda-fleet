@@ -11699,6 +11699,27 @@ const DRY_DATE = /(?<![\d/])(\d{1,2})\s?[\/\-.]\s?(\d{1,2})\s?[\/\-.]\s?(\d{4}|\
 /** A day as yyyy-mm-dd (or ""). */
 const dryYmd = (y, m, dd) => (m >= 1 && m <= 12 && dd >= 1 && dd <= 31 && y > 2000 && y < 2100 ? `${y}-${String(m).padStart(2, "0")}-${String(dd).padStart(2, "0")}` : "");
 const dryNum = s => { const n = Number(String(s).replace(",", ".")); return isFinite(n) ? n : null; };
+/** A handheld meter's numbers in a photo's text: { rh: [], gpp: [], t: [] }. RH and GPP by the label next to each
+ *  (the label above the number first: "RH%" / "GPP" on its screen), °F by its "°F"; a date, a model number: not. */
+function dryMeterNums(raw) {
+  const nums = [], labs = [], out = { rh: [], gpp: [], t: [] };
+  const nre = /(?<![\w.,\/-])(\d{1,3}(?:[.,]\d)?)(?![\d\/]|[.,]\d)(\s*°?\s*[FfE](?![a-z])|\s*°)?/g, lre = /RH\s*%|\bGPP\b/gi;
+  let x;
+  while ((x = lre.exec(raw))) labs.push({ k: /gpp/i.test(x[0]) ? "gpp" : "rh", at: x.index, end: x.index + x[0].length });
+  while ((x = nre.exec(raw))) nums.push({ v: dryNum(x[1]), dec: /[.,]/.test(x[1]), deg: !!x[2], at: x.index, end: x.index + x[1].length });
+  nums.forEach((n, i) => {
+    if (n.deg) { if (n.dec && n.v >= 32 && n.v <= 140) out.t.push(n.v); return; }
+    // its label: just before it (nothing else between), else just after it
+    const prevN = i ? nums[i - 1].end : -1, nextN = i < nums.length - 1 ? nums[i + 1].at : Infinity;
+    const before = labs.filter(l => l.end <= n.at && l.at > prevN && n.at - l.end <= 14).pop();
+    const after = before ? null : labs.find(l => l.at >= n.end && l.at < nextN && l.at - n.end <= 14);
+    const l = before || after;
+    if (!l) return;
+    if (l.k === "rh" && n.dec && n.v >= 1 && n.v <= 100) out.rh.push(n.v);
+    if (l.k === "gpp" && (n.dec || n.v >= 100) && n.v >= 1 && n.v <= 200) out.gpp.push(n.v);
+  });
+  return out;
+}
 /** What a photo's text says: { day, dayHow ("photo" written on it, "screen" the dehumidifier's, "added" when it was
  *  added), room (as written), kind ("dehu", "meter" or ""), a: the room's air { t, rh, gpp, calc }, d: the
  *  dehumidifier's (Outlet), check: [why to look at it] }. fileDay: when the photo was added (yyyy-mm-dd). */
@@ -11768,20 +11789,42 @@ function dryParse(text, fileDay) {
     }
   } else if (meter) {
     out.kind = "meter";
-    const dec = "(\\d{1,3}[.,]\\d)";
-    const rh = new RegExp(`${dec}\\s*(?:\\n\\s*)?RH\\s*%|RH\\s*%?\\s*(?:\\n\\s*)?${dec}`, "i").exec(raw);
-    const gp = new RegExp(`GPP\\s*(?:\\n\\s*)?${dec}|${dec}\\s*(?:\\n\\s*)?GPP`, "i").exec(raw);
-    const tt = new RegExp(`${dec}\\s*°?\\s*F\\b`).exec(raw);
-    const v = { t: tt ? dryNum(tt[1]) : null, rh: rh ? dryNum(rh[1] || rh[2]) : null, gpp: gp ? dryNum(gp[1] || gp[2]) : null, calc: false };
-    if (v.t != null && !(v.t >= 0 && v.t <= 140)) v.t = null;
-    if (v.rh != null && !(v.rh >= 0 && v.rh <= 100)) v.rh = null;
-    if (v.gpp != null && !(v.gpp >= 1 && v.gpp <= 200)) v.gpp = null;
-    if (v.gpp == null && v.t != null && v.rh != null) { v.gpp = dryGpp(v.t, v.rh); v.calc = true; }
-    // a meter with no numbers read (most often the material moisture, pins in a wall or baseboard): not a room air
-    // reading; one that's room air is typed in the table (or set to "Room air (meter)" on its card)
-    if (v.t == null && v.rh == null && v.gpp == null) { out.kind = ""; return out; }
-    out.a = v;
-    if (v.t == null || v.rh == null || v.gpp == null) out.check.push(v.t == null && v.rh == null && v.gpp == null ? "The meter's numbers couldn't be read" : "Some numbers couldn't be read");
+    // the handheld meter's numbers, wherever the OCR put them: RH (its "RH%" label next to it), GPP (its "GPP" label;
+    // 100 and over: no decimal) and °F (the small number). A 4-photo collage at a dehumidifier (2 RH or 2 GPP, "DEHU" on
+    // it, or its °F far apart): the room's air (top row) has the higher RH and GPP and the cooler °F; the dehumidifier's
+    // (bottom row) the lower and the hotter: Ambient and Dehumidifiers. T: the RH photo's (the lower of each pair).
+    const v = dryMeterNums(raw);
+    const air = x => (x.t != null || x.rh != null || x.gpp != null ? x : null);
+    const fill = x => { if (x.gpp == null && x.t != null && x.rh != null) { x.gpp = dryGpp(x.t, x.rh); x.calc = x.gpp != null; } return x; };
+    const ts = v.t.slice().sort((p, q) => p - q);
+    let cut = -1;
+    for (let i = 1; i < ts.length; i++) if (ts[i] - ts[i - 1] >= 5 && (cut < 0 || ts[i] - ts[i - 1] > ts[cut] - ts[cut - 1])) cut = i;
+    const pair = v.rh.length >= 2 || v.gpp.length >= 2 || /\bdehu/i.test(raw) || cut > 0;
+    if (!v.rh.length && !v.gpp.length) { out.kind = ""; return out; }   // a °F alone (the material moisture, INT/REL MOIST): not the air
+    if (!pair) {
+      const x = fill({ t: ts.length ? ts[0] : null, rh: v.rh.length ? v.rh[0] : null, gpp: v.gpp.length ? v.gpp[0] : null, calc: false });
+      out.a = x;
+      if (x.t == null || x.rh == null || x.gpp == null) out.check.push("Some numbers couldn't be read");
+    } else {
+      out.kind = "dehu";
+      const A = { t: null, rh: null, gpp: null, calc: false }, D = { t: null, rh: null, gpp: null, calc: false }, lone = [];
+      if (cut > 0) { A.t = ts[0]; D.t = ts[cut]; } else if (ts.length) lone.push(["t", ts[0]]);
+      for (const f of ["rh", "gpp"]) {
+        const l = v[f].slice().sort((p, q) => q - p);
+        if (l.length >= 2) { A[f] = l[0]; D[f] = l[l.length - 1]; } else if (l.length) lone.push([f, l[0]]);
+      }
+      // one number of a pair read: where it fits (its side's GPP from °F and RH), else left for typing
+      for (const [f, n] of lone) {
+        const fit = S => { const x = Object.assign({}, S, { [f]: n }); return x.t != null && x.rh != null && x.gpp != null ? Math.abs(dryGpp(x.t, x.rh) - x.gpp) : null; };
+        const fa = fit(A), fd = fit(D);
+        if (fa != null && fd != null && Math.abs(fa - fd) >= 3) (fa < fd ? A : D)[f] = n;
+        else if (fa != null && fd == null && fa <= 4) A[f] = n;
+        else if (fd != null && fa == null && fd <= 4) D[f] = n;
+      }
+      out.a = air(fill(A)); out.d = air(fill(D));
+      if (!out.a && !out.d) { out.a = A; out.d = D; }
+      if ([A, D].some(x => x.t == null || x.rh == null || x.gpp == null)) out.check.push("Some numbers couldn't be read");
+    }
   }
   if (out.kind && !out.room) out.check.push("No room written on the photo");
   return out;
@@ -33506,7 +33549,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 627;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 628;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
