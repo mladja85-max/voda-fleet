@@ -13378,6 +13378,15 @@ async function findOpen(g, fresh) {
 }
 const findHcUrl = (kind, id) => `${HCP_WEB}${kind}/${encodeURIComponent(id)}`;
 /** Where a line opens: Housecall Pro's job (its invoice) or estimate; ServiceTitan's invoice or estimate. */
+/** A client's invoice → its job page (the Calendar's: the invoice, visits, files, payments, Production): a ServiceTitan
+ *  invoice by its job, a Housecall Pro one by its job (its id). Whoever has the Calendar; else null (the invoice shown here). */
+function findJobEv(x, g) {
+  if (!calCan() || !x) return null;
+  const who = (g && ((g.hc && g.hc.name) || (g.st && g.st.name))) || "", num = String(x[2] || "");
+  if (x[0] === "st") return /^\d{1,15}$/.test(String(x[8] || "")) ? ["st", "", String(x[8]), "", "", "", who, "", [], "", "j", "", num] : null;
+  return x[0] === "hc" && /^[\w-]{1,40}$/.test(String(x[1] || "")) ? ["hc", String(x[1]), String(x[1]), "", "", "", who, "", [], "", "j", "", num] : null;
+}
+function findJobOpen(x, g) { const e = findJobEv(x, g); if (e) calJobOpen(e); }
 function findLink(kind, row, text) {
   const [sys, id] = row;
   // a Housecall Pro estimate opens by one of its options (est_…): its own id (csr_…) opens a blank page
@@ -13488,7 +13497,8 @@ function findClientEl(g) {
     h("tbody", null, inv.map(x => h("tr", { "data-sys": x[0], "data-id": x[1] },
       h("td", { text: x[3] ? lbDayText(x[3]) + (x[3].slice(0, 4) !== lbToday().slice(0, 4) ? `, ${x[3].slice(0, 4)}` : "") : "–" }),
       h("td", null, findSysEl(x[0]), " ", !apiLevel || apiLevel >= FIND_INV_API
-          ? [h("button", { type: "button", class: "find-inv-open", title: "See it here, with its line items", onclick: () => findInvOpen(x), onmouseenter: () => findPrefetch("i", x), onmouseleave: () => findStopAhead("i", x) }, `#${x[2] || "–"}`), " ", findLink("inv", x, "")]
+          ? [findJobEv(x, g) ? h("button", { type: "button", class: "find-inv-open", title: "Its job page here in VODA Hub (as the Calendar opens it)", onclick: () => findJobOpen(x, g) }, `#${x[2] || "–"}`)
+              : h("button", { type: "button", class: "find-inv-open", title: "See it here, with its line items", onclick: () => findInvOpen(x), onmouseenter: () => findPrefetch("i", x), onmouseleave: () => findStopAhead("i", x) }, `#${x[2] || "–"}`), " ", findLink("inv", x, "")]
           : findLink("inv", x, `#${x[2] || "–"}`), x[6] ? (findVisitCls(x[6]) === "ok" ? h("span", { class: "fv-dot ok find-stdot", title: x[6] }) : h("small", { class: "meta", text: ` ${x[6]}` })) : null),
       h("td", { class: "ph-no find-what", text: x[7] || "", title: x[7] || null }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
       x.nyet ? h("td", { class: "n meta find-nyet", title: "Not invoiced yet (a visit still to come, or canceled): not counted in what's owed, as in Housecall Pro and Accounts receivable", text: `${money(x.nyet)} not yet` })
@@ -33422,7 +33432,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 622;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 623;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
