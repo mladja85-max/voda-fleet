@@ -9559,7 +9559,8 @@ function rcptParse(text, today) {
   const money = s => (String(s).match(/\$\s?\d{1,3}(?:,\d{3})*\.\d{2}\b|\$\s?\d+\.\d{2}\b|\b\d{1,3}(?:,\d{3})*\.\d{2}\b|\b\d+\.\d{2}\b/g) || []).map(num);
   const totalOf = re => { let v = null;
     lines.forEach((l, i) => { if (!re.test(l) || /sub\s*-?\s*total|\btax|discount|saving|labor total|parts total|total (labor|parts)/i.test(l)) return;
-      const a = money(l), b = a.length ? a : money(lines[i + 1] || "").slice(0, 1); if (b.length) v = b[b.length - 1]; });
+      const a = money(l), b = a.length ? a : money(lines[i + 1] || "").slice(0, 1);
+      if (b.length && (b[b.length - 1] > 0 || v === null)) v = b[b.length - 1]; });   // paid in full: "Amount Due 0.00" after the amount paid isn't the cost
     return v; };
   out.total = totalOf(/grand total|total due|amount due|balance due|invoice total|total amount|amount paid|total paid|total charge/i);
   if (out.total === null) out.total = totalOf(/\btotal\b/i);
@@ -9598,7 +9599,78 @@ function rcptParse(text, today) {
   out.oil = out.types.includes("Oil change");
   out.tm = out.types.some(k => /^TM /.test(k));
   out.pay = rcptPay(raw, out.date);
+  // a TM service named on it ("100 HOUR SERVICE COMPLETED"): its level; the oil change then is the truckmount's
+  const lv = raw.match(/\b(\d{2,4})[\s-]*(?:hour|hr)s?\s+service\b/i);
+  out.tmLevel = lv ? Number(lv[1]) : 0;
+  if (out.tmLevel || /service work truck ?mount|truck ?mount/i.test(raw)) { out.tm = true; out.oil = false; out.types = out.types.filter(k => k !== "Oil change"); if (!out.types.some(k => /^TM /.test(k))) out.types.unshift("TM service"); }
+  // equipment, not the truck (a dehumidifier, an air mover…)
+  out.equip = /service work small equip|dehumidif|\bLGR\b|air mover|air scrubber|\bdryer\b/i.test(raw) && !/truck ?mount/i.test(raw);
+  const inv = rcptInvoice(lines, num, money, out.shop);
+  if (inv) { out.summary = inv.summary; out.other = inv.other; if (out.tm && inv.other && !out.types.includes("TM repair")) out.types.push("TM repair"); }
   return out;
+}
+/** A shop's itemized invoice (qty, part #, unit price, amount per line; the work written under it, as a supply house's):
+ *  a short write-up for the note and what was replaced; null when it isn't laid out that way.
+ *  "Made Supply Co · invoice S1111111.002 / APEX 570 (SN 9999) / • 100 hour service completed, oil change and full diagnostic / … / Total $1,286.23" */
+function rcptInvoice(lines, num, money, shopName) {
+  const ITEM = /^(\d+(?:\.\d+)?)\s*([a-z]{1,3})\s+\d+(?:\.\d+)?\s*[a-z]{1,3}\s+(?:\^?[\w-]+|N\/A)\s+T?\s*([\d,]+\.\d+)\/([a-z]{1,3})\s+([\d,]+\.\d{2})$/i;
+  const items = [];
+  lines.forEach((l, i) => { const m = l.match(ITEM); if (m) items.push({ i, qty: num(m[1]), unit: m[4].toLowerCase(), price: num(m[3]), ext: num(m[5]) }); });
+  if (!items.length) return null;
+  const nice = x => x.toLowerCase().replace(/\s+/g, " ").replace(/(^|[.!?]\s+)([a-z])/g, (a, b, c) => b + c.toUpperCase()).trim();
+  const usd = n => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const stop = l => ITEM.test(l) || /^\*{3,}|^-{5,}|serial #|printed by|continued on|^(ser|tag|hrs?|hours|description)\s*#?:/i.test(l) || /^invoice$/i.test(l);
+  const head = [];
+  // the shop and the invoice #
+  const shop = shopName || "";
+  let invNo = "";
+  lines.forEach((l, i) => { if (!invNo && /invoice (number|no\b|#)/i.test(l)) { const m = lines.slice(i, i + 3).join(" ").match(/\b[A-Z]{0,3}\d{5,}(?:[.-]\d{1,4})?\b(?![/.-]\d)/); if (m) invNo = m[0]; } });
+  if (shop || invNo) head.push([shop, invNo ? `invoice ${invNo}` : ""].filter(Boolean).join(" · "));
+  // the equipment: DESCRIPTION: APEX 570 / SER#:9999 (each one on it, once)
+  const eq = [];
+  lines.forEach((l, i) => { const d = l.match(/^description:\s*(.+)$/i); if (!d) return;
+    const sn = (lines.slice(i + 1, i + 4).join(" ").match(/ser\s*#\s*:?\s*([\w-]+)/i) || [])[1], tag = (lines.slice(i + 1, i + 6).join(" ").match(/tag\s*#\s*:?\s*([\w-]+)/i) || [])[1];
+    eq.push(`${d[1].trim()}${sn || tag ? ` (${[sn ? `SN ${sn}` : "", tag ? `tag ${tag}` : ""].filter(Boolean).join(", ")})` : ""}`); });
+  if (eq.length) head.push([...new Set(eq)].join(" · "));
+  // what was found and done: the "-" lines and DIAGNOSTIC: (with the lines they run on to)
+  const notes = [];
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i], d = l.match(/^(?:-\s*|diagnostic:\s*)(.+)$/i);
+    if (!d || /^-{3,}/.test(l)) continue;
+    let t = d[1];
+    while (lines[i + 1] && !/^-|^diagnostic:/i.test(lines[i + 1]) && !stop(lines[i + 1]) && !/^\d/.test(lines[i + 1]) && t.length < 200) t += " " + lines[++i];
+    if (/^\d+(\.\d+)?\s*hrs?\b/i.test(t)) continue;   // the labor's split ("-4.5HR REPLACE WATER PUMP"): under Labor
+    t = t.replace(/\bduring diagnostic the following issues were found:?/i, "").replace(/\bcx stated (the )?(machine|unit) is\s*/gi, "").replace(/\b[A-Z]\d{6,}\.\d{3}\b\s*/g, "");
+    if (t.trim()) notes.push(nice(t.replace(/\s*[.;,:]+\s*$/, "")));
+  }
+  // the parts (the line under each item), then the labor
+  const parts = [], labor = [];
+  items.forEach(it => {
+    const desc = [lines[it.i + 1] || "", lines[it.i + 2] || ""].filter(x => x && !stop(x) && !/^-|^\*|item not returnable/i.test(x));
+    // short: the first line, its first two parts ("Kubota gasket, valve cover 4 bolt"; "R32 refrigerant, type hfo"), shop supplies by that name
+    let what = (desc[0] || "").replace(/^\^?[\w-]+\s+(?=labor)/i, "");
+    what = /miscellaneous hardware|shop supplies/i.test(what) ? "Shop supplies" : nice(what.split(/,\s*/).slice(0, 2).join(", ").replace(/[,\s]+$/, "").slice(0, 40));
+    if (it.unit === "hr" || /labor/i.test(what)) {
+      const split = []; for (let j = it.i + 1; j < it.i + 6 && lines[j]; j++) { const m = lines[j].match(/^-\s*(\d+(?:\.\d+)?)\s*hrs?\s+(.+)$/i); if (m) split.push(`${m[1]} hrs ${nice(m[2])}`); }
+      labor.push(`Labor ${it.qty} hrs @ ${usd(it.price)} = ${usd(it.ext)}${split.length ? ` (${split.join("; ").toLowerCase()})` : ""}`);
+    } else if (it.ext > 0 && what && !/^service work/i.test(what)) parts.push({ what: `${what}${it.qty !== 1 ? ` ×${it.qty} ${it.unit}` : ""}`, usd: usd(it.ext) });
+  });
+  // the totals
+  const tot = re => { let v = null; lines.forEach(l => { if (re.test(l)) { const a = money(l); if (a.length) v = a[a.length - 1]; } }); return v; };
+  const sub = tot(/^subtotal\b/i), tax = tot(/^tax\b/i), paid = tot(/amount paid|^total\b|grand total/i);
+  const total = isNum(paid) && paid > 0 ? paid : isNum(sub) && isNum(tax) ? Math.round((sub + tax) * 100) / 100 : sub;
+  const sum = isNum(total) ? (isNum(sub) && isNum(tax) && tax > 0 ? `Subtotal ${usd(sub)} + tax ${usd(tax)} = ${usd(total)}` : `Total ${usd(total)}`) : "";
+  // the note holds 500 characters: the parts' prices go first, then the found/done lines are cut short, then the last of them
+  let priced = true, cut = 0, keep = notes.length;
+  const build = () => [...head, ...notes.slice(0, keep).map(x => "• " + (cut && x.length > cut ? x.slice(0, cut - 1).trim() + "…" : x)),
+    parts.length ? "• Parts: " + parts.map(x => priced ? `${x.what} ${x.usd}` : x.what).join("; ") : "", ...labor.map(x => "• " + x), sum].filter(Boolean).join("\n");
+  let summary = build();
+  if (summary.length > 500) { priced = false; summary = build(); }
+  if (summary.length > 500) { cut = 110; summary = build(); }
+  while (summary.length > 500 && keep > 0) { keep--; summary = build(); }
+  // what was replaced (for Other work done): "Water pump replaced · Valve cover gasket replaced"
+  const rep = [...new Set(lines.map(l => (l.match(/^-\s*(?:\d+(?:\.\d+)?\s*hrs?\s+)?replace[ds]?\s+(.+)$/i) || [])[1]).filter(Boolean).map(x => nice(x) + " replaced"))];
+  return { summary: summary.slice(0, 500), other: rep.join(" · ").slice(0, 120) };
 }
 /** A parts line: its part number (letters and digits with dashes: BK3Z-6110176-CC, FL-820S), what it is, what it cost
  *  → { text: "Moulding · BK3Z-6110176-CC · $223.71" }; else null. A plate or an order number isn't a part. */
@@ -9661,7 +9733,8 @@ function rcptBox(t, got, reopen) {
     if (!isNum(p.total)) warn.push("No total found on it: type the cost in.");
   }
   if (t && isNum(p.miles) && isNum(t.milesNow) && (p.miles > t.milesNow + 15000 || p.miles < (isNum(t.milesAtOil) ? t.milesAtOil : 0) - 1000)) warn.push(`Check the miles: ${label(t)} was at ${fmt(t.milesNow)} mi.`);
-  if (t && p.tm && progOf(t)) warn.push("It looks like truckmount work: tick which TM service was done.");
+  if (t && p.equip) warn.push("This looks like work on equipment (a dehumidifier…), not the truck: no countdown is restarted. Save it only to keep it in this truck's history.");
+  else if (t && p.tm && progOf(t)) warn.push(p.tmLevel ? `It says a ${p.tmLevel}-hr TM service: ticked. Check it and the TM hrs (a shop's hour reading can be off).` : "It looks like truckmount work: tick which TM service was done.");
   const other = t ? rcptTruck(p, got.text) : null;
   const otherEl = other && other.t.id !== t.id ? h("p", { class: "rcpt-warn" }, `This receipt looks like it's for ${label(other.t)} (its ${other.by}). `,
     h("button", { class: "btn small", type: "button", onclick: () => reopen(other.t, got) }, `Use ${label(other.t)}`)) : null;
@@ -9715,8 +9788,11 @@ function rcptFill(kind, got) {
   const p = got.p, set = (id, v) => { const el = $(id); if (el && v !== null && v !== undefined && v !== "") el.value = String(v); };
   const cost = isNum(p.total) ? p.total.toFixed(2) : "";
   if (kind === "log") {
-    set("sv-date", p.date); set("sv-miles", p.miles); set("sv-shop", p.shop); set("sv-cost", cost); set("sv-hrs", p.tmHrs); set("sv-note", p.summary);
+    set("sv-date", p.date); set("sv-miles", p.miles); set("sv-shop", p.shop); set("sv-cost", cost); set("sv-hrs", p.tmHrs); set("sv-note", p.summary); set("sv-other", p.other);
     if (p.oil && $("sv-oil")) $("sv-oil").checked = true;
+    if (p.tm && $("sv-oil") && !p.oil) $("sv-oil").checked = false;   // the truckmount's oil, not the truck's
+    const lvl = p.tmLevel && dlg.querySelector(`input[name="sv-level"][value="${p.tmLevel}"]`); if (lvl) lvl.checked = true;
+    if (p.equip) { const z = dlg.querySelector('input[name="sv-level"][value="0"]'); if (z) z.checked = true; }
   } else {
     set("sr-date", p.date); set("sr-miles", p.miles); set("sr-shop", p.shop); set("sr-cost", cost); set("sr-hrs", p.tmHrs); set("sr-what", p.summary); set("sr-pay", p.pay);
     for (const k of p.types) { const b = dlg.querySelector(`input[name="sr-type"][value="${k}"]`); if (b) b.checked = true; }
@@ -33186,7 +33262,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 616;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 617;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
