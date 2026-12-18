@@ -11182,7 +11182,18 @@ function jpSalesApply(ctx, job) {
   }
   if (any && $("jobPg")) calJobDraw();
 }
-const jpImpRev = ctx => { const n = Math.max(ctx.n || 0, ctx.teams.length, 1); return Math.round(Math.round(ctx.cents) / n) / 100; };
+/** An assistant on the visit: his role in Employees, else (no role there) his position in ServiceTitan, as the Calendar
+ *  groups him. Import gives an assistant 1 job and 1 work day only: no revenue, no sales. */
+function jpIsAsst(crm, lb) {
+  const r = lbRoleOf(lb) || lbRoleOf(crm);
+  if (r) return r === "assistant";
+  return Object.values(titanCal.data || {}).some(d => d && d.grp && (d.grp[crm] === "a" || d.grp[lb] === "a"));
+}
+/** Is he one of the assistants Import gives nothing but the job and the day to (none when everyone on it is one). */
+const jpAsstOf = (ctx, team) => { const a = ctx.asst || []; return a.length < ctx.teams.length && a.includes(String(team).toLowerCase()); };
+/** How many share the job's money: the technicians on it (assistants not), at least 1. */
+const jpPayN = ctx => { const a = (ctx.asst || []).length, n = Math.max(ctx.n || 0, ctx.teams.length, 1); return a && a < ctx.teams.length ? Math.max(n - a, 1) : n; };
+const jpImpRev = ctx => Math.round(Math.round(ctx.cents) / jpPayN(ctx)) / 100;
 /** His numbers for this job: { j: jobs (0/1), d: work day (0/1), v: revenue, nt: # of techs, s: [4 sales] } or null. */
 function jpLineOf(day, team, jk) {
   const a = ((lbDayDoc(day).p || {})[team] || {})[jk];
@@ -11281,7 +11292,8 @@ function jpJobCard(t, day, jk, nAll) {
   const box = (label, cls, value) => h("label", { class: "lb-box" }, h("span", { text: label }),
     h("input", { type: "text", inputmode: "decimal", autocomplete: "off", class: cls, value: value == null ? "" : String(value), oninput: typed }));
   const card = h("div", { class: "lb-card jpj-card" + (t.off ? " off" : ""), "data-team": team, "data-part": "jt", "data-jk": jk },
-    h("div", { class: "lb-card-head" }, h("span", { class: "lb-card-who" }, h("strong", { text: team }), t.unit ? h("span", { class: `lb-unit ${t.unit}`, text: t.unit }) : null),
+    h("div", { class: "lb-card-head" }, h("span", { class: "lb-card-who" }, h("strong", { text: team }), t.unit ? h("span", { class: `lb-unit ${t.unit}`, text: t.unit }) : null,
+      t.asst ? h("span", { class: "lb-unit jpj-asst", text: "Assistant", title: "Import gives him 1 job and 1 work day only (no revenue, no sales); type any by hand" }) : null),
       blocked ? null : h("span", { class: "lbt-acts" }, h("button", { class: "btn small", type: "button", "aria-expanded": String(open), onclick: () => { lbSaleOpen[`${day}|${team}|${jk}`] = !open; calJobDraw(); } }, open ? "− Sale" : "+ Sale"))),
     blocked ? h("p", { class: "meta", text: "His day is typed job by job on Revenue & sales: change it there (Go to Revenue & sales below)." })
       : h("div", { class: "lb-boxes n4" }, box("Jobs", "jpj-jobs", line ? line.j : ""), box("Work day", "jpj-wd", line ? line.d : ""),
@@ -11340,12 +11352,16 @@ function precCompare(ctx, rec) {
 function precImport(ctx) {
   if (ctx.jk) {   // by job: each tech's numbers for this job: Jobs 1 (0 on a later visit of the same job), 1 work day,
     // # of techs, the invoice (2+ techs: split evenly). Anything can be changed after, on the page
-    const n = Math.max(ctx.n || 0, ctx.teams.length, 1), imp = [], rev = jpImpRev(ctx), first = !ctx.first || ctx.first === ctx.job ? 1 : 0;
+    // an assistant: 1 job (0 on a later visit) and 1 work day only; the technicians split the revenue and the sales
+    const n = Math.max(ctx.n || 0, ctx.teams.length, 1), pn = jpPayN(ctx), imp = [], rev = jpImpRev(ctx), first = !ctx.first || ctx.first === ctx.job ? 1 : 0;
     for (const team of ctx.teams) {
       const sv = jpJobSales(ctx.job);   // its approved sales: Up sale and Add-on (split evenly)
-      const l = jpLineSave(ctx.day, team, ctx.jk, x => { x.j = first; x.d = 1; x.v = rev; x.nt = n;
-        if (sv) { x.s = (x.s || [null, null, null, null]).slice(); x.s[0] = jpSaleSplit(sv.up, n); x.s[1] = jpSaleSplit(sv.add, n); } });
-      if (l) imp.push([team, first, rev]);
+      const asst = jpAsstOf(ctx, team);
+      const l = jpLineSave(ctx.day, team, ctx.jk, x => { x.j = first; x.d = 1;
+        if (asst) { x.v = null; x.nt = null; x.s = [null, null, null, null]; x.sj = null; return; }
+        x.v = rev; x.nt = n;
+        if (sv) { x.s = (x.s || [null, null, null, null]).slice(); x.s[0] = jpSaleSplit(sv.up, pn); x.s[1] = jpSaleSplit(sv.add, pn); } });
+      if (l) imp.push([team, first, asst ? 0 : rev]);
     }
     calJobDraw();
     precSave(ctx, false, imp);
@@ -11410,10 +11426,10 @@ function calJobProd(z, more) {
   const jk = jpByJob() && z.sys && z.job ? `${z.sys}:${z.job}` : "";   // by job: each person's line for this job only
   // a card for everyone on the visit, whatever their role (a technician, an assistant, anyone assigned): the
   // Leaderboard's teams as they are, anyone else by his Employees name (or the CRM's) — not ranked, on Revenue & sales
-  // as everyone else; Import splits the job (revenue and sales) evenly between them all
+  // as everyone else; Import splits the job (revenue and sales) evenly between the technicians; an assistant: 1 job, 1 work day
   const onVisit = (z.techs || []).filter(t => !JP_NOT_TECH.test(t[0] || "")).map(t => titanLbName(t[0], roster) || t[0]).filter(Boolean);
   const teams = lbTeamsFor(day.slice(0, 7), lbTruckTeams(day).map(t => t.name).concat(onVisit));
-  const all = new Set();
+  const all = new Set(), asst = new Set();   // asst: the assistants on it (1 job, 1 work day: no revenue, no sales)
   const cards = (z.techs || []).filter(t => !JP_NOT_TECH.test(t[0] || "")).map(t => {
     const lb = titanLbName(t[0], roster) || t[0];
     if (!lb) return null;
@@ -11421,9 +11437,10 @@ function calJobProd(z, more) {
     const team = teams.find(x => x.name.toLowerCase() === lb.toLowerCase());
     if (!team || seen.has(lb.toLowerCase())) return null;
     seen.add(lb.toLowerCase());
+    if (jk && jpIsAsst(t[0], lb)) { asst.add(lb.toLowerCase()); return Object.assign({}, team, { asst: true }); }
     return team;
   }).filter(Boolean).map(team => (jk ? jpJobCard(team, day, jk, Math.max(all.size, 1)) : lbTotalCard(team, day)));
-  const ctx = more ? { k: precKey(z), sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean), n: all.size, jk, first: more.first || "" } : null;
+  const ctx = more ? { k: precKey(z), sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean), n: all.size, asst: [...asst], jk, first: more.first || "" } : null;
   if (ctx && prec.ctx && prec.ctx.k !== ctx.k) precSave(prec.ctx, true);   // another visit's tab: the one left is kept
   prec.ctx = ctx;
   const canRec = ctx && ctx.job && (!apiLevel || apiLevel >= PREC_API);
@@ -11431,7 +11448,7 @@ function calJobProd(z, more) {
   const recs = canRec ? prec.recs[ctx.k] : null, last = recs && recs[0];
   const lastImp = recs && recs.find(r => (r.imp || []).length);
   const nT = ctx ? Math.max(ctx.n || 0, ctx.teams.length) : 0, solo = ctx && nT === 1, impRev = jk && ctx ? jpImpRev(ctx) : solo ? Math.round(ctx.cents) / 100 : 0;
-  const impSame = lastImp && lastImp.imp.length === ctx.teams.length && lastImp.imp.every(x => ctx.teams.some(t => t.toLowerCase() === x[0].toLowerCase()) && (x[2] || 0) === impRev);
+  const impSame = lastImp && lastImp.imp.length === ctx.teams.length && lastImp.imp.every(x => ctx.teams.some(t => t.toLowerCase() === x[0].toLowerCase()) && (x[2] || 0) === (jk && jpAsstOf(ctx, x[0]) ? 0 : impRev));
   // the Import button always stays. "✓ Imported" beside it only while the day still shows what was imported (deleted: import it all again)
   const dayT = lbDayDoc(day).t || {};
   const impThere = !!lastImp && lastImp.imp.every(x => { const t = ctx.teams.find(y => y.toLowerCase() === x[0].toLowerCase()) || x[0];
@@ -11443,7 +11460,7 @@ function calJobProd(z, more) {
     h("button", { class: "btn small", type: "button", id: "jpImport", disabled: prec.saving, onclick: () => precImport(prec.ctx),
       title: jk ? `Fills in this job for ${solo ? "the technician" : "each technician"}: Jobs ${!ctx.first || ctx.first === ctx.job ? "1" : "0 (a later visit of the same job)"}, 1 work day, # of techs ${nT}, revenue ${solo ? precMoney(ctx.cents) : `${precMoney(impRev * 100)} each (${precMoney(ctx.cents)} split by ${nT})`}, and adds it to his day on Revenue & sales. Change anything after. Again: back to the invoice as it is now.` : `Adds this job to ${solo ? "the technician's" : "each technician's"} day: 1 job, Work day 1 (never more than 1 a day), # of techs ${nT}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Imported before: only what's missing or changed.` },
       !impThere ? `Import this job${solo || jk ? ` · ${precMoney(ctx.cents)}` : ""}`
-        : impSame ? "Import again" : `Import again${solo || jk ? `: ${precMoney(((lastImp.imp[0] || [])[2] || 0) * 100 * (jk ? nT : 1))} → ${precMoney(ctx.cents)}` : ""}`),
+        : impSame ? "Import again" : `Import again${solo || jk ? `: ${precMoney(jk ? lastImp.imp.reduce((a, x) => a + Math.round((x[2] || 0) * 100), 0) : ((lastImp.imp[0] || [])[2] || 0) * 100)} → ${precMoney(ctx.cents)}` : ""}`),
     impThere ? h("button", { class: "btn small jp-unimp", type: "button", id: "jpUnimport", disabled: prec.saving, title: "Take what Import put on Revenue & sales for this job off again",
       onclick: () => precUnimport(prec.ctx, lastImp) }, "Remove import") : null];
   return box(canRec ? h("div", { class: "jp-prec-bar" },
@@ -11453,7 +11470,7 @@ function calJobProd(z, more) {
     last ? precCompare(ctx, last) : null,
     cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", id: "jpProdNone", text: all.size ? "No one on this visit to show." : "No technician on this visit." }),
     h("div", { class: "jp-prod-footrow" },
-      h("p", { class: "meta jp-prod-foot", text: jk ? "This job only. Import fills it from the invoice and its approved sales (Up sale, Add-on; 2+ people: split evenly between everyone on it, an assistant too; Jobs 0 on a later visit of the same job); change any box after. Revenue & sales shows each tech's day: his jobs and revenue added up, 1 work day. Jobs and Work day 0 with no revenue: his numbers for this job come off. The numbers save as you type; Save keeps a record with the invoice as it is now (leaving the job saves it too)." : "The numbers save to the Leaderboard as you type. Save keeps a record of them with the invoice as it is now (leaving the job saves it too)." }),
+      h("p", { class: "meta jp-prod-foot", text: jk ? "This job only. Import fills it from the invoice and its approved sales (Up sale, Add-on; 2+ technicians: split evenly between them; an assistant gets 1 job and 1 work day only; Jobs 0 on a later visit of the same job); change any box after. Revenue & sales shows each tech's day: his jobs and revenue added up, 1 work day. Jobs and Work day 0 with no revenue: his numbers for this job come off. The numbers save as you type; Save keeps a record with the invoice as it is now (leaving the job saves it too)." : "The numbers save to the Leaderboard as you type. Save keeps a record of them with the invoice as it is now (leaving the job saves it too)." }),
       jpCanGoRs() ? h("button", { class: "btn small", type: "button", id: "jpGoRs", title: `Leaderboard › Production › Revenue & sales, on ${lbDayText(day)}`, onclick: () => jpGoRs(day) }, "Go to Revenue & sales ›") : null));
 }
 /** Production's "Go to Revenue & sales": the Leaderboard's Revenue & sales on the job's day (the job is left: saved as
@@ -33489,7 +33506,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 626;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 627;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
