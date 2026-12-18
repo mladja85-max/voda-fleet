@@ -12646,7 +12646,13 @@ function calActEl(sys, job, notes) {
   if (!job || (apiLevel && apiLevel < ACT_API)) return null;
   const k = `${sys}|${job}`, a = calJob.act[k], err = calJob.actErr[k], busy = calJob.actBusy.has(k);
   if (!a && !err && !busy) setTimeout(() => calActLoad(sys, job), 0);
-  const list = a && a.ok ? (a.list || []).filter(x => x[3] !== "f") : [], kinds = new Set(list.map(x => x[3]));
+  // Invoice sent: only an invoice actually sent (made, its line items, changed, "not sent yet": under Events)
+  const isSent = x => x[3] === "i" && /\b(sent|opened|emailed)\b/i.test(x[2]) && !/\bnot (?:sent|emailed)\b/i.test(x[2]);
+  const list = a && a.ok ? (a.list || []).filter(x => x[3] !== "f").map(x => (x[3] === "i" && !isSent(x) ? [x[0], x[1], x[2], "e"] : x)) : [], kinds = new Set(list.map(x => x[3]));
+  // a tab's count: the things, not their events (an invoice sent twice: 1; an estimate made and changed: 1)
+  const thingOf = x => (x[3] === "i" ? (/#\s?([\w-]+)/.exec(x[2]) || [])[1] || x[2]
+    : x[3] === "s" ? String(x[2]).replace(/^Estimate [a-z]+:\s*/i, "").replace(/\s*(?:·.*|\$[\d,.]+.*)$/, "").trim().toLowerCase() : null);
+  const countOf = kk => { const l = list.filter(x => x[3] === kk); return kk === "i" || kk === "s" ? new Set(l.map(thingOf)).size : l.length; };
   // Insurance info: from the job's private notes (whole), else the notes in its Activity
   const ins = jpInsurance((notes || []).length ? notes.map(n => [n[0], n[1], n[2]]) : list.filter(x => x[3] === "n").map(x => [x[1], x[0], String(x[2]).replace(/^Note:\s*/, "")]));
   if (ins) kinds.add("ins");
@@ -12658,7 +12664,7 @@ function calActEl(sys, job, notes) {
       h("button", { class: "btn small", type: "button", id: "jpActAgain", disabled: busy, onclick: () => calActLoad(sys, job, true) }, busy ? "Reading…" : "Read again")),
     list.length ? h("div", { class: "jp-act-tabs", role: "tablist" }, ACT_KINDS.filter(([kk]) => kk === "all" || kinds.has(kk)).map(([kk, label]) =>
       h("button", { type: "button", role: "tab", class: "jp-act-tab", "data-k": kk, "aria-selected": String(on === kk), onclick: () => { calJob.actKind = kk; calJobDraw(); } },
-        `${label} (${kk === "ins" ? 1 : kk === "all" ? list.length : list.filter(x => x[3] === kk).length})`))) : null,   // (Insurance info: shown only when there is some)
+        `${label} (${kk === "ins" ? 1 : kk === "all" ? list.length : countOf(kk)})`))) : null,   // (Insurance info: shown only when there is some)
     !a && !err ? h("p", { class: "loading", text: "Reading everything that happened on this job…" })
       : err ? h("p", { class: "dlg-err", text: err })
       : !a.ok ? h("p", { class: "dlg-err", text: `It couldn't be read: ${titanErr(a)}` })
@@ -33718,7 +33724,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 636;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 637;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
