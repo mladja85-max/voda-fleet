@@ -13092,18 +13092,22 @@ function calQRedraw() {
   const i = $("calQ");
   if (i && at >= 0) { i.focus(); try { i.setSelectionRange(at, at); } catch (e) { /* (type search) */ } }
 }
+/** Every client (both systems) found by the Calendar's search, right here on the Calendar (‹ Calendar: back to it);
+ *  one client found: theirs at once. */
 function calQAll(q) {
   q = String(q || "").trim();
   if (!q) return;
-  titanF.typed = q; titanF.sel = null; titanF.inv = null; titanSt.sub = "find"; store.set(K_TITAN_SUB, "find");
-  setTab("titan"); window.scrollTo(0, 0);
+  titanF.typed = q; titanF.sel = null; titanF.inv = null;
+  if (view.tab !== "calendar") setTab("calendar");
+  titanCal.find = true; titanCal.findOne = true; renderTitan(); window.scrollTo(0, 0);
   findSearch(q);
 }
 function calOpenClient(ev) {
   const who = { sys: ev[0], id: ev[3], name: ev[6], street: ev[11] || "" };
   titanF.sel = { key: `cal|${ev[0]}${ev[3]}`, hc: ev[0] === "hc" ? who : null, st: ev[0] === "st" ? who : null, why: [], score: 0 };
-  titanF.inv = null; titanF.kind = "inv"; titanSt.sub = "find"; store.set(K_TITAN_SUB, "find");
-  if (view.tab !== "titan") setTab("titan"); else renderTitan();   // (from the Calendar tab: over to ServiceTitan › Clients)
+  titanF.inv = null; titanF.kind = "inv"; titanF.res = null;
+  if (view.tab !== "calendar") setTab("calendar");
+  titanCal.find = true; renderTitan();   // (the client's page on the Calendar: ‹ Calendar back to it)
   window.scrollTo(0, 0);
 }
 /** The visit in its CRM: ServiceTitan's job, Housecall Pro's job or estimate. */
@@ -13383,8 +13387,8 @@ function renderTitanCal(box) {
 /** The ServiceTitan tab's own tabs: Revenue & jobs, Estimates (then Timesheets and Calls, still to come). */
 function titanSubOn() {
   if (!titanCan()) return "time";   // (Timesheets ticked, not an Admin: Timesheets only)
-  // Revenue & jobs, Production and Estimates: gone; Clients only from the Calendar (its search's All clients ›, a client's name)
-  const can = { find: !apiLevel || apiLevel >= FIND_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
+  // Revenue & jobs, Production, Estimates and Clients: gone (a client: found and opened on the Calendar itself)
+  const can = { time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
   return can[titanSt.sub] ? titanSt.sub : "time";
 }
 function titanSubEl() {
@@ -13418,7 +13422,7 @@ function renderTitan() {
   const box = $("titanView");
   if (!box || !titanOn() || !session) return;
   box.setAttribute("aria-label", view.tab === "calendar" ? "Calendar" : "ServiceTitan (preview)");
-  if (view.tab === "calendar") return renderTitanCal(box);
+  if (view.tab === "calendar") return titanCal.find && (!apiLevel || apiLevel >= FIND_API) ? renderTitanFind(box, true) : renderTitanCal(box);
   if (titanSubOn() === "find") return renderTitanFind(box);
   if (titanSubOn() === "prod") return renderTitanProd(box);
   if (titanSubOn() === "est") return renderTitanEst(box);
@@ -13585,6 +13589,12 @@ async function findSearch(q, typing) {
   if (n !== titanF.seq) return;   // typed on since: the newer search shows
   titanF.busy = ""; titanF.err = err; if (res) titanF.res = res;
   titanF.deepBusy = !!(res && res.ok && res.deep === 1);   // the names first; the notes (tenants, claim #) right after
+  // from the Calendar's search: one client found by name → theirs at once (fewer taps); a list otherwise
+  if (titanCal.findOne && view.tab === "calendar" && titanCal.find && res && res.ok) {
+    titanCal.findOne = false;
+    const gs = findGroups(res.list || []).filter(g => !g.weak);
+    if (gs.length === 1) { findOpen(gs[0]); if (titanF.deepBusy) findDeep(q, n, res); return; }
+  }
   if (titanOn()) renderTitan();
   if (titanF.deepBusy) findDeep(q, n, res);
 }
@@ -13661,19 +13671,20 @@ function findLink(kind, row, text) {
   return h("a", { class: "titan-job", href, target: sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", title: `Open in ${FIND_SYS[sys]}` }, `${text} ↗`);
 }
 const FIND_EST = { s: ["Sold", "s"], d: ["Declined", "d"], o: ["Open", "o"], x: ["Canceled", "x"] };
-function renderTitanFind(box) {
+function renderTitanFind(box, inCal) {
   // the box to type in stays put while the results change (it keeps the focus and what's typed)
   let shell = box.querySelector("#findShell");
-  if (!shell || !box.contains(titanF.input)) {
-    const head = [titanSubEl(), h("div", { class: "titan-bar" },
-      null)];   // (no note line: removed)
+  if (!shell || !box.contains(titanF.input) || shell.dataset.cal !== String(!!inCal)) {
+    // on the Calendar: ‹ Calendar back to it (ServiceTitan: its tabs)
+    const head = inCal ? [h("div", { class: "titan-bar cal-findbar" }, h("button", { class: "btn small", type: "button", id: "calFindBack", onclick: () => { titanCal.find = false; renderTitan(); } }, "‹ Calendar"))]
+      : [titanSubEl(), h("div", { class: "titan-bar" }, null)];
     const input = titanF.input = h("input", { type: "search", id: "findQ", value: titanF.typed ?? titanF.q, placeholder: "Name, phone, email, address, job #, claim #, a tenant…",
       "aria-label": "Find a client: anything about them", autocomplete: "off", enterkeyhint: "search",
       oninput: () => { titanF.typed = input.value; clearTimeout(titanF.timer); titanF.timer = setTimeout(() => { if (input.value.trim() !== titanF.q) findSearch(input.value, true); }, FIND_TYPE_MS); } });
     titanF.go = h("button", { class: "btn small primary", type: "submit", id: "findGo" }, "Find");
     titanF.errEl = h("p", { class: "dlg-err", id: "findErr", hidden: true });
     const form = h("form", { class: "find-form", onsubmit: e => { e.preventDefault(); clearTimeout(titanF.timer); findSearch(input.value); } }, input, titanF.go);
-    shell = h("div", { id: "findShell", class: "find-wrap" });
+    shell = h("div", { id: "findShell", class: "find-wrap", "data-cal": String(!!inCal) });
     box.replaceChildren(...head, h("section", { class: "dash-card titan-card find-card" }, form, titanF.errEl), shell);
     if (!titanF.sel && !titanF.res) setTimeout(() => { try { if (document.activeElement === document.body) input.focus(); } catch (e) { /* only a convenience */ } }, 0);
   }
@@ -13723,7 +13734,7 @@ function findClientEl(g) {
   const c0 = (d && ((d.hc && d.hc.contact) || (d.st && d.st.contact))) || g.hc || g.st;
   const contact = [d && d.hc && d.hc.contact, d && d.st && d.st.contact, g.hc, g.st].filter(Boolean);
   const pick = k => contact.map(x => x[k]).find(Boolean) || "";
-  const back = h("button", { class: "btn small", type: "button", id: "findBack", onclick: () => { titanF.sel = null; renderTitan(); } }, "‹ Back");
+  const back = h("button", { class: "btn small", type: "button", id: "findBack", onclick: () => { titanF.sel = null; if (view.tab === "calendar" && !titanF.res) titanCal.find = false; renderTitan(); } }, "‹ Back");
   const opens = [g.hc ? h("a", { class: "btn small", href: findHcUrl("customers", g.hc.id), target: "_blank", rel: "noopener noreferrer", id: "findOpenHc" }, h("span", { class: "t-long", text: "Open in " }), "Housecall Pro ↗") : null,
     g.st ? h("a", { class: "btn small", href: titanHref(`Customer/${g.st.id}`), target: titanTarget(), rel: "noopener noreferrer", id: "findOpenSt" }, h("span", { class: "t-long", text: "Open in " }), "ServiceTitan ↗") : null];
   const where = [pick("street"), pick("city"), pick("state")].filter(Boolean).join(", "), phone = pick("phone"), email = pick("email");
@@ -16325,6 +16336,7 @@ function eqRepairOpen(equipId, got, rec) {
 
 /* Trucks or Checklists: only what this person may see */
 function setTab(tab, sub) {
+  if (tab === "calendar") { try { titanCal.find = false; } catch (e) { /* (not made yet) */ } }   // (the Calendar tab: the calendar itself)
   view.tab = ["supplies", "equipment", "leaderboard", "office", "attendance", "revenue", "estimates", "repairs", "marketing", "contractors", "documents", "titan", "calendar", "bdm"].includes(tab) ? tab : "trucks";
   if (view.tab === "leaderboard" || view.tab === "repairs" || view.tab === "contractors") view.lbSide = view.tab;
   if (view.tab === "trucks" || view.tab === "supplies" || view.tab === "equipment") view.whSide = view.tab;
@@ -33750,7 +33762,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 640;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 641;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
