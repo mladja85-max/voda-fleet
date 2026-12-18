@@ -761,6 +761,12 @@ td.dry-miss { background: #fff4e5; }
 .dry-groups { display: flex; flex-direction: column; gap: 10px; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
+.bdm-flag { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; vertical-align: 1px; }
+.bdm-flag.lost { background: #fde8e8; color: #b42318; } .bdm-flag.hot { background: #fff1db; color: #b54708; }
+.bdm-who, .bdm-kinds, .bdm-fromnote { display: block; color: var(--muted); font-size: 11.5px; }
+.bdm-fromnote { color: #1d4ed8; }
+.bdm-notes { list-style: none; margin: 4px 0; padding: 0; display: grid; gap: 8px; } .bdm-notes li { background: #f6f8fb; border-radius: 8px; padding: 8px 10px; }
+.bdm-notes-r > td { background: #fbfcfe; }
 .dry-raws { display: flex; flex-wrap: wrap; gap: 6px; }
 .dry-raw { display: inline-flex; gap: 4px; align-items: center; background: #f3f5f8; border-radius: 999px; padding: 2px 4px 2px 10px; font-size: 12px; }
 .dry-move { font-size: 12px; border: 0; background: transparent; color: #1a56db; cursor: pointer; }
@@ -10566,7 +10572,7 @@ const BDM_API = 277;
 const CONTACT_API = 278;
 const CRM_FILL_API = 279;                                  // ... that finds a person's phone, email and title in Housecall Pro and ServiceTitan                                   // the Google script that keeps a person's title, phone and email
 const bdmCan = () => !!session && (isAdmin() || userAccess().includes("bdm")) && (!apiLevel || apiLevel >= BDM_API);
-const bdm = { only: "", per: store.get("voda.bdmPer") || "month", off: 0, from: "", to: "", sub: store.get("voda.bdmSub") || "type", data: {}, err: {}, busy: new Set(), open: "" };
+const bdm = { lead: "", only: "", per: store.get("voda.bdmPer") || "month", off: 0, from: "", to: "", sub: store.get("voda.bdmSub") || "type", data: {}, err: {}, busy: new Set(), open: "" };
 const BDM_NONE = "Not tagged yet";
 function bdmRange() {
   // Follow-ups: every open lead made in the past 12 months (whatever's picked), so a lead due today is never left out
@@ -10587,29 +10593,108 @@ async function bdmLoad(r, fresh) {
   bdm.busy.delete(key);
   if ($("bdmView") && !$("bdmView").hidden) renderBdm();
 }
+/* ---- what a lead's notes say (read in the app, nothing sent anywhere): the next step's day, the calls / emails / visits /
+   texts, lost (not interested, has a vendor…) or hot (wants a quote, a proposal…), the contact (name, phone, email) ---- */
+const BDM_NOTES_API = 336;
+const BDM_MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
+const BDM_WD = { sun: 0, mon: 1, tue: 2, tues: 2, wed: 3, thu: 4, thur: 4, thurs: 4, fri: 5, sat: 6 };
+const BDM_LOST = /\b(not interested|no longer interested|no interest|has (?:a|their own|an?) (?:vendor|company|contractor|provider|guy)|already (?:has|have|uses?|using) (?:a |an |their )?(?:vendor|company|contractor|provider)|went with (?:another|someone|a different)|no budget|do not (?:call|contact)|don'?t (?:call|contact)|declined|not a (?:good )?fit|out of business|wrong number|remove (?:them|from)|unsubscribe)\b/i;
+const BDM_HOT = /\b(proposal|quote|pricing|price list|rate sheet|estimate (?:request|for)|wants? (?:a |an )?(?:quote|pricing|estimate|proposal|bid)|send (?:them |him |her )?(?:a |an |our )?(?:quote|proposal|pricing|bid)|vendor (?:packet|form|application|setup|set-up|onboarding)|\bw-?9\b|certificate of insurance|\bcoi\b|approved (?:us|as)|added (?:us )?(?:as|to) (?:a |their )?(?:vendor|list)|walk[- ]?through scheduled|scheduled (?:a |the )?(?:walk[- ]?through|meeting|site visit)|very interested|is interested|are interested)\b/i;
+const BDM_KIND = [["visit", /\b(in[- ]person|stopped by|dropped (?:off|by)|met with|visited|walk[- ]?through|site visit|brought (?:cookies|donuts|lunch|treats))\b/i],
+  ["call", /\b(call(?:ed)?|phone call|spoke (?:to|with)|talked (?:to|with)|voice ?mail|\bvm\b|left (?:a )?message|no answer)\b/i],
+  ["email", /\b(e-?mail(?:ed)?)\b/i], ["text", /\b(text(?:ed)?|sent a text)\b/i]];
+const BDM_KIND_T = { visit: ["visit", "visits"], call: ["call", "calls"], email: ["email", "emails"], text: ["text", "texts"] };
+/** A day in a note's text after the day it was written (the next step), or "": "the week of Dec 21", "12/21", "Jan 5th",
+ *  "tomorrow", "next week", "in 2 weeks", "next Tuesday", "after the holidays". base: the note's day. */
+function bdmNoteNext(text, base) {
+  const t = String(text || "").replace(/^\s*\d{1,2}\/\d{1,2}\/\d{2,4}\s*[:\-–]\s*/, " ");   // (the day it was written, on its front)
+  const b = new Date(`${base}T12:00:00`), y0 = b.getFullYear();
+  if (isNaN(b)) return "";
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const plus = n => { const d = new Date(b); d.setDate(d.getDate() + n); return ymd(d); };
+  const md = (m, dd, y) => { if (!(m >= 1 && m <= 12 && dd >= 1 && dd <= 31)) return ""; let yy = y ? (y < 100 ? 2000 + y : y) : y0; let k = `${yy}-${String(m).padStart(2, "0")}-${String(dd).padStart(2, "0")}`; if (!y && k <= base) k = `${yy + 1}${k.slice(4)}`; return k; };
+  const found = [];
+  let x;
+  const re1 = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g;
+  while ((x = re1.exec(t))) found.push(md(Number(x[1]), Number(x[2]), x[3] ? Number(x[3]) : 0));
+  const re2 = /\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(\d{4}))?/gi;
+  while ((x = re2.exec(t))) found.push(md(BDM_MON[x[1].toLowerCase()], Number(x[2]), x[3] ? Number(x[3]) : 0));
+  if (/\btomorrow\b/i.test(t)) found.push(plus(1));
+  if ((x = /\bin (\d{1,2}|a|one|two|three|four|a couple(?: of)?) (day|week|month)s?\b/i.exec(t))) {
+    const n = { a: 1, one: 1, two: 2, three: 3, four: 4, "a couple": 2, "a couple of": 2 }[x[1].toLowerCase()] || Number(x[1]);
+    found.push(plus(n * ({ day: 1, week: 7, month: 30 })[x[2].toLowerCase()]));
+  }
+  if (/\bnext week\b/i.test(t)) found.push(plus(8 - (b.getDay() || 7)));   // its Monday
+  if (/\bnext month\b/i.test(t)) found.push(ymd(new Date(y0, b.getMonth() + 1, 1, 12)));
+  if (/\bafter (?:the )?(?:holidays|new year'?s?)\b/i.test(t)) found.push(ymd(new Date(b.getMonth() >= 10 ? y0 + 1 : y0, b.getMonth() >= 10 ? 0 : b.getMonth(), b.getMonth() >= 10 ? 5 : b.getDate() + 14, 12)));
+  if ((x = /\b(?:next|on|this|until|till)\s+(sun|mon|tues?|wed|thu(?:rs?)?|fri|sat)[a-z]*\b/i.exec(t))) {
+    const w = BDM_WD[x[1].toLowerCase()]; const n = (w - b.getDay() + 7) % 7 || 7;   // the first one after the note's day
+    found.push(plus(n));
+  }
+  const ok = found.filter(d => d && d > base && d <= plus(400)).sort();
+  return ok[0] || "";
+}
+/** All a lead's notes say: { next: { day, from (the note's day), text }, kinds: { call: n, … }, lost, hot, contact }. */
+function bdmFacts(l) {
+  if (l._f) return l._f;
+  const notes = (l.nl || (l.last ? [l.last] : [])).filter(n => n && n[2]);
+  const f = { next: null, kinds: {}, lost: "", hot: "", contact: { name: "", phone: "", email: "" } };
+  notes.forEach(n => {   // (newest first)
+    const day = n[0] || "", t = String(n[2] || "");
+    if (!f.next) { const d = bdmNoteNext(t, day); if (d) f.next = { day: d, from: day, text: t }; }
+    BDM_KIND.forEach(([k, re]) => { if (re.test(t)) f.kinds[k] = (f.kinds[k] || 0) + 1; });
+    const c = f.contact;
+    if (!c.email) { const m = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(t); if (m) c.email = m[0]; }
+    if (!c.phone) { const m = /(?:\(\d{3}\)\s?|\b\d{3}[-.\s])\d{3}[-.\s]\d{4}\b/.exec(t); if (m) c.phone = m[0]; }
+    if (!c.name) {
+      const m = /\b(?:to|with|contact(?:ed)?:?|met|spoke to|talked to|ask for|asked for)\s+([A-Z][a-z]+(?:\s[A-Z]\.?)?\s[A-Z][a-z'-]+)\b/.exec(t) || /\b([A-Z][a-z]+\s[A-Z][a-z'-]+),\s*(?:[A-Z][\w&/]*[\s,]*){1,6}(?:\(?\d{3})/.exec(t);
+      if (m && !/^(Week|Follow|Meeting|Client|Simple|Next|Thank)\b/.test(m[1])) c.name = m[1];
+    }
+  });
+  // lost or hot: what the newest notes say (the newest that says either)
+  for (const n of notes.slice(0, 3)) { const t = String(n[2] || ""); const lo = BDM_LOST.exec(t); if (lo) { f.lost = lo[1]; break; } const ho = BDM_HOT.exec(t); if (ho) { f.hot = ho[1]; break; } }
+  return (l._f = f);
+}
+/** The follow-up day that counts: ServiceTitan's, or a later one the notes give (the next step written after it). */
+const bdmFu = l => { const f = bdmFacts(l); return f.next && (!l.fu || f.next.day > l.fu) ? f.next.day : l.fu || ""; };
+const bdmDue = (l, today) => l.st === "open" && !bdmFacts(l).lost && bdmFu(l) && bdmFu(l) <= today;
 const bdmTypes = l => (l.tags && l.tags.length ? l.tags : [BDM_NONE]);
 const bdmPct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
 const bdmMoney = c => lbMoney((c || 0) / 100);
 const bdmSt = { open: ["Open", "o"], won: ["Converted", "w"], dismissed: ["Dismissed", "x"] };
 function bdmLeadRow(l, today, fu) {
-  const late = l.st === "open" && l.fu && l.fu < today, due = l.st === "open" && l.fu && l.fu <= today;
+  const f = bdmFacts(l), nfu = bdmFu(l), fromNote = !!(f.next && nfu === f.next.day && nfu !== l.fu);
+  const late = l.st === "open" && !f.lost && nfu && nfu < today, due = bdmDue(l, today), open = bdm.lead === l.id;
   const lead = { href: titanHref(`lead/${encodeURIComponent(l.id)}`), target: titanTarget(), rel: "noopener noreferrer", title: "Open the lead in ServiceTitan" };
-  // Lead #, Customer, Type, Status, Follow-up, Job · won $ (Follow-ups: Last note), Notes
-  return h("tr", { class: "bdm-lead" + (late ? " late" : "") },
+  const kinds = Object.entries(f.kinds).map(([k, n]) => `${n} ${BDM_KIND_T[k][n === 1 ? 0 : 1]}`).join(" · ");
+  const c = f.contact, who = [c.name, c.phone, c.email].filter(Boolean).join(" · ");
+  const dayT = d => (d === today ? "Today" : lbDayText(d).replace(/, \d{4}$/, ""));
+  const toggle = () => { bdm.lead = open ? "" : l.id; renderBdm(); };
+  // Lead #, Customer (lost / hot, the contact), Type, Status, Follow-up (the notes' next step when later), Job · won $ (Follow-ups: Last note), Notes
+  const tr = h("tr", { class: "bdm-lead" + (late ? " late" : "") + (open ? " on" : ""), "data-id": l.id },
     h("td", { class: "bdm-num" }, h("a", Object.assign({ class: "bdm-lead-a bdm-id" }, lead), `#${l.id}`)),
-    h("td", null, h("a", Object.assign({ class: "bdm-lead-a" }, lead), h("b", { text: l.cust || `Lead ${l.id}` })), l.camp ? h("small", { class: "meta", text: ` · ${l.camp}` }) : null),
+    h("td", null, h("a", Object.assign({ class: "bdm-lead-a" }, lead), h("b", { text: l.cust || `Lead ${l.id}` })), l.camp ? h("small", { class: "meta", text: ` · ${l.camp}` }) : null,
+      f.lost && l.st === "open" ? h("span", { class: "bdm-flag lost", title: `A note says: "${f.lost}" — dismiss it in ServiceTitan if it's lost (not counted as due)`, text: "Lost?" }) : null,
+      f.hot && l.st === "open" ? h("span", { class: "bdm-flag hot", title: `A note says: "${f.hot}"`, text: "Hot" }) : null,
+      who ? h("small", { class: "bdm-who", text: who }) : null),
     h("td", null, bdmTypes(l).map(t => h("span", { class: "bdm-tag" + (t === BDM_NONE ? " none" : ""), text: t, title: t === BDM_NONE ? "Tag the customer in ServiceTitan (Edit Customer › Tags), then Read again" : null }))),
     h("td", null, h("span", { class: `bdm-st ${bdmSt[l.st][1]}`, text: bdmSt[l.st][0] })),
-    h("td", { class: due ? "bdm-due" : "", text: l.st !== "open" ? "" : l.fu ? (l.fu === today ? "Today" : lbDayText(l.fu).replace(/, \d{4}$/, "")) : "None set" }),
+    h("td", { class: due ? "bdm-due" : "" }, l.st !== "open" ? "" : nfu ? dayT(nfu) : "None set",
+      l.st === "open" && fromNote ? h("small", { class: "bdm-fromnote", title: f.next.text, text: ` from the ${lbDayText(f.next.from).replace(/, \d{4}$/, "")} note${l.fu ? ` (ServiceTitan: ${dayT(l.fu)})` : ""}` }) : null),
     fu ? h("td", { class: "bdm-note-c" }, l.last ? [h("small", { class: "meta", text: `${lbDayText(l.last[0]).replace(/, \d{4}$/, "")}${l.last[1] ? ` · ${l.last[1]}` : ""}: ` }), l.last[2]] : h("span", { class: "meta", text: "–" }))
       : h("td", { class: "n" }, l.job ? h("a", { href: titanJobUrl(l.job.id), target: titanTarget(), rel: "noopener noreferrer", text: `#${l.job.num} ↗` }) : null,
         l.job ? h("b", { class: "bdm-won", text: ` ${bdmMoney(l.cents)}` }) : null),
-    h("td", { class: "n", text: l.notes == null ? "–" : String(l.notes) }));
+    h("td", { class: "n" }, l.notes == null ? "–" : l.notes && l.nl ? h("button", { type: "button", class: "link bdm-notes-b", "aria-expanded": String(open), title: open ? "Hide the notes" : "See the notes", onclick: toggle }, `${l.notes} ${open ? "▾" : "▸"}`) : String(l.notes),
+      kinds ? h("small", { class: "bdm-kinds", text: kinds }) : null));
+  if (!open || !l.nl) return [tr];
+  return [tr, h("tr", { class: "bdm-notes-r" }, h("td", { colspan: "7" }, h("ul", { class: "bdm-notes" }, l.nl.map(n => h("li", null,
+    h("small", { class: "meta", text: `${n[0] ? lbDayText(n[0]) : ""}${n[1] ? ` · ${n[1]}` : ""}` }), h("div", { text: n[2] })))),
+    l.notes > l.nl.length ? h("p", { class: "meta", text: `The newest ${l.nl.length} of ${l.notes}: the rest in ServiceTitan.` }) : null))];
 }
 function bdmLeadTable(list, today, fu) {
   return h("div", { class: "bdm-tw" }, h("table", { class: "bdm-tbl bdm-leads" },
     h("thead", null, h("tr", null, ["Lead #", "Customer", "Type", "Status", "Follow-up", fu ? "Last note" : "Job · won $", "Notes"].map((t, i) => h("th", { class: (i === 5 && !fu) || i === 6 ? "n" : "", text: t })))),
-    h("tbody", null, list.map(l => bdmLeadRow(l, today, fu)))));
+    h("tbody", null, list.flatMap(l => bdmLeadRow(l, today, fu)))));
 }
 function renderBdm() {
   const box = $("bdmView");
@@ -10637,7 +10722,7 @@ function renderBdm() {
   if (!d) { out.push(h("p", { class: "loading", text: busy ? "Reading the leads from ServiceTitan…" : "" })); box.replaceChildren(...out); return; }
   if (!d.ok) { out.push(h("p", { class: "dlg-err", text: `Couldn't read the leads: ${titanErr(d)}` })); box.replaceChildren(...out); return; }
   const L = d.leads || [], won = L.filter(l => l.st === "won"), open = L.filter(l => l.st === "open"), dis = L.filter(l => l.st === "dismissed");
-  const dueL = open.filter(l => l.fu && l.fu <= today), wonC = won.reduce((a, l) => a + (l.cents || 0), 0);
+  const dueL = open.filter(l => bdmDue(l, today)), wonC = won.reduce((a, l) => a + (l.cents || 0), 0);
   // a tile tapped: only those leads (Converted and Won revenue: the won ones; Leads: all of them again)
   const only = ["won", "open", "dismissed"].includes(bdm.only) ? bdm.only : "", Lf = only ? L.filter(l => l.st === only) : L;
   // by type: a lead with two tags counts under both
@@ -10661,12 +10746,15 @@ function renderBdm() {
       h("div", { class: "bdm-barx" }, h("i", { style: `width:${x.n ? Math.round(x.won / x.n * 100) : 0}%` })))) : h("p", { class: "meta", text: "No leads." }),
     h("div", { class: "jp-prow bdm-sc-tot" }, h("span", { class: "meta", text: "Won revenue" }), h("b", { class: "bdm-won", text: bdmMoney(wonC) })));
   if (bdm.sub === "fu") {
-    const list = open.slice().sort((a, b) => (a.fu || "9") .localeCompare(b.fu || "9") || a.day.localeCompare(b.day));
-    const now = list.filter(l => l.fu && l.fu <= today), later = list.filter(l => !l.fu || l.fu > today);
+    // the day that counts: ServiceTitan's follow-up, or a later next step a note gives; a note saying it's lost: not due
+    const list = open.slice().sort((a, b) => (bdmFu(a) || "9").localeCompare(bdmFu(b) || "9") || a.day.localeCompare(b.day));
+    const now = list.filter(l => bdmDue(l, today)), later = list.filter(l => !bdmDue(l, today));
     out.push(tiles, h("div", { class: "bdm-two" },
       h("section", { class: "panel bdm-fu", id: "bdmFu" }, h("h3", { class: "jp-h", text: `Follow-ups · today and late · ${now.length}` }),
         now.length ? bdmLeadTable(now, today, true) : h("p", { class: "meta", text: "Nothing due today. 🎉" }),
-        later.length ? h("details", { class: "bdm-later" }, h("summary", { text: `Coming up or no follow-up set · ${later.length}` }), bdmLeadTable(later, today, true)) : null),
+        later.length ? (() => { const dt = h("details", { class: "bdm-later", ontoggle: e => { bdm.laterOpen = e.target.open; } }, h("summary", { text: `Coming up or no follow-up set · ${later.length}` }), bdmLeadTable(later, today, true));
+          if (bdm.laterOpen || later.some(l => l.id === bdm.lead)) dt.open = true;   // (stays open as it's redrawn: a lead's notes opened in it)
+          return dt; })() : null),
       scorecard()));
   } else {
     const tbl = h("section", { class: "panel bdm-types", id: "bdmTypes" }, h("div", { class: "bdm-tw" }, h("table", { class: "bdm-tbl" },
@@ -10687,8 +10775,8 @@ function renderBdm() {
     out.push(tiles, onlyEl, tbl);
   }
   if (isAdmin() && d.seen && d.seen.length) out.push(h("details", { class: "meta bdm-seen" }, h("summary", { text: "What ServiceTitan sends for a lead" }), h("p", { text: d.seen.join(", ") })));
-  out.push(h("p", { class: "meta bdm-foot", text: `Leads made ${revSpanText(r.from, r.to > today ? today : r.to)} (ServiceTitan › Follow Up › Leads). Type: the lead's tags. Won: converted (a job booked from it); its money: the customer's invoices for 12 months from that job. Read ${d.at ? fmtTime(new Date(d.at)) : ""}.` }));
-  box.replaceChildren(...out);
+  out.push(h("p", { class: "meta bdm-foot", text: `Leads made ${revSpanText(r.from, r.to > today ? today : r.to)} (ServiceTitan › Follow Up › Leads). Type: the lead's tags. Won: converted (a job booked from it); its money: the customer's invoices for 12 months from that job. The notes are read here: a later next step written in one ("meeting again the week of Dec 21", "call back 1/5", "next Tuesday") is the follow-up that counts; "not interested", "has a vendor"… → Lost? (not counted as due); "wants a quote", "send a proposal"… → Hot; calls, emails, visits and texts counted; the contact's name, phone and email. Tap a lead's notes to read them. Read ${d.at ? fmtTime(new Date(d.at)) : ""}.` }));
+  box.replaceChildren(...out.filter(Boolean));   // (a part not shown: nothing, not "null")
 }
 const CAL_ACC_API = 262;                                 // the Google script that lets Calendar access read it (not only Admins)
 const calCan = () => !!session && (isAdmin() ? !apiLevel || apiLevel >= TITAN_CAL_API : userAccess().includes("calendar") && (!apiLevel || apiLevel >= CAL_ACC_API));
@@ -33587,7 +33675,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 631;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 632;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
