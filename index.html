@@ -9825,7 +9825,7 @@ function openService(id, got) {
   openDialog(
     h("h3", { id: "dlgTitle", text: `Log oil change / service · ${label(t)}` }),
     h("div", { class: "rcpt-row" }, rcptPick(g => { const nb = rcptBox(t, g, reopen); box.replaceWith(nb); box = nb; rcptFill("log", g); }), box),
-    h("p", { text: "Tick what was done. The countdowns restart from the miles and hours below." }),
+    h("p", { text: "Tick what was done (or write other work). The countdowns restart from the miles and hours below." }),
     h("div", { class: "grid2" },
       textField("Date of service", "sv-date", todayIso(), "date"),
       numField("Miles at service", "sv-miles", isNum(v.miles) ? v.miles : t.milesNow),
@@ -9834,6 +9834,10 @@ function openService(id, got) {
       h("legend", { text: "Oil" }),
       h("label", { class: "check" }, truckOil, h("span", null, "Truck oil changed", h("small", { text: `Restarts the ${fmt(t.oilInterval)} mi countdown${t.tm === "cds" ? " (miles and TM hrs)" : ""}` })))),
     tierRadios,
+    // other work (an emissions test, tires, brakes…): kept in the service history, no countdown restarted
+    h("div", { class: "field" }, h("label", { for: "sv-other", text: "Other work done (optional)" }),
+      h("input", { id: "sv-other", type: "text", maxlength: "120", placeholder: "Emissions test, tires, brakes…" }),
+      h("small", { class: "hint", text: "Kept in the service history; no countdown restarts" })),
     h("div", { class: "grid2" },
       shopField("sv-shop", ""),
       numField("Cost $ (optional)", "sv-cost", null, null, "decimal")),
@@ -9850,7 +9854,8 @@ function openService(id, got) {
           const doOil = truckOil.checked;
           if (!isNum(miles)) { err.textContent = "Enter the miles at service."; return; }
           if (prog && (level || (doOil && t.tm === "cds")) && !isNum(hrs)) { err.textContent = "Enter the TM hrs at service."; return; }
-          if (!doOil && !level) { err.textContent = "Tick at least one thing that was done."; return; }
+          const other = val("sv-other").trim().slice(0, 120);
+          if (!doOil && !level && !other) { err.textContent = "Tick what was done, or write it under Other work done."; return; }
           const cost = parseNum(val("sv-cost").replace(/^\$/, ""));
           if (Number.isNaN(cost)) { err.textContent = "Cost should be a number, like 84.80."; return; }
           const day = val("sv-date") || todayIso();
@@ -9863,6 +9868,7 @@ function openService(id, got) {
             for (const hh of servicesCovered(t, level, hrs)) body.tiers[String(hh)] = hrs;
             done.push(`TM ${level}-hr service`);
           }
+          if (other) done.push(other);
           if (!isNum(body.milesNow) || miles >= body.milesNow) body.milesNow = miles;
           if (prog && isNum(hrs) && (!isNum(body.hrsNow) || hrs >= body.hrsNow)) body.hrsNow = hrs;
           body.readingAt = new Date().toISOString();
@@ -33180,7 +33186,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 615;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 616;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
