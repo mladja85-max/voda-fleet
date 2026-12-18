@@ -13666,7 +13666,7 @@ function renderTitanFind(box) {
   let shell = box.querySelector("#findShell");
   if (!shell || !box.contains(titanF.input)) {
     const head = [titanSubEl(), h("div", { class: "titan-bar" },
-      h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Housecall Pro and ServiceTitan" }), " · each line opens where it lives · read only · Admins only"))];
+      null)];   // (no note line: removed)
     const input = titanF.input = h("input", { type: "search", id: "findQ", value: titanF.typed ?? titanF.q, placeholder: "Name, phone, email, address, job #, claim #, a tenant…",
       "aria-label": "Find a client: anything about them", autocomplete: "off", enterkeyhint: "search",
       oninput: () => { titanF.typed = input.value; clearTimeout(titanF.timer); titanF.timer = setTimeout(() => { if (input.value.trim() !== titanF.q) findSearch(input.value, true); }, FIND_TYPE_MS); } });
@@ -13755,7 +13755,7 @@ function findClientEl(g) {
   const owed = allInv.reduce((n, x) => n + (x[5] || 0), 0), billed = inv.reduce((n, x) => n + (x[4] || 0), 0);
   const sold = est.filter(x => x[5] === "s"), counted = est.filter(x => x[5] !== "x");
   const tabs = h("div", { class: "seg find-kind", role: "tablist", id: "findKind" },
-    [["inv", `Invoices ${inv.length}`], ["est", `Estimates ${est.length}`]].concat(!apiLevel || apiLevel >= FIND_FILES_API ? [["files", [h("span", { class: "t-long", text: "Photos & files" }), h("span", { class: "t-short", text: "Files" }), titanF.files[key] && titanF.files[key].ok ? ` ${titanF.files[key].files.length}` : ""]]] : []).map(([k, t]) => h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": k, "aria-selected": String(titanF.kind === k),
+    [["inv", `Invoices ${inv.length}`], ["est", `Estimates ${est.length}`]].concat(!apiLevel || apiLevel >= FIND_FILES_API ? [["files", `Files${titanF.files[key] && titanF.files[key].ok ? ` ${titanF.files[key].files.length}` : ""}`]] : []).map(([k, t]) => h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": k, "aria-selected": String(titanF.kind === k),
       onclick: () => { titanF.kind = k; renderTitan(); if (k === "files") findFilesLoad(g); } }, t)));
   if (titanF.kind === "files" && !titanF.files[key] && !findFilesBusy.has(key)) setTimeout(() => findFilesLoad(g), 0);
   const cols = () => h("colgroup", null, h("col", { class: "c-day" }), h("col", { class: "c-num" }), h("col", { class: "c-what" }), h("col", { class: "c-tot" }), h("col", { class: "c-owe" }), h("col", { class: "c-fill" }));
@@ -13878,8 +13878,9 @@ function findFilesEl(g, key) {
   const all = d.files || [], counts = {};
   all.forEach(f => { counts[f[3]] = (counts[f[3]] || 0) + 1; });
   const pick = titanF.fileFilter, list = all.filter(f => pick === "all" || f[3] === pick);
-  const chips = h("div", { class: "rps-chips", id: "findFileKinds" }, [["all", `All ${all.length}`]].concat(Object.keys(FIND_FILE_KIND).filter(k => counts[k]).map(k => [k, `${FIND_FILE_KIND[k]} ${counts[k]}`]))
-    .map(([k, t]) => h("button", { type: "button", class: "rps-chip" + (k === pick ? " on" : ""), "data-k": k, onclick: () => { titanF.fileFilter = k; renderTitan(); } }, t)));
+  // All, Photos, Videos, PDFs always there (none: greyed); Other only when there is some
+  const chips = h("div", { class: "rps-chips", id: "findFileKinds" }, [["all", `All ${all.length}`]].concat(Object.keys(FIND_FILE_KIND).filter(k => k !== "file" || counts[k]).map(k => [k, `${FIND_FILE_KIND[k]} ${counts[k] || 0}`]))
+    .map(([k, t]) => h("button", { type: "button", class: "rps-chip" + (k === pick ? " on" : ""), "data-k": k, disabled: k !== "all" && !counts[k], onclick: () => { titanF.fileFilter = k; renderTitan(); } }, t)));
   // by where each one is (a job, an estimate, the client), the newest first
   const groups = new Map();
   list.forEach(f => { const w = `${f[0]}|${f[6]}`; if (!groups.has(w)) groups.set(w, []); groups.get(w).push(f); });
@@ -14623,7 +14624,6 @@ function renderTitanEst(box) {
   const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }),
     lbDateInput({ id, value, min: LB_FIRST_DAY, max: today, "aria-label": label }, onpick, LB_FIRST_DAY, today));
   const bar = h("div", { class: "titan-bar" },
-    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Straight from ServiceTitan" }), " · nothing here is mixed with the Housecall Pro numbers on the other tabs · Admins only"),
     h("div", { class: "titan-when" },
       lbSeg(Object.entries(EST_PER), r.per, k => { if (k === "dates" && r.per !== "dates") { titanE.from = r.from; titanE.to = r.end; } titanE.per = k; titanE.off = 0; go(); }, "Period"),
       r.per === "dates"
@@ -14883,7 +14883,6 @@ function renderTitanTime(box) {
   const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }),
     lbDateInput({ id, value, min: LB_FIRST_DAY, max: today, "aria-label": label }, onpick, LB_FIRST_DAY, today));
   const bar = h("div", { class: "titan-bar" },
-    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Straight from ServiceTitan" }), ` · nothing here is mixed with the Housecall Pro numbers on the other tabs · ${isAdmin() ? "Admins and whoever has Timesheets" : "read only"}`),
     h("div", { class: "titan-when" },
       lbSeg(Object.entries(TITAN_T_PER), r.per, k => { if (k === "dates" && r.per !== "dates") { titanT.from = r.from; titanT.to = r.end; } titanT.per = k; titanT.off = 0; go(); }, "Period"),
       r.per === "dates"
@@ -15138,7 +15137,6 @@ function renderTitanCalls(box) {
   const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }),
     lbDateInput({ id, value, min: LB_FIRST_DAY, max: today, "aria-label": label }, onpick, LB_FIRST_DAY, today));
   const bar = h("div", { class: "titan-bar" },
-    h("p", { class: "titan-note", id: "titanNote" }, h("b", { text: "Straight from ServiceTitan" }), " · nothing here is mixed with the Housecall Pro numbers on the other tabs · Admins only"),
     h("div", { class: "titan-when" },
       lbSeg(Object.entries(TITAN_C_PER), r.per, k => { if (k === "dates" && r.per !== "dates") { titanC.from = r.from; titanC.to = r.end; } titanC.per = k; titanC.off = 0; go(); }, "Period"),
       r.per === "dates"
@@ -33753,7 +33751,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 638;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 639;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
