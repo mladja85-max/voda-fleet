@@ -11125,11 +11125,11 @@ function jpLineSave(day, team, jk, f) {
   if (wdNew) t[1] = 1; else if (wdOld) t[1] = t[0] || t[2] ? 0 : null;
   const mo = Math.max(0, ...others.map(l => l.nt || 0)), mNew = Math.max(mo, nw.nt || 0), mOld = Math.max(mo, was.nt || 0);
   t[3] = t[3] == null || t[3] === mOld ? mNew || (t[0] || t[2] ? 1 : null) : Math.max(t[3], mNew);
-  for (let k = 0; k < 4; k++) sl[k] = add(sl[k], nw.s[k], was.s[k]);
+  for (let k = 0; k < 4; k++) { sl[k] = add(sl[k], nw.s[k], was.s[k]); if (sl[k] === 0) sl[k] = null; }   // no sale of that kind left: blank, not $0
   // Sale jobs: one for each of his jobs that day with a sale (its job page's line), plus any typed beyond those on
   // Revenue & sales. Counted again every time, so a day saved before this kept its sale jobs too
   const sjOthers = others.reduce((a, l) => a + jpLineSj(l), 0), sjExtra = Math.max(0, (sl[4] || 0) - sjOthers - jpLineSj(was));
-  sl[4] = sjExtra + sjOthers + jpLineSj(nw) || (sl[4] == null ? null : 0);
+  sl[4] = sjExtra + sjOthers + jpLineSj(nw) || (sl[4] == null || !sl.slice(0, 4).some(v => v) ? null : 0);
   // everything for this job taken off (boxes emptied, or Remove import) and no other job of his that day: what's left of
   // his day with no jobs and no revenue (a 0 work day, # of techs 1, $0) goes too, so Revenue & sales is blank again
   if (!now && !others.length && !t[0] && !t[2]) { for (let i = 0; i < t.length; i++) t[i] = null; }
@@ -11212,7 +11212,7 @@ async function precSave(ctx, auto, imp) {
 const precMoney = c => lbCash((c || 0) / 100);
 /** The latest record next to now: the invoice then and now, its line items added, gone or changed, what was typed. */
 function precCompare(ctx, rec) {
-  const when = `${lbDayText(rec.at.slice(0, 10))}, ${fmtTime(new Date(rec.at))}`;
+  const when = `${lbDayText(atDay(rec.at))}, ${fmtTime(new Date(rec.at))}`;
   const pd = ctx.proj - rec.proj, vd = ctx.cents - rec.cents;
   const was = new Map(rec.lines.map(l => [l[0], l])), now = new Map(ctx.lines.map(l => [l[0], l]));
   const diff = [];
@@ -11288,6 +11288,7 @@ function precUnimport(ctx, lastImp) {
   precSave(ctx, false);
 }
 /** When it was imported / saved, short for the Production band: the time alone on the visit's own day, else the day too. */
+const atDay = at => (/T/.test(String(at)) ? dayKey(new Date(at)) : String(at).slice(0, 10));   // a time saved → its day here
 const precWhen = (at, day) => { const d = new Date(at), k = dayKey(d); return k === day ? fmtTime(d) : `${lbDayText(k)}, ${fmtTime(d)}`; };
 function calJobProd(z, more) {
   const day = z && z.day;
@@ -11329,7 +11330,7 @@ function calJobProd(z, more) {
     const e = lbEntry(dayT[t], LB_TRUCK.length);
     return (e[0] || 0) >= (x[1] || 0) && (e[2] || 0) >= (x[2] || 0); });
   const impOk = canRec && recs && ctx.teams.length && (!apiLevel || apiLevel >= PREC_IMP_API);
-  const impBtn = !impOk ? [] : [impThere && impSame ? h("span", { class: "jp-imp-done", id: "jpImpDone", text: `✓ Imported ${precWhen(lastImp.at, day)}`, title: `Imported ${lbDayText(lastImp.at.slice(0, 10))}, ${fmtTime(new Date(lastImp.at))}` }) : null,
+  const impBtn = !impOk ? [] : [impThere && impSame ? h("span", { class: "jp-imp-done", id: "jpImpDone", text: `✓ Imported ${precWhen(lastImp.at, day)}`, title: `Imported ${lbDayText(atDay(lastImp.at))}, ${fmtTime(new Date(lastImp.at))}` }) : null,
     h("button", { class: "btn small", type: "button", id: "jpImport", disabled: prec.saving, onclick: () => precImport(prec.ctx),
       title: jk ? `Fills in this job for ${solo ? "the technician" : "each technician"}: Jobs ${!ctx.first || ctx.first === ctx.job ? "1" : "0 (a later visit of the same job)"}, 1 work day, # of techs ${nT}, revenue ${solo ? precMoney(ctx.cents) : `${precMoney(impRev * 100)} each (${precMoney(ctx.cents)} split by ${nT})`}, and adds it to his day on Revenue & sales. Change anything after. Again: back to the invoice as it is now.` : `Adds this job to ${solo ? "the technician's" : "each technician's"} day: 1 job, Work day 1 (never more than 1 a day), # of techs ${nT}${solo ? `, revenue ${precMoney(ctx.cents)}` : " (revenue: type each one's part)"}. Imported before: only what's missing or changed.` },
       !impThere ? `Import this job${solo || jk ? ` · ${precMoney(ctx.cents)}` : ""}`
@@ -11339,7 +11340,7 @@ function calJobProd(z, more) {
   return box(canRec ? h("div", { class: "jp-prec-bar" },
       h("button", { class: "btn small primary", type: "button", id: "jpPrecSave", disabled: prec.saving, onclick: () => precSave(prec.ctx, false) }, prec.saving ? "Saving…" : "Save"), ...impBtn,
       h("span", { class: "meta", text: prec.err[ctx.k] ? prec.err[ctx.k] : !recs ? "Reading what was saved…" : last ? `Saved ${precWhen(last.at, day)}${last.by ? ` by ${last.by}` : ""}${recs.length > 1 ? ` · ${recs.length} saves` : ""}` : "Not saved yet · it saves by itself when you leave the job",
-        title: last ? `Last saved ${lbDayText(last.at.slice(0, 10))}, ${fmtTime(new Date(last.at))}${last.by ? ` by ${last.by}` : ""}` : "" })) : null,
+        title: last ? `Last saved ${lbDayText(atDay(last.at))}, ${fmtTime(new Date(last.at))}${last.by ? ` by ${last.by}` : ""}` : "" })) : null,
     last ? precCompare(ctx, last) : null,
     cards.length ? h("div", { class: "jp-prod-cards" }, cards) : h("p", { class: "meta", id: "jpProdNone", text: all.size ? "None of this visit's technicians is on the Leaderboard this month." : "No technician on this visit." }),
     h("div", { class: "jp-prod-footrow" },
@@ -17445,7 +17446,7 @@ function lbSaleRow(day, team) {
   if (s[4] == null && sj != null) lbQueue(day.slice(0, 7), { days: { [day]: { s: { [team]: lbEntry(s.slice(0, 4).concat([sj]), LB_SALE.length) } } } });
   const jobs = lbBox("Sale jobs", sj, { "data-k": "4", inputmode: "numeric", title: "How many of the day's jobs they sold on (each job with a sale on its job page counts one)", oninput: typed });
   jobs.classList.add("lbt-sj");
-  return h("div", { class: `lbt-row lbt-sales n${kinds.length + 1}` }, kinds.map(k => lbBox(`${LB_JOB_SALES[k]} $`, s[k], { "data-k": String(k), oninput: typed })), jobs);
+  return h("div", { class: `lbt-row lbt-sales n${kinds.length + 1}` }, kinds.map(k => lbBox(`${LB_JOB_SALES[k]} $`, s[k] || null, { "data-k": String(k), oninput: typed })), jobs);
 }
 /** + Sale: the row opens with the cursor in its first box. Tapped again with nothing typed in it: the row goes. */
 function lbSaleToggle(day, team) {
@@ -18424,7 +18425,7 @@ function stubMarkRow(st, x, list, r, span) {
   const label = () => (pick.k === "work" ? "Worked" : `${STUB_MARKS[pick.k]}, ${pick.paid ? "paid" : "not paid"}`);
   const draw = () => {
     box.replaceChildren(
-      h("div", { class: "stub-mk-h" }, h("b", { text: `${dayTxt(x.day)} · ${st.name}` }), mk ? h("span", { class: "meta", text: ` marked by ${mk.by || "?"}${mk.at ? `, ${lbDayText(mk.at.slice(0, 10))}` : ""}` }) : null),
+      h("div", { class: "stub-mk-h" }, h("b", { text: `${dayTxt(x.day)} · ${st.name}` }), mk ? h("span", { class: "meta", text: ` marked by ${mk.by || "?"}${mk.at ? `, ${lbDayText(atDay(mk.at))}` : ""}` }) : null),
       h("div", { class: "stub-mk-ks", role: "radiogroup", "aria-label": "What the day was" }, Object.entries(STUB_MARKS).map(([k, t]) =>
         h("button", { class: `chip-btn sm mk-${k}`, type: "button", role: "radio", "data-k": k, "aria-checked": String(pick.k === k), "aria-pressed": String(pick.k === k),
           onclick: () => { if (pick.k !== k) { pick.k = k; pick.paid = mk && mk.k === k ? !!mk.paid : k === "vac" || k === "paid" ? true : k === "sick" ? !!su.sick : false; } draw(); } }, t))),
@@ -18554,7 +18555,7 @@ async function stubRender() {
     h("div", { class: "stub-head" }, h("button", { class: "btn small", type: "button", id: "stubBack", onclick: () => { stubView.who = ""; stubView.edit = false; stubRender(); } }, "‹ All stubs"),
       h("strong", { class: "stub-name", id: "stubName", text: st.name }), h("span", { class: "meta", text: [st.unit, LB_ROLES[st.role] || "No role", `day rate ${lbVal(st.rates.day) > 0 ? lbCash(st.rates.day) : "not set"}`].filter(Boolean).join(" · ") })),
     st.checks.length ? h("ul", { class: "stub-checks", id: "stubChecks" }, st.checks.map(c => h("li", { text: `⚑ ${c}` }))) : null,
-    st.typed && !editing ? h("p", { class: "stub-typed", id: "stubTyped", text: `✎ ${st.typed} ${st.typed === 1 ? "number" : "numbers"} typed by hand${ed && ed.by ? ` by ${ed.by}` : ""}${ed && ed.at ? `, ${lbDayText(ed.at.slice(0, 10))}` : ""}${ed && ed.note ? `: ${ed.note}` : ""}. Point at a marked box to see the number worked out.` }) : null,
+    st.typed && !editing ? h("p", { class: "stub-typed", id: "stubTyped", text: `✎ ${st.typed} ${st.typed === 1 ? "number" : "numbers"} typed by hand${ed && ed.by ? ` by ${ed.by}` : ""}${ed && ed.at ? `, ${lbDayText(atDay(ed.at))}` : ""}${ed && ed.note ? `: ${ed.note}` : ""}. Point at a marked box to see the number worked out.` }) : null,
     editBar,
     h("div", { class: "lb-scroll" }, h("table", { class: "stub-card" + (editing ? " editing" : ""), id: "stubCard" },
       h("thead", null, head), h("tbody", null, ...week(w1, `Week ${lbSpanText(w1[0].day, w1[6].day)}`), h("tr", { class: "gap" }, h("td", { colspan: String(cols.length + 3) })), ...week(w2, `Week ${lbSpanText(w2[0].day, w2[6].day)}`)),
@@ -30345,7 +30346,7 @@ function pcRowEl(r, g, missed, cbRow) {
         onclick: () => { pcCbOpen = pcCbOpen === key ? "" : key; renderOffice(); } }, t)
       : h("button", { class: "btn small", type: "button", "data-r": k, onclick: () => pcMark(r, g, k) }, t)));
   // what the client said last time: on a call-back (to make, or set on this row)
-  const said = pend ? `From ${lbDayText(r.m.day || r.m.at.slice(0, 10))} (${r.m.who}): ${r.m.note || "call back"}${r.due < pcRange().from ? ` · was due ${lbDayText(r.due)}` : ""}`
+  const said = pend ? `From ${lbDayText(r.m.day || atDay(r.m.at))} (${r.m.who}): ${r.m.note || "call back"}${r.due < pcRange().from ? ` · was due ${lbDayText(r.due)}` : ""}`
     : m && m.r === "cb" && m.note ? `“${m.note}”` : "";
   return h("div", { class: "pc-row" + (m ? " marked" : ""), "data-id": r.id },
     h("div", { class: "pc-main" },
@@ -33141,7 +33142,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 605;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 606;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
