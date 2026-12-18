@@ -720,6 +720,7 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .jp-sale-menu > summary { list-style: none; cursor: pointer; } .jp-sale-menu > summary::-webkit-details-marker { display: none; }
 .jp-sale-menu > summary:hover { filter: brightness(.96); outline: 1px solid currentColor; }
 .jp-sale-caret { opacity: .7; }
+.dry-dl-menu .jp-sale-pop { left: auto; right: 0; min-width: 170px; } .dry-dl-menu > summary.btn { display: inline-flex; align-items: center; gap: 4px; }
 .jp-sale-pop { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; background: var(--surface, #fff); border: 1px solid #dadce0; border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.16); padding: 4px; min-width: 200px; }
 .jp-sale-mi { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; font-size: 13px; padding: 7px 10px; border-radius: 6px; cursor: pointer; color: inherit; }
 .jp-sale-mi:hover:not(:disabled) { background: #e8f0fe; color: #1a56db; } .jp-sale-mi:disabled { opacity: .5; cursor: default; }
@@ -11919,8 +11920,12 @@ function dryDraw(force) {
     h("button", { class: "btn small jp-back", type: "button", id: "dryBack", onclick: dryClose }, "‹ Back"),
     h("h2", { class: "jp-title" }, "DRY LOG", h("span", { class: "jp-dot", text: " • " }), `Job #${num} · ${d.client || "–"}`),
     h("span", { class: "jp-acts" }, h("span", { class: "meta", id: "drySaved", text: st.saved || "" }),
-      st.loaded && (!apiLevel || apiLevel >= DRY_PIC_API) ? h("button", { class: "btn small primary", type: "button", id: "dryPicBtn", disabled: !!st.picBusy || st.going,
-        title: "The log as a picture (the head and the two tables), saved with the job here in VODA Hub", onclick: () => dryPicSave(st) }, st.picBusy ? "Saving…" : "📸 Save picture to the job") : null,
+      st.loaded && (!apiLevel || apiLevel >= DRY_PIC_API) ? (st.picBusy || st.going ? h("button", { class: "btn small primary", type: "button", id: "dryPicBtn", disabled: true }, st.picBusy ? "Saving…" : "📸 Save & download")
+        : h("details", { class: "jp-sale-menu dry-dl-menu", id: "dryPicMenu" },
+          h("summary", { class: "btn small primary", id: "dryPicBtn", title: "The log as a picture (the head and the two tables): saved with the job here in VODA Hub, and downloaded" }, "📸 Save & download ", h("span", { class: "jp-sale-caret", text: "▾" })),
+          h("div", { class: "jp-sale-pop", role: "menu" },
+            h("button", { type: "button", role: "menuitem", class: "jp-sale-mi", id: "dryDlPng", onclick: () => dryPicSave(st, "png") }, "Download as PNG"),
+            h("button", { type: "button", role: "menuitem", class: "jp-sale-mi", id: "dryDlJpg", onclick: () => dryPicSave(st, "jpg") }, "Download as JPEG")))) : null,
       h("button", { class: "btn small", type: "button", id: "dryAgain", disabled: st.going || !st.loaded, title: "Read the photos that couldn't be read, and any added since",
         onclick: () => { st.fail = {}; st.err = ""; dryOpen2(st); } }, st.going ? "Reading…" : "Read again"),
       h("button", { class: "jp-x", type: "button", id: "dryClose", "aria-label": "Close", onclick: dryClose }, "✕")));
@@ -12022,7 +12027,7 @@ function dryDraw(force) {
    kept with the job in VODA Hub (Drive › VODA Hub › Dry logs, private) ---- */
 const DRY_PIC_API = 326;
 const dryPicsOf = {};   // job key → [[id, at, by, name]] (read once a job page opens)
-function dryPng(st) {
+function dryPng(st, mime) {
   const rows = dryRows(st), T = dryTable(st, rows), d = st.d, S = 2, pad = 24, rowH = 28, h1 = 28, h2 = 24, dayW = 96;
   const cv = document.createElement("canvas"), cx = cv.getContext("2d");
   const font = (w, px, it) => `${it ? "italic " : ""}${w} ${px}px Arial, Helvetica, sans-serif`;
@@ -12071,17 +12076,25 @@ function dryPng(st) {
     cx.strokeStyle = "#000"; cx.lineWidth = 2; cx.strokeRect(x0, top, w, bottom - top);
     y = bottom + 16;
   });
-  return cv.toDataURL("image/png").split(",")[1];
+  return cv.toDataURL(mime || "image/png", 0.92).split(",")[1];
 }
-async function dryPicSave(st) {
+/** Save & download: the log as a picture, kept with the job (PNG) and downloaded to this computer (PNG or JPEG).
+ *  The download comes first, so it's there even if the save fails. */
+async function dryPicSave(st, fmt) {
   if (st.picBusy) return;
   st.picBusy = true; dryDraw(true);
   const num = String(st.d.jobNum || (st.d.sys === "hc" ? String(st.d.num || "").split("-")[0] : st.d.num) || "");
+  const name = `Dry log - Job ${num}`, png = dryPng(st);
+  if (fmt) {
+    const jpg = fmt === "jpg", data = jpg ? dryPng(st, "image/jpeg") : png;
+    const a = h("a", { href: `data:image/${jpg ? "jpeg" : "png"};base64,${data}`, download: `${name}.${jpg ? "jpg" : "png"}` });
+    document.body.append(a); a.click(); a.remove();
+  }
   try {
-    const o = await api("dryPicSave", { k: st.key, png: dryPng(st), name: `Dry log - Job ${num}` }, 120000);
+    const o = await api("dryPicSave", { k: st.key, png, name }, 120000);
     st.pics = o.pics || []; dryPicsOf[st.key] = st.pics;
-    toast("Dry log picture saved with the job");
-  } catch (e) { toast(`Couldn't save the picture: ${titanErr(e || {})}`); }
+    toast(fmt ? "Downloaded, and saved with the job" : "Dry log picture saved with the job");
+  } catch (e) { toast(`${fmt ? "Downloaded, but couldn't save it with the job" : "Couldn't save the picture"}: ${titanErr(e || {})}`); }
   st.picBusy = false;
   if (dry === st) dryDraw(true);
   if ($("jobPg")) calJobDraw();
@@ -33166,7 +33179,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 611;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 612;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
