@@ -761,6 +761,10 @@ td.dry-miss { background: #fff4e5; }
 .dry-groups { display: flex; flex-direction: column; gap: 10px; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
+.jp-act-note { min-width: 0; }
+.jp-act-nh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.jp-act-vis { font-size: 11px; font-weight: 600; color: #1d4ed8; background: #eaf1ff; border-radius: 999px; padding: 0 8px; }
+.jp-act-ntext { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 3px; line-height: 1.45; }
 .jp-ins { display: grid; gap: 6px; padding: 4px 2px; }
 .jp-ins-r { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: baseline; }
 .jp-ins-src { margin-top: 6px; }
@@ -12437,7 +12441,7 @@ async function dryOpen2(st) {
  *  has it; Housecall Pro: what its API has). Read when the page opens; tabs by kind. */
 const ACT_API = 268;   // the Google script that reads it (269: files left out, login names, the invoice's status)
 // (a tab shows only when it has something: Calls and Texts once the job's calls and texts are read)
-const ACT_KINDS = [["all", "All"], ["n", "Notes"], ["ins", "Insurance info"], ["p", "Payments"], ["i", "Invoice sent"], ["c", "Calls"], ["t", "Texts"], ["s", "Estimates"], ["e", "Events"]];
+const ACT_KINDS = [["all", "All"], ["n", "Office/Tech Notes"], ["ins", "Insurance info"], ["p", "Payments"], ["i", "Invoice sent"], ["c", "Calls"], ["t", "Texts"], ["s", "Estimates"], ["e", "Events"]];
 /* ---- Insurance info: read from the job's notes that talk about insurance (a claim, a carrier, an adjuster): the carrier,
    claim #, policy #, the adjuster, phones (office, cell, fax, ext.), email, address, website, date of loss, deductible.
    Read here, nothing sent anywhere; each with the note it came from. ---- */
@@ -12642,19 +12646,37 @@ async function calActLoad(sys, job, fresh) {
   calJob.actBusy.delete(k);
   if ($("jobPg")) calJobDraw();
 }
-function calActEl(sys, job, notes) {
+function calActEl(sys, job, notes, est, visits) {
   if (!job || (apiLevel && apiLevel < ACT_API)) return null;
   const k = `${sys}|${job}`, a = calJob.act[k], err = calJob.actErr[k], busy = calJob.actBusy.has(k);
   if (!a && !err && !busy) setTimeout(() => calActLoad(sys, job), 0);
   // Invoice sent: only an invoice actually sent (made, its line items, changed, "not sent yet": under Events)
   const isSent = x => x[3] === "i" && /\b(sent|opened|emailed)\b/i.test(x[2]) && !/\bnot (?:sent|emailed)\b/i.test(x[2]);
-  const list = a && a.ok ? (a.list || []).filter(x => x[3] !== "f").map(x => (x[3] === "i" && !isSent(x) ? [x[0], x[1], x[2], "e"] : x)) : [], kinds = new Set(list.map(x => x[3]));
+  // an estimate (a job made only to dispatch the estimate): ServiceTitan's automatic invoice ($0, not sent) isn't one —
+  // left out; it's "the estimate" that was booked
+  const autoInv = x => est && x[3] === "i" && !isSent(x) && !/\$(?!0\.00\b)\d/.test(x[2]);
+  const list0 = a && a.ok ? (a.list || []).filter(x => x[3] !== "f" && !autoInv(x)).map(x => (est && x[3] === "e" && /^Booked the job\b/.test(x[2]) ? [x[0], x[1], x[2].replace(/^Booked the job/, "Booked the estimate"), "e"]
+    : x[3] === "i" && !isSent(x) ? [x[0], x[1], x[2], "e"] : x)) : [];
+  // Office/Tech Notes: every visit's notes (each visit's Activity read too) and the page's private notes, whole, with
+  // who wrote them and when, the same on every visit; one note written once, however many places it shows
+  const vs = (visits || []).filter(v => v.job);
+  for (const v of vs) { const k2 = `${v.sys}|${v.job}`; if (v.job !== String(job) && !calJob.act[k2] && !calJob.actErr[k2] && !calJob.actBusy.has(k2)) setTimeout(() => calActLoad(v.sys, v.job), 0); }
+  const vOf = j => vs.find(v => v.job === String(j)) || null, notesAll = [], seenN = new Map();
+  const putN = (at, by, text, v) => { const t = String(text || "").replace(/^Note:\s*/, "").trim(); if (!t) return;
+    const nk = t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80), was = seenN.get(nk);
+    if (was) { if (t.length > was[2].length) was[2] = t; if (!was[1] && by) was[1] = by; if (!was[4] && v) was[4] = v; return; }
+    const x = [at || "", by || "", t, "n", v]; seenN.set(nk, x); notesAll.push(x); };
+  list0.filter(x => x[3] === "n").forEach(x => putN(x[0], x[1], x[2], vOf(job)));
+  vs.filter(v => v.job !== String(job)).forEach(v => { const o = calJob.act[`${v.sys}|${v.job}`]; ((o && o.ok && o.list) || []).filter(x => x[3] === "n").forEach(x => putN(x[0], x[1], x[2], v)); });
+  (notes || []).forEach(n => { const t = calNoteAt(n[1]); putN(t ? t.toISOString() : "", n[0], n[2], null); });
+  const list = list0.filter(x => x[3] !== "n").concat(notesAll).sort((p, q) => (p[0] < q[0] ? 1 : p[0] > q[0] ? -1 : 0)), kinds = new Set(list.map(x => x[3]));
+  const notesBusy = vs.some(v => calJob.actBusy.has(`${v.sys}|${v.job}`));
   // a tab's count: the things, not their events (an invoice sent twice: 1; an estimate made and changed: 1)
   const thingOf = x => (x[3] === "i" ? (/#\s?([\w-]+)/.exec(x[2]) || [])[1] || x[2]
     : x[3] === "s" ? String(x[2]).replace(/^Estimate [a-z]+:\s*/i, "").replace(/\s*(?:·.*|\$[\d,.]+.*)$/, "").trim().toLowerCase() : null);
   const countOf = kk => { const l = list.filter(x => x[3] === kk); return kk === "i" || kk === "s" ? new Set(l.map(thingOf)).size : l.length; };
   // Insurance info: from the job's private notes (whole), else the notes in its Activity
-  const ins = jpInsurance((notes || []).length ? notes.map(n => [n[0], n[1], n[2]]) : list.filter(x => x[3] === "n").map(x => [x[1], x[0], String(x[2]).replace(/^Note:\s*/, "")]));
+  const ins = jpInsurance(notesAll.map(x => [x[1], x[0], x[2]]));
   if (ins) kinds.add("ins");
   const on = kinds.has(calJob.actKind) ? calJob.actKind : "all", shown = on === "all" ? list : list.filter(x => x[3] === on);
   const when = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${fmtTime(d)}`; };
@@ -12672,7 +12694,11 @@ function calActEl(sys, job, notes) {
       : on === "ins" ? jpInsEl(ins)
       : h("ol", { class: "jp-act-list", id: "jpActList" }, shown.map(x => h("li", { class: `jp-act-i k-${x[3]}` },
           h("span", { class: "jp-act-av", "aria-hidden": "true", text: x[1] ? x[1].split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase() : "·" }),
-          h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }))))),
+          x[3] === "n" ? h("div", { class: "jp-act-note" }, h("div", { class: "jp-act-nh" }, h("b", { text: x[1] || "Office" }), h("small", { class: "meta", text: ` · ${x[0] ? when(x[0]) : "no date"}` }),
+              x[4] && vs.length > 1 ? h("span", { class: "jp-act-vis", text: `Visit ${x[4].n} · #${x[4].num || "–"}` }) : null),
+            h("div", { class: "jp-act-ntext", text: x[2] }))
+          : h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }))))),
+    on === "n" && notesBusy ? h("p", { class: "meta", text: "Reading the other visits' notes…" }) : null,
     a && a.ok && (a.errs || []).length ? h("p", { class: "meta jp-act-miss", text: `Not read from ${sys === "st" ? "ServiceTitan" : "Housecall Pro"}: ${a.errs.map(e => ACT_ERRS[e] || e).join(", ")}.` }) : null,
     a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
       h("p", { class: "meta", text: `Its job history: ${seen ? `${seen.n} event${seen.n === 1 ? "" : "s"}${seen.types && seen.types.length ? ` (${seen.types.join(", ")})` : ""}` : "not read"}. Line items: when each was last changed; ServiceTitan's API doesn't say who added or changed a line item (or what changed), or when the invoice was emailed and to whom: only its History screen does.` })) : null);
@@ -12929,11 +12955,14 @@ function calJobDraw() {
     const prod = !est && jobProdOn() ? calJobProd(z, { jobs: V.map(x => String(x.job || "")).filter(Boolean),
       first: String((V.filter(x => x.job).sort((a, b) => String(a.day || "").localeCompare(String(b.day || "")))[0] || {}).job || ""), cents: z.cents || sub, proj: P.cents || z.cents || sub,
       lines: ls.map(l => [`${l.code ? l.code + " " : ""}${l.name || ""}`.trim().slice(0, 120), l.qty == null || l.qty === "" ? null : Number(l.qty), Math.round(l.c || 0)]) }) : null;
+    // the Activity (its Office/Tech Notes: every visit's notes and the private notes): the notes card only without it
+    const actEl = EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || ""), d.notes, est,
+      shownV(V).map(([x, , n]) => ({ sys: x.sys || d.sys, job: String(x.job || ""), n, num: x.num || x.invNum || "" })));
     body = h("div", { class: "jp-body" }, tabs, efCard,
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
-        EO ? null : bookCard, ...[].concat(work), prod, EO ? null : notes,
+        EO ? null : bookCard, ...[].concat(work), prod, EO || actEl ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
-        EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || ""), d.notes))));
+        actEl)));
   }
   // (Esc: the document's own listener — a photo open over the page closes first, the page stays)
   const pg = h("div", { class: "jobpg hub-ov", id: "jobPg", role: "dialog", "aria-label": `${word} ${num}` }, bar, body);
@@ -33724,7 +33753,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 637;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 638;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

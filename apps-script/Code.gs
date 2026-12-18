@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 337;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 338;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7520,6 +7520,9 @@ function calActivity_(req) {
   return out;
 }
 const actMoney_ = function (v) { const n = Number(v); return isFinite(n) ? "$" + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",") : ""; };
+/** A note's whole text (2000 characters at most): its lines kept, its phone numbers kept (an Activity line hides long numbers). */
+const noteText_ = function (t) { return String(t == null ? "" : t).replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li)>/gi, "\n").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
+  .replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 2000); };
 const actText_ = function (t, n) { return String(t == null ? "" : t).replace(/<[^>]*>/g, " ").replace(/\b\d[\d -]{10,}\d\b/g, "…").replace(/\s+/g, " ").trim().slice(0, n || 200); };
 /** "TechnicianDispatched" / "technician_dispatched" → "Technician dispatched" */
 const actWords_ = function (t) { t = String(t || "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1).toLowerCase() : ""; };
@@ -7534,7 +7537,7 @@ function calStActivity_(id) {
     if (typeof v === "object") return actText_(v.name || v.displayName || "", 60);
     return ppl["u" + v] || ppl[String(v)] || ppl["l:" + String(v).toLowerCase()] || (/^\d+$/.test(String(v)) ? "" : actText_(v, 60));   // (a login name: the person's name)
   };
-  const add = function (at, by, what, kind) { const t = calIso_(at); if (t && what) list.push([t, by || "", actText_(what, 300), kind]); };
+  const add = function (at, by, what, kind) { const t = calIso_(at); if (t && what) list.push([t, by || "", kind === "n" ? noteText_(what) : actText_(what, 300), kind]); };
   const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + id, {}, k);
   if (jr.error) return { ok: false, error: jr.error };
   const j = jr.data || {};
@@ -7617,7 +7620,7 @@ function calStActivity_(id) {
     if (e.active === false || titanEstSt_(e) === "d") add(e.modifiedOn, "", "Estimate dismissed: " + nm, "s");
   });
   // notes
-  rows(got[5], "notes").forEach(function (n) { if (n && n.text) add(n.createdOn, who(n.createdById), "Note: " + findDesc_(n.text).slice(0, 280), "n"); });
+  rows(got[5], "notes").forEach(function (n) { if (n && n.text) add(n.createdOn, who(n.createdById), "Note: " + n.text, "n"); });
   // calls (Contact Center Pro / ServiceTitan's phones): the customer's calls, or the calls on this job, from 2 weeks
   // before it was booked to 2 months after it was done (or now)
   const custId = j.customerId != null ? String(j.customerId) : "", jnum = String(j.jobNumber || "");
@@ -7651,7 +7654,7 @@ function calHcActivity_(id) {
   const r = hcpGet_("/jobs/" + encodeURIComponent(id), {});
   if (r.error) return { ok: false, error: r.error };
   const j = r.data || {}, wt = j.work_timestamps || {}, sc = j.schedule || {}, list = [], errs = [];
-  const add = function (at, by, what, kind) { const t = calIso_(at); if (t && what) list.push([t, by || "", actText_(what, 300), kind]); };
+  const add = function (at, by, what, kind) { const t = calIso_(at); if (t && what) list.push([t, by || "", kind === "n" ? noteText_(what) : actText_(what, 300), kind]); };
   const nm = function (e) { return e ? [e.first_name, e.last_name].filter(Boolean).join(" ") : ""; };
   add(j.created_at, "", "Job made" + (j.invoice_number ? " #" + j.invoice_number : ""), "e");
   if (sc.scheduled_start) add(j.updated_at && !j.created_at ? j.updated_at : j.created_at, "", "Scheduled for " + Utilities.formatDate(new Date(sc.scheduled_start), Session.getScriptTimeZone(), "M/d/yyyy h:mm a"), "e");
@@ -7669,7 +7672,7 @@ function calHcActivity_(id) {
       (Array.isArray(v.payments) ? v.payments : []).forEach(function (p) { if (p) add(p.paid_at || p.created_at, "", "Payment: " + actWords_(p.payment_method || "Payment") + " " + actMoney_((Number(p.amount) || 0) / 100) + " to invoice #" + num, "p"); });
     });
   }
-  (Array.isArray(j.notes) ? j.notes : []).forEach(function (n) { if (n && n.content) add(n.created_at || j.updated_at, "", "Note: " + actText_(n.content, 280), "n"); });
+  (Array.isArray(j.notes) ? j.notes : []).forEach(function (n) { if (n && n.content) add(n.created_at || j.updated_at, (n.created_by && (n.created_by.name || [n.created_by.first_name, n.created_by.last_name].filter(Boolean).join(" "))) || n.author || "", "Note: " + n.content, "n"); });
   return { ok: true, sys: "hc", job: id, list: list, errs: errs, seen: {} };
 }
 /** Who booked a ServiceTitan job, when, and for how much: { by, at (ISO), cents (null: not known), how ("summary": the
