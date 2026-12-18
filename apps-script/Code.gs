@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 332;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 333;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -536,7 +536,7 @@ function doPost(e) {
       case "prodRecs":    // a job's Production records (newest first); with no job: the latest one of every job (Price changes to check)
         if (!canJobProd_(user) && user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(prodRecs_(req));
-      case "calSales":    // Calendar › a job's page: each add-on checked against the address's past 2 years (a technician's sale or not)
+      case "calSales":    // Calendar › a job's page: each add-on checked against every visit on record at the address (a technician's sale or not)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(calSales_(req));
       case "techSaleSet": // Calendar › a job's page: an Admin approves a technician's sale (and its amount), or takes it back
@@ -7632,12 +7632,12 @@ function calStVisitBooked_(visits, id, bk, k, ppl) {
   });
 }
 /* ---------- A technician's sales on a visit: each add-on on the invoice (spot treatment, protection, deodorizing…)
-   checked against the client's past 2 years at the same address, in both CRMs. Booked by the office (on the invoice before
+   checked against the client's whole history at the same address (every visit on record), in both CRMs. Booked by the office (on the invoice before
    the visit, or in a sold estimate): not a technician's sale. The same service as one booked, on more areas: not a sale.
    Done here before on the same areas: not a sale (the invoice it was on said). Never done here, or on new areas: a possible
    sale, which an Admin approves and gives the amount it counts for (the "Tech sales" tab). ---------- */
 const SALE_SHEET = "Tech sales", SALE_COLS = ["Key", "System", "Job", "Item", "Item name", "Technicians", "Amount", "Approved", "By", "At", "Type"];   // Type: "up" (up sale) or "add" (add-on)
-const SALE_YEARS = 2, SALE_HC_JOBS = 60, SALE_PAST_MAX = 60;   // the past: every visit on record (as far as both CRMs go); a sale checked against the last SALE_YEARS
+const SALE_YEARS = 0, SALE_HC_JOBS = 60, SALE_PAST_MAX = 60;   // the past: every visit on record (as far as both CRMs go); a sale checked against all of it (SALE_YEARS 0: no limit)
 const SALE_SKIP = /discount|special|surcharge|\bfee\b|\btax\b|coupon|imported default|trip charge|service call|minimum|credit/i;
 const SALE_KINDS = [["spot", "Spot treatment", /spot/i], ["protect", "Fabric protection", /protect|scotch|maxim|guard/i],
   ["odor", "Deodorizing", /odou?r|deodori|urine|enzyme|sanitiz/i], ["uph", "Upholstery", /upholster|sofa|sectional|loveseat|chair|ottoman|couch|cushion|recliner|futon/i],
@@ -7697,7 +7697,7 @@ function techSaleSet_(req, user) {
   if (req.del === true) return withTabLock_(function () {   // a sale added by hand to a booked line, taken back: its row off
     const sh = saleSheet_(false), n = sh ? sh.getLastRow() - 1 : 0, key = sys + "|" + job + "|" + item;
     if (n > 0) { const keys = sh.getRange(2, 1, n, 1).getValues(); for (let i = keys.length - 1; i >= 0; i--) if (String(keys[i][0]) === key) sh.deleteRow(i + 2); }
-    try { CacheService.getScriptCache().remove("csale3_" + job); } catch (e) { /* only a speed-up */ }
+    try { CacheService.getScriptCache().remove("csale4_" + job); } catch (e) { /* only a speed-up */ }
     return { ok: true, item: item, kept: null };
   });
   const row = [sys + "|" + job + "|" + item, sys, job, item, String(req.name || "").replace(/\s+/g, " ").trim().slice(0, 120), techs, cents / 100, req.ok === true, String(user.name || user.username || ""), new Date(), type];
@@ -7707,7 +7707,7 @@ function techSaleSet_(req, user) {
     const keys = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
     const at = keys.indexOf(row[0]);
     if (at > -1) sh.getRange(at + 2, 1, 1, SALE_COLS.length).setValues([row]); else sh.appendRow(row);
-    try { CacheService.getScriptCache().remove("csale3_" + job); } catch (e) { /* only a speed-up */ }
+    try { CacheService.getScriptCache().remove("csale4_" + job); } catch (e) { /* only a speed-up */ }
     return { ok: true, item: item, kept: { ok: row[7], cents: cents, by: row[8], at: row[9].toISOString(), type: type } };
   });
 }
@@ -7717,7 +7717,7 @@ function techSaleSet_(req, user) {
 function calSales_(req) {
   const job = String(req.job || "");
   if (String(req.sys || "") !== "st" || !/^\d{1,15}$/.test(job)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "csale3_" + job;
+  const cache = CacheService.getScriptCache(), ck = "csale4_" + job;
   let out = null;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { out = JSON.parse(c); } catch (e) { out = null; } } }
   if (!out) {
@@ -7775,7 +7775,7 @@ function calSalesRead_(job) {
     });
   });
   // the address's past, as far back as there are records: ServiceTitan's invoices for the client at this location, and
-  // Housecall Pro's jobs at the street (each marked old past SALE_YEARS: shown, but not used to call a line a sale or not)
+  // Housecall Pro's jobs at the street; all of it is used to call a line a sale or not
   const lr = j.locationId != null ? titanGet_("/crm/v2/tenant/{tenant}/locations/" + j.locationId, {}, k) : { error: "none" };
   const la = lr.error ? {} : (lr.data && lr.data.address) || {}, street = saleStreet_(la.street);
   const since = new Date(Date.now() - SALE_YEARS * 365.25 * 864e5), past = [], read = { st: 0, hc: 0, errs: [] };
@@ -7820,7 +7820,7 @@ function calSalesRead_(job) {
   }
   past.sort(function (a, b) { return a.day < b.day ? 1 : a.day > b.day ? -1 : 0; });
   const sinceDay = Utilities.formatDate(since, tz, "yyyy-MM-dd");
-  past.forEach(function (p) { p.old = !!p.day && p.day < sinceDay; });
+  past.forEach(function (p) { p.old = SALE_YEARS > 0 && !!p.day && p.day < sinceDay; });
   // each line: booked, the same service as booked, done here before, or a possible sale
   const lines = cur.map(function (c) {
     const l = { id: c.id, name: c.name, cents: c.cents, kind: c.kind, label: c.label, areas: c.areas, flag: "", ref: null };
@@ -7830,7 +7830,7 @@ function calSalesRead_(job) {
     if (bookedKinds[c.kind]) { l.flag = "more"; return l; }
     let unknown = null;
     for (let i = 0; i < past.length; i++) {
-      if (past[i].old) continue;   // older than SALE_YEARS: not used
+      if (past[i].old) continue;   // older than SALE_YEARS (when there's a limit): not used
       const hit = past[i].items.filter(function (x) { return x.kind === c.kind; });
       if (!hit.length) continue;
       const areas = hit.reduce(function (a, x) { x.areas.forEach(function (r) { if (a.indexOf(r) < 0) a.push(r); }); return a; }, []);
@@ -7845,7 +7845,7 @@ function calSalesRead_(job) {
   });
   return { ok: true, sys: "st", job: job, at: new Date().toISOString(), addr: String(la.street || ""), lines: lines,
     past: past.slice(0, SALE_PAST_MAX).map(function (p) { return { sys: p.sys, id: p.id, job: p.job || "", num: p.num, day: p.day, cents: p.cents, old: p.old || undefined, items: p.items.map(function (x) { return [x.label, x.areas]; }) }; }),
-    more: past.length > SALE_PAST_MAX ? past.length - SALE_PAST_MAX : 0, years: SALE_YEARS, read: read };
+    more: past.length > SALE_PAST_MAX ? past.length - SALE_PAST_MAX : 0, years: SALE_YEARS || "all", read: read };
 }
 /* ---------- BDM (business development): ServiceTitan's leads (Follow Up › Leads) created in some days. Each lead's
    kind is its tags (Carrie tags them: Plumber, Roofer, Condominium…). Won: Converted (a job booked from it); its money:
