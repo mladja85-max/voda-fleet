@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 334;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 335;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -338,6 +338,15 @@ function doPost(e) {
         return json_(withLock_(function () { return svcSave_(req); }));
       case "deleteService":
         return json_(withLock_(function () { return svcDelete_(req); }));
+      // Warehouse › Equipment (Admins): the equipment (dehumidifiers, air movers…) and its repairs
+      case "equipList":
+      case "equipSave":
+      case "equipDelete":
+      case "equipRepairSave":
+      case "equipRepairDelete":
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (req.action === "equipList") return json_(withLock_(function () { return eqList_(); }));
+        return json_(withLock_(function () { return eqDo_(req, user); }));
       case "receiptRead":
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(rcptRead_(req));
@@ -1424,6 +1433,97 @@ function svcDelete_(req) {
   if (found.rec.updatedAt !== (req.base || "")) return { ok: false, error: "conflict", service: found.rec };
   s.deleteRow(found.rowIndex);
   return { ok: true };
+}
+
+/* ---- Equipment (Warehouse › Equipment, Admins): each piece (a dehumidifier, an air mover, a cleaning machine…) by its
+   kind, model, serial and tag #, on the Equipment tab; its repairs (date, what was done, shop, cost, under warranty or
+   not, the receipt) on Equipment repairs. A receipt is read as a truck's is (Receipts folder). ---- */
+const EQ_SHEET = "Equipment", EQR_SHEET = "Equipment repairs";
+const EQ_COLS = ["id", "kind", "name", "model", "serial", "tag", "status", "notes", "updatedAt", "by"];
+const EQR_COLS = ["id", "equipId", "equip", "date", "what", "shop", "cost", "warranty", "payment", "receipt", "updatedAt", "by"];
+const EQ_STATUS = ["In service", "In repair", "Retired"];
+function eqSheet_(name, cols) {
+  const ss = SpreadsheetApp.getActive();
+  let s = ss.getSheetByName(name);
+  if (!s) {
+    s = ss.insertSheet(name);
+    if (s.getMaxColumns() < cols.length) s.insertColumnsAfter(s.getMaxColumns(), cols.length - s.getMaxColumns());
+    s.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight("bold");
+    s.setFrozenRows(1);
+    cols.forEach(function (c, i) { if (c !== "cost") s.getRange(2, i + 1, Math.max(s.getMaxRows() - 1, 1), 1).setNumberFormat("@"); });
+  }
+  return s;
+}
+function eqRows_(s, cols) {
+  const last = s.getLastRow(), tz = Session.getScriptTimeZone();
+  if (last < 2) return [];
+  return s.getRange(2, 1, last - 1, cols.length).getValues().map(function (r, i) {
+    const o = {};
+    cols.forEach(function (c, j) { let v = r[j];
+      if (c === "cost") { o[c] = num_(v); return; }
+      if (isDate_(v)) v = c === "date" ? Utilities.formatDate(v, tz, "yyyy-MM-dd") : v.toISOString();
+      o[c] = v === null || v === undefined ? "" : String(v); });
+    return { rowIndex: i + 2, rec: o };
+  }).filter(function (x) { return x.rec.id; });
+}
+function eqRow_(o, cols) { return cols.map(function (c) { if (c === "cost") { const n = num_(o[c]); return n === null ? "" : n; } return o[c] === null || o[c] === undefined ? "" : String(o[c]); }); }
+function eqList_() {
+  return { ok: true, equip: eqRows_(eqSheet_(EQ_SHEET, EQ_COLS), EQ_COLS).map(function (x) { return x.rec; }),
+    repairs: eqRows_(eqSheet_(EQR_SHEET, EQR_COLS), EQR_COLS).map(function (x) { return x.rec; }) };
+}
+function eqLabel_(e) { return [e.name || e.model || e.kind, e.tag ? "tag " + e.tag : ""].filter(String).join(" · ").slice(0, 80); }   // as the app names it
+/** Saves or deletes a piece or a repair. Each save names the version it was made from (base): a change made since is a conflict. */
+function eqDo_(req, user) {
+  const by = String(user.name || "").slice(0, 60), now = new Date().toISOString(), str = function (v, n) { return String(v == null ? "" : v).trim().slice(0, n); };
+  const es = eqSheet_(EQ_SHEET, EQ_COLS), equip = eqRows_(es, EQ_COLS);
+  const rs = eqSheet_(EQR_SHEET, EQR_COLS), reps = eqRows_(rs, EQR_COLS);
+  const newId = function (p) { return p + Utilities.getUuid().replace(/-/g, "").slice(0, 12); };
+  if (req.action === "equipSave") {
+    const b = req.equip || {};
+    const found = b.id ? equip.filter(function (x) { return x.rec.id === String(b.id); })[0] : null;
+    if (found && found.rec.updatedAt !== (req.base || "")) return { ok: false, error: "conflict", equip: found.rec };
+    if (!found && req.base) return { ok: false, error: "gone" };
+    const rec = { id: found ? found.rec.id : newId("e-"), kind: str(b.kind, 40) || "Other", name: str(b.name, 60), model: str(b.model, 60),
+      serial: str(b.serial, 40), tag: str(b.tag, 40), status: EQ_STATUS.indexOf(String(b.status)) !== -1 ? String(b.status) : "In service", notes: str(b.notes, 1000), updatedAt: now, by: by };
+    if (!rec.name && !rec.model && !rec.serial && !rec.tag) return { ok: false, error: "bad_request" };
+    if (found) es.getRange(found.rowIndex, 1, 1, EQ_COLS.length).setValues([eqRow_(rec, EQ_COLS)]);
+    else appendRows_(es, EQ_COLS.length, [eqRow_(rec, EQ_COLS)]);
+    // its repairs carry its name (for whoever reads the tab)
+    reps.forEach(function (x) { if (x.rec.equipId === rec.id && x.rec.equip !== eqLabel_(rec)) rs.getRange(x.rowIndex, EQR_COLS.indexOf("equip") + 1).setValue(eqLabel_(rec)); });
+    return { ok: true, equip: rec };
+  }
+  if (req.action === "equipDelete") {
+    const found = equip.filter(function (x) { return x.rec.id === String(req.id || ""); })[0];
+    if (!found) return { ok: true };
+    if (found.rec.updatedAt !== (req.base || "")) return { ok: false, error: "conflict", equip: found.rec };
+    if (reps.some(function (x) { return x.rec.equipId === found.rec.id; })) return { ok: false, error: "has_repairs" };   // its history stays: mark it Retired
+    es.deleteRow(found.rowIndex);
+    return { ok: true };
+  }
+  if (req.action === "equipRepairSave") {
+    const b = req.repair || {};
+    const found = b.id ? reps.filter(function (x) { return x.rec.id === String(b.id); })[0] : null;
+    if (found && found.rec.updatedAt !== (req.base || "")) return { ok: false, error: "conflict", repair: found.rec };
+    if (!found && req.base) return { ok: false, error: "gone" };
+    const eq = equip.filter(function (x) { return x.rec.id === String(b.equipId || ""); })[0];
+    if (!eq) return { ok: false, error: "bad_request" };
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || "")) ? String(b.date) : "";
+    const rec = { id: found ? found.rec.id : newId("r-"), equipId: eq.rec.id, equip: eqLabel_(eq.rec), date: date, what: str(b.what, 2000), shop: str(b.shop, 60),
+      cost: num_(b.cost), warranty: b.warranty ? "y" : "", payment: str(b.payment, 300),
+      receipt: /^[A-Za-z0-9_-]{10,200}$/.test(String(b.receipt || "")) ? String(b.receipt) : "", updatedAt: now, by: by };
+    if (!rec.what && !rec.date) return { ok: false, error: "bad_request" };
+    if (found) rs.getRange(found.rowIndex, 1, 1, EQR_COLS.length).setValues([eqRow_(rec, EQR_COLS)]);
+    else appendRows_(rs, EQR_COLS.length, [eqRow_(rec, EQR_COLS)]);
+    return { ok: true, repair: rec };
+  }
+  if (req.action === "equipRepairDelete") {
+    const found = reps.filter(function (x) { return x.rec.id === String(req.id || ""); })[0];
+    if (!found) return { ok: true };
+    if (found.rec.updatedAt !== (req.base || "")) return { ok: false, error: "conflict", repair: found.rec };
+    rs.deleteRow(found.rowIndex);
+    return { ok: true };
+  }
+  return { ok: false, error: "bad_request" };
 }
 
 /* ---- Receipts: a truck's service receipt (a PDF or a photo) read by Google's own text reading (the file is turned into
@@ -8623,7 +8723,7 @@ function dryBgJobs_() {
   const cal = titanCal_({ from: from, to: to }), seen = {}, out = [];
   if (!cal || !cal.ok) return out;
   (cal.ev || []).forEach(function (e) {
-    if (!e || !e[2] || /[ne]/.test(String(e[10] || "")) || !/restor|water|mold|flood|dry/i.test(String(e[15] || ""))) return;
+    if (!e || !e[2] || /[ne]/.test(String(e[10] || "")) || !/restor|water|mold|flood|dry/i.test(String(e[15] || "")) || /reconstr|rebuild|repair|remodel/i.test(String(e[15] || ""))) return;   // (not a rebuild)
     const k = e[0] + ":" + e[2];
     if (!seen[k]) { seen[k] = 1; out.push([e[0], String(e[2])]); }
   });
