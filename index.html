@@ -10711,7 +10711,7 @@ const TITAN_WEEK_API = 195;                              // the Google script ve
 // day: the day picked (Week: the week it's in, Sunday to Saturday); data: what came back, by titanRange's key; busy: the key being read
 // the Calendar was ServiceTitan's tab "Calendar": whoever was on it is on the Calendar tab now
 if (store.get(K_TITAN_SUB) === "cal") { store.set(K_TITAN_SUB, "rev"); if (view.tab === "titan") { view.tab = "calendar"; saveView(); } }
-const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["find", "prod", "est", "time", "calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "rev" };
+const titanSt = { day: "", per: store.get(K_TITAN_PER) === "week" ? "week" : "day", data: {}, busy: "", err: "", sub: ["calls"].includes(store.get(K_TITAN_SUB)) ? store.get(K_TITAN_SUB) : "time" };
 function titanForget() { titanSt.data = {}; titanSt.err = ""; titanE.data = {}; titanE.err = ""; titanT.data = {}; titanT.err = ""; titanC.data = {}; titanC.err = ""; titanP.data = {}; titanP.err = ""; }
 const titanStateOf = bu => { const m = /(?:^|\s)([A-Z]{2})$/.exec(String(bu || "").trim()); return m ? m[1] : ""; };
 function titanDayErr(e) {
@@ -13117,8 +13117,9 @@ function renderTitanCal(box) {
 /** The ServiceTitan tab's own tabs: Revenue & jobs, Estimates (then Timesheets and Calls, still to come). */
 function titanSubOn() {
   if (!titanCan()) return "time";   // (Timesheets ticked, not an Admin: Timesheets only)
-  const can = { find: !apiLevel || apiLevel >= FIND_API, cal: false, rev: true, prod: !apiLevel || apiLevel >= TITAN_PROD_API, est: !apiLevel || apiLevel >= TITAN_EST_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
-  return can[titanSt.sub] ? titanSt.sub : "rev";
+  // Revenue & jobs, Production and Estimates: gone; Clients only from the Calendar (its search's All clients ›, a client's name)
+  const can = { find: !apiLevel || apiLevel >= FIND_API, time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
+  return can[titanSt.sub] ? titanSt.sub : "time";
 }
 function titanSubEl() {
   const prodOk = !apiLevel || apiLevel >= TITAN_PROD_API, estOk = !apiLevel || apiLevel >= TITAN_EST_API, timeOk = !apiLevel || apiLevel >= TITAN_TIME_API, callsOk = !apiLevel || apiLevel >= TITAN_CALLS_API, on = titanSubOn();
@@ -13133,13 +13134,7 @@ function titanSubEl() {
   if (!titanCan()) return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
     h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "time", "aria-selected": "true" }, "Timesheets"));
   return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
-    h("button", { class: "seg-btn" + (findOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "find", "aria-selected": String(on === "find"), disabled: !findOk,
-      title: findOk ? null : "Update the Google script first", onclick: () => go("find") }, "Clients"),
-    h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "rev", "aria-selected": String(on === "rev"), onclick: () => go("rev") }, "Revenue & jobs"),
-    h("button", { class: "seg-btn" + (prodOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "prod", "aria-selected": String(on === "prod"), disabled: !prodOk,
-      title: prodOk ? null : "Update the Google script first", onclick: () => go("prod") }, "Production"),
-    h("button", { class: "seg-btn" + (estOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "est", "aria-selected": String(on === "est"), disabled: !estOk,
-      title: estOk ? null : "Update the Google script first", onclick: () => go("est") }, "Estimates"),
+    on === "find" ? h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "find", "aria-selected": "true", title: "From the Calendar" }, "Clients") : null,
     h("button", { class: "seg-btn" + (timeOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "time", "aria-selected": String(on === "time"), disabled: !timeOk,
       title: timeOk ? null : "Update the Google script first", onclick: () => go("time") }, "Timesheets"),
     h("button", { class: "seg-btn" + (callsOk ? "" : " titan-soon"), type: "button", role: "tab", "data-k": "calls", "aria-selected": String(on === "calls"), disabled: !callsOk,
@@ -33490,7 +33485,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 624;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 625;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
