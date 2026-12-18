@@ -1843,6 +1843,12 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .eq-rep { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 10px; width: 100%; text-align: left; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .eq-rep-w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .eq-rep-c { font-weight: 600; }
 @media (max-width: 640px) { .eq-row { grid-template-columns: 1fr; gap: 2px; } .eq-reps { text-align: left; } .eq-acts input[type=search] { min-width: 0; flex: 1; } .eq-rep { grid-template-columns: 1fr auto; } .eq-rep-d { grid-column: 1 / -1; } }
+.lbs-name-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; } .lbs-caret { font-style: normal; opacity: .6; font-size: .8em; }
+.lbs-jobs-row > td { padding: 0 !important; background: var(--surface-2, #f6f8fb); } .lbtj { padding: 10px 14px 14px; text-align: left; } .lbtj-sum { margin: 0 0 8px; }
+.lbtj-day { margin: 0 0 10px; } .lbtj-dh { margin: 0 0 4px; } .lbtj-job { display: flex; gap: 8px; align-items: center; margin: 3px 0; }
+.lbtj-open { flex: 1; display: grid; grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1.6fr) auto; gap: 10px; align-items: center; text-align: left; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; cursor: pointer; white-space: normal; }
+.lbtj-open:hover { border-color: var(--accent); } .lbtj-t { font-size: 12px; opacity: .75; } .lbtj-c { font-weight: 600; } .lbtj-crm { font-size: 12px; white-space: nowrap; }
+@media (max-width: 640px) { .lbtj-open { grid-template-columns: 1fr auto; } .lbtj-open .meta { grid-column: 1 / -1; } .lbtj-t { grid-column: 1 / -1; } }
 .dry-dayfix { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 0; } .dry-dayb { font: inherit; font-size: 12px; padding: 3px 9px; border: 1px solid #c58a00; color: #8a5a00; background: #fff8e6; border-radius: 6px; cursor: pointer; } .dry-dayb:hover { background: #ffefc2; }
 /* the band in one line on a computer: name and day on the left, Save, Import and the last save on the right */
 @media (min-width: 900px) { .jp-prod-band { flex-wrap: nowrap; } .jp-prod-band .jp-h { flex: 0 0 auto; white-space: nowrap; }
@@ -19323,7 +19329,7 @@ function lbSpanRecs(from, to, withReviews, built) {
  *  the order, the scores are worked out on their own). Tap a heading to rank by that number, tap it again for the other way; Team sorts A to Z with no
  *  places. A team with nothing typed (`has` false) comes last, without a place.
  *  cols: [{ k, label, v: team => number, f: team => text, low: lower is better, def: ranked by it at first }] */
-function lbRankTable(id, cols, list, has, foot) {
+function lbRankTable(id, cols, list, has, foot, opt) {
   const saved = (lbView.ssort || {})[id] || {};
   const k = saved.k === "name" || cols.some(c => c.k === saved.k) ? saved.k : (cols.find(c => c.def) || cols[0]).k;
   const flip = !!saved.flip;
@@ -19346,10 +19352,12 @@ function lbRankTable(id, cols, list, has, foot) {
   };
   return h("div", { class: "lb-scroll" }, h("table", { class: "lb-table lb-rank", id, "data-k": k },
     h("thead", null, h("tr", null, head("name", cols[0].label), cols.slice(1).map(c => head(c.k, c.label)))),
-    h("tbody", null, rows.map(({ t, p, medal }) => h("tr", { "data-team": t.name },
+    h("tbody", null, rows.flatMap(({ t, p, medal }) => [h("tr", { "data-team": t.name, class: opt && opt.open === t.name ? "lbs-open" : null },
       h("th", null, h("span", { class: "lbs-who" }, k === "name" ? null : h("span", { class: "lbs-place" + (p && p <= 3 && medal ? ` p${p}` : ""), text: p ? String(p) : "–" }),
-        h("span", { class: "lbs-name", title: t.name, text: t.name }), t.note ? h("small", { class: "lbs-note", text: t.note }) : null)),
-      cols.slice(1).map(c => h("td", { class: c.k === k ? "on" : "", text: c.f(t) }))))),
+        opt ? h("button", { type: "button", class: "lbs-name lbs-name-btn", title: `${t.name}: his jobs these days`, "aria-expanded": String(opt.open === t.name), onclick: () => opt.onName(t) }, t.name, h("i", { class: "lbs-caret", text: opt.open === t.name ? " ▾" : " ▸" }))
+          : h("span", { class: "lbs-name", title: t.name, text: t.name }), t.note ? h("small", { class: "lbs-note", text: t.note }) : null)),
+      cols.slice(1).map(c => h("td", { class: c.k === k ? "on" : "", text: c.f(t) }))),
+      opt && opt.open === t.name ? h("tr", { class: "lbs-jobs-row" }, h("td", { colspan: String(cols.length) }, opt.detail(t))) : null].filter(Boolean))),
     foot ? h("tfoot", null, h("tr", null, foot.map((c, i) => h(i ? "td" : "th", { text: c })))) : null));
 }
 /** Performance's From – To: the days picked, inside the year shown (only that year is loaded). Nothing picked yet, or
@@ -19427,10 +19435,14 @@ function lbPerformanceEl() {
     { k: "techs", label: "Techs/day", v: t => lbDiv(R(t).techs, R(t).truckDays), f: t => fmt(lbDiv(R(t).techs, R(t).truckDays)) },
     { k: "truckDays", label: "Days typed", v: t => R(t).truckDays, f: t => String(R(t).truckDays) },
     { k: "last", label: "Last day", v: t => (R(t).last ? Number(R(t).last.replace(/-/g, "")) : 0), f: t => (R(t).last ? lbDayText(R(t).last).replace(/^\w+, /, "") : "–") }];
+  // a tech's name: his jobs those days, day by day (from ServiceTitan and Housecall Pro), each opening its job page
+  const rng = span || { from: `${key}-01`, to: `${key}-${String(lbDaysIn(key)).padStart(2, "0")}` };
+  const jobsOpt = calCan() ? { open: lbView.techOpen || "", onName: t => { lbView.techOpen = lbView.techOpen === t.name ? "" : t.name; lbSaveView(); renderLeaderboard(); },
+    detail: t => lbTechJobsEl(t.name, rng.from, rng.to > lbToday() ? lbToday() : rng.to) } : null;
   const unitTables = LB_GROUPS.map(g => [g, board.filter(t => t.unit === g)]).filter(([, l]) => l.length).map(([g, list]) => h("div", { class: "panel" },
     h("h2", { text: `${g} · trucks` }),
     lbRankTable(`lbs${g}`, truckCols, list, t => R(t).truckDays > 0,
-      ["Total", lbMoney(sum(list, "revenue")), lbMoney(lbDiv(sum(list, "revenue"), sum(list, "jobs"))), lbMoney(lbDiv(sum(list, "revenue"), sum(list, "workDays"))), fmt(sum(list, "jobs")), fmt(sum(list, "workDays")), "", "", ""])));
+      ["Total", lbMoney(sum(list, "revenue")), lbMoney(lbDiv(sum(list, "revenue"), sum(list, "jobs"))), lbMoney(lbDiv(sum(list, "revenue"), sum(list, "workDays"))), fmt(sum(list, "jobs")), fmt(sum(list, "workDays")), "", "", ""], jobsOpt)));
   // a technician with a day of numbers (truck or sales) is ranked in sales, even at $0
   // an estimator (ticked in Teams) is shown but not ranked
   const estKey = span ? span.to.slice(0, 7) : key, est = t => lbEst(t, estKey);
@@ -19553,6 +19565,52 @@ function lbClosedText(key, today) {
     if (hol && day >= today && lbDate(day).getDay() !== 0) out.push(`${lbDayText(day)} (${hol})`);
   }
   return out.length ? `, closed ${out.join(", ")}` : "";
+}
+
+/* ---------- Performance › a tech's jobs: tap his name, his jobs for the days shown, day by day, from the Calendar's
+   reading of ServiceTitan and Housecall Pro (his name matched to the Leaderboard's as the job pages do). Each job: its
+   job page here (the invoice or the estimate), or in ServiceTitan / Housecall Pro. ---------- */
+const lbTJ = {};
+const lbPl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;   // `${from}|${to}` → { busy, done, of, err, ev }
+async function lbTechJobsLoad(from, to) {
+  const key = `${from}|${to}`;
+  if (lbTJ[key] && (lbTJ[key].busy || lbTJ[key].ev)) return;
+  const parts = []; for (let f = from; f <= to; f = lbAddDays(f, 42)) { const t = lbAddDays(f, 41); parts.push([f, t > to ? to : t]); }
+  const o = lbTJ[key] = { busy: true, done: 0, of: parts.length, err: "", ev: null }, got = [];
+  let i = 0;
+  const next = async () => { while (i < parts.length) { const [f, t] = parts[i++];
+    try { const d = await api("titanCal", { from: f, to: t }, 180000); if (d && d.ok) got.push(...(d.ev || [])); else o.err = titanErr(d); } catch (e) { o.err = titanErr(e); }
+    o.done++; if (lbView.tab === "performance" && $("lbTechJobs")) renderLeaderboard(); } };
+  await Promise.all([next(), next(), next()]);   // three months at a time
+  o.ev = got; o.busy = false;
+  if (lbView.tab === "performance") renderLeaderboard();
+}
+function lbTechJobsEl(name, from, to) {
+  const key = `${from}|${to}`, o = lbTJ[key];
+  if (!o || (!o.ev && !o.busy)) setTimeout(() => lbTechJobsLoad(from, to), 0);
+  const box = h("div", { class: "lbtj", id: "lbTechJobs" });
+  if (!o || !o.ev) { box.append(h("p", { class: "loading", text: `Reading ${name}'s jobs from ServiceTitan and Housecall Pro${o && o.of > 1 ? ` · ${o.done} of ${o.of}` : ""}…` })); return box; }
+  const cfg = lbCfg(), roster = cfg.teams.concat(cfg.reviewers || []), me = name.toLowerCase();
+  const mine = o.ev.filter(ev => ev[10] !== "n" && (ev[8] || []).some(n => (titanLbName(n, roster) || n).toLowerCase() === me))
+    .map(ev => ({ ev, day: dayKey(new Date(ev[4])) })).filter(x => x.day >= from && x.day <= to).sort((a, b) => a.day.localeCompare(b.day) || String(a.ev[4]).localeCompare(String(b.ev[4])));
+  if (o.err) box.append(h("p", { class: "dlg-err", text: `Some days couldn't be read: ${o.err}` }));
+  if (!mine.length) { box.append(h("p", { class: "meta", text: `No jobs with ${name} on them from ${lbDayText(from)} to ${lbDayText(to)}.` })); return box; }
+  const byDay = new Map(); mine.forEach(x => { if (!byDay.has(x.day)) byDay.set(x.day, []); byDay.get(x.day).push(x.ev); });
+  const time = iso => { const d = new Date(iso); return isNaN(d) ? "" : fmtTime(d); };
+  box.append(h("p", { class: "meta lbtj-sum", text: `${lbPl(mine.filter(x => !calIsEst(x.ev)).length, "job")} and ${lbPl(mine.filter(x => calIsEst(x.ev)).length, "estimate")} on ${lbPl(byDay.size, "day")} · tap one for its page here` }),
+    ...[...byDay].map(([day, evs]) => { const t = lbEntry(((lbDayDoc(day).t || {})[name]), LB_TRUCK.length);
+      return h("div", { class: "lbtj-day" },
+        h("div", { class: "lbtj-dh" }, h("b", { text: lbDayText(day) }), h("span", { class: "meta", text: ` · ${evs.length} on the schedule${t.length ? ` · typed: ${fmt(t[0] || 0)} job${t[0] === 1 ? "" : "s"}, ${lbCash(t[2] || 0)}` : ""}` })),
+        evs.map(ev => { const est = calIsEst(ev), st = ev[0] === "st";
+          const crm = st ? titanJobUrl(ev[2]) : findHcUrl(est ? "estimates" : "jobs", ev[1]);   // (a ServiceTitan estimate visit is a job)
+          return h("div", { class: "lbtj-job" },
+            h("button", { type: "button", class: "lbtj-open", title: "Its page here: the invoice or the estimate, visits, files, payments", onclick: () => calJobOpen(ev) },
+              h("span", { class: "lbtj-t", text: time(ev[4]) }), h("b", { text: ev[6] || (est ? "Estimate" : "Job") }),
+              h("span", { class: "meta", text: [est ? "Estimate" : "", ev[7], ev[12] ? `#${ev[12]}` : ""].filter(Boolean).join(" · ") }),
+              ev[14] ? h("span", { class: "lbtj-c", text: lbCash(ev[14] / 100) }) : null),
+            h("a", { class: "lbtj-crm", href: crm, target: st ? titanTarget() : "_blank", rel: "noopener noreferrer", title: `Open in ${st ? "ServiceTitan" : "Housecall Pro"}`, text: `${st ? "ST" : "HCP"} ↗` })); }));
+    }));
+  return box;
 }
 
 /** A role picker for Employees. */
@@ -33432,7 +33490,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 623;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 624;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
