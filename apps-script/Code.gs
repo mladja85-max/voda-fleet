@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 350;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 351;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -349,11 +349,11 @@ function doPost(e) {
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         if (req.action === "equipList") return json_(withLock_(function () { return eqList_(); }));
         return json_(withLock_(function () { return eqDo_(req, user); }));
-      case "receiptRead":
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+      case "receiptRead":   // admins; and anyone with that checklist, for its order line's receipt
+        if (user.role !== "admin" && !(req.list && canSee_(user, String(req.list)))) return json_({ ok: false, error: "not_allowed" });
         return json_(rcptRead_(req));
-      case "receiptFile":
-        if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
+      case "receiptFile":   // Trucks; or a checklist's order line that carries it
+        if (!canSee_(user, "trucks") && !supRcptSeen_(user, req.id)) return json_({ ok: false, error: "not_allowed" });
         return json_(rcptFile_(req));
       case "setShop":
         return json_(setShop_(req));
@@ -4833,11 +4833,11 @@ const SUP_SHEET = "Supplies";
 const SUP_COLS = ["id", "order", "section", "name", "container", "list"];
 const REQ_SHEET = "Supply orders";
 const REQ_COLS = ["id", "productId", "product", "container", "section", "qty", "status",
-  "reportedAt", "reportedBy", "orderedAt", "orderedBy", "closedAt", "closedBy", "updatedAt", "checkId", "list", "paid", "from"];   // paid: what the order cost in all ($), typed by an admin; from: where it was ordered
+  "reportedAt", "reportedBy", "orderedAt", "orderedBy", "closedAt", "closedBy", "updatedAt", "checkId", "list", "paid", "from", "receipt"];   // receipt: "id|name" of its receipt in the Receipts folder (Dec 19, 2026)   // paid: what the order cost in all ($), typed by an admin; from: where it was ordered
 const CHK_SHEET = "Supply checks";
 const CHK_COLS = ["id", "at", "by", "missing", "items", "note", "list"];
 const REQ_STATUS = ["To order", "Ordered", "Received", "Removed"];
-const SUP_SCHEMA = "5";      // bumped when the tabs above gain columns; older tabs are brought up to date once
+const SUP_SCHEMA = "6";      // bumped when the tabs above gain columns; older tabs are brought up to date once
 const SUP_MAX_QTY = 999;
 const SUP_KEEP_DAYS = 45;    // received or removed items stay in the app this long (they stay in the sheet for good)
 const SUP_CHECKS_PER_LIST = 12;
@@ -5208,7 +5208,8 @@ function supplyReport_(req) {
     if (!text || !(qty >= 1 && qty <= SUP_MAX_QTY)) skipped++;
     else {
       const row = supReqRow_({ id: supNewId_("r"), productId: SUP_OTHER, product: text, container: "", section: SUP_OTHER_SECTION, qty: qty,
-        status: "To order", reportedAt: now, reportedBy: by, orderedAt: "", orderedBy: "", closedAt: "", closedBy: "", updatedAt: now, checkId: checkId, list: list.id });
+        status: "To order", reportedAt: now, reportedBy: by, orderedAt: "", orderedBy: "", closedAt: "", closedBy: "", updatedAt: now, checkId: checkId, list: list.id,
+        receipt: supRcpt_(o.receipt) });
       add.push(row); fresh.push(supReqFromRow_(row));
       lines.push({ name: text + " (not on the list)", container: "", qty: qty });
     }
@@ -5225,6 +5226,18 @@ function supplyReport_(req) {
   return { ok: true, skipped: skipped, already: already, supplies: answer(fresh) };
 }
 
+/** A receipt the app sent with an order line: { id, name } → "id|name" (only a file in the Receipts folder), or "". */
+function supRcpt_(x) {
+  if (!x || typeof x !== "object") return "";
+  const id = String(x.id || ""), f = rcptFileOk_(id);
+  return f ? id + "|" + String(x.name || f.getName()).replace(/[|\r\n]+/g, " ").trim().slice(0, 120) : "";
+}
+/** Can this person open this receipt through a checklist (an order line of a checklist they have carries it)? */
+function supRcptSeen_(user, id) {
+  if (!/^[A-Za-z0-9_-]{10,200}$/.test(String(id || ""))) return false;
+  const t = supTabsIfReady_() || withLock_(supSheets_);
+  return supRequests_(t.r).some(function (x) { return String(x.rec.receipt || "").split("|")[0] === String(id) && canSee_(user, x.rec.list); });
+}
 /** Admin: mark items Ordered / Received / back to To order / Removed, and/or change how many. */
 function supplyStatus_(req) {
   const sh = supSheets_();
@@ -5239,7 +5252,10 @@ function supplyStatus_(req) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
   const on = req.orderedOn === undefined || req.orderedOn === null || req.orderedOn === "" ? null : String(req.orderedOn);
   if (on !== null && !(/^\d{4}-\d{2}-\d{2}$/.test(on) && on >= "2020-01-01" && on <= today)) return { ok: false, error: "bad_request" };
-  if (!ids.length || (status === null && qty === null && !setPaid && !setFrom && on === null)) return { ok: false, error: "bad_request" };
+  // receipt: { id, name } (a receipt read into the Receipts folder), or "" to take it off; left out: as it is
+  const setRcpt = req.receipt !== undefined && req.receipt !== null, rcpt = setRcpt && req.receipt !== "" ? supRcpt_(req.receipt) : "";
+  if (setRcpt && req.receipt !== "" && !rcpt) return { ok: false, error: "bad_request" };
+  if (!ids.length || (status === null && qty === null && !setPaid && !setFrom && on === null && !setRcpt)) return { ok: false, error: "bad_request" };
   if (status !== null && REQ_STATUS.indexOf(status) === -1) return { ok: false, error: "bad_request" };
   if (qty !== null && !(qty >= 1 && qty <= SUP_MAX_QTY)) return { ok: false, error: "bad_request" };
   // got: only some came (one ordered line, marked received): that many received, the rest still on the way (a line of
@@ -5261,6 +5277,7 @@ function supplyStatus_(req) {
     if (qty !== null) r.qty = qty;
     if (setPaid) r.paid = paid;
     if (setFrom) r.from = from;
+    if (setRcpt) r.receipt = rcpt;
     if (got !== null) {
       if (r.status !== "Ordered" || !(got < Number(r.qty))) { bad = true; return; }
       const rest = Object.assign({}, r, { id: supNewId_("r"), qty: Number(r.qty) - got, closedAt: "", closedBy: "", updatedAt: now });
