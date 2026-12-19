@@ -761,6 +761,8 @@ td.dry-miss { background: #fff4e5; }
 .dry-groups { display: flex; flex-direction: column; gap: 10px; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
+.jp-gps-l { display: grid; gap: 8px; } .jp-gps-r { display: grid; gap: 2px; font-size: 13px; }
+.jp-gps-w { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; } .jp-gps-all { margin-top: 8px; justify-self: start; }
 .jp-act-note { min-width: 0; }
 .jp-act-nh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
 .jp-act-vis { font-size: 11px; font-weight: 600; color: #1d4ed8; background: #eaf1ff; border-radius: 999px; padding: 0 8px; }
@@ -10955,6 +10957,32 @@ function ghOpen() {
   setTimeout(() => { const i = $("ghQ"); if (i) i.focus(); }, 30);
 }
 function ghClose() { const x = $("addrPg"); if (x) x.remove(); }
+/* ---- a job page: the trucks at the job's address (their GPS, as Address history): which truck, which day, from when to
+   when, how long — at the address only (next door / nearby: in Address history ›) ---- */
+const jpGps = {};   // the address (lower case) → { busy, res, err }
+function jpGpsEl(addr) {
+  addr = String(addr || "").replace(/\s+/g, " ").trim();
+  if (addr.length < 6 || !ghCan()) return null;
+  const k = addr.toLowerCase(), o = jpGps[k] || (jpGps[k] = { busy: false, res: null, err: "" });
+  if (!o.res && !o.busy && !o.err) {
+    o.busy = true;
+    api("gpsFind", { q: addr, r: 400 }, 120000).then(r => { o.res = r; }, e => { const c = e && (e.code || e.error || e.message) || ""; o.err = /not_allowed/.test(c) ? "no" : /no_place/.test(c) ? "Google couldn't find this address." : "Couldn't read the trucks' GPS just now."; })
+      .finally(() => { o.busy = false; if ($("jobPg")) calJobDraw(); });
+  }
+  if (o.err === "no") return null;
+  const hits = o.res && o.res.ok ? (o.res.hits || []).filter(x => ghBand(x[3]) === 0).sort((p, q) => q[1] - p[1]) : [], N = 6;
+  const all = () => { gh.q = addr; ghOpen(); ghSearch(); };
+  return h("section", { class: "jp-card jp-gps", id: "jpGps" }, h("h3", { class: "jp-h", text: "Trucks at the address" }),
+    o.busy ? h("p", { class: "loading", text: "Reading the trucks' GPS…" })
+      : o.err ? h("p", { class: "meta", text: o.err })
+      : !hits.length ? h("p", { class: "meta", id: "jpGpsNone", text: "No truck stopped at this address (GPS)." })
+      : h("div", { class: "jp-gps-l", id: "jpGpsList" }, hits.slice(0, N).map(x => { const t = ghTruck(x[0]);
+          return h("div", { class: "jp-gps-r" },
+            h("div", null, h("b", { text: ghDayText(x[1]).replace(/, \d{4}$/, "") }), h("span", { class: "meta", text: ` · ${fmtTime(new Date(x[1]))} – ${fmtTime(new Date(x[2]))}` })),
+            h("div", { class: "jp-gps-w" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), h("span", { text: ghName(t) }),
+              t && t.plate && t.driver ? h("span", { class: "meta", text: ` · ${t.driver}` }) : null, h("span", { class: "meta", text: ` · ${ghDur(x[2] - x[1])}` }))); })),
+    o.res && o.res.ok ? h("button", { class: "linkish jp-gps-all", type: "button", id: "jpGpsAll", onclick: all }, hits.length > N ? `All ${hits.length} visits, next door and nearby ›` : "Address history ›") : null);
+}
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("addrPg") && !document.querySelector("#addrPg ~ .hub-ov")) ghClose(); });
 async function ghSearch() {
   const q = ($("ghQ") ? $("ghQ").value : gh.q).replace(/\s+/g, " ").trim();
@@ -12959,7 +12987,7 @@ function calJobDraw() {
     const actEl = EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || ""), d.notes, est,
       shownV(V).map(([x, , n]) => ({ sys: x.sys || d.sys, job: String(x.job || ""), n, num: x.num || x.invNum || "" })));
     body = h("div", { class: "jp-body" }, tabs, efCard,
-      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
+      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
         EO ? null : bookCard, ...[].concat(work), prod, EO || actEl ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
         actEl)));
@@ -33762,7 +33790,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 642;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 643;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
