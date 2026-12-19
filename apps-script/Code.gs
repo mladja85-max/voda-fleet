@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 341;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 342;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -556,6 +556,9 @@ function doPost(e) {
       case "yearBuilt":   // Calendar › a job's page: the year each address was built (as typed, one row per address)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(yearBuilt_());
+      case "yearBuiltAuto": // the same, looked up in the county's public property records (and kept)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(yearBuiltAuto_(req));
       case "yearBuiltSet":
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return yearBuiltSet_(req, user); }));
@@ -7848,6 +7851,118 @@ function ybSheet_(create) {
   let sh = ss.getSheetByName(YB_SHEET);
   if (!sh && create) { sh = ss.insertSheet(YB_SHEET); sh.getRange(1, 1, 1, YB_COLS.length).setValues([YB_COLS]).setFontWeight("bold"); sh.setFrozenRows(1); sh.getRange("A:B").setNumberFormat("@"); }
   return sh;
+}
+/* ---- Looked up by itself in the public property records (free, no key): Maryland (every county: the state's SDAT
+   parcel points, YEARBLT), Washington DC (the address points' SSL, then the Office of Tax and Revenue's residential
+   CAMA, AYB) and Fairfax County VA (Tax Administration's legal description by site address, then its dwelling data,
+   YRBLT). Matched on the house number, the street's first word and the ZIP (DC: the quadrant). Only the address is
+   sent, to the state's or county's own servers. Not found: tried again after 6 hours. ---- */
+const YB_SRC = {
+  md: { name: "Maryland SDAT records", url: "https://geodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query" },
+  dcAddr: { url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Location/MapServer/0/query" },
+  dcCama: { name: "DC tax records", url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/25/query" },
+  ffxAddr: { url: "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/1/query" },
+  ffxDwel: { name: "Fairfax County records", url: "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/2/query" }
+};
+const YB_DIRS = { N: 1, S: 1, E: 1, W: 1, NE: 1, NW: 1, SE: 1, SW: 1, NORTH: 1, SOUTH: 1, EAST: 1, WEST: 1, NORTHEAST: 1, NORTHWEST: 1, SOUTHEAST: 1, SOUTHWEST: 1 };
+const YB_QUAD = { NORTHEAST: "NE", NORTHWEST: "NW", SOUTHEAST: "SE", SOUTHWEST: "SW", NE: "NE", NW: "NW", SE: "SE", SW: "SW" };
+/** "1127 Artic Quill Road, Herndon VA 20170" → { num: 1127, word: "ARTIC", zip: "20170", state: "VA", quad: "" } or null. */
+function ybParse_(addr) {
+  const t = String(addr || "").toUpperCase().replace(/[.,#]/g, " ").replace(/\s+/g, " ").trim();
+  const m = /^(\d{1,6})[A-Z]?\s+(.+)$/.exec(t);
+  if (!m) return null;
+  const zipM = /\b(\d{5})(?:-\d{4})?\s*(?:USA?)?$/.exec(t), stM = /\b(VA|MD|DC)\b(?=[^A-Z]*\d{5}(?:-\d{4})?\s*(?:USA?)?$)/.exec(t);
+  const words = m[2].split(" ").filter(Boolean);
+  let i = 0;
+  while (i < words.length - 1 && YB_DIRS[words[i]]) i++;   // "N Glebe Rd": Glebe
+  const word = (words[i] || "").replace(/[^A-Z0-9]/g, " ").trim().split(" ")[0] || "";
+  let quad = "";
+  for (let j = i + 1; j < words.length; j++) if (YB_QUAD[words[j]]) { quad = YB_QUAD[words[j]]; break; }
+  if (!word) return null;
+  return { num: Number(m[1]), word: word, zip: zipM ? zipM[1] : "", state: stM ? stM[1] : "", quad: quad };
+}
+/** An ArcGIS layer's query: the matching rows' attributes, or { error }. */
+function ybQuery_(url, where, fields) {
+  try {
+    const r = UrlFetchApp.fetch(url + "?" + ["where=" + encodeURIComponent(where), "outFields=" + encodeURIComponent(fields), "returnGeometry=false", "resultRecordCount=25", "f=json"].join("&"),
+      { muteHttpExceptions: true, headers: { Accept: "application/json" } });
+    if (r.getResponseCode() !== 200) return { error: "http_" + r.getResponseCode() };
+    const d = JSON.parse(r.getContentText());
+    if (d.error) return { error: String((d.error && d.error.message) || "error").slice(0, 80) };
+    return { rows: (d.features || []).map(function (f) { return f.attributes || {}; }) };
+  } catch (e) { return { error: String(e && e.message || e).slice(0, 80) }; }
+}
+const ybSql_ = function (v) { return "'" + String(v).replace(/'/g, "''") + "'"; };
+/** The first of these wheres the layer answers without an error (a number field typed as text, a ZIP the layer
+ *  keeps as a number…): its rows, or the last error. */
+function ybTry_(url, wheres, fields) {
+  let r = { error: "no query" }, empty = null;
+  for (let i = 0; i < wheres.length; i++) { r = ybQuery_(url, wheres[i], fields); if (!r.error && r.rows.length) return r; if (!r.error) empty = r; }
+  return empty || r;
+}
+/** The year most of the rows say (the oldest at a tie); 0 when none is a real year. */
+function ybPick_(ys) {
+  const max = new Date().getFullYear() + 1, n = {};
+  ys.map(function (y) { return Math.round(Number(y) || 0); }).filter(function (y) { return y >= 1700 && y <= max; }).forEach(function (y) { n[y] = (n[y] || 0) + 1; });
+  const ks = Object.keys(n).map(Number).sort(function (a, b) { return n[b] - n[a] || a - b; });
+  return ks.length ? ks[0] : 0;
+}
+/** → { year, src } (year 0: not found), or { error }. */
+function ybLookup_(addr) {
+  const a = ybParse_(addr);
+  if (!a) return { year: 0, why: "no house number" };
+  if (!a.zip && a.state !== "DC") return { year: 0, why: "no ZIP code in the address" };   // (number + street alone could be another house)
+  const like = "UPPER(%F) LIKE " + ybSql_(a.word + "%");
+  if (a.state === "MD") {
+    const st = like.replace("%F", "STRTNAM"), z = a.zip ? " AND ZIPCODE = " + ybSql_(a.zip) : "";
+    const r = ybTry_(YB_SRC.md.url, ["STRTNUM = " + a.num + z + " AND " + st, "STRTNUM = " + ybSql_(a.num) + z + " AND " + st], "ACCTID,YEARBLT,ADDRESS");
+    if (r.error) return { error: r.error };
+    return { year: ybPick_(r.rows.map(function (x) { return x.YEARBLT; })), src: YB_SRC.md.name };
+  }
+  if (a.state === "DC") {
+    const st = like.replace("%F", "STREET_NAME"), q = a.quad ? " AND QUADRANT = " + ybSql_(a.quad) : "";
+    const r = ybTry_(YB_SRC.dcAddr.url, ["ADDRESS_NUMBER = " + a.num + " AND " + st + q, "ADDRESS_NUMBER = " + ybSql_(a.num) + " AND " + st + q], "SSL,ADDRESS");
+    if (r.error) return { error: r.error };
+    const ssl = r.rows.map(function (x) { return String(x.SSL || "").trim() ? String(x.SSL) : ""; }).filter(Boolean).slice(0, 10);
+    if (!ssl.length) return { year: 0, why: "address not found" };
+    const places = r.rows.map(function (x) { return String(x.ADDRESS || ""); }).filter(function (x, i, l) { return x && l.indexOf(x) === i; });
+    if (!a.quad && places.length > 1) return { year: 0, why: "more than one quadrant has this address (no NE/NW/SE/SW in it)" };
+    const c = ybQuery_(YB_SRC.dcCama.url, "SSL IN (" + ssl.map(ybSql_).join(",") + ")", "SSL,AYB,EYB");
+    if (c.error) return { error: c.error };
+    return { year: ybPick_(c.rows.map(function (x) { return x.AYB || x.EYB; })), src: YB_SRC.dcCama.name };
+  }
+  if (a.state === "VA" || !a.state) {
+    const st = like.replace("%F", "ADRSTR"), z = a.zip ? " AND ZIP1 = " + ybSql_(a.zip) : "", zn = a.zip ? " AND ZIP1 = " + Number(a.zip) : "";
+    const r = ybTry_(YB_SRC.ffxAddr.url, ["ADRNO = " + a.num + z + " AND " + st, "ADRNO = " + a.num + zn + " AND " + st, "ADRNO = " + ybSql_(a.num) + z + " AND " + st], "PARID,ADRSTR,ZIP1");
+    if (r.error) return { error: r.error };
+    const ids = r.rows.map(function (x) { return String(x.PARID || "").trim(); }).filter(Boolean).slice(0, 10);
+    if (!ids.length) return { year: 0, why: "not in Fairfax County records" };
+    const d = ybQuery_(YB_SRC.ffxDwel.url, "PARID IN (" + ids.map(ybSql_).join(",") + ")", "PARID,YRBLT");
+    if (d.error) return { error: d.error };
+    return { year: ybPick_(d.rows.map(function (x) { return x.YRBLT; })), src: YB_SRC.ffxDwel.name };
+  }
+  return { year: 0, why: "outside Maryland, DC and Fairfax County" };
+}
+/** { address } → the year from the Year built tab, else looked up and kept: { ok, key, year, by, at, src } (year 0: not
+ *  found, with why). */
+function yearBuiltAuto_(req) {
+  const addr = String(req.address || "").replace(/\s+/g, " ").trim().slice(0, 200), key = ybKey_(addr);
+  if (!key) return { ok: false, error: "bad_request" };
+  const have = yearBuilt_().list.filter(function (x) { return x[0] === key; })[0];
+  if (have) return { ok: true, key: key, year: have[1], by: have[2], at: have[3] };
+  const cache = CacheService.getScriptCache(), ck = "yb0_" + Utilities.base64EncodeWebSafe(key).slice(0, 200);
+  const miss = cache.get(ck);
+  if (miss && !req.fresh) return { ok: true, key: key, year: 0, why: miss };
+  const r = ybLookup_(addr);
+  if (r.error) return { ok: true, key: key, year: 0, why: "the records couldn't be read (" + r.error + ")" };
+  if (!r.year) { try { cache.put(ck, r.why || "not found", 21600); } catch (e) { /* only a speed-up */ } return { ok: true, key: key, year: 0, why: r.why || "not found in " + (r.src || "the records") }; }
+  return withTabLock_(function () {
+    const again = yearBuilt_().list.filter(function (x) { return x[0] === key; })[0];
+    if (again) return { ok: true, key: key, year: again[1], by: again[2], at: again[3] };
+    const sh = ybSheet_(true), now = new Date();
+    sh.appendRow([key, addr, r.year, r.src, now]);
+    return { ok: true, key: key, year: r.year, by: r.src, at: now.toISOString(), src: r.src };
+  });
 }
 /** → { ok, list: [[key, year, by, at]] }. */
 function yearBuilt_() {
