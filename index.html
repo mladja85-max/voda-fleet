@@ -16003,6 +16003,36 @@ const ICONS = {
   pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg>',
   share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M16 6l-4-4-4 4"/><path d="M12 2v14"/></svg>'
 };
+/** Every truck's whole service history in one file for Excel: each record (oil changes, repairs, every service logged or
+ *  brought in) with its truck, newest first under each truck, the trucks in the report's order. Each truck's history read
+ *  if it isn't here yet (4 at a time). */
+async function downloadAllServices() {
+  const list = reportRows().map(x => x.t);
+  if (!list.length) { toast("No trucks to put in it."); return; }
+  const btn = $("rep-svc"); if (btn) btn.disabled = true;
+  let done = 0, failed = [];
+  const need = list.filter(t => { const c = svcCache[t.id]; return !c || c.loading || c.error; });
+  const one = async t => {
+    try { const out = await api("services", { truckId: t.id }); svcCache[t.id] = { rows: out.services || [] }; }
+    catch (e) { failed.push(t.unit || t.plate || "a truck"); }
+    done++; toast(`Reading service history… ${done} of ${need.length}`);
+  };
+  for (let i = 0; i < need.length; i += 4) await Promise.all(need.slice(i, i + 4).map(one));
+  const head = ["Truck", "Plate", "Unit", "Driver", "Vehicle", "Year", "Date", "Type", "What was done", "Miles", "TM hrs", "Shop", "Cost", "Payment", "Check", "Source"];
+  const lines = [head];
+  let n = 0;
+  for (const t of list) {
+    const c = svcCache[t.id];
+    if (!c || c.error) continue;
+    for (const r of svcSorted(c.rows || [])) {
+      lines.push([t.unit, t.plate, t.division, t.driver, t.vehicle, t.year, r.date, r.type, r.what, isNum(r.miles) ? r.miles : "", isNum(r.tmHrs) ? r.tmHrs : "", r.shop, isNum(r.cost) ? r.cost : "", r.payment, r.check, r.source]);
+      n++;
+    }
+  }
+  if (btn) btn.disabled = false;
+  downloadFile(`VODA-Service-History-All-${view.division ? view.division + "-" : ""}${todayIso()}.csv`, "\ufeff" + lines.map(row => row.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
+  toast(`Downloaded ${n} service record${n === 1 ? "" : "s"} for ${list.length - failed.length} truck${list.length - failed.length === 1 ? "" : "s"}${failed.length ? ` · couldn't read: ${failed.join(", ")}` : ""}.`);
+}
 function reportOpt(icon, title, sub, onclick, id) {
   const ico = h("span", { class: "ico" });
   ico.innerHTML = ICONS[icon];
@@ -16014,6 +16044,7 @@ function openReportMenu() {
     h("p", { text: `${view.division ? view.division + ": " : "All "}${scoped().length} trucks, most urgent first, with the numbers on screen right now.` }),
     h("div", { class: "report-opts" },
       reportOpt("csv", "Download for Excel (CSV)", "Every truck with miles, oil, TM service and paperwork. Opens in Excel or Google Sheets.", () => { downloadCsv(); closeDialog(); }, "rep-csv"),
+      reportOpt("csv", "All service history (Excel CSV)", "Every truck's whole service record in one file: oil changes, repairs, everything ever logged or brought in, with its truck (filter by it in Excel).", () => { closeDialog(); downloadAllServices(); }, "rep-svc"),
       reportOpt("pdf", "Print or save as PDF", "A one-page fleet table. Choose Save as PDF in the print window.", printReport, "rep-pdf"),
       reportOpt("share", "Share or copy as text", "A short list of what's overdue and due soon, for a text or email.", () => { closeDialog(); $("shareReport").click(); }, "rep-share")),
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: closeDialog, text: "Close" }))));
@@ -33790,7 +33821,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 643;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 644;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
