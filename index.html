@@ -11403,7 +11403,7 @@ async function ybLoad() {
  *  (calYbFill), a few at a time. */
 const calYbAddr = ev => String(ev[20] || ev[11] || "").trim();
 function calYb(ev) {
-  if (ev[10] === "n" || (apiLevel && apiLevel < YB_API)) return null;
+  if (ev[10] === "n" || (apiLevel && apiLevel < YB_API) || !ybDeptOk(ev[15], ev[7])) return null;
   if (!yb.map) { if (!yb.busy) setTimeout(() => ybLoad(), 0); return null; }
   const a = calYbAddr(ev), got = a ? yb.map.get(ybKey(a)) : null, y = got ? got.year : 0;
   const f = ybFlag(y, { state: ybState(a), com: ybCommercial(ev[7], ev[15], ev[24]), multi: ybMulti(a, [ev[7], ev[15], ev[24], ev[17], ev[6]]).on });
@@ -11413,7 +11413,7 @@ let calYbRun = false;
 const calYbShown = () => titanOn() && !titanCal.find && !$("jobPg") && !!document.querySelector(".cal-grid, .cal-list, .cal-month");
 async function calYbFill(list) {
   if (calYbRun || !yb.map || yb.busy || (apiLevel && apiLevel < YB_AUTO_API)) return;
-  const todo = [...new Set(list.filter(ev => ev[10] !== "n").map(calYbAddr).filter(Boolean))].filter(a => !yb.map.has(ybKey(a)) && !yb.auto.has(ybKey(a))).slice(0, 12);
+  const todo = [...new Set(list.filter(ev => ev[10] !== "n" && ybDeptOk(ev[15], ev[7])).map(calYbAddr).filter(Boolean))].filter(a => !yb.map.has(ybKey(a)) && !yb.auto.has(ybKey(a))).slice(0, 12);
   if (!todo.length) return;
   calYbRun = true;
   try { for (let i = 0; i < todo.length; i += 2) await Promise.all(todo.slice(i, i + 2).map(a => ybAuto(a))); }
@@ -11455,6 +11455,13 @@ function ybMulti(addr, texts) {
   const t = (texts || []).flat().map(x => String(x || "")).find(x => YB_MULTI_JOB.test(x));
   if (t) return { on: true, set: false, why: `found "${YB_MULTI_JOB.exec(t)[0]}" on the job` };
   return { on: false, set: false, why: "" };
+}
+/** Lead/asbestos is only for Restoration (remediation) and Reconstruction (Repairs) work, never Cleaning (Dec 19, 2026):
+ *  the business unit decides (ServiceTitan; Housecall Pro: the job type), else the job's type. Nothing said: not shown. */
+const YB_DEPT_YES = /resto|remediat|reconstr|rebuild|repair|remodel|water|mold|mould|fire|smoke|flood|abatement|asbestos|lead/i;
+function ybDeptOk(bu, ...types) {
+  const first = [bu, ...types].map(x => String(x || "").trim()).find(Boolean) || "";
+  return YB_DEPT_YES.test(first) && !/clean/i.test(first);
 }
 /** A job/estimate for a commercial building: its job type or business unit says Commercial. */
 const ybCommercial = (...xs) => xs.some(x => /commercial/i.test(String(x || "")));
@@ -13191,7 +13198,7 @@ function calJobDraw() {
       onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
-    const ybEl = jpYearEl(addr, ybCommercial(d.type, ev[15], ev[7], ev[24]), [d.type, ev[15], ev[7], ev[24], ev[17], d.client || ev[6]]);
+    const ybEl = ybDeptOk(d.bu || ev[15], d.type, ev[7]) ? jpYearEl(addr, ybCommercial(d.type, ev[15], ev[7], ev[24]), [d.type, ev[15], ev[7], ev[24], ev[17], d.client || ev[6]]) : null;   // (Cleaning: none)
     const cust = h("section", { class: "jp-card", id: "jpCust" }, h("div", { class: "jp-cust-h" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), ybEl ? ybEl.chip : null),
       (d.custId || ev[3]) && titanCan() ? h("a", { class: "jp-name", href: "#", id: "jpClient", title: "Open the client in the Hub", onclick: e => { e.preventDefault(); calJobClose(); calOpenClient(ev); }, text: d.client || ev[6] || "–" }) : h("b", { text: d.client || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
@@ -34289,7 +34296,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 666;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 667;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
