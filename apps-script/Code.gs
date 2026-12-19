@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 346;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 347;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -562,6 +562,9 @@ function doPost(e) {
       case "yearBuiltSet":
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return yearBuiltSet_(req, user); }));
+      case "buildingUnitsSet": // a job's page: the building has 5+ units (or not), set by hand for that address
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return buildingUnitsSet_(req, user); }));
       case "calJob":      // Calendar: one job or estimate as a page in the app (as Housecall Pro's job page)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(calJob_(req));
@@ -8120,12 +8123,39 @@ function yearBuiltAuto_(req) {
     return { ok: true, key: key, year: r.year, by: r.src, at: now.toISOString(), src: r.src };
   });
 }
-/** → { ok, list: [[key, year, by, at]] }. */
+/** → { ok, list: [[key, year, by, at]], units: [[key, "5+"|"1-4", by, at]] }. */
 function yearBuilt_() {
   const sh = ybSheet_(false), n = sh ? sh.getLastRow() - 1 : 0;
-  if (n < 1) return { ok: true, list: [] };
-  return { ok: true, list: sh.getRange(2, 1, n, YB_COLS.length).getValues().filter(function (r) { return r[0] && Number(r[2]); })
-    .map(function (r) { return [String(r[0]), Number(r[2]), String(r[3] || ""), r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "")]; }) };
+  const list = n < 1 ? [] : sh.getRange(2, 1, n, YB_COLS.length).getValues().filter(function (r) { return r[0] && Number(r[2]); })
+    .map(function (r) { return [String(r[0]), Number(r[2]), String(r[3] || ""), r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "")]; });
+  return { ok: true, list: list, units: buildingUnits_() };
+}
+/* ---- Building units: whether the building at an address has 5 or more units (the EPA asbestos rule: an inspection
+   before any renovation, whatever its age). The app works it out from the address and the job (Apt, Condo, HOA…);
+   a person's choice for that address is kept here and wins. ---- */
+const YBU_SHEET = "Building units", YBU_COLS = ["Key", "Address", "Units", "By", "At"];
+function ybuSheet_(create) {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(YBU_SHEET);
+  if (!sh && create) { sh = ss.insertSheet(YBU_SHEET); sh.getRange(1, 1, 1, YBU_COLS.length).setValues([YBU_COLS]).setFontWeight("bold"); sh.setFrozenRows(1); sh.getRange("A:C").setNumberFormat("@"); }
+  return sh;
+}
+function buildingUnits_() {
+  const sh = ybuSheet_(false), n = sh ? sh.getLastRow() - 1 : 0;
+  if (n < 1) return [];
+  return sh.getRange(2, 1, n, YBU_COLS.length).getValues().filter(function (r) { return r[0] && (r[2] === "5+" || r[2] === "1-4"); })
+    .map(function (r) { return [String(r[0]), String(r[2]), String(r[3] || ""), r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "")]; });
+}
+/** { address, units: "5+" | "1-4" | "" } ("": back to the app's own guess, the row taken off) → { ok, key, units, by, at }. */
+function buildingUnitsSet_(req, user) {
+  const addr = String(req.address || "").replace(/\s+/g, " ").trim().slice(0, 200), key = ybKey_(addr), u = String(req.units || "");
+  if (!key || (u && u !== "5+" && u !== "1-4")) return { ok: false, error: "bad_request" };
+  const sh = ybuSheet_(true), n = sh.getLastRow() - 1, keys = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  const at = keys.indexOf(key), by = String(user.name || user.username || ""), now = new Date();
+  if (!u) { if (at > -1) sh.deleteRow(at + 2); return { ok: true, key: key, units: "" }; }
+  const row = [key, addr, u, by, now];
+  if (at > -1) sh.getRange(at + 2, 1, 1, YBU_COLS.length).setValues([row]); else sh.appendRow(row);
+  return { ok: true, key: key, units: u, by: by, at: now.toISOString() };
 }
 /** { address, year } (1700 to this year; year 0 or none: taken off) → { ok, key, year, by, at }. */
 function yearBuiltSet_(req, user) {
