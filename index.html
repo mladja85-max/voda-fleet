@@ -3670,7 +3670,8 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-sale-past { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; padding-right: 4px; } .jp-sale-pv { border-top: 1px solid var(--line); padding-top: 5px; } .jp-sale-pv small { display: block; line-height: 1.35; }
 .jp-sale-no { margin: 2px 0 0; }
 .jp-sale { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 8px; font-size: 12.5px; }
-.jp-sale-f { padding: 2px 8px; border-radius: 5px; } .jp-sale-f a { color: inherit; text-decoration: underline; }
+.jp-sale-f { padding: 2px 8px; border-radius: 5px; }
+.jp-sale-add { border: 1px dashed #c9d3e3; background: transparent; color: #1d4ed8; font: inherit; font-size: 12.5px; cursor: pointer; } .jp-sale-add:hover { background: #eef4ff; } .jp-sale-f a { color: inherit; text-decoration: underline; }
 .jp-sale-f.ok { background: var(--ok-bg); color: var(--ok); } .jp-sale-f.no { background: color-mix(in srgb, var(--muted) 12%, transparent); color: var(--muted); }
 .jp-sale-f.of { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); } .jp-sale-f.mi { background: color-mix(in srgb, #e0a100 18%, transparent); color: #9a6b00; }
 .jp-sale-ctl { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; cursor: pointer; } .jp-sale-amt { width: 92px; padding: 3px 6px; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--card, transparent); color: inherit; }
@@ -12564,7 +12565,11 @@ function saleLink(p) {
 const SALE_ADD_API = 331;   // (a sale added by hand to a booked line, and taken back)
 /** A line that isn't a technician's sale (booked by the office, more of a booked service, the same as before) that an Admin
  *  added as a sale anyway: it has a kept record. */
-const saleByHand = l => !!l && ["booked", "more", "repeat"].includes(l.flag) && !!l.kept;
+const saleByHand = l => !!l && (["booked", "more", "repeat"].includes(l.flag) || saleOpenLine(l)) && !!l.kept;
+/** A line of a cleaning job with no flag (nothing said about it) that an Admin may add as a sale: money on it, and not a
+ *  discount, a special or any other reduction. */
+const SALE_NOT = /\b(discount|special|specials|coupon|promo|promotion|reduction|rebate|credit|voucher|deduct|deduction|courtesy|waive[ds]?|refund|adjustment|price match|\d+\s*%\s*off|\$\s*\d+\s*off)\b/i;
+const saleOpenLine = l => !!l && !l.flag && (l.cents || 0) > 0 && !SALE_NOT.test(String(l.name || ""));
 /** An Admin: a sale added by hand to a line that isn't one (it then shows Add-on / Up sale / $ like a possible sale, to be
  *  approved), or taken back. */
 /** A sale change shows at once (Add sale, Add-on / Up sale, the amount) and saves behind it: one line's saves go to the
@@ -12593,16 +12598,21 @@ function saleHand(l, z, add) {
     add ? "Added as a sale: approve it as an Add-on or an Up sale" : "Not a sale: back as it was");
 }
 function saleFlagEl(l, sd, z) {
-  if (!l || !l.flag) return null;
-  const hand = saleByHand(l);
+  if (!l) return null;
+  const hand = saleByHand(l), addOk = isAdmin() && (!apiLevel || apiLevel >= SALE_ADD_API);
+  if (!l.flag && !hand) {   // nothing said about this line: an Admin can add it as a sale (not a discount or a special)
+    if (!saleOpenLine(l) || !addOk) return null;
+    return h("div", { class: "jp-sale", "data-item": l.id }, h("button", { type: "button", class: "jp-sale-f jp-sale-add", title: "Add this line as a technician's sale (then approve it as an Add-on or an Up sale)",
+      onclick: () => saleHand(l, z, true) }, "＋ Add sale"));
+  }
   const cls = hand ? "ok" : { booked: "of", more: "no", repeat: "no", check: "mi", sale: "ok" }[l.flag] || "no";
-  const words = hand ? [`✓ Sale (added by hand) · was: ${l.flag === "repeat" ? "the same as before" : SALE_WORD[l.flag] || ""}`]
+  const words = hand ? [`✓ Sale (added by hand)${l.flag ? ` · was: ${l.flag === "repeat" ? "the same as before" : SALE_WORD[l.flag] || ""}` : ""}`]
     : l.flag === "repeat" ? ["Not a sale · same as before: ", saleRef(l.ref)]
     : l.flag === "check" ? [`Had ${l.label.toLowerCase()} here before (`, saleRef(l.ref), `) · ${l.areas.length ? "their areas" : "areas"} not listed: check`]
     : l.flag === "sale" ? [`✓ Possible sale · ${l.areas.length ? `${saleAreas(l.areas)}: ` : ""}no ${l.label.toLowerCase()} here ${saleSpan(sd)}${l.ref ? "" : ""}`]
     : [SALE_WORD[l.flag] || ""];
   // an Admin: the flag of a line that isn't a sale opens a small menu: Add sale (or, once added: Not a sale)
-  const menuOk = isAdmin() && ["booked", "more", "repeat"].includes(l.flag) && (!apiLevel || apiLevel >= SALE_ADD_API);
+  const menuOk = addOk && (["booked", "more", "repeat"].includes(l.flag) || hand);
   const tag = menuOk ? h("details", { class: "jp-sale-menu" },
       h("summary", { class: `jp-sale-f ${cls}`, title: hand ? "Added as a sale by hand: tap for options" : "Not a technician's sale: tap to add it as a sale" }, ...words, h("span", { class: "jp-sale-caret", "aria-hidden": "true", text: " ▾" })),
       h("div", { class: "jp-sale-pop", role: "menu" },
@@ -33841,7 +33851,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 651;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 652;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
