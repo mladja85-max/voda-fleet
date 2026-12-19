@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 340;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 341;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -553,6 +553,12 @@ function doPost(e) {
       case "techSaleSet": // Calendar › a job's page: an Admin approves a technician's sale (and its amount), or takes it back
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(techSaleSet_(req, user));
+      case "yearBuilt":   // Calendar › a job's page: the year each address was built (as typed, one row per address)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(yearBuilt_());
+      case "yearBuiltSet":
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return yearBuiltSet_(req, user); }));
       case "calJob":      // Calendar: one job or estimate as a page in the app (as Housecall Pro's job page)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(calJob_(req));
@@ -7833,6 +7839,35 @@ function saleAreas_(name, desc) {
   return out;
 }
 function saleStreet_(a) { const m = /^\s*(\d+[A-Za-z]?)\s+([A-Za-z0-9]+)/.exec(String(a || "")); return m ? (m[1] + " " + m[2]).toLowerCase() : ""; }
+/* ---------- The year a house was built (typed once per address, from a Google search): for the lead and asbestos flag on
+   its job pages. The tab "Year built": key (the address, plain), address, year, by, at. ---------- */
+const YB_SHEET = "Year built", YB_COLS = ["Key", "Address", "Year", "By", "At"];
+function ybKey_(a) { return String(a || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 160); }
+function ybSheet_(create) {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName(YB_SHEET);
+  if (!sh && create) { sh = ss.insertSheet(YB_SHEET); sh.getRange(1, 1, 1, YB_COLS.length).setValues([YB_COLS]).setFontWeight("bold"); sh.setFrozenRows(1); sh.getRange("A:B").setNumberFormat("@"); }
+  return sh;
+}
+/** → { ok, list: [[key, year, by, at]] }. */
+function yearBuilt_() {
+  const sh = ybSheet_(false), n = sh ? sh.getLastRow() - 1 : 0;
+  if (n < 1) return { ok: true, list: [] };
+  return { ok: true, list: sh.getRange(2, 1, n, YB_COLS.length).getValues().filter(function (r) { return r[0] && Number(r[2]); })
+    .map(function (r) { return [String(r[0]), Number(r[2]), String(r[3] || ""), r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "")]; }) };
+}
+/** { address, year } (1700 to this year; year 0 or none: taken off) → { ok, key, year, by, at }. */
+function yearBuiltSet_(req, user) {
+  const addr = String(req.address || "").replace(/\s+/g, " ").trim().slice(0, 200), key = ybKey_(addr), y = Math.round(Number(req.year) || 0);
+  const max = new Date().getFullYear() + 1;
+  if (!key || (y && (y < 1700 || y > max))) return { ok: false, error: "bad_request" };
+  const sh = ybSheet_(true), n = sh.getLastRow() - 1, keys = n > 0 ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  const at = keys.indexOf(key), by = String(user.name || user.username || ""), now = new Date();
+  if (!y) { if (at > -1) sh.deleteRow(at + 2); return { ok: true, key: key, year: 0 }; }
+  const row = [key, addr, y, by, now];
+  if (at > -1) sh.getRange(at + 2, 1, 1, YB_COLS.length).setValues([row]); else sh.appendRow(row);
+  return { ok: true, key: key, year: y, by: by, at: now.toISOString() };
+}
 function saleSheet_(create) {
   const ss = SpreadsheetApp.getActive();
   let sh = ss.getSheetByName(SALE_SHEET);
