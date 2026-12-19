@@ -7476,7 +7476,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -10204,11 +10204,12 @@ const ASK_QS = [
   { id: "mostsales", topic: "Sales", q: "Who has the most sales this month?", chip: "Most sales this month", re: /most sales|best (at )?sell|top sell|sold the most/, ok: askLb, lb: true, answer: () => askMost("sales") },
   { id: "units", topic: "Company", q: "How much has each unit made this month?", chip: "Revenue by unit", re: /each unit|by unit|department|cleaning vs|restoration vs|company (revenue|total)/, ok: askLb, lb: true, answer: () => askUnits() },
   { id: "unitavg", topic: "Company", q: "What's the average job in each unit this month?", chip: "Average job by unit", re: /average job|avg job|average ticket/, ok: askLb, lb: true, answer: () => askUnits(true) },
+  { id: "driven", topic: "Trucks", q: "Which truck gets driven the most?", chip: "Driven the most", re: /driven|drives? the most|most driv|miles a (day|week|month)|per (day|week|month)? ?(in )?miles|busiest truck/, ok: () => askTrucks() && (!apiLevel || apiLevel >= MILES_USE_API), load: () => askDrivenLoad(), answer: () => askDriven() },
   { id: "miles", topic: "Trucks", q: "Which trucks have the most miles?", chip: "Highest miles", re: /most miles|highest miles|oldest truck|miles on/, ok: askTrucks, answer: () => askMiles() },
   { id: "askers", topic: "Checklists", q: "Who asks for supplies the most?", chip: "Who asks for the most", re: /who (asks|asked|orders|requests)|asks the most|requests? the most/, ok: askSup, answer: () => askAskers() }];
 /** How the questions are grouped in the window, and their order there (the most asked first). */
 const ASK_TOPICS = ["Trucks", "Leaderboard", "Sales", "Company", "Checklists", "Office"];
-const ASK_ORDER = ["oil", "tm", "paper", "readings", "miles", "lead", "mostrev", "rpj", "perday", "mostjobs", "reviews", "goal", "upsale", "addon", "salerate", "mostsales",
+const ASK_ORDER = ["oil", "tm", "paper", "readings", "driven", "miles", "lead", "mostrev", "rpj", "perday", "mostjobs", "reviews", "goal", "upsale", "addon", "salerate", "mostsales",
   "units", "unitavg", "products", "toorder", "onway", "checks", "askers", "calls", "callsbest"];
 const askShown = qs => qs.slice().sort((a, b) => ASK_ORDER.indexOf(a.id) - ASK_ORDER.indexOf(b.id));
 const askQuestions = () => (session ? ASK_QS.filter(q => q.ok()) : []);
@@ -10406,6 +10407,30 @@ function askUnits(avg) {
     items: rows.map(x => ({ name: x.g, detail: `${lbMoney(x.rev)} · ${askPlural(x.jobs, "job")} · ${lbMoney(per(x))} a job · ${askPlural(x.techs, "technician")}`, cls: "" })),
     note: `${text}, from the Leaderboard (the technicians' numbers, so jobs are counted per technician).`, open: ["Open the Leaderboard", askOpenLb] };
 }
+/** How much each truck was driven in the last ASK_DRIVE_DAYS days, from the Log (GPS miles, readings, services): read
+ *  from the Google script once each time Ask opens. */
+const MILES_USE_API = 340, ASK_DRIVE_DAYS = 30;
+let askDrive = null;
+async function askDrivenLoad() {
+  if (askDrive && Date.now() - askDrive.at < 10 * 60e3) return;
+  const r = await api("milesUse", { days: ASK_DRIVE_DAYS });
+  askDrive = { at: Date.now(), days: r.days || ASK_DRIVE_DAYS, list: r.list || [] };
+}
+function askDriven() {
+  if (!askDrive) return { none: "The miles couldn't be read. Try again in a moment." };
+  const byId = new Map(askDrive.list.map(x => [x.id, x]));
+  const rows = (trucks || []).map(t => {
+    const x = byId.get(t.id); if (!x) return null;
+    const span = (new Date(x.toAt) - new Date(x.fromAt)) / 864e5, mi = Math.max(0, x.to - x.from);
+    return span >= 2 ? { t, mi, span, perDay: mi / span } : null;
+  }).filter(Boolean).sort((a, b) => b.perDay - a.perDay);
+  if (!rows.length) return { none: `Not enough miles saved in the last ${askDrive.days} days to tell yet (it needs two readings a couple of days apart).` };
+  const w = rows[0], wk = x => fmt(Math.round(x.perDay * 7)), tot = rows.reduce((n, x) => n + x.mi, 0);
+  return { lead: [`${label(w.t)} gets driven the most:`, ` about ${wk(w)} mi a week (${fmt(Math.round(w.mi))} mi in ${askPlural(Math.round(w.span), "day")}).`],
+    items: rows.slice(0, 10).map(x => ({ name: label(x.t), detail: `about ${wk(x)} mi a week · ${fmt(Math.round(x.mi))} mi in ${askPlural(Math.round(x.span), "day")}`, cls: "" })),
+    note: `From the Trucks tab's history: each truck's miles in the last ${askDrive.days} days (GPS miles and readings), as miles a week so trucks with fewer days compare fairly. ${fmt(Math.round(tot))} mi for the fleet. Most first.`,
+    open: [`Open ${label(w.t)}`, askOpenTruck(w.t)] };
+}
 function askMiles() {
   const rows = (trucks || []).map(t => ({ t, m: evalTruck(t).v.miles })).filter(x => isNum(x.m)).sort((a, b) => b.m - a.m);
   if (!rows.length) return { none: "No truck has its miles entered yet." };
@@ -10524,6 +10549,11 @@ function openAsk() {
       await ofLoad();
       if (!out.isConnected) return;
       if (!ofData) { out.replaceChildren(asked, h("div", { class: "ask-a", id: "askA" }, h("p", { text: ofErr || "The Office numbers didn't load. Try again." }))); return; }
+    }
+    if (q.load) {
+      out.replaceChildren(asked, h("div", { class: "ask-a", id: "askA" }, h("p", { class: "meta", text: "Reading…" })));
+      try { await q.load(); } catch (e) { if (out.isConnected) out.replaceChildren(asked, h("div", { class: "ask-a", id: "askA" }, h("p", { text: `Couldn't read that: ${errText(e, "try again")}` }))); return; }
+      if (!out.isConnected) return;
     }
     if (q.lb && !lbData) {
       out.replaceChildren(asked, h("div", { class: "ask-a", id: "askA" }, h("p", { class: "meta", text: "Loading the leaderboard…" })));
@@ -33956,7 +33986,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 657;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 658;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

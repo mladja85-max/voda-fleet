@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 339;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 340;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -332,6 +332,8 @@ function doPost(e) {
         return json_(withTabLock_(function () { return tmMail_(req); }));
       case "history":
         return json_({ ok: true, entries: history_(String(req.id || "")) });
+      case "milesUse":
+        return json_(milesUse_(req));
       case "services":
         return json_(withLock_(function () { return { ok: true, services: svcList_(String(req.truckId || "")) }; }));
       case "saveService":
@@ -866,6 +868,27 @@ function history_(id) {
   return out;
 }
 
+/** How much each truck was driven: { days } (7–120, 30 if not given) → { ok, days, list: [{ id, unit, from, to, fromAt,
+ *  toAt }] }: its first and last miles in the Log (readings, GPS miles, services) in those days. */
+function milesUse_(req) {
+  const days = Math.max(7, Math.min(120, Math.round(Number(req && req.days) || 30)));
+  const sheet = sheet_("Log"), last = sheet.getLastRow();
+  if (last < 2) return { ok: true, days: days, list: [] };
+  const cut = Date.now() - days * 864e5, by = {};
+  const values = sheet.getRange(2, 1, last - 1, Math.min(6, sheet.getMaxColumns())).getValues();
+  for (let i = 0; i < values.length; i++) {
+    const r = values[i], id = String(r[1] || ""), miles = num_(r[4]);
+    if (!id || miles === null || miles <= 0) continue;
+    const t = r[0] instanceof Date ? r[0].getTime() : Date.parse(String(r[0] || ""));
+    if (!isFinite(t) || t < cut) continue;
+    const x = by[id] || (by[id] = { id: id, unit: String(r[2] || ""), from: miles, to: miles, fromAt: t, toAt: t });
+    if (t < x.fromAt) { x.fromAt = t; x.from = miles; }
+    if (t >= x.toAt) { x.toAt = t; x.to = miles; }
+  }
+  const iso = function (t) { return new Date(t).toISOString(); };
+  return { ok: true, days: days, list: Object.keys(by).map(function (k) { const x = by[k]; return { id: x.id, unit: x.unit, from: x.from, to: x.to, fromAt: iso(x.fromAt), toAt: iso(x.toAt) }; }) };
+}
+
 function appendLog_(t, log, by) {
   const sheet = sheet_("Log");
   logCols_(sheet);
@@ -922,7 +945,7 @@ const USER_COLS = ["id", "username", "name", "role", "status", "salt", "hash", "
 const ROLES = ["admin", "tech", "csr"];   // csr: a Non-admin in the office (sees what's ticked, like a Non-admin)
 const ADMIN_ACTIONS = ["hcpTest", "estProbe", "deleteTruck", "saveService", "deleteService", "users", "invite", "saveUser", "resetUser", "userCrm", "setPayroll", "setPriceCheck", "setShop",
   "supplyStatus", "saveChecklist", "deleteChecklist", "mergeChecklist", "backupInfo", "backupSet", "speedRead"];
-const TRUCK_ACTIONS = ["saveTruck", "tmSkip", "history", "services"];   // technicians need Trucks ticked for these
+const TRUCK_ACTIONS = ["saveTruck", "tmSkip", "history", "services", "milesUse"];   // technicians need Trucks ticked for these
 const SESSION_DAYS = 90;     // stays signed in on a phone this long
 const INVITE_DAYS = 14;      // an invite or reset code works this long
 const MAX_TRIES = 5;         // wrong passcodes in a row before a lock
