@@ -760,6 +760,7 @@ td.dry-miss { background: #fff4e5; }
 .dry-groups { display: flex; flex-direction: column; gap: 10px; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
+.jp-gps-nd { margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--surface-2, #f1f3f4); color: var(--muted, #5f6368); }
 .jp-gps-l { display: grid; } .jp-gps-day { display: grid; gap: 6px; padding: 8px 0; } .jp-gps-day + .jp-gps-day { border-top: 1px solid var(--line); }
 .jp-gps-dh { font-weight: 700; font-size: 13px; } .jp-gps-r { display: grid; gap: 1px; font-size: 13px; padding-left: 10px; border-left: 2px solid #e3e8f0; } .jp-gps-t { color: var(--muted); }
 .jp-gps-w { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; } .jp-gps-all { margin-top: 8px; justify-self: start; }
@@ -11151,21 +11152,24 @@ function ghOpen() {
 function ghClose() { const x = $("addrPg"); if (x) x.remove(); }
 /* ---- a job page: the trucks at the job's address (their GPS, as Address history): which truck, which day, from when to
    when, how long — at the address only (next door / nearby: in Address history ›) ---- */
-const jpGps = {};   // the address (lower case) → { busy, res, err }
+const jpGps = {};   // the address (lower case) → { busy, res, err, at }
+const GPS_LIVE_API = 348, JP_GPS_STALE = 5 * 60e3;   // today's stops read from One Step there and then (the history is hours behind)
 function jpGpsEl(addr) {
   addr = String(addr || "").replace(/\s+/g, " ").trim();
   if (addr.length < 6 || !ghCan()) return null;
-  const k = addr.toLowerCase(), o = jpGps[k] || (jpGps[k] = { busy: false, res: null, err: "" });
-  if (!o.res && !o.busy && !o.err) {
+  const k = addr.toLowerCase(), o = jpGps[k] || (jpGps[k] = { busy: false, res: null, err: "", at: 0 });
+  // read again after 5 minutes (a truck there today shows up while the page is used; the old answer shown meanwhile)
+  if (!o.busy && (!(o.res || o.err) || (o.res && Date.now() - o.at > JP_GPS_STALE))) {
     o.busy = true;
-    api("gpsFind", { q: addr, r: 400 }, 120000).then(r => { o.res = r; }, e => { const c = e && (e.code || e.error || e.message) || ""; o.err = /not_allowed/.test(c) ? "no" : /no_place/.test(c) ? "Google couldn't find this address." : "Couldn't read the trucks' GPS just now."; })
+    api("gpsFind", Object.assign({ q: addr, r: 400 }, !apiLevel || apiLevel >= GPS_LIVE_API ? { live: true } : {}), 120000).then(r => { o.res = r; o.at = Date.now(); o.err = ""; }, e => { const c = e && (e.code || e.error || e.message) || ""; o.err = /not_allowed/.test(c) ? "no" : /no_place/.test(c) ? "Google couldn't find this address." : "Couldn't read the trucks' GPS just now."; })
       .finally(() => { o.busy = false; if ($("jobPg")) calJobDraw(); });
   }
   if (o.err === "no") return null;
-  const hits = o.res && o.res.ok ? (o.res.hits || []).filter(x => ghBand(x[3]) === 0).sort((p, q) => q[1] - p[1]) : [], N = 6;
+  // at the address or next door (a truck parked a house or two along: still the job); the block: in Address history
+  const hits = o.res && o.res.ok ? (o.res.hits || []).filter(x => ghBand(x[3]) <= 1).sort((p, q) => q[1] - p[1]) : [], N = 6;
   const all = () => { gh.q = addr; ghOpen(); ghSearch(); };
   return h("section", { class: "jp-card jp-gps", id: "jpGps" }, h("h3", { class: "jp-h", text: "Trucks at the address" }),
-    o.busy ? h("p", { class: "loading", text: "Reading the trucks' GPS…" })
+    o.busy && !o.res ? h("p", { class: "loading", text: "Reading the trucks' GPS…" })
       : o.err ? h("p", { class: "meta", text: o.err })
       : !hits.length ? h("p", { class: "meta", id: "jpGpsNone", text: "No truck stopped at this address (GPS)." })
       // a day at a time (its date once, a line between days), its visits under it, the latest first
@@ -11176,7 +11180,8 @@ function jpGpsEl(addr) {
               return h("div", { class: "jp-gps-r" },
                 h("span", { class: "jp-gps-t", text: `${fmtTime(new Date(x[1]))} – ${fmtTime(new Date(x[2]))}` }),
                 h("div", { class: "jp-gps-w" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), h("span", { text: ghName(t) }),
-                  t && t.plate && t.driver ? h("span", { class: "meta", text: ` · ${t.driver}` }) : null, h("span", { class: "meta", text: ` · ${ghDur(x[2] - x[1])}` }))); }))); })()),
+                  t && t.plate && t.driver ? h("span", { class: "meta", text: ` · ${t.driver}` }) : null, h("span", { class: "meta", text: ` · ${ghDur(x[2] - x[1])}` }),
+                  ghBand(x[3]) === 1 ? h("span", { class: "jp-gps-nd", title: `About ${x[3]} m from the address${x[4] ? ` (${x[4]})` : ""}`, text: "next door" }) : null)); }))); })()),
     o.res && o.res.ok ? h("button", { class: "linkish jp-gps-all", type: "button", id: "jpGpsAll", onclick: all }, hits.length > N ? `All ${hits.length} visits, next door and nearby ›` : "Address history ›") : null);
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("addrPg") && !document.querySelector("#addrPg ~ .hub-ov")) ghClose(); });
@@ -34364,7 +34369,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 670;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 671;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
