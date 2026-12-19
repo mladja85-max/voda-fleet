@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 338;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 339;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7056,14 +7056,33 @@ function calPays_(out, tz) {
     });
   }
 }
-/** ServiceTitan's estimate items: [name (code - name), description, qty, unit ¢, ¢, day] — the same as an invoice's. */
+/** ServiceTitan's estimate items: [name (code - name), description, qty, unit ¢, ¢, day] — the same as an invoice's.
+ *  In ServiceTitan's order as best the API allows (it sends no position for an estimate's items): by section as its
+ *  estimate page shows them (Service, Equipment, Material, then the rest), each in the order added (its id); an item
+ *  group's items right after it. */
 function findStEstLines_(e, tz) {
-  return (Array.isArray(e && e.items) ? e.items : []).filter(Boolean).map(function (it) {
+  return stEstOrder_(Array.isArray(e && e.items) ? e.items : []).map(function (it) {
     const sku = it.sku || {}, q = it.qty !== undefined && it.qty !== null ? Number(it.qty) || 0 : it.quantity != null ? Number(it.quantity) || 0 : 1;
     const unit = Math.round((Number(it.unitRate != null ? it.unitRate : it.price) || 0) * 100), amt = it.total != null ? Number(it.total) * 100 : unit * q;
     const code = String(sku.name || it.skuName || ""), name = stText_(sku.displayName || it.displayName || "") || code;
     return [(code && name !== code ? code + " - " : "") + name, findDesc_(it.description), q, unit, Math.round(amt) || 0, ""];
   });
+}
+/** An estimate's items in ServiceTitan's order (see findStEstLines_). */
+function stEstOrder_(items) {
+  const SEC = { service: 0, equipment: 1, material: 2 };
+  const sec = function (it) { const t = String((it.sku && it.sku.type) || it.type || "").toLowerCase(); return SEC[t] !== undefined ? SEC[t] : 3; };
+  const idn = function (it) { const n = Number(it.id); return isFinite(n) ? n : 0; };
+  const list = items.filter(Boolean).map(function (it, i) { return { it: it, i: i }; });
+  const byId = {}; list.forEach(function (x) { byId[String(x.it.id)] = x; });
+  // an item group's items go with the item it hangs on
+  const root = function (x) { const r = x.it.itemGroupRootId != null ? byId[String(x.it.itemGroupRootId)] : null; return r && r !== x ? r : x; };
+  return list.sort(function (a, b) {
+    const ra = root(a), rb = root(b);
+    if (ra !== rb) return (sec(ra.it) - sec(rb.it)) || (idn(ra.it) - idn(rb.it)) || (ra.i - rb.i);
+    if (ra === a) return -1; if (rb === b) return 1;
+    return (idn(a.it) - idn(b.it)) || (a.i - b.i);
+  }).map(function (x) { return x.it; });
 }
 /** Housecall Pro's line items of a job (its /line_items answer). */
 function findHcLines_(ld) {
