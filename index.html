@@ -761,7 +761,8 @@ td.dry-miss { background: #fff4e5; }
 .dry-groups { display: flex; flex-direction: column; gap: 10px; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
-.jp-gps-l { display: grid; gap: 8px; } .jp-gps-r { display: grid; gap: 2px; font-size: 13px; }
+.jp-gps-l { display: grid; } .jp-gps-day { display: grid; gap: 6px; padding: 8px 0; } .jp-gps-day + .jp-gps-day { border-top: 1px solid var(--line); }
+.jp-gps-dh { font-weight: 700; font-size: 13px; } .jp-gps-r { display: grid; gap: 1px; font-size: 13px; padding-left: 10px; border-left: 2px solid #e3e8f0; } .jp-gps-t { color: var(--muted); }
 .jp-gps-w { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; } .jp-gps-all { margin-top: 8px; justify-self: start; }
 .jp-act-note { min-width: 0; }
 .jp-act-nh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
@@ -10976,11 +10977,15 @@ function jpGpsEl(addr) {
     o.busy ? h("p", { class: "loading", text: "Reading the trucks' GPS…" })
       : o.err ? h("p", { class: "meta", text: o.err })
       : !hits.length ? h("p", { class: "meta", id: "jpGpsNone", text: "No truck stopped at this address (GPS)." })
-      : h("div", { class: "jp-gps-l", id: "jpGpsList" }, hits.slice(0, N).map(x => { const t = ghTruck(x[0]);
-          return h("div", { class: "jp-gps-r" },
-            h("div", null, h("b", { text: ghDayText(x[1]).replace(/, \d{4}$/, "") }), h("span", { class: "meta", text: ` · ${fmtTime(new Date(x[1]))} – ${fmtTime(new Date(x[2]))}` })),
-            h("div", { class: "jp-gps-w" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), h("span", { text: ghName(t) }),
-              t && t.plate && t.driver ? h("span", { class: "meta", text: ` · ${t.driver}` }) : null, h("span", { class: "meta", text: ` · ${ghDur(x[2] - x[1])}` }))); })),
+      // a day at a time (its date once, a line between days), its visits under it, the latest first
+      : h("div", { class: "jp-gps-l", id: "jpGpsList" }, (() => { const days = [];
+          hits.slice(0, N).forEach(x => { const d = ghDayOf(x[1]), g = days[days.length - 1]; if (g && g.d === d) g.xs.push(x); else days.push({ d, xs: [x] }); });
+          return days.map(g => h("div", { class: "jp-gps-day" }, h("div", { class: "jp-gps-dh", text: ghDayText(g.xs[0][1]).replace(new RegExp(`, ${new Date().getFullYear()}$`), "") }),
+            g.xs.map(x => { const t = ghTruck(x[0]);
+              return h("div", { class: "jp-gps-r" },
+                h("span", { class: "jp-gps-t", text: `${fmtTime(new Date(x[1]))} – ${fmtTime(new Date(x[2]))}` }),
+                h("div", { class: "jp-gps-w" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), h("span", { text: ghName(t) }),
+                  t && t.plate && t.driver ? h("span", { class: "meta", text: ` · ${t.driver}` }) : null, h("span", { class: "meta", text: ` · ${ghDur(x[2] - x[1])}` }))); }))); })()),
     o.res && o.res.ok ? h("button", { class: "linkish jp-gps-all", type: "button", id: "jpGpsAll", onclick: all }, hits.length > N ? `All ${hits.length} visits, next door and nearby ›` : "Address history ›") : null);
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("addrPg") && !document.querySelector("#addrPg ~ .hub-ov")) ghClose(); });
@@ -33823,7 +33828,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 645;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 646;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
