@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 349;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 350;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7709,12 +7709,16 @@ function calStActivity_(id) {
     });
   });
   // estimates on the job
-  rows(got[4], "estimates").forEach(function (e) {
+  const ests = rows(got[4], "estimates");
+  seen.estimate = ests[0] ? Object.keys(ests[0]).filter(function (x) { return x !== "items"; }).slice(0, 40) : [];   // (What ServiceTitan sends: its fields, to see whether it names who changed it)
+  ests.forEach(function (e) {
     if (!e) return;
     const nm = actText_(e.name || "Estimate", 90), amt = actMoney_(e.subtotal != null ? e.subtotal : e.total);
     add(e.createdOn, who(e.createdById), "Estimate made: " + nm + (amt ? " " + amt : ""), "s");
     if (e.soldOn) add(e.soldOn, who(e.soldBy), "Estimate sold: " + nm + (amt ? " " + amt : ""), "s");
-    if (e.modifiedOn && e.modifiedOn !== e.createdOn && !e.soldOn) add(e.modifiedOn, "", "Estimate changed: " + nm + (amt ? " · now " + amt : ""), "s");
+    // who changed it: only when ServiceTitan sends it (its estimates have had the time of the last change, not who)
+    const chBy = who(e.modifiedById != null ? e.modifiedById : e.modifiedBy != null ? e.modifiedBy : e.updatedById != null ? e.updatedById : e.lastModifiedById);
+    if (e.modifiedOn && e.modifiedOn !== e.createdOn && !e.soldOn) add(e.modifiedOn, chBy, "Estimate changed: " + nm + (amt ? " · now " + amt : "") + (chBy ? "" : " (ServiceTitan doesn't say by whom)"), "s");
     if (e.active === false || titanEstSt_(e) === "d") add(e.modifiedOn, "", "Estimate dismissed: " + nm, "s");
   });
   // notes
