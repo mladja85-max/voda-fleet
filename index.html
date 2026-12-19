@@ -10027,7 +10027,7 @@ function openService(id, got) {
           const hrsChecked = !!prog && isNum(hrs) && (hrs !== t.hrsNow || done.some(x => /^TM /.test(x)));
           if (hrsChecked) { body.hrsAt = body.readingAt; body.hrsBy = body.readingBy; }
           try {
-            saveTruck(t, body, { kind: "service", miles, hrs: prog ? hrs : null, items: done, note: val("sv-note").slice(0, 500),
+            saveTruck(t, body, { kind: "service", miles, hrs: prog ? hrs : null, items: done, note: val("sv-note").slice(0, 2000),
               shop: val("sv-shop").slice(0, 60), cost: isNum(cost) ? cost : null, hrsChecked, date: day, receipt: (box && box.dataset.id) || "" }, `Logged for ${label(t)}: ${done.join(", ")}`);
             delete drafts[t.id]; saveDrafts();
             closeDialog();
@@ -16280,6 +16280,93 @@ const ICONS = {
 /** Every truck's whole service history in one file for Excel: each record (oil changes, repairs, every service logged or
  *  brought in) with its truck, newest first under each truck, the trucks in the report's order. Each truck's history read
  *  if it isn't here yet (4 at a time). */
+/* ---- A small Excel (.xlsx) writer: tabs of rows, a few styles, column widths, a frozen header, filters and links
+   between tabs. An .xlsx is a zip of XML files, kept here uncompressed (no library needed). ---- */
+const XL_CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function xlCrc(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = XL_CRC[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+/** [{ name, text }] → the zip's bytes (stored). */
+function xlZip(files) {
+  const enc = new TextEncoder(), parts = [], dir = [];
+  let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = enc.encode(f.text), crc = xlCrc(data);
+    const head = new DataView(new ArrayBuffer(30));
+    head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true); head.setUint16(6, 0x0800, true); head.setUint16(8, 0, true);
+    head.setUint32(14, crc, true); head.setUint32(18, data.length, true); head.setUint32(22, data.length, true); head.setUint16(26, name.length, true);
+    const cd = new DataView(new ArrayBuffer(46));
+    cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true); cd.setUint16(10, 0, true);
+    cd.setUint32(16, crc, true); cd.setUint32(20, data.length, true); cd.setUint32(24, data.length, true); cd.setUint16(28, name.length, true); cd.setUint32(42, off, true);
+    parts.push(new Uint8Array(head.buffer), name, data); dir.push(new Uint8Array(cd.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  const dirLen = dir.reduce((n, x) => n + x.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, dirLen, true); end.setUint32(16, off, true);
+  const all = [...parts, ...dir, new Uint8Array(end.buffer)], out = new Uint8Array(all.reduce((n, x) => n + x.length, 0));
+  let p = 0; for (const x of all) { out.set(x, p); p += x.length; }
+  return out;
+}
+const xlEsc = v => String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const xlCol = i => { let s = ""; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s; return s; };
+/** Styles: 0 plain, 1 header, 2 text (wrapped, centered), 3 whole number, 4 money, 5 date, 6 a link to a tab, 7 text (wrapped, left). */
+const XL_S = { head: 1, text: 2, int: 3, money: 4, date: 5, link: 6, left: 7 };
+const XL_STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/><numFmt numFmtId="165" formatCode="m/d/yyyy"/></numFmts>
+<fonts count="3"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><u/><sz val="10"/><color rgb="FF1D4ED8"/><name val="Arial"/></font></fonts>
+<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF123B8F"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFD0D7E2"/></left><right style="thin"><color rgb="FFD0D7E2"/></right><top style="thin"><color rgb="FFD0D7E2"/></top><bottom style="thin"><color rgb="FFD0D7E2"/></bottom><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="8"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf></cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+/** A cell: { v, s } (s from XL_S); a number for int/money, "YYYY-MM-DD" for date, text otherwise. */
+function xlCell(ref, c) {
+  if (c == null || c.v == null || c.v === "") return c && c.s ? `<c r="${ref}" s="${c.s}"/>` : "";
+  if (c.s === XL_S.date) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(c.v));
+    if (m) return `<c r="${ref}" s="${c.s}"><v>${(Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 864e5}</v></c>`;
+  }
+  if ((c.s === XL_S.int || c.s === XL_S.money) && isFinite(Number(c.v))) return `<c r="${ref}" s="${c.s}"><v>${Number(c.v)}</v></c>`;
+  return `<c r="${ref}" s="${c.s || 0}" t="inlineStr"><is><t xml:space="preserve">${xlEsc(c.v)}</t></is></c>`;
+}
+/** A tab: { name, widths, rows: [[cell]], filter, links: [{ ref, to }] } → its XML (header row frozen). */
+function xlSheet(sh) {
+  const rows = sh.rows.map((r, i) => `<row r="${i + 1}">${r.map((c, j) => xlCell(xlCol(j) + (i + 1), c)).join("")}</row>`).join("");
+  const last = xlCol(Math.max(0, (sh.widths || []).length - 1)) + Math.max(1, sh.rows.length);
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+<sheetFormatPr defaultRowHeight="15"/><cols>${(sh.widths || []).map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>
+<sheetData>${rows}</sheetData>${sh.filter && sh.rows.length > 1 ? `<autoFilter ref="A1:${last}"/>` : ""}${(sh.links || []).length ? `<hyperlinks>${sh.links.map(l => `<hyperlink ref="${l.ref}" location="${xlEsc(`'${l.to.replace(/'/g, "''")}'!A1`)}" display="${xlEsc(l.text || l.to)}"/>`).join("")}</hyperlinks>` : ""}
+<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+}
+/** [tab] → the .xlsx file's bytes. Tab names: ≤31 characters, none of []:*?/\, each different. */
+function xlBook(sheets) {
+  const n = sheets.length;
+  const files = [
+    { name: "[Content_Types].xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>` },
+    { name: "_rels/.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+    { name: "xl/workbook.xml", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${sheets.map((sh, i) => `<sheet name="${xlEsc(sh.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>${sheets.some(sh => sh.filter && sh.rows.length > 1) ? `<definedNames>${sheets.map((sh, i) => sh.filter && sh.rows.length > 1 ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${xlEsc(sh.name.replace(/'/g, "''"))}'!$A$1:$${xlCol(sh.widths.length - 1)}$${sh.rows.length}</definedName>` : "").join("")}</definedNames>` : ""}</workbook>` },
+    { name: "xl/_rels/workbook.xml.rels", text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${n + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
+    { name: "xl/styles.xml", text: XL_STYLES },
+    ...sheets.map((sh, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, text: xlSheet(sh) }))];
+  return xlZip(files);
+}
+/** A tab name for a truck: "Alex (VODA 8)", made safe and different from the others. */
+function xlTabName(base, used) {
+  let nm = String(base || "Truck").replace(/[\[\]:*?\/\\]/g, " ").replace(/^'+|'+$/g, "").replace(/\s+/g, " ").trim().slice(0, 31) || "Truck";
+  for (let k = 2; used.has(nm.toLowerCase()); k++) nm = `${nm.slice(0, 27)} (${k})`;
+  used.add(nm.toLowerCase());
+  return nm;
+}
+/** Every truck's whole service history as an Excel workbook: a "Trucks" tab (each truck, its records, its total cost
+ *  and last service: tap a truck to go to its tab) and one tab per truck (Date, Type, What was done, Miles, TM hrs,
+ *  Shop, Cost, Payment, Check, Source; newest first, text wrapped and centered as the sheet the office keeps). */
 async function downloadAllServices() {
   const list = reportRows().map(x => x.t);
   if (!list.length) { toast("No trucks to put in it."); return; }
@@ -16292,20 +16379,33 @@ async function downloadAllServices() {
     done++; toast(`Reading service history… ${done} of ${need.length}`);
   };
   for (let i = 0; i < need.length; i += 4) await Promise.all(need.slice(i, i + 4).map(one));
-  const head = ["Truck", "Plate", "Unit", "Driver", "Vehicle", "Year", "Date", "Type", "What was done", "Miles", "TM hrs", "Shop", "Cost", "Payment", "Check", "Source"];
-  const lines = [head];
+  const T = XL_S, used = new Set(["trucks"]), tabs = [], sum = [];
   let n = 0;
   for (const t of list) {
     const c = svcCache[t.id];
     if (!c || c.error) continue;
-    for (const r of svcSorted(c.rows || [])) {
-      lines.push([t.unit, t.plate, t.division, t.driver, t.vehicle, t.year, r.date, r.type, r.what, isNum(r.miles) ? r.miles : "", isNum(r.tmHrs) ? r.tmHrs : "", r.shop, isNum(r.cost) ? r.cost : "", r.payment, r.check, r.source]);
+    const rs = svcSorted(c.rows || []), name = xlTabName(`${t.unit || "Truck"}${t.plate ? ` (${t.plate})` : ""}`, used);
+    const rows = [["Date", "Type", "What was done", "Miles", "TM hrs", "Shop", "Cost", "Payment", "Check", "Source"].map(v => ({ v, s: T.head }))];
+    for (const r of rs) {
+      rows.push([{ v: r.date, s: T.date }, { v: r.type, s: T.text }, { v: r.what, s: T.text }, { v: isNum(r.miles) ? r.miles : "", s: T.int }, { v: isNum(r.tmHrs) ? r.tmHrs : "", s: T.int },
+        { v: r.shop, s: T.text }, { v: isNum(r.cost) ? r.cost : "", s: T.money }, { v: r.payment, s: T.text }, { v: r.check, s: T.left }, { v: r.source, s: T.text }]);
       n++;
     }
+    tabs.push({ name, widths: [12, 16, 70, 11, 9, 22, 12, 22, 34, 14], rows, filter: true });
+    const cost = rs.reduce((x, r) => x + (isNum(r.cost) ? Number(r.cost) : 0), 0), last = rs.find(r => r.date);
+    sum.push({ name, row: [{ v: t.unit, s: T.link }, { v: t.plate, s: T.text }, { v: t.division, s: T.text }, { v: t.driver, s: T.text }, { v: t.vehicle, s: T.text }, { v: t.year, s: T.text },
+      { v: rs.length, s: T.int }, { v: cost || "", s: T.money }, { v: last ? last.date : "", s: T.date }] });
   }
+  const head = ["Truck", "Plate", "Unit", "Driver", "Vehicle", "Year", "Records", "Total cost", "Last service"].map(v => ({ v, s: T.head }));
+  const first = { name: "Trucks", widths: [18, 12, 13, 18, 24, 7, 10, 13, 13], rows: [head, ...sum.map(x => x.row)], filter: true,
+    links: sum.map((x, i) => ({ ref: `A${i + 2}`, to: x.name, text: x.row[0].v })) };
   if (btn) btn.disabled = false;
-  downloadFile(`VODA-Service-History-All-${view.division ? view.division + "-" : ""}${todayIso()}.csv`, "\ufeff" + lines.map(row => row.map(csvCell).join(",")).join("\r\n"), "text/csv;charset=utf-8");
-  toast(`Downloaded ${n} service record${n === 1 ? "" : "s"} for ${list.length - failed.length} truck${list.length - failed.length === 1 ? "" : "s"}${failed.length ? ` · couldn't read: ${failed.join(", ")}` : ""}.`);
+  const bytes = xlBook([first, ...tabs]);
+  const blob = new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: `VODA-Service-History-${view.division ? view.division + "-" : ""}${todayIso()}.xlsx`, style: "display:none" });
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 60000);
+  toast(`Downloaded ${n} service record${n === 1 ? "" : "s"}: a tab for each of ${tabs.length} truck${tabs.length === 1 ? "" : "s"}${failed.length ? ` · couldn't read: ${failed.join(", ")}` : ""}.`);
 }
 function reportOpt(icon, title, sub, onclick, id) {
   const ico = h("span", { class: "ico" });
@@ -16318,7 +16418,7 @@ function openReportMenu() {
     h("p", { text: `${view.division ? view.division + ": " : "All "}${scoped().length} trucks, most urgent first, with the numbers on screen right now.` }),
     h("div", { class: "report-opts" },
       reportOpt("csv", "Download for Excel (CSV)", "Every truck with miles, oil, TM service and paperwork. Opens in Excel or Google Sheets.", () => { downloadCsv(); closeDialog(); }, "rep-csv"),
-      reportOpt("csv", "All service history (Excel CSV)", "Every truck's whole service record in one file: oil changes, repairs, everything ever logged or brought in, with its truck (filter by it in Excel).", () => { closeDialog(); downloadAllServices(); }, "rep-svc"),
+      reportOpt("csv", "All service history (Excel)", "An Excel workbook: a Trucks tab (tap a truck to jump to it) and a tab for each truck with its whole service record: oil changes, repairs, everything ever logged or brought in.", () => { closeDialog(); downloadAllServices(); }, "rep-svc"),
       reportOpt("pdf", "Print or save as PDF", "A one-page fleet table. Choose Save as PDF in the print window.", printReport, "rep-pdf"),
       reportOpt("share", "Share or copy as text", "A short list of what's overdue and due soon, for a text or email.", () => { closeDialog(); $("shareReport").click(); }, "rep-share")),
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: closeDialog, text: "Close" }))));
@@ -34096,7 +34196,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 662;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 663;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
