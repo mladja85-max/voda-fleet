@@ -11403,7 +11403,7 @@ async function ybLoad() {
  *  (calYbFill), a few at a time. */
 const calYbAddr = ev => String(ev[20] || ev[11] || "").trim();
 function calYb(ev) {
-  if (ev[10] === "n" || (apiLevel && apiLevel < YB_API) || !ybDeptOk(ev[15], ev[7])) return null;
+  if (ev[10] === "n" || (apiLevel && apiLevel < YB_API) || !ybShowFor(ev[15], [ev[7]], ev[16], ev[19]).on) return null;
   if (!yb.map) { if (!yb.busy) setTimeout(() => ybLoad(), 0); return null; }
   const a = calYbAddr(ev), got = a ? yb.map.get(ybKey(a)) : null, y = got ? got.year : 0;
   const f = ybFlag(y, { state: ybState(a), com: ybCommercial(ev[7], ev[15], ev[24]), multi: ybMulti(a, [ev[7], ev[15], ev[24], ev[17], ev[6]]).on });
@@ -11413,7 +11413,7 @@ let calYbRun = false;
 const calYbShown = () => titanOn() && !titanCal.find && !$("jobPg") && !!document.querySelector(".cal-grid, .cal-list, .cal-month");
 async function calYbFill(list) {
   if (calYbRun || !yb.map || yb.busy || (apiLevel && apiLevel < YB_AUTO_API)) return;
-  const todo = [...new Set(list.filter(ev => ev[10] !== "n" && ybDeptOk(ev[15], ev[7])).map(calYbAddr).filter(Boolean))].filter(a => !yb.map.has(ybKey(a)) && !yb.auto.has(ybKey(a))).slice(0, 12);
+  const todo = [...new Set(list.filter(ev => ev[10] !== "n" && ybShowFor(ev[15], [ev[7]], ev[16], ev[19]).on).map(calYbAddr).filter(Boolean))].filter(a => !yb.map.has(ybKey(a)) && !yb.auto.has(ybKey(a))).slice(0, 12);
   if (!todo.length) return;
   calYbRun = true;
   try { for (let i = 0; i < todo.length; i += 2) await Promise.all(todo.slice(i, i + 2).map(a => ybAuto(a))); }
@@ -11463,6 +11463,19 @@ function ybDeptOk(bu, ...types) {
   const first = [bu, ...types].map(x => String(x || "").trim()).find(Boolean) || "";
   return YB_DEPT_YES.test(first) && !/clean/i.test(first);
 }
+/** A Cleaning job still gets it when its summary or line items speak of disturbing old materials: insulation,
+ *  abatement, asbestos, vermiculite, lead paint, or something another vendor removed (Dec 19, 2026). → the word found, or "". */
+const YB_RISK = /\b(insulation|abatement|asbestos|vermiculite|lead[- ](based|paint)|(another|other) (vendor|company|contractor)[^.]{0,40}removed|previously removed)\b/i;
+function ybRiskWord(...xs) {
+  const t = xs.map(x => typeof x === "string" ? x : x == null ? "" : JSON.stringify(x)).join(" ").slice(0, 40000), m = YB_RISK.exec(t);
+  return m ? m[0].replace(/\s+/g, " ").slice(0, 40) : "";
+}
+/** Shown for this job? → { on, note } (note: why a Cleaning job shows it). */
+function ybShowFor(bu, types, ...text) {
+  if (ybDeptOk(bu, ...types)) return { on: true, note: "" };
+  const w = ybRiskWord(...text);
+  return w ? { on: true, note: `Cleaning job, shown because it mentions "${w}".` } : { on: false, note: "" };
+}
 /** A job/estimate for a commercial building: its job type or business unit says Commercial. */
 const ybCommercial = (...xs) => xs.some(x => /commercial/i.test(String(x || "")));
 /** { cls: both|asb|info, text, why, cal } or null: what to test for, by the year built, the state and commercial or not.
@@ -11496,7 +11509,7 @@ async function ybSave(addr, year) {
   catch (e) { if (was) yb.map.set(k, was); else yb.map.delete(k); toast(`Not saved: ${errText(e, "try again")}`); if ($("jobPg")) calJobDraw(); }
 }
 /** → { chip (beside Customer), flag (under the client's details) } or null. */
-function jpYearEl(addr, com, texts) {
+function jpYearEl(addr, com, texts, note) {
   if (!addr || (apiLevel && apiLevel < YB_API)) return null;
   if (!yb.map && !yb.busy) setTimeout(() => ybLoad(), 0);
   const k = ybKey(addr), got = yb.map ? yb.map.get(k) : null, y = got ? got.year : 0;
@@ -11523,7 +11536,7 @@ function jpYearEl(addr, com, texts) {
   const mu = ybMulti(addr, texts);
   const f = yb.map ? ybFlag(y, { state: ybState(addr), com, multi: mu.on }) : null;
   const flag = f ? h("div", { class: `jp-yb-flag ${f.cls}`, id: "jpYbFlag", title: f.why }, h("b", { text: `${f.cls === "info" ? "ⓘ" : "⚠"} ${f.text}` }),
-    h("span", { class: "meta", text: y ? ` · built ${y}${src ? ` (${src})` : ""}` : "" }), h("div", { class: "jp-yb-why", text: f.why })) : null;
+    h("span", { class: "meta", text: y ? ` · built ${y}${src ? ` (${src})` : ""}` : "" }), h("div", { class: "jp-yb-why", text: f.why }), note ? h("div", { class: "jp-yb-why", id: "jpYbNote", text: note }) : null) : null;
   const canSet = yb.map && (!apiLevel || apiLevel >= YB_UNITS_API);
   const units = canSet ? h("label", { class: "jp-yb-units", id: "jpYbUnits", title: "5 or more units: the EPA asbestos rule asks for an inspection before any renovation, whatever the age" },
     h("input", { type: "checkbox", id: "jpYbUnitsBox", checked: mu.on, onchange: e => ybUnitsSave(addr, e.target.checked ? "5+" : "1-4") }), " Building has 5+ units",
@@ -13198,7 +13211,8 @@ function calJobDraw() {
       onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
-    const ybEl = ybDeptOk(d.bu || ev[15], d.type, ev[7]) ? jpYearEl(addr, ybCommercial(d.type, ev[15], ev[7], ev[24]), [d.type, ev[15], ev[7], ev[24], ev[17], d.client || ev[6]]) : null;   // (Cleaning: none)
+    const ybOn = ybShowFor(d.bu || ev[15], [d.type, ev[7]], d.summary, ev[16], d.lines, d.options);   // (Cleaning: none, unless it speaks of insulation, abatement…)
+    const ybEl = ybOn.on ? jpYearEl(addr, ybCommercial(d.type, ev[15], ev[7], ev[24]), [d.type, ev[15], ev[7], ev[24], ev[17], d.client || ev[6]], ybOn.note) : null;
     const cust = h("section", { class: "jp-card", id: "jpCust" }, h("div", { class: "jp-cust-h" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), ybEl ? ybEl.chip : null),
       (d.custId || ev[3]) && titanCan() ? h("a", { class: "jp-name", href: "#", id: "jpClient", title: "Open the client in the Hub", onclick: e => { e.preventDefault(); calJobClose(); calOpenClient(ev); }, text: d.client || ev[6] || "–" }) : h("b", { text: d.client || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
@@ -34296,7 +34310,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 667;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 668;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
