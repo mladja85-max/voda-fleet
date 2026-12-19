@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 344;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 345;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7863,7 +7863,9 @@ const YB_SRC = {
   dcCama: { name: "DC tax records", url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/25/query" },
   ffxAddr: { url: "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/1/query" },
   ffxDwel: { name: "Fairfax County records", url: "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/2/query" },
-  cof: { name: "City of Fairfax records", url: "https://cofgis.fairfaxva.gov/server/rest/services/PropertyOwners/MapServer/find" }
+  cof: { name: "City of Fairfax records", url: "https://cofgis.fairfaxva.gov/server/rest/services/PropertyOwners/MapServer/find" },
+  arlAddr: { url: "https://datahub-v2.arlingtonva.us/api/RealEstate/PropertyAddress" },
+  arlDwel: { name: "Arlington County records", url: "https://datahub-v2.arlingtonva.us/api/RealEstate/ImprovementDwelling" }
 };
 /** City of Fairfax ZIPs (the city's addresses; Fairfax County has some too: the county is tried first). */
 const YB_COF_ZIPS = { "22030": 1, "22031": 1, "22032": 1, "22033": 1 };
@@ -7929,6 +7931,31 @@ function ybCityFairfax_(a) {
     return { year: ybPick_(ys), src: YB_SRC.cof.name, why: ys.length ? "" : "not in City of Fairfax records" };
   } catch (e) { return { error: String(e && e.message || e).slice(0, 80) }; }
 }
+/** Arlington's DataHub (OData): an OData $filter's rows (a plain array or { value }), or { error }. */
+function ybOdata_(url, filter) {
+  try {
+    const r = UrlFetchApp.fetch(url + "?$filter=" + encodeURIComponent(filter) + "&$top=25", { muteHttpExceptions: true, headers: { Accept: "application/json" } });
+    if (r.getResponseCode() !== 200) return { error: "http_" + r.getResponseCode() };
+    const d = JSON.parse(r.getContentText());
+    return { rows: Array.isArray(d) ? d : Array.isArray(d && d.value) ? d.value : [] };
+  } catch (e) { return { error: String(e && e.message || e).slice(0, 80) }; }
+}
+/** Arlington County (ZIPs 222xx): the property address (house number, street name, ZIP) → its RPC → the dwellings'
+ *  year built (dwellingYearBuiltDate). A condo unit has no dwelling of its own: not found. */
+function ybArlington_(a) {
+  const w = a.word.replace(/'/g, "''"), base = "propertyStreetNbr eq " + a.num + " and propertyZipCode eq '" + a.zip + "' and ";
+  let r = ybOdata_(YB_SRC.arlAddr.url, base + "startswith(propertyStreetName,'" + w + "')");
+  if (r.error) r = ybOdata_(YB_SRC.arlAddr.url, base + "propertyStreetName eq '" + w + "'");
+  if (r.error) return { error: r.error };
+  const word = new RegExp("^" + a.word + "\\b", "i");
+  const rpc = r.rows.filter(function (x) { return Number(x.propertyStreetNbr) === a.num && word.test(String(x.propertyStreetName || "").trim()) && !x.propertyExpiredInd; })
+    .map(function (x) { return String(x.realEstatePropertyCode || "").trim(); }).filter(function (x, i, l) { return x && l.indexOf(x) === i; }).slice(0, 10);
+  if (!rpc.length) return { year: 0, why: "not in Arlington County records" };
+  const d = ybOdata_(YB_SRC.arlDwel.url, rpc.map(function (x) { return "realEstatePropertyCode eq '" + x.replace(/'/g, "''") + "'"; }).join(" or "));
+  if (d.error) return { error: d.error };
+  const y = ybPick_(d.rows.filter(function (x) { return rpc.indexOf(String(x.realEstatePropertyCode || "").trim()) > -1; }).map(function (x) { return x.dwellingYearBuiltDate; }));
+  return { year: y, src: YB_SRC.arlDwel.name, why: y ? "" : "Arlington County records have no year built for it (a condo unit?)" };
+}
 /** → { year, src } (year 0: not found), or { error }. */
 function ybLookup_(addr) {
   const a = ybParse_(addr);
@@ -7953,6 +7980,7 @@ function ybLookup_(addr) {
     if (c.error) return { error: c.error };
     return { year: ybPick_(c.rows.map(function (x) { return x.AYB || x.EYB; })), src: YB_SRC.dcCama.name };
   }
+  if ((a.state === "VA" || !a.state) && /^222/.test(a.zip)) return ybArlington_(a);
   if (a.state === "VA" || !a.state) {
     const st = like.replace("%F", "ADRSTR"), z = a.zip ? " AND ZIP1 = " + ybSql_(a.zip) : "", zn = a.zip ? " AND ZIP1 = " + Number(a.zip) : "";
     const r = ybTry_(YB_SRC.ffxAddr.url, ["ADRNO = " + a.num + z + " AND " + st, "ADRNO = " + a.num + zn + " AND " + st, "ADRNO = " + ybSql_(a.num) + z + " AND " + st], "PARID,ADRSTR,ZIP1");
@@ -7964,7 +7992,7 @@ function ybLookup_(addr) {
     const y = ybPick_(d.rows.map(function (x) { return x.YRBLT; }));
     return !y && YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : { year: y, src: YB_SRC.ffxDwel.name };
   }
-  return { year: 0, why: "outside Maryland, DC, Fairfax County and the City of Fairfax" };
+  return { year: 0, why: "outside Maryland, DC, Arlington, Fairfax County and the City of Fairfax" };
 }
 /** { address } → the year from the Year built tab, else looked up and kept: { ok, key, year, by, at, src } (year 0: not
  *  found, with why). */
