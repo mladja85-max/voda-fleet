@@ -3373,6 +3373,7 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .ffv-body iframe { width: min(1300px, calc(100vw - 120px)); justify-self: center; height: calc(100vh - 90px); border: 0; background: #fff; border-radius: 8px; } .ffv-msg, .ffv-body .loading { color: #fff; }
 .ffv-nav { position: fixed; z-index: 3; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; border: 0; border-radius: 10px; background: rgba(255,255,255,.12); color: #fff; font-size: 2rem; cursor: pointer; }
 .ffv-body img.ffv-wait { position: absolute; opacity: 0; width: 1px; height: 1px; }
+a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-select: text; }   /* drag across a link: selects its text */
 .ffv-body { overflow: hidden; } .ffv-body img, .ffv-body video { touch-action: none; transform-origin: center center; user-select: none; -webkit-user-drag: none; } .ffv-body img { cursor: zoom-in; }
 .ffv-body video.ffv-zoomed { cursor: grab; }
 /* a video fills the viewer from the start (not a small box until it's loaded), whole, on black */
@@ -7245,6 +7246,21 @@ const store = {
 const K_SESSION = "voda.session", K_CACHE = "voda.cache", K_DRAFTS = "voda.drafts", K_INSTALL = "voda.installDismissed";
 /* ---- Appearance (Settings › Your account, everyone): Light (bright white), Dark, or the same as this device. Kept on
    this device; set before the page draws (the line in <head>). ---- */
+/* A link only works on a real click: when the mouse moved while held down (selecting text over it), or the link's text
+   is selected, that click is swallowed so the text can be copied. */
+(() => {
+  let down = null;
+  document.addEventListener("pointerdown", e => { down = e.isPrimary ? { x: e.clientX, y: e.clientY } : down; }, true);
+  document.addEventListener("click", e => {
+    const a = e.target && e.target.closest ? e.target.closest("a") : null, at = down;
+    down = null;
+    if (!a || e.detail === 0) return;   // (Enter on a link, or a click made by the app: always works)
+    const moved = at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 5;
+    const sel = window.getSelection ? window.getSelection() : null;
+    const picked = sel && !sel.isCollapsed && String(sel).trim() && (a.contains(sel.anchorNode) || a.contains(sel.focusNode));
+    if (moved || picked) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+})();
 const K_THEME = "voda.theme";
 const VODA_TITLEBAR = "#123B8F";   // the installed window's title bar (and the phone's top bar): VODA blue
 function themeSet(t) {
@@ -7360,6 +7376,7 @@ const today = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
 /* ---------- helpers ---------- */
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
+  if (tag === "a") el.draggable = false;   // a link's text can be selected by dragging over it (not dragged away as a link)
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
       if (v == null || v === false) continue;
@@ -34079,7 +34096,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 661;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 662;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
