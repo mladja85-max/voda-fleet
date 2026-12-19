@@ -12862,7 +12862,7 @@ function calJobDraw() {
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
       tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), h("a", { href: `tel:${digits}`, title: "Call", "aria-label": "Call" }, calIco("p")), h("a", { href: `sms:${digits}`, title: "Text", "aria-label": "Text" }, calIco("m"))) : null,
       d.email ? h("a", { class: "jp-line", href: `mailto:${d.email}`, text: d.email }) : null,
-      d.sys === "st" && d.custId ? jpHcpOnlyEl(d.custId) : null);
+      d.sys === "st" && d.custId ? jpHcpOnlyEl(d.custId, true) : null);
     // the steps of the visit
     const pays = (d.pays && z.inv && d.pays[String(z.inv)]) || [], sentKnown = !!d.sent && !!z.inv, sent = sentKnown && !!d.sent[String(z.inv)];
     const step = (ico, label, sub, on, cls) => h("div", { class: "jp-step" + (on ? " on" : "") + (cls ? ` ${cls}` : "") }, h("i", { class: "jp-sico" }, calIco(ico)), h("b", { text: label }),
@@ -13080,6 +13080,7 @@ async function jpHcpOnlyLoad(force) {
   try { const r = await api("hcpOnly", {}); if (r && r.ok) calJob.hcpOnly = r.list || {}; } catch (e) { calJob.hcpOnly = calJob.hcpOnly || null; }
   calJob.hcpOnlyBusy = false;
   if ($("jobPg") && calJob.hcpOnly) calJobDraw();
+  if (calJob.hcpOnly && $("findClient")) renderTitan();   // (a client's page waiting for it)
 }
 async function jpHcpOnlySet(cust, until) {
   calJob.hcpOnlyBusy = true; if ($("jobPg")) calJobDraw();
@@ -13087,11 +13088,15 @@ async function jpHcpOnlySet(cust, until) {
   catch (e) { toast(`Not saved: ${titanErr(e || {})}`); }
   calJob.hcpOnlyBusy = false;
   if ($("jobPg")) calJobDraw();
+  if (titanOn()) renderTitan();
 }
-function jpHcpOnlyEl(cust) {
+/** Count from Housecall Pro only before today (a client whose Housecall Pro history the import copied into ServiceTitan):
+ *  set on the client's page (a client in both systems); a job page shows it only once it's on (with Undo). */
+function jpHcpOnlyEl(cust, onlyOn) {
   if (!titanCan() || (apiLevel && apiLevel < HCP_ONLY_API)) return null;
   if (!calJob.hcpOnly) { setTimeout(() => jpHcpOnlyLoad(), 0); return null; }
   const until = calJob.hcpOnly[String(cust)], busy = !!calJob.hcpOnlyBusy;
+  if (onlyOn && !until) return null;
   return h("div", { class: "jp-hcponly" + (until ? " on" : ""), id: "jpHcpOnly" },
     until ? h("span", { text: `Counted from Housecall Pro only before ${lbDayText(until)}` }) : null,
     h("button", { class: "linkish", type: "button", id: "jpHcpOnlyBtn", disabled: busy,
@@ -13774,7 +13779,8 @@ function findClientEl(g) {
   const headCard = h("section", { class: "dash-card titan-card find-client", id: "findClient" },
     h("div", { class: "find-chead" }, back, h("div", { class: "find-cname" }, h("h3", { text: c0.name || "(no name)" }), h("p", { class: "meta" },
       [where, phone ? h("a", { href: `tel:${phone.replace(/[^\d+]/g, "")}`, text: phone }) : null, email ? h("a", { href: `mailto:${email}`, text: email }) : null]
-        .filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x])))),
+        .filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x]))),
+        g.hc && g.st ? jpHcpOnlyEl(g.st.id) : null),   // (in both systems: the import may have copied their history)
       h("div", { class: "find-opens" }, ...opens.filter(Boolean),
         h("button", { class: "btn small", type: "button", id: "findAgain", disabled: busy, onclick: () => findOpen(g, true) }, busy ? "Reading…" : "Read again"))));
   if (!d) return h("div", { class: "find-wrap" }, headCard, h("div", { class: "panel titan-wait" }, h("p", { class: "loading", text: "Reading their invoices and estimates…" })));
@@ -33828,7 +33834,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 646;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 647;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
