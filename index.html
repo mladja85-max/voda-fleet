@@ -3901,6 +3901,11 @@ th.titan-tip { cursor: help; } th.titan-tip > span, th.titan-tip:not(:has(span))
 .ask-lbl { margin: 2px 2px -4px; font-size: .7rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
 .ask-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .ask-groups { display: grid; gap: 10px; }
+.ask-tabs { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.ask-tab { flex: 1 0 auto; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 8px; font: 700 .72rem var(--font-body); letter-spacing: .03em; text-transform: uppercase; color: var(--muted); cursor: pointer; }
+.ask-tab small { font-weight: 600; letter-spacing: 0; opacity: .75; margin-left: 4px; }
+.ask-tab:hover, .ask-tab:focus-visible { border-color: var(--accent); color: var(--accent); }
+.ask-tab.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .ask-group { display: grid; gap: 6px; }
 .ask-group .ask-lbl { margin: 0 2px; }
 .ask-chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 11px; font: 600 .84rem var(--font-body); color: var(--ink); cursor: pointer; }
@@ -10176,6 +10181,7 @@ const askSup = () => allowedTabs().includes("supplies");
 const askOf = () => ofCan() && (!apiLevel || apiLevel >= OF_API);
 // The order matters for typed questions: the first whose words match answers (so "add-on" isn't taken as "on order").
 const ASK_QS = [
+  { id: "callsbest", topic: "Office", q: "Who's ahead on the calls goal this week?", chip: "Who's ahead on calls this week?", re: /ahead|best (on )?calls|most calls/, ok: askOf, of: true, answer: () => askCalls(true) },
   { id: "calls", topic: "Office", q: "Who's behind on the calls goal this week?", chip: "Who's behind on calls this week?", re: /\bcall/, ok: askOf, of: true, answer: () => askCalls() },
   { id: "products", topic: "Checklists", q: "Which products are we using the most?", chip: "Products we use the most", re: /product|consum|use the most|using the most|used the most|most ordered|order(ed)? the most|supplies (do |are )?we/, ok: askSup, answer: () => askProducts() },
   { id: "toorder", topic: "Checklists", q: "What needs to be ordered?", chip: "What needs to be ordered?", re: /needs? (to be )?order|to order|order list|missing|to buy/, ok: askSup, answer: () => askToOrder() },
@@ -10186,14 +10192,24 @@ const ASK_QS = [
   { id: "oil", topic: "Trucks", q: "Which truck is most urgent for an oil change?", chip: "Trucks due for oil", re: /\boil\b/, ok: askTrucks, answer: () => askOil() },
   { id: "tm", topic: "Trucks", q: "Which truckmount services are due?", chip: "Truckmount services due", re: /truck ?mount|\btm\b|service|maintenance/, ok: askTrucks, answer: () => askTm() },
   { id: "rpj", topic: "Leaderboard", q: "Who has the best revenue per job?", chip: "Best revenue per job", re: /per job|revenue per|ticket/, ok: askLb, lb: true, answer: () => askRpj() },
-  { id: "upsale", topic: "Leaderboard", q: "Which technician needs to improve on up sales?", chip: "Who needs to improve on up sales?", re: /up ?-?sell|up ?-?sale|upsale/, ok: askLb, lb: true, answer: () => askSaleKind("up") },
-  { id: "addon", topic: "Leaderboard", q: "Which technician needs to improve on add-ons?", chip: "Who needs to improve on add-ons?", re: /add ?-?on/, ok: askLb, lb: true, answer: () => askSaleKind("addon") },
-  { id: "goal", topic: "Leaderboard", q: "Who's behind on the sales goal?", chip: "Who's behind on the sales goal?", re: /goal|behind|on pace|pace/, ok: askLb, lb: true, answer: () => askGoal() },
+  { id: "upsale", topic: "Sales", q: "Which technician needs to improve on up sales?", chip: "Who needs to improve on up sales?", re: /up ?-?sell|up ?-?sale|upsale/, ok: askLb, lb: true, answer: () => askSaleKind("up") },
+  { id: "addon", topic: "Sales", q: "Which technician needs to improve on add-ons?", chip: "Who needs to improve on add-ons?", re: /add ?-?on/, ok: askLb, lb: true, answer: () => askSaleKind("addon") },
+  { id: "goal", topic: "Sales", q: "Who's behind on the sales goal?", chip: "Who's behind on the sales goal?", re: /goal|behind|on pace|pace/, ok: askLb, lb: true, answer: () => askGoal() },
   { id: "reviews", topic: "Leaderboard", q: "Who has the most 5-star reviews this month?", chip: "Most 5-star reviews", re: /review|star/, ok: askLb, lb: true, answer: () => askReviews() },
-  { id: "lead", topic: "Leaderboard", q: "Who's #1 this month?", chip: "Who's #1 this month?", re: /#1|number one|no\.? ?1\b|\bfirst\b|leading|\blead|\btop\b|winning|ranking|\brank|standing/, ok: askLb, lb: true, answer: () => askLead() }];
+  { id: "lead", topic: "Leaderboard", q: "Who's #1 this month?", chip: "Who's #1 this month?", re: /#1|number one|no\.? ?1\b|\bfirst\b|leading|\blead|\btop\b|winning|ranking|\brank|standing/, ok: askLb, lb: true, answer: () => askLead() },
+  { id: "mostrev", topic: "Leaderboard", q: "Who has the most revenue this month?", chip: "Most revenue", re: /most revenue|highest revenue|biggest revenue|made the most|most money/, ok: askLb, lb: true, answer: () => askMost("revenue") },
+  { id: "mostjobs", topic: "Leaderboard", q: "Who did the most jobs this month?", chip: "Most jobs", re: /most jobs|busiest|how many jobs/, ok: askLb, lb: true, answer: () => askMost("jobs") },
+  { id: "perday", topic: "Leaderboard", q: "Who makes the most per work day?", chip: "Best revenue per work day", re: /per (work ?)?day|a day|daily/, ok: askLb, lb: true, answer: () => askPerDay() },
+  { id: "salerate", topic: "Sales", q: "Who sells on the most of their jobs?", chip: "Sells on the most jobs", re: /sells? on|sale jobs|closing|close rate|how often/, ok: askLb, lb: true, answer: () => askSaleRate() },
+  { id: "mostsales", topic: "Sales", q: "Who has the most sales this month?", chip: "Most sales this month", re: /most sales|best (at )?sell|top sell|sold the most/, ok: askLb, lb: true, answer: () => askMost("sales") },
+  { id: "units", topic: "Company", q: "How much has each unit made this month?", chip: "Revenue by unit", re: /each unit|by unit|department|cleaning vs|restoration vs|company (revenue|total)/, ok: askLb, lb: true, answer: () => askUnits() },
+  { id: "unitavg", topic: "Company", q: "What's the average job in each unit this month?", chip: "Average job by unit", re: /average job|avg job|average ticket/, ok: askLb, lb: true, answer: () => askUnits(true) },
+  { id: "miles", topic: "Trucks", q: "Which trucks have the most miles?", chip: "Highest miles", re: /most miles|highest miles|oldest truck|miles on/, ok: askTrucks, answer: () => askMiles() },
+  { id: "askers", topic: "Checklists", q: "Who asks for supplies the most?", chip: "Who asks for the most", re: /who (asks|asked|orders|requests)|asks the most|requests? the most/, ok: askSup, answer: () => askAskers() }];
 /** How the questions are grouped in the window, and their order there (the most asked first). */
-const ASK_TOPICS = ["Trucks", "Leaderboard", "Checklists", "Office"];
-const ASK_ORDER = ["oil", "tm", "paper", "readings", "lead", "rpj", "upsale", "addon", "goal", "reviews", "products", "toorder", "onway", "checks", "calls"];
+const ASK_TOPICS = ["Trucks", "Leaderboard", "Sales", "Company", "Checklists", "Office"];
+const ASK_ORDER = ["oil", "tm", "paper", "readings", "miles", "lead", "mostrev", "rpj", "perday", "mostjobs", "reviews", "goal", "upsale", "addon", "salerate", "mostsales",
+  "units", "unitavg", "products", "toorder", "onway", "checks", "askers", "calls", "callsbest"];
 const askShown = qs => qs.slice().sort((a, b) => ASK_ORDER.indexOf(a.id) - ASK_ORDER.indexOf(b.id));
 const askQuestions = () => (session ? ASK_QS.filter(q => q.ok()) : []);
 /** The leaderboard month to answer about: the one with the newest numbers typed (this month, once its first day is in). */
@@ -10346,6 +10362,72 @@ function askReviews() {
   return { lead: [`${w.team} has the most 5-star reviews:`, ` ${fmt(w.reviews)} of ${fmt(total)}.`],
     items: recs.slice(0, 5).map(r => ({ name: r.team, detail: askPlural(r.reviews, "review"), cls: "" })), note: `${text}, from the Leaderboard. Most first.`, open: ["Open the Leaderboard", askOpenLb] };
 }
+/** The most of one number this month (revenue, jobs or sales): the month's technicians, the most first. */
+const ASK_MOST = { revenue: ["revenue", "the most revenue", v => lbMoney(v)], jobs: ["jobs", "the most jobs", v => askPlural(v, "job")], sales: ["sales", "the most sales", v => `${lbMoney(v)} in sales`] };
+function askMost(f) {
+  const [word, most, show] = ASK_MOST[f], { key, text } = askLbMonth();
+  const recs = (f === "sales" ? askTechs(key).filter(r => r.group === "Cleaning") : askTechs(key)).filter(r => r[f] > 0).sort((a, b) => b[f] - a[f] || b.jobs - a.jobs);
+  if (!recs.length) return { none: `No ${word} typed for ${text} yet.`, open: ["Open the Leaderboard", askOpenLb] };
+  const w = recs[0], total = recs.reduce((n, r) => n + r[f], 0);
+  return { lead: [`${w.team} has ${most}:`, ` ${show(w[f])}${recs.length > 1 ? `, of ${show(total)} for everyone` : ""}.`],
+    items: recs.slice(0, 8).map(r => ({ name: r.team, detail: `${r.group} · ${show(r[f])}${f !== "jobs" ? ` on ${askPlural(r.jobs, "job")}` : ` · ${lbMoney(r.revenue)}`}`, cls: "" })),
+    note: `${text}, from the Leaderboard${f === "sales" ? " (Cleaning: technicians' sales)" : ""}. Most first.`, open: ["Open the Leaderboard", askOpenLb] };
+}
+function askPerDay() {
+  const { key, text } = askLbMonth(), recs = askTechs(key).filter(r => r.workDays > 0);
+  if (!recs.length) return { none: `No work days typed for ${text} yet.` };
+  const enough = recs.filter(r => r.workDays >= 3), use = enough.length >= 2 ? enough : recs, per = r => r.revenue / r.workDays;
+  const best = use.slice().sort((a, b) => per(b) - per(a)), w = best[0];
+  const avg = recs.reduce((n, r) => n + r.revenue, 0) / recs.reduce((n, r) => n + r.workDays, 0);
+  return { lead: [`${w.team} makes the most per work day:`, ` ${lbMoney(per(w))} a day over ${askPlural(w.workDays, "day")}, against ${lbMoney(avg)} for everyone.`],
+    items: best.slice(0, 8).map(r => ({ name: r.team, detail: `${lbMoney(per(r))} a day · ${lbMoney(r.revenue)} in ${askPlural(r.workDays, "work day")}`, cls: per(r) < avg ? "soon" : "" })),
+    note: `${text}, from the Leaderboard.${use === enough && enough.length < recs.length ? " Techs with at least 3 work days." : ""} Best first; below the average in amber.`, open: ["Open the Leaderboard", askOpenLb] };
+}
+function askSaleRate() {
+  const { key, text } = askLbMonth(), recs = askTechs(key).filter(r => r.group === "Cleaning");
+  if (!recs.length) return { none: `No Cleaning jobs typed for ${text} yet.` };
+  const rate = r => Math.min(1, (r.saleJobs || 0) / r.jobs), pc = r => `${Math.round(rate(r) * 100)}%`;
+  const all = recs.reduce((n, r) => n + (r.saleJobs || 0), 0) / recs.reduce((n, r) => n + r.jobs, 0);
+  const best = recs.slice().sort((a, b) => rate(b) - rate(a) || b.jobs - a.jobs), w = best[0];
+  if (!(all > 0)) return { none: `No sale jobs typed for ${text} yet.`, open: ["Open the Leaderboard", askOpenLb] };
+  return { lead: [`${w.team} sells on the most jobs:`, ` ${pc(w)} (${fmt(w.saleJobs || 0)} of ${askPlural(w.jobs, "job")}), against ${Math.round(all * 100)}% for everyone.`],
+    items: best.slice(0, 8).map(r => ({ name: r.team, detail: `${pc(r)} · sold on ${fmt(r.saleJobs || 0)} of ${askPlural(r.jobs, "job")} · ${lbMoney(r.sales)}`, cls: rate(r) < all ? "soon" : "" })),
+    note: `${text}, Cleaning technicians, from the Leaderboard. Best first; below the average in amber.`, open: ["Open the Leaderboard", askOpenLb] };
+}
+/** Each unit this month (Cleaning, Restoration): revenue and jobs, or the average job. */
+function askUnits(avg) {
+  const { key, text } = askLbMonth(), recs = lbRecords().filter(r => r.month === key && r.group);
+  const by = LB_GROUPS.map(g => { const rs = recs.filter(r => r.group === g); return { g, rev: rs.reduce((n, r) => n + r.revenue, 0), jobs: rs.reduce((n, r) => n + r.jobs, 0), techs: rs.filter(r => r.jobs > 0).length }; }).filter(x => x.rev || x.jobs);
+  if (!by.length) return { none: `Nothing typed for ${text} yet.` };
+  const per = x => (x.jobs ? x.rev / x.jobs : 0), tot = by.reduce((n, x) => n + x.rev, 0), jobs = by.reduce((n, x) => n + x.jobs, 0);
+  const rows = by.slice().sort((a, b) => (avg ? per(b) - per(a) : b.rev - a.rev));
+  return { lead: avg ? [`The average job: ${lbMoney(jobs ? tot / jobs : 0)}.`, ` ${rows.map(x => `${x.g} ${lbMoney(per(x))}`).join(" · ")}.`]
+      : [`${lbMoney(tot)} so far, ${askPlural(jobs, "job")}.`, ` ${rows.map(x => `${x.g} ${lbMoney(x.rev)}`).join(" · ")}.`],
+    items: rows.map(x => ({ name: x.g, detail: `${lbMoney(x.rev)} · ${askPlural(x.jobs, "job")} · ${lbMoney(per(x))} a job · ${askPlural(x.techs, "technician")}`, cls: "" })),
+    note: `${text}, from the Leaderboard (the technicians' numbers, so jobs are counted per technician).`, open: ["Open the Leaderboard", askOpenLb] };
+}
+function askMiles() {
+  const rows = (trucks || []).map(t => ({ t, m: evalTruck(t).v.miles })).filter(x => isNum(x.m)).sort((a, b) => b.m - a.m);
+  if (!rows.length) return { none: "No truck has its miles entered yet." };
+  const w = rows[0];
+  return { lead: [`${label(w.t)} has the most miles:`, ` ${fmt(Math.round(w.m))} mi.`],
+    items: rows.slice(0, 8).map(x => ({ name: label(x.t), detail: `${fmt(Math.round(x.m))} mi${x.t.vehicle ? ` · ${[x.t.year, x.t.vehicle].filter(Boolean).join(" ")}` : ""}`, cls: "" })),
+    note: "From the Trucks tab: each truck's miles as last entered. Most first.", open: [`Open ${label(w.t)}`, askOpenTruck(w.t)] };
+}
+function askAskers() {
+  if (!supplies) return { none: "The checklists haven't loaded yet. Try again in a moment." };
+  const cut = new Date(clockNow().getTime() - ASK_DAYS * 864e5).toISOString(), by = new Map();
+  for (const r of supplies.requests || []) {
+    if (r.status === "Removed" || !r.reportedAt || r.reportedAt < cut || !r.reportedBy) continue;
+    const x = by.get(r.reportedBy) || { who: r.reportedBy, n: 0, items: new Set() };
+    x.n++; x.items.add(r.product); by.set(r.reportedBy, x);
+  }
+  if (!by.size) return { none: `Nothing was asked for on the checklists in the last ${ASK_DAYS} days.` };
+  const top = [...by.values()].sort((a, b) => b.n - a.n), w = top[0];
+  return { lead: [`${w.who} asks for the most:`, ` ${askPlural(w.n, "item")} in the last ${ASK_DAYS} days.`],
+    items: top.slice(0, 8).map(x => ({ name: x.who, detail: `${askPlural(x.n, "item")} · ${[...x.items].slice(0, 3).join(", ")}${x.items.size > 3 ? "…" : ""}`, cls: "" })),
+    note: `From the checklists: who asked for things in the last ${ASK_DAYS} days (removed items left out). Most first.`, open: ["Open the order list", () => { closeDialog(); setTab("supplies", "orders"); }] };
+}
 const askOpenOrders = () => { closeDialog(); setTab("supplies", "orders"); };
 const askReqs = st => ((supplies && supplies.requests) || []).filter(r => r.status === st);
 function askToOrder() {
@@ -10377,7 +10459,7 @@ function askChecks() {
     items: rows.map(x => ({ name: x.l.name, detail: done(x), cls: x.c ? "" : "due" })), note: "From the checklists: when each one was last sent. Longest ago first.",
     open: ["Open Checklists", () => { closeDialog(); setTab("supplies", "check"); }] };
 }
-function askCalls() {
+function askCalls(best) {
   const cfg = ofCfg(), today = lbToday();
   if (!cfg.people.length) return { none: "No one is set up on the Office scorecard yet." };
   const week = from => { const to = lbAddDays(from, 6) < today ? lbAddDays(from, 6) : today;
@@ -10387,11 +10469,11 @@ function askCalls() {
   let from = start, rows = week(start), text = `This week so far (from ${lbDayText(start).replace(/^\w+, /, "")})`;
   if (!rows.length) { from = lbAddDays(start, -7); rows = week(from); text = `Last week (${lbDayText(from).replace(/^\w+, /, "")} – ${lbDayText(lbAddDays(from, 6)).replace(/^\w+, /, "")})`; }
   if (!rows.length) return { none: "No calls typed this week or last week yet." };
-  rows.sort((a, b) => a.s.pct - b.s.pct || a.s.out - b.s.out);
+  rows.sort((a, b) => (best ? b.s.pct - a.s.pct || b.s.out - a.s.out : a.s.pct - b.s.pct || a.s.out - b.s.out));
   const pc = s => `${Math.round(s.pct * 100)}%`, w = rows[0];
-  return { lead: [`${w.p.name} is the furthest behind:`, ` ${fmt(w.s.out)} calls in ${askPlural(w.s.worked, "day")}, ${pc(w.s)} of the goal (${fmt(w.s.goal)} a day).`],
+  return { lead: [`${w.p.name} ${best ? "is the furthest ahead" : "is the furthest behind"}:`, ` ${fmt(w.s.out)} calls in ${askPlural(w.s.worked, "day")}, ${pc(w.s)} of the goal (${fmt(w.s.goal)} a day).`],
     items: rows.map(x => ({ name: x.p.name, detail: `${fmt(x.s.out)} calls · ${pc(x.s)} of the goal · ${x.s.hit} of ${askPlural(x.s.worked, "day")} at the goal`, cls: x.s.pct < 1 ? "soon" : "" })),
-    note: `${text}, from the Office scorecard. Under the goal in amber.`, open: ["Open the Office scorecard", () => { closeDialog(); ofView.tab = "score"; ofView.per = "week"; ofSaveView(); setTab("office"); }] };
+    note: `${text}, from the Office scorecard. ${best ? "Ahead first" : "Behind first"}; under the goal in amber.`, open: ["Open the Office scorecard", () => { closeDialog(); ofView.tab = "score"; ofView.per = "week"; ofSaveView(); setTab("office"); }] };
 }
 function askCard(a) {
   if (a.none) return h("div", { class: "ask-a", id: "askA" }, h("p", { text: a.none }),
@@ -10402,17 +10484,32 @@ function askCard(a) {
     h("small", { text: a.note }),
     a.open ? h("button", { class: "btn small", type: "button", id: "askOpen", onclick: a.open[1] }, `${a.open[0]} ›`) : null);
 }
+const K_ASK_TOPIC = "voda.askTopic";
 function openAsk() {
   const qs = askQuestions();
   const out = h("div", { class: "ask-out", id: "askOut", "aria-live": "polite" });
   const input = h("input", { id: "askIn", type: "text", autocomplete: "off", enterkeyhint: "go", "aria-label": "Your question", placeholder: "Ask about trucks, products, sales…",
     onkeydown: e => { if (e.key === "Enter") { e.preventDefault(); run(input.value); } } });
-  const chips = q => h("button", { class: "ask-chip", type: "button", "data-q": q.id, onclick: () => { input.value = q.q; run(q.q, q); } }, q.chip);
+  const chips = q => h("button", { class: "ask-chip" + (q.id === asking ? " on" : ""), type: "button", "data-q": q.id, "aria-pressed": String(q.id === asking), onclick: () => { input.value = q.q; run(q.q, q); } }, q.chip);
+  // the groups in one row (Trucks, Leaderboard, Sales…): tap one to see its questions under it (the last one opened
+  // stays, on this device)
+  const topics = ASK_TOPICS.map(t => [t, askShown(qs).filter(q => q.topic === t)]).filter(([, l]) => l.length);
+  let asking = "", askTopic = topics.some(([t]) => t === store.get(K_ASK_TOPIC)) ? store.get(K_ASK_TOPIC) : (topics[0] || [""])[0];
+  const groups = h("div", { class: "ask-groups", id: "askChips" });
+  const drawTopics = () => {
+    const l = (topics.find(([t]) => t === askTopic) || topics[0] || [, []])[1];
+    groups.replaceChildren(
+      h("div", { class: "ask-tabs", role: "tablist", "aria-label": "Questions about" }, topics.map(([t, ql]) => h("button", { type: "button", role: "tab", class: "ask-tab" + (t === askTopic ? " on" : ""),
+        "aria-selected": String(t === askTopic), "data-topic": t, onclick: () => { askTopic = t; store.set(K_ASK_TOPIC, t); drawTopics(); } }, t, h("small", { text: String(ql.length) })))),
+      h("div", { class: "ask-chips", role: "tabpanel", "data-topic": askTopic }, l.map(chips)));
+  };
   const run = async (text, pick) => {
     const t = String(text || "").trim();
     if (!t) { input.focus(); return; }
     const low = t.toLowerCase(), q = pick || qs.find(x => x.re.test(low));
-    // the question being answered: its button marked (filled, ✓) until another is asked
+    // the question being answered: its group opened and its button marked (filled, ✓) until another is asked
+    asking = q ? q.id : "";
+    if (q && q.topic && q.topic !== askTopic) { askTopic = q.topic; drawTopics(); }
     document.querySelectorAll("#askChips .ask-chip").forEach(c => { const on = !!q && c.dataset.q === q.id; c.classList.toggle("on", on); c.setAttribute("aria-pressed", String(on)); });
     const asked = h("div", { class: "ask-q", text: t });
     if (!q) {
@@ -10444,9 +10541,9 @@ function openAsk() {
     h("h3", { id: "dlgTitle", text: "Ask VODA Hub" }),
     h("p", { class: "hint", text: "Answers come from the app's own numbers, worked out right here. Nothing is sent anywhere." }),
     h("div", { class: "ask-in" }, input, h("button", { class: "btn primary", type: "button", id: "askGo", text: "Ask", onclick: () => run(input.value) })),
-    h("div", { class: "ask-groups", id: "askChips" }, ASK_TOPICS.map(t => [t, askShown(qs).filter(q => q.topic === t)]).filter(([, l]) => l.length).map(([t, l]) =>
-      h("div", { class: "ask-group", "data-topic": t }, h("p", { class: "ask-lbl", text: t }), h("div", { class: "ask-chips" }, l.map(chips))))),
+    groups,
     out);
+  drawTopics();
   if (!isTouch()) input.focus();
 }
 
@@ -33859,7 +33956,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 656;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 657;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
