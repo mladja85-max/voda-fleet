@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 347;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 348;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3912,11 +3912,14 @@ function stopNameHit_(emp, who) {
 }
 
 /** One Step's stops for a device from..to (Dates): [{ f, t, lat, lng, a }] (ms, ms, coords, its address if it sends one). */
-function stopFetch_(device, from, to) {
+function stopUrl_(device, from, to) {
   const iso = function (d) { return d.toISOString().replace(/\.\d{3}Z$/, "Z"); };
-  const url = GPS_DS_URL + "?device_id=" + encodeURIComponent(device) + "&dt_tracker_from=" + encodeURIComponent(iso(from)) +
+  return GPS_DS_URL + "?device_id=" + encodeURIComponent(device) + "&dt_tracker_from=" + encodeURIComponent(iso(from)) +
     "&dt_tracker_to=" + encodeURIComponent(iso(to)) + "&stop_duration=" + STOP_MIN + "m0s";
-  const json = gpsFetch_(url).json;
+}
+function stopFetch_(device, from, to) { return stopParse_(gpsFetch_(stopUrl_(device, from, to)).json, to); }
+/** One Step's drives and stops (one device, one stretch of time) → { stops: [{ f, t, lat, lng, a, open?, made? }], … }. */
+function stopParse_(json, to) {
   const list = json && Array.isArray(json.drive_stop_list) ? json.drive_stop_list : gpsList_(json);
   const pos = function (r) {
     const keys = ["lat_lng_best_first", "lat_lng_from", "first_valid_lat_lng", "lat_lng_best_last", "lat_lng_to", "last_valid_lat_lng", "location", "point"];
@@ -4477,6 +4480,42 @@ function ghPlace_(q) {
   try { cache.put(key, JSON.stringify(out), 21600); } catch (e) { /* ignore */ }
   return out;
 }
+/** The stops the history hasn't read yet (it reads up to a few hours behind, One Step can be late), straight from
+ *  One Step: every truck at once, from where its history stops to now (2 days at most), kept 5 minutes. Rows as the
+ *  history's: [truck, device, from, to, lat, lng, address]. One Step busy or not answering: none (the history alone). */
+const GH_LIVE_MS = 2 * 864e5, GH_LIVE_TTL = 300;
+function ghLive_() {
+  const devs = ghDevices_();
+  if (!devs.length) return [];
+  const cache = CacheService.getScriptCache(), hit = cache.get("ghlive");
+  if (hit) { try { return JSON.parse(hit); } catch (e) { /* read again */ } }
+  const mark = ghMark_(), now = tmNow_().getTime(), key = String(PropertiesService.getScriptProperties().getProperty("ONESTEP_API_KEY") || "").trim();
+  if (!key) return [];
+  const auth = PropertiesService.getScriptProperties().getProperty("GPS_AUTH") || "query";
+  const asks = devs.map(function (d) {
+    const m = mark[d.device] || {}, up = Math.max(Number(m.up) || 0, now - GH_LIVE_MS);
+    const opts = { muteHttpExceptions: true, followRedirects: true, headers: { Accept: "application/json" } };
+    let u = stopUrl_(d.device, new Date(up - GH_EDGE), new Date(now));
+    if (auth === "query") u += "&api-key=" + encodeURIComponent(key);
+    if (auth === "bearer") opts.headers.Authorization = "Bearer " + key;
+    if (auth === "header") opts.headers["x-api-key"] = key;
+    return { d: d, up: up, req: Object.assign({ url: u }, opts) };
+  });
+  let res;
+  try { res = UrlFetchApp.fetchAll(asks.map(function (a) { return a.req; })); } catch (e) { return []; }
+  const rows = [];
+  res.forEach(function (r, i) {
+    if (r.getResponseCode() < 200 || r.getResponseCode() >= 300) return;
+    let json; try { json = JSON.parse(r.getContentText()); } catch (e) { return; }
+    const a = asks[i];
+    stopParse_(json, new Date(now)).stops.forEach(function (x) {
+      if (!(x.f >= a.up)) return;   // (before it: the history has it)
+      rows.push([a.d.truck, a.d.device, x.f, x.t, isFinite(x.lat) ? Math.round(x.lat * 1e5) / 1e5 : "", isFinite(x.lng) ? Math.round(x.lng * 1e5) / 1e5 : "", x.a || ""]);
+    });
+  });
+  try { const t = JSON.stringify(rows); if (t.length < 90000) cache.put("ghlive", t, GH_LIVE_TTL); } catch (e) { /* only a speed-up */ }
+  return rows;
+}
 /** Which trucks were at an address, when: { place, r, hits: [[truck id, from ms, to ms, meters away, the address One Step
  *  wrote]], more, cover }. r: 400 meters (everything; the app labels each: at the address ≤ 60, next door ≤ 150, nearby);
  *  60 or 150 still work. The same house number and street counts too. */
@@ -4497,22 +4536,24 @@ function gpsFind_(req) {
     return keys.some(function (x) { const y = x.split("|"); return y[0] === p[0] && y[1] === p[1] && (!y[2] || !p[2] || y[2] === p[2]); });
   };
   const sh = ghSheet_(false), hits = [];
-  if (sh && sh.getLastRow() > 1) {
-    const dLat = (r + 50) / 111000, dLng = dLat / Math.max(0.2, Math.cos(place.lat * Math.PI / 180));
-    sh.getRange(2, 1, sh.getLastRow() - 1, GH_COLS.length).getValues().forEach(function (x) {
-      const lat = Number(x[4]), lng = Number(x[5]), has = x[4] !== "" && isFinite(lat) && isFinite(lng);
-      let m = NaN;
-      if (has && Math.abs(lat - place.lat) <= dLat && Math.abs(lng - place.lng) <= dLng) m = gpsDistM_(lat, lng, place.lat, place.lng);
-      const near = isFinite(m) && m <= r;
-      if (!near && !(x[6] && sameHouse(String(x[6])))) return;
-      hits.push([String(x[0]), Number(x[2]), Number(x[3]), isFinite(m) ? Math.round(m) : has ? Math.round(gpsDistM_(lat, lng, place.lat, place.lng)) : -1, String(x[6] || "").slice(0, 120)]);
-    });
-  }
+  const dLat = (r + 50) / 111000, dLng = dLat / Math.max(0.2, Math.cos(place.lat * Math.PI / 180));
+  const look = function (x) {
+    const lat = Number(x[4]), lng = Number(x[5]), has = x[4] !== "" && isFinite(lat) && isFinite(lng);
+    let m = NaN;
+    if (has && Math.abs(lat - place.lat) <= dLat && Math.abs(lng - place.lng) <= dLng) m = gpsDistM_(lat, lng, place.lat, place.lng);
+    const near = isFinite(m) && m <= r;
+    if (!near && !(x[6] && sameHouse(String(x[6])))) return;
+    hits.push([String(x[0]), Number(x[2]), Number(x[3]), isFinite(m) ? Math.round(m) : has ? Math.round(gpsDistM_(lat, lng, place.lat, place.lng)) : -1, String(x[6] || "").slice(0, 120)]);
+  };
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, GH_COLS.length).getValues().forEach(look);
+  // today's (and the last hours'): not in the history yet, read from One Step now (a job page asks for it)
+  let live = 0;
+  if (req.live) { let lr = []; try { lr = ghLive_(); } catch (e) { lr = []; } const n0 = hits.length; lr.forEach(look); live = hits.length - n0; }
   // more than fit: the closest kept first (at the house, then next door, then the block), each the newest first
   const band = function (x) { return x[3] < 0 || x[3] <= GH_RADII[0] ? 0 : x[3] <= GH_RADII[1] ? 1 : 2; };
   hits.sort(function (a, b) { return band(a) - band(b) || b[1] - a[1]; });
   const kept = hits.slice(0, GH_MAX).sort(function (a, b) { return b[1] - a[1]; });
-  return { ok: true, place: place, r: r, hits: kept, more: Math.max(0, hits.length - GH_MAX), cover: ghCover_() };
+  return { ok: true, place: place, r: r, hits: kept, more: Math.max(0, hits.length - GH_MAX), cover: ghCover_(), live: live };
 }
 
 /** Admin: a truck's stops on day..to (≤ 14 days), each laid next to the schedule of the person driving it.
