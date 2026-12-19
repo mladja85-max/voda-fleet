@@ -3694,6 +3694,12 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
   :root:not([data-theme="light"]) .jp-pays.paid .jp-pay, :root:not([data-theme="light"]) .jp-pays.owed .jp-pay { border-color: rgba(255, 255, 255, .12); } }
 .jp-pfail { margin-top: 2px; } .jp-pfail > summary { cursor: pointer; font-size: 12.5px; color: #c5221f; font-weight: 600; list-style: none; } .jp-pfail > summary::-webkit-details-marker { display: none; }
 .jp-pfail > summary::before { content: "▸ "; } .jp-pfail[open] > summary::before { content: "▾ "; } .jp-pfail > .jp-plist { margin-top: 6px; opacity: .85; }
+.jp-cust-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; } .jp-cust-h .jp-h { margin: 0; }
+.jp-yb { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; } .jp-yb-look { font-size: 12px; }
+.jp-yb-yr, .jp-yb-add { border: 1px solid #c9d3e3; background: transparent; border-radius: 999px; padding: 2px 9px; font: 600 12px var(--font-body); color: #1d4ed8; cursor: pointer; } .jp-yb-add { border-style: dashed; }
+.jp-yb-in { width: 62px; padding: 3px 6px; font: inherit; border: 1px solid #c9d3e3; border-radius: 6px; } .jp-yb-in.bad { border-color: #d93025; }
+.jp-yb-flag { margin-top: 8px; padding: 6px 9px; border-radius: 6px; background: #fce8e6; color: #a50e0e; font-size: 13px; } .jp-yb-flag.asb { background: #fef7e0; color: #8a5300; }
+:root[data-theme="dark"] .jp-yb-flag { background: rgba(217, 48, 37, .18); color: #f6aea9; } :root[data-theme="dark"] .jp-yb-flag.asb { background: rgba(249, 171, 0, .16); color: #fdd663; }
 .jp-pamt { font-variant-numeric: tabular-nums; } .jp-pdue { font-size: 12.5px; color: #3c4043; } .jp-pdue .jp-due { color: #c5221f; } .jp-pay small { overflow-wrap: anywhere; }
 @media (max-width: 900px) { .jp-whorow { grid-template-columns: 1fr; } }
 @media (max-width: 1250px) { .jp-toprow { grid-template-columns: 1fr; } }
@@ -7478,7 +7484,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -11339,6 +11345,62 @@ function calNoteAt(v) {
 const jpVisitDone = x => !!(x && (x.done || /complet|^done$|finished/i.test(String(x.st || ""))));
 const jpDueNow = x => x && x.due > 0 && jpVisitDone(x) ? x.due : 0;
 const jpDueLater = x => x && x.due > 0 && !jpVisitDone(x) ? x.due : 0;
+/* ---- The year the house was built (looked up on Google, typed once per address, kept in the Google sheet's "Year
+   built" tab): beside Customer on every job and estimate there, with the lead and asbestos flag:
+   built before 1978: test for lead and asbestos (EPA's lead-safe rule: homes built before 1978);
+   1978 to 1980: test for asbestos (OSHA presumes asbestos in buildings built 1980 or earlier); 1981 on: no flag. ---- */
+const YB_API = 341, YB_LEAD_BEFORE = 1978, YB_ASB_UPTO = 1980;
+const yb = { map: null, busy: false, err: "", edit: "" };
+const ybKey = a => String(a || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 160);
+async function ybLoad() {
+  if (yb.busy) return;
+  yb.busy = true;
+  try { const r = await api("yearBuilt", {}); yb.map = new Map((r.list || []).map(x => [x[0], { year: x[1], by: x[2], at: x[3] }])); yb.err = ""; }
+  catch (e) { yb.err = errText(e, "try again"); if (!yb.map) yb.map = new Map(); }
+  yb.busy = false;
+  if ($("jobPg")) calJobDraw();
+}
+/** What a year means: { cls, text } or null (1981 on). */
+function ybFlag(y) {
+  if (!y) return null;
+  if (y < YB_LEAD_BEFORE) return { cls: "both", text: "Test for lead & asbestos", why: `Built before ${YB_LEAD_BEFORE}: lead paint possible (EPA lead-safe rule) and asbestos presumed (built ${YB_ASB_UPTO} or earlier).` };
+  if (y <= YB_ASB_UPTO) return { cls: "asb", text: "Test for asbestos", why: `Built ${YB_ASB_UPTO} or earlier: asbestos presumed (OSHA). Lead-safe rule: only homes built before ${YB_LEAD_BEFORE}.` };
+  return null;
+}
+async function ybSave(addr, year) {
+  const k = ybKey(addr), was = yb.map.get(k) || null;
+  if (year) yb.map.set(k, { year, by: session ? session.name : "", at: new Date().toISOString() }); else yb.map.delete(k);
+  yb.edit = "";
+  if ($("jobPg")) calJobDraw();
+  try { await api("yearBuiltSet", { address: addr, year: year || 0 }); toast(year ? `Year built saved: ${year}` : "Year built taken off"); }
+  catch (e) { if (was) yb.map.set(k, was); else yb.map.delete(k); toast(`Not saved: ${errText(e, "try again")}`); if ($("jobPg")) calJobDraw(); }
+}
+/** → { chip (beside Customer), flag (under the client's details) } or null. */
+function jpYearEl(addr) {
+  if (!addr || (apiLevel && apiLevel < YB_API)) return null;
+  if (!yb.map && !yb.busy) setTimeout(() => ybLoad(), 0);
+  const k = ybKey(addr), got = yb.map ? yb.map.get(k) : null, y = got ? got.year : 0;
+  const look = h("a", { class: "jp-yb-look", href: `https://www.google.com/search?q=${encodeURIComponent(`${addr} year built`)}`, target: "_blank", rel: "noopener noreferrer",
+    title: "Look it up on Google (Zillow, Redfin, the county's records…)", text: "Look up ↗" });
+  let chip;
+  if (yb.edit === k) {
+    const inp = h("input", { class: "jp-yb-in", id: "jpYbIn", type: "text", inputmode: "numeric", maxlength: "4", placeholder: "1965", "aria-label": "Year built", value: y ? String(y) : "" });
+    const save = () => { const v = inp.value.trim(); if (!v) { ybSave(addr, 0); return; } const n = Number(v), max = new Date().getFullYear() + 1;
+      if (!/^\d{4}$/.test(v) || n < 1700 || n > max) { inp.classList.add("bad"); inp.title = `A year like 1965 (1700 to ${max})`; return; } ybSave(addr, n); };
+    inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } if (e.key === "Escape") { yb.edit = ""; calJobDraw(); } };
+    chip = h("span", { class: "jp-yb", id: "jpYb" }, h("span", { class: "meta", text: "Built" }), inp, h("button", { type: "button", class: "btn small", id: "jpYbSave", onclick: save }, "Save"), look);
+    setTimeout(() => { const i = $("jpYbIn"); if (i) i.focus(); }, 0);
+  } else {
+    chip = h("span", { class: "jp-yb", id: "jpYb" },
+      !yb.map ? h("span", { class: "meta", text: "Year built…" })
+        : y ? h("button", { type: "button", class: "jp-yb-yr", title: `${got.by ? `By ${got.by}` : ""}${got.at ? ` · ${fmtWhen(got.at)}` : ""} · tap to change`, onclick: () => { yb.edit = k; calJobDraw(); } }, `Built ${y}`)
+        : h("button", { type: "button", class: "jp-yb-add", title: "Type the year the house was built (look it up first)", onclick: () => { yb.edit = k; calJobDraw(); } }, "＋ Year built"),
+      yb.map && !y ? look : null);
+  }
+  const f = ybFlag(y);
+  const flag = f ? h("div", { class: `jp-yb-flag ${f.cls}`, id: "jpYbFlag", title: f.why }, h("b", { text: `⚠ ${f.text}` }), h("span", { class: "meta", text: ` · built ${y}` })) : null;
+  return { chip, flag };
+}
 /** A payment that didn't go through: no money on it and "Failed" (or declined, voided) in its reference or note. */
 const jpPayFailed = p => !(Number(p && p[1]) > 0) && /\b(fail(ed|ure)?|declin(ed|e)|void(ed)?|rejected|error)\b/i.test(`${(p && p[3]) || ""} ${(p && p[4]) || ""}`);
 const jpLaterWord = x => /cancel/i.test(String(x && x.st || "")) ? "job canceled" : "once the job is done";
@@ -13006,11 +13068,13 @@ function calJobDraw() {
       onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
-    const cust = h("section", { class: "jp-card", id: "jpCust" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"),
+    const ybEl = jpYearEl(addr);
+    const cust = h("section", { class: "jp-card", id: "jpCust" }, h("div", { class: "jp-cust-h" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), ybEl ? ybEl.chip : null),
       (d.custId || ev[3]) && titanCan() ? h("a", { class: "jp-name", href: "#", id: "jpClient", title: "Open the client in the Hub", onclick: e => { e.preventDefault(); calJobClose(); calOpenClient(ev); }, text: d.client || ev[6] || "–" }) : h("b", { text: d.client || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
       tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), h("a", { href: `tel:${digits}`, title: "Call", "aria-label": "Call" }, calIco("p")), h("a", { href: `sms:${digits}`, title: "Text", "aria-label": "Text" }, calIco("m"))) : null,
       d.email ? h("a", { class: "jp-line", href: `mailto:${d.email}`, text: d.email }) : null,
+      ybEl ? ybEl.flag : null,
       d.sys === "st" && d.custId ? jpHcpOnlyEl(d.custId, true) : null);
     // the steps of the visit
     const pays = (d.pays && z.inv && d.pays[String(z.inv)]) || [], sentKnown = !!d.sent && !!z.inv, sent = sentKnown && !!d.sent[String(z.inv)];
@@ -33999,7 +34063,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 659;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 660;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
