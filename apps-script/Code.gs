@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 365;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 366;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -13790,9 +13790,12 @@ function estCallsOn_(list) {
 function estCall_(req, user) {
   const id = String(req.id || ""), r = String(req.r || "");
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !Object.prototype.hasOwnProperty.call(EST_CALL_RESULTS, r)) return { ok: false, error: "bad_request" };
-  const row = estRowsAll_()[id];
-  if (!row) return { ok: false, error: "not_found" };
-  if (!estAll_(user) && !estWho_(row).split(", ").some(function (n) { return estIsMe_(user, n); })) return { ok: false, error: "not_allowed" };
+  // who may: everyone's estimates (admins and the like) — no need to read every estimate to know; else his own
+  if (!estAll_(user)) {
+    const row = estRowsAll_()[id];
+    if (!row) return { ok: false, error: "not_found" };
+    if (!estWho_(row).split(", ").some(function (n) { return estIsMe_(user, n); })) return { ok: false, error: "not_allowed" };
+  }
   const tz = Session.getScriptTimeZone(), when = tmNow_(), at = when.toISOString(), today = Utilities.formatDate(when, tz, "yyyy-MM-dd");
   if (r === "clear") {
     // takes back the last call, if it was made today (an admin: any day)
@@ -13811,6 +13814,8 @@ function estCall_(req, user) {
   const s = pcSheet_(OF_EST_CALLS, OF_EST_CALL_COLS), first = Math.max(2, s.getLastRow() + 1);
   if (s.getMaxRows() < first) s.insertRowsAfter(s.getMaxRows(), 200);
   s.getRange(first, 1, 1, OF_EST_CALL_COLS.length).setNumberFormat("@").setValues([[at, today, id, r === "clear" ? "" : r, user.name, cb, note, sw]]);
+  // a new one: just it back (the app adds it to what it has; the calls tab isn't read again); taken back: the list
+  if (r !== "clear" && req.one) { const m = { d: today, r: r, w: user.name, at: at }; if (cb) m.cb = cb; if (note) m.n = note; if (sw) m.s = sw; return { ok: true, mark: m }; }
   return { ok: true, calls: (estCallsAll_()[id] || []).slice(-EST_CALLS_KEEP) };
 }
 /** Office › Estimates: a year's estimates of one department (Cleaning), every one of them, as on Estimates (who's in
