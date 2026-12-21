@@ -3530,7 +3530,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-t { display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-left: 4px solid var(--c); background: none; padding: 8px 12px; font: inherit; cursor: pointer; color: var(--ink); }
 .fmap-t:hover { background: rgba(29,78,216,.04); } .fmap-t.sel { background: rgba(29,78,216,.09); } .fmap-t b { font-size: .9rem; }
 .fmap-s { font-weight: 600; font-size: .82rem; color: var(--c); } .fmap-t small { font-size: .75rem; } .fmap-job { font-size: .78rem; margin-top: 3px; color: #1d4ed8; }
-.fmap-pv { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: .92em; } .fmap-mapw { position: relative; z-index: 0; isolation: isolate; } /* (the map's own layers stay under the top bar when the page scrolls) */ .fmap-map { height: 72vh; min-height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #e8eef3; overflow: hidden; }
+.fmap-pv { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: .92em; } .fmap-pvl { margin: 2px 0 0; padding-left: 18px; } .fmap-pvl li { margin: 1px 0; } .fmap-mapw { position: relative; z-index: 0; isolation: isolate; } /* (the map's own layers stay under the top bar when the page scrolls) */ .fmap-map { height: 72vh; min-height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #e8eef3; overflow: hidden; }
 .fmap-note { position: absolute; left: 10px; bottom: 26px; z-index: 500; background: var(--surface); border-radius: 8px; padding: 4px 8px; font-size: .78rem; margin: 0; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .fmap-nomap { padding: 20px; color: var(--muted); }
 .fmap-follow select { min-width: 190px; } .fmap-follow.on select { border-color: #1d4ed8; color: #1d4ed8; font-weight: 600; }
@@ -17032,6 +17032,20 @@ const fmapT = hm => { const m = fmapMin(hm); if (!isFinite(m)) return ""; const 
 const fmapMi = m => (m < 160 ? `${Math.round(m)} m` : `${(m / 1609.34).toFixed(m < 16093 ? 1 : 0)} mi`);
 const fmapAgo = iso => { const ms = Date.now() - Date.parse(iso || ""); if (!isFinite(ms) || ms < 0) return ""; const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} m` : `${Math.floor(m / 1440)} d`; };
 const fmapEsc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+/** Picked (its name in the list or its pin): the truck in the middle of the map (zoomed in to 13 at least), its window
+ *  open over it — the pin a little below the middle, so the pin and the window both sit centered. */
+function fmapCenterOn(m, ll) {
+  const map = fmap.map; if (!map) return;
+  const z = Math.max(map.getZoom ? map.getZoom() : 13, 13);
+  try { if (m.getPopup && m.getPopup()) m.getPopup().options.autoPan = false; } catch (e) { /* ok */ }
+  m.openPopup();
+  let at = ll;
+  try {
+    const el = m.getPopup && m.getPopup() && m.getPopup().getElement ? m.getPopup().getElement() : null, ph = el ? el.offsetHeight : 0;
+    if (ph && map.project && map.unproject) { const p = map.project(ll, z); at = map.unproject(L.point(p.x, p.y - Math.min(ph / 2 + 16, map.getSize().y / 2 - 40)), z); }
+  } catch (e) { at = ll; }
+  map.setView(at, z, { animate: true });
+}
 /** The popup's "Arrived … · Left …" for its job (today: still there while the stop goes on; no stops read: on site,
  *  parked since → arrived then). */
 function fmapArrLeft(x, d) {
@@ -17049,7 +17063,8 @@ function fmapDayVisits(x, d) {
   const vs = (x.visits || []).filter(r => r.a !== x.ap);
   if (!vs.length) return "";
   const hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return `<div class="fmap-pv"><b>His other visits today</b>${vs.slice(0, 6).map(r => `<br>${fmapEsc(r.a.client || "a job")} · ${fmapEsc(fmapT(r.a.time))} — ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > Date.now() ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : "not visited"}`).join("")}</div>`;
+  // numbered, in the day's order: "1. Linda Lei · arrived 9:57 AM, left 10:19 AM"
+  return `<div class="fmap-pv"><b>His other visits today</b><ol class="fmap-pvl">${vs.slice(0, 8).map(r => `<li>${fmapEsc(r.a.client || "a job")} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > Date.now() ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `not visited (job ${fmapEsc(fmapT(r.a.time))})`}</li>`).join("")}</ol></div>`;
 }
 /** A truck now: { k (late / on / drv / park / shop / off), pos, person, ap (the visit it's about), dist (m), head, sub }. */
 /** A day gone by: the truck's stops that day against the visits of who was in it — every visit stopped at (within
@@ -17185,7 +17200,7 @@ function renderFmap() {
   const order = ["late", "on", "drv", "park", "shop", "off"], shown = list.filter(x => fmap.f === "all" || x.k === fmap.f);
   const groups = {};
   shown.forEach(x => { const g = x.t.division || "Other"; (groups[g] = groups[g] || []).push(x); });
-  const pick = id => { fmap.sel = fmap.sel === id ? "" : id; renderFmap(); const x = list.find(y => String(y.t.id) === id); if (fmap.sel && x && x.pos && fmap.map) fmap.map.setView([x.pos.lat, x.pos.lng], Math.max(fmap.map.getZoom ? fmap.map.getZoom() : 13, 13)); };
+  const pick = id => { fmap.sel = fmap.sel === id ? "" : id; fmap.centerOn = fmap.sel; renderFmap(); };   // (the map centers on it: renderFmap)
   const gOrd = g => (g === "Restoration" ? 0 : g === "Cleaning" ? 1 : 2);
   const rows = Object.keys(groups).sort((a, b) => gOrd(a) - gOrd(b) || a.localeCompare(b)).flatMap(g => [h("div", { class: "fmap-g" }, h("span", { text: g }), h("span", { text: String(groups[g].length) }))]
     .concat(groups[g].sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k) || label(a.t).localeCompare(label(b.t))).map(x => {
@@ -17297,10 +17312,13 @@ function fmapDraw(list) {
     const tc = fmapTc(x.t);
     const m = L.marker([x.pos.lat, x.pos.lng], { icon: L.divIcon({ className: `fmap-pin k-${x.k}` + (fmap.sel === String(x.t.id) ? " sel" : ""), html: `<span style="background:${tc};color:${fmapInk(tc)};--sc:${c}">${esc(ini)}<i></i></span>`, iconSize: [32, 32] }), title: `${label(x.t)} · ${fmapK(x.k)[0]}`, zIndexOffset: x.k === "late" ? 500 : 0 });
     m.bindPopup(`<b>${esc(fmapName(x))}</b><br><span style="color:${c};font-weight:600">${esc(x.head)}</span>${x.sub ? "<br>" + esc(x.sub) : ""}${x.ap && x.ap.addr ? `<br>${esc(x.ap.addr)}` : ""}${fmapArrLeft(x, d)}${x.ap && x.ap.job ? `<br><a href="${esc(titanJobUrl(x.ap.job))}" target="_blank" rel="noopener noreferrer">Job #${esc(x.ap.n || x.ap.job)} ↗</a>` : ""}${fmapDayVisits(x, d)}`);
-    m.on("click", () => { fmap.sel = String(x.t.id); renderFmap(); });
+    m.on("click", () => { fmap.sel = String(x.t.id); fmap.centerOn = fmap.sel; renderFmap(); });
     fmap.layer.addLayer(m);
     pts.push([x.pos.lat, x.pos.lng]);
-    if (fmap.sel === String(x.t.id)) setTimeout(() => { try { m.openPopup(); } catch (e) { /* ok */ } }, 0);
+    if (fmap.sel === String(x.t.id)) {
+      const center = fmap.centerOn === fmap.sel; if (center) fmap.centerOn = "";
+      setTimeout(() => { try { if (center) fmapCenterOn(m, [x.pos.lat, x.pos.lng]); else m.openPopup(); } catch (e) { /* ok */ } }, 0);
+    }
   });
   const fx = fmap.follow && list.find(x => String(x.t.id) === fmap.follow);
   if (fx && fx.pos) { try { fmap.map.setView([fx.pos.lat, fx.pos.lng], fmap.zoomed ? fmap.map.getZoom() : 14); fmap.zoomed = true; } catch (e) { /* as it is */ } fmap.fitted = true; }
@@ -35133,7 +35151,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 703;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 704;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
