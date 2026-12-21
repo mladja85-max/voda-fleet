@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 361;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 362;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3922,57 +3922,104 @@ function stopNameHit_(emp, who) {
 
 /* ---------- Warehouse › Map: every truck where it is now (One Step, read at most once a minute) and today's visits
  * (ServiceTitan: who's on each, where, its window), for the app to say which truck is on site, late, driving, at the
- * shop. live: [truck id, lat, lng, drive ("Driving" / "Idling" / "Parked"), since, last report, 1 online / 0 not];
- * person: { truck id: the person who drives it (as Truck stops has it) }; appts: today's visits not canceled. ---------- */
-const FMAP_KEEP_S = 60, FMAP_GEO = 10;
+ * shop. A day before today: each truck's stops that day (One Step's route) instead of where it is now. live: [truck id,
+ * lat, lng, drive ("Driving" / "Idling" / "Parked"), since, last report, 1 online / 0 not]; stops: { truck: [[from ms,
+ * to ms, lat, lng, address]] }; usual: { truck id: the person who drives it (as Truck stops has it) }; swap: that day's
+ * swaps (who was in which truck); person / crew: usual with the swaps put in; appts: the day's visits not canceled. ---------- */
+const FMAP_KEEP_S = 60, FMAP_GEO = 10, FMAP_DAYS = 62;
 function fleetMap_(req) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
-  const cache = CacheService.getScriptCache(), ck = "fmap1_" + today;
-  if (!req.fresh) { const hit = cache.get(ck); if (hit) { try { return JSON.parse(hit); } catch (e) { /* read again */ } } }
-  const devs = ghDevices_(), live = [], seen = {};
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day || "")) ? String(req.day) : today;
+  if (day > today || day < tmAddDays_(today, -FMAP_DAYS)) return { ok: false, error: "bad_request" };
+  const past = day < today;
+  const cache = CacheService.getScriptCache(), ck = (past ? "fday2_" : "fmap2_") + day;
+  if (!req.fresh) { const hit = cache.get(ck); if (hit) { try { const o = JSON.parse(hit); return fleetPeople_(o, fleetSwaps_(day)); } catch (e) { /* read again */ } } }
+  const devs = ghDevices_(), live = [], stops = {}, seen = {};
   let liveErr = "";
-  try {
-    const by = {};
-    gpsDevices_(gpsFetch_().json).forEach(function (d) { by[d.id] = d; });
-    devs.map(function (x) { return { x: x, d: by[x.device] }; }).filter(function (o) { return o.d && o.d.info && o.d.info.lat !== null && o.d.info.lng !== null; })
-      .sort(function (a, b) { return String(b.d.info.at).localeCompare(String(a.d.info.at)); })   // (two trackers on a truck: the newest report)
-      .forEach(function (o) { if (seen[o.x.truck]) return; seen[o.x.truck] = 1; const i = o.d.info;
-        live.push([o.x.truck, Math.round(i.lat * 1e5) / 1e5, Math.round(i.lng * 1e5) / 1e5, i.drive || "", i.since || "", i.at || "", i.online === false ? 0 : 1]); });
-  } catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
-  const prefs = stopPrefs_(), person = {}, swap = fleetSwaps_(today);
-  readTrucks_().forEach(function (x) { const t = x.truck, p = String(prefs.person[t.id] !== undefined ? prefs.person[t.id] : t.driver || "").trim(); if (p) person[String(t.id)] = p; });
-  // today's swaps: the techs picked for a truck are in it (crew: all of them), and not in their usual ones
-  const crew = {};
-  Object.keys(swap).forEach(function (tid) { fleetCrew_(swap[tid]).forEach(function (p) {
-    Object.keys(person).forEach(function (o) { if (o !== tid && !swap[o] && stopNameHit_(person[o], p)) delete person[o]; }); }); });
-  Object.keys(swap).forEach(function (tid) { const ps = fleetCrew_(swap[tid]); crew[tid] = ps; if (ps.length) person[tid] = ps.join(", "); else delete person[tid]; });
+  if (!past) {
+    try {
+      const by = {};
+      gpsDevices_(gpsFetch_().json).forEach(function (d) { by[d.id] = d; });
+      devs.map(function (x) { return { x: x, d: by[x.device] }; }).filter(function (o) { return o.d && o.d.info && o.d.info.lat !== null && o.d.info.lng !== null; })
+        .sort(function (a, b) { return String(b.d.info.at).localeCompare(String(a.d.info.at)); })   // (two trackers on a truck: the newest report)
+        .forEach(function (o) { if (seen[o.x.truck]) return; seen[o.x.truck] = 1; const i = o.d.info;
+          live.push([o.x.truck, Math.round(i.lat * 1e5) / 1e5, Math.round(i.lng * 1e5) / 1e5, i.drive || "", i.since || "", i.at || "", i.online === false ? 0 : 1]); });
+    } catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
+  } else {
+    try { const got = fleetStops_(devs, day); Object.keys(got).forEach(function (t) { stops[t] = got[t]; }); }
+    catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
+  }
+  const prefs = stopPrefs_(), usual = {};
+  readTrucks_().forEach(function (x) { const t = x.truck, p = String(prefs.person[t.id] !== undefined ? prefs.person[t.id] : t.driver || "").trim(); if (p) usual[String(t.id)] = p; });
   let ap = { days: {}, note: [] };
-  try { ap = stopAppts_(today, today, tz, estRowsKept_(), !!req.fresh); } catch (e) { ap.note = ["The schedule couldn't be read just now."]; }
+  try { ap = stopAppts_(day, day, tz, estRowsKept_(), !!req.fresh); } catch (e) { ap.note = ["The schedule couldn't be read just now."]; }
   const budget = { n: FMAP_GEO };
-  const appts = (ap.days[today] || []).filter(function (a) { return a && !a.gone; }).map(function (a) {
+  const appts = (ap.days[day] || []).filter(function (a) { return a && !a.gone; }).map(function (a) {
     let lat = a.lat, lng = a.lng;
     if (!(isFinite(lat) && isFinite(lng)) && a.addr && budget.n > 0) { budget.n--; try { const g = ghPlace_(a.addr); if (g) { lat = g.lat; lng = g.lng; } } catch (e) { /* no spot */ } }
     const m = /^st-(\d+)a/.exec(String(a.id || ""));
     return { id: String(a.id), job: m ? m[1] : "", n: String(a.n || ""), kind: a.kind, client: String(a.client || ""), addr: String(a.addr || ""), who: a.who || [], time: a.time || "", end: a.end || "",
       lat: isFinite(lat) ? Math.round(lat * 1e5) / 1e5 : null, lng: isFinite(lng) ? Math.round(lng * 1e5) / 1e5 : null, st: String(a.st || "") };
   });
-  const out = { ok: true, day: today, at: new Date().toISOString(), live: live, liveErr: liveErr, person: person, crew: crew, swap: swap, appts: appts, shop: shopAt_(), note: (ap.note || []).slice(0, 3) };
-  try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
+  const out = { ok: true, day: day, today: today, past: past, at: new Date().toISOString(), live: live, stops: stops, liveErr: liveErr, usual: usual, appts: appts, shop: shopAt_(), note: (ap.note || []).slice(0, 3) };
+  try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, past ? 21600 : FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
+  return fleetPeople_(out, fleetSwaps_(day));
+}
+/** Who's in each truck that day: the usual drivers, the day's swaps put in (a tech picked for a truck is in it and not in
+ *  his usual one). Adds swap, person { truck: "A, B" } and crew { truck: [names] } (the app works it out the same way). */
+function fleetPeople_(o, swap) {
+  const person = {}, crew = {};
+  Object.keys(o.usual || {}).forEach(function (t) { person[t] = o.usual[t]; });
+  Object.keys(swap).forEach(function (tid) { fleetCrew_(swap[tid]).forEach(function (p) {
+    Object.keys(person).forEach(function (q) { if (q !== tid && !swap[q] && stopNameHit_(person[q], p)) delete person[q]; }); }); });
+  Object.keys(swap).forEach(function (tid) { const ps = fleetCrew_(swap[tid]); crew[tid] = ps; if (ps.length) person[tid] = ps.join(", "); else delete person[tid]; });
+  return Object.assign(o, { swap: swap, person: person, crew: crew });
+}
+/** A day's stops of every truck, straight from One Step (every tracker at once): { truck: [[from, to, lat, lng, address]] }. */
+function fleetStops_(devs, day) {
+  const key = String(PropertiesService.getScriptProperties().getProperty("ONESTEP_API_KEY") || "").trim();
+  if (!key || !devs.length) return {};
+  const auth = PropertiesService.getScriptProperties().getProperty("GPS_AUTH") || "query";
+  const a = new Date(new Date(hcpDayStart_(day)).getTime() - 60000), b = new Date(new Date(hcpDayStart_(tmAddDays_(day, 1))).getTime() + 60000);
+  const asks = devs.map(function (d) {
+    const opts = { muteHttpExceptions: true, followRedirects: true, headers: { Accept: "application/json" } };
+    let u = stopUrl_(d.device, a, b);
+    if (auth === "query") u += "&api-key=" + encodeURIComponent(key);
+    if (auth === "bearer") opts.headers.Authorization = "Bearer " + key;
+    if (auth === "header") opts.headers["x-api-key"] = key;
+    return Object.assign({ url: u }, opts);
+  });
+  const res = UrlFetchApp.fetchAll(asks), out = {};
+  res.forEach(function (r, i) {
+    if (r.getResponseCode() < 200 || r.getResponseCode() >= 300) return;
+    let json; try { json = JSON.parse(r.getContentText()); } catch (e) { return; }
+    const t = devs[i].truck, l = out[t] || (out[t] = []);
+    stopParse_(json, b).stops.forEach(function (x) {
+      if (!isFinite(x.lat) || !isFinite(x.lng) || x.t - x.f < 3 * 60000) return;   // (a stop of 3 minutes at least)
+      l.push([x.f, x.t, Math.round(x.lat * 1e5) / 1e5, Math.round(x.lng * 1e5) / 1e5, String(x.a || "").slice(0, 90)]);
+    });
+  });
+  Object.keys(out).forEach(function (t) { out[t].sort(function (p, q) { return p[0] - q[0]; }); out[t] = out[t].slice(0, 60); });
   return out;
 }
-/** Today's swaps: { truck id: { p (the tech in it today; "" nobody), by, at } } (other days' are gone). */
-function fleetSwaps_(today) {
+/** A day's swaps: { truck id: { ps: [techs] ([] nobody), p, by, at } } (kept 62 days). */
+function fleetSwapAll_() {
   let v = {};
   try { v = JSON.parse(PropertiesService.getScriptProperties().getProperty("FMAP_SWAP") || "{}") || {}; } catch (e) { v = {}; }
-  return v.day === today && v.by && typeof v.by === "object" ? v.by : {};
+  if (v.day && v.by) { const o = {}; o[v.day] = v.by; return o; }   // (as first kept: one day)
+  return v.days && typeof v.days === "object" ? v.days : {};
 }
+function fleetSwaps_(day) { const all = fleetSwapAll_(); return all[day] && typeof all[day] === "object" ? all[day] : {}; }
 /** A swap's techs: ps (several), else p (one, as first kept). */
 function fleetCrew_(x) { return x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []; }
-/** { truck, people: [names] ([]: nobody; null: back to its usual driver) } (or person: one name): who's in a truck today. */
+/** { truck, day (today if none), people: [names] ([]: nobody; null: back to its usual driver) } (or person: one name):
+ *  who's in a truck that day. Answers at once with that day's swaps (the app puts them in; nothing re-read). */
 function fleetSwap_(req, user) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), tid = String(req.truck || "");
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day || "")) ? String(req.day) : today;
+  if (day > today || day < tmAddDays_(today, -FMAP_DAYS)) return { ok: false, error: "bad_request" };
   if (!readTrucks_().some(function (x) { return String(x.truck.id) === tid; })) return { ok: false, error: "not_found" };
-  const by = fleetSwaps_(today);
+  const all = fleetSwapAll_(), by = all[day] || {};
   const raw = Array.isArray(req.people) ? req.people : req.person === null || req.person === undefined ? null : [req.person];
   if (raw === null) delete by[tid];
   else {
@@ -3986,9 +4033,11 @@ function fleetSwap_(req, user) {
     });
     by[tid] = { ps: ps, p: ps[0] || "", by: String((user && user.name) || "").slice(0, 40), at: new Date().toISOString() };
   }
-  PropertiesService.getScriptProperties().setProperty("FMAP_SWAP", JSON.stringify({ day: today, by: by }));
-  try { CacheService.getScriptCache().remove("fmap1_" + today); } catch (e) { /* a minute then */ }
-  return fleetMap_({ fresh: false });
+  all[day] = by;
+  if (!Object.keys(by).length) delete all[day];
+  const keep = {}; Object.keys(all).filter(function (d) { return d >= tmAddDays_(today, -FMAP_DAYS); }).forEach(function (d) { keep[d] = all[d]; });
+  PropertiesService.getScriptProperties().setProperty("FMAP_SWAP", JSON.stringify({ days: keep }));
+  return { ok: true, day: day, swap: by };
 }
 /** One Step's stops for a device from..to (Dates): [{ f, t, lat, lng, a }] (ms, ms, coords, its address if it sends one). */
 function stopUrl_(device, from, to) {
@@ -7400,7 +7449,7 @@ function calHcColors_(fresh) {
 function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cal6_" + from + "_" + to;
+  const C = CacheService.getScriptCache(), ck = "cal7_" + from + "_" + to;
   if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) return c; }   // (a month is often over 100 KB: zipped, in parts)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
@@ -7482,14 +7531,20 @@ function titanCal_(req) {
       });
       calStEstAmts_(out, jobs, k, !!req.fresh);
       // the estimates with no job: [27] their ids (the page opens them), [28] "d": a day, no time
-      let lePpl = {};
+      let lePpl = {}, leWho = {};
       if (le.list.some(function (x) { return x.by.length; })) { try { lePpl = titanPeople_(k, false) || {}; } catch (e) { lePpl = {}; } }
+      if (le.list.length) { try { leWho = estWhoMap_(); } catch (e) { leWho = {}; } }   // (the report "VODA Hub estimates": Created By)
       le.list.forEach(function (x) {
-        const who = x.by.map(function (v) { return name(lePpl["u" + v] || lePpl[v] || ""); }).filter(function (n, i, a) { return n && a.indexOf(n) === i; }).slice(0, 3);
-        const ev = ["st", "le" + x.ids[0], "", x.cust, x.day + "T12:00:00", "", cust[x.cust] || "", x.sold ? "Estimate · Sold" : "Estimate · Open", who, "s", "e", loc[x.loc] || "", x.ids[0],
+        // who made it (ServiceTitan's estimate; else the report's Created By), and who sold it
+        const who = x.by.map(function (v) { return name(lePpl["u" + v] || lePpl[v] || ""); })
+          .concat(x.ids.map(function (id) { return name((leWho[id] || {}).by || ""); }), x.ids.map(function (id) { return x.sold ? name((leWho[id] || {}).sold || "") : ""; }))
+          .filter(function (n, i, a) { return n && a.indexOf(n) === i; }).slice(0, 3);
+        // when it was made (ServiceTitan's time): in the hours, half an hour; no time: the top of its day
+        const at = Date.parse(x.made), timed = isFinite(at);
+        const ev = ["st", "le" + x.ids[0], "", x.cust, timed ? new Date(at).toISOString() : x.day + "T12:00:00", timed ? new Date(at + 30 * 60000).toISOString() : "", cust[x.cust] || "", x.sold ? "Estimate · Sold" : "Estimate · Open", who, "s", "e", loc[x.loc] || "", x.ids[0],
           sc.bu[x.bu] || "", x.cents, bu[x.bu] || x.buName, x.name, [], "", "", locFull[x.loc] || ""];
         while (ev.length < 27) ev.push("");
-        ev.push(x.ids.join(","), "d");
+        ev.push(x.ids.join(","), timed ? "" : "d");
         out.ev.push(ev);
       });
       lap("estimates");
@@ -7561,7 +7616,8 @@ function calStLocEsts_(q, k, tz) {
     const st = titanEstSt_(e), day = findDay_(e.createdOn, tz);
     if (st === "d" || !day) return;
     const key = String(e.locationId) + "_" + day;
-    const x = g[key] || (g[key] = { loc: String(e.locationId), cust: "", day: day, ids: [], cents: 0, sold: "", name: "", bu: "", buName: "", by: [] });
+    const x = g[key] || (g[key] = { loc: String(e.locationId), cust: "", day: day, ids: [], cents: 0, sold: "", name: "", bu: "", buName: "", by: [], made: "" });
+    if (!x.made || String(e.createdOn || "") < x.made) x.made = String(e.createdOn || "");   // (when the first one was made: its time on the calendar)
     // who it's under on the calendar: who made it (and who sold it): an estimate with no job has no technician
     [e.createdById != null ? e.createdById : e.createdBy, st === "s" ? e.soldBy : null].forEach(function (v) { if (v != null && v !== "" && x.by.indexOf(String(v)) < 0) x.by.push(String(v)); });
     x.ids.push(String(e.id));
