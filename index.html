@@ -3503,6 +3503,13 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .cal-md { min-height: 108px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px; display: grid; align-content: start; gap: 2px; } .cal-md.off { background: rgba(100,116,139,.06); } .cal-md.out { opacity: .45; }
 .cal-mn { border: 0; background: none; font: inherit; font-size: .8rem; color: var(--muted); cursor: pointer; justify-self: start; padding: 0 4px; border-radius: 999px; } .cal-md.today .cal-mn { background: #1d4ed8; color: #fff; font-weight: 700; }
 .cal-mev { border: 0; background: none; font: inherit; font-size: .72rem; text-align: left; display: flex; align-items: center; gap: 2px; padding: 1px 2px; border-radius: 4px; cursor: pointer; color: var(--ink); min-width: 0; }
+/* an estimate with no job (no visit, no time): the top of its day, under the day's name */
+.cal-adg { border-top: 1px solid #e5e7eb; font-size: .62rem; color: #70757a; text-align: right; padding: 4px 6px 0 0; }
+.cal-adc { border-top: 1px solid #e5e7eb; border-left: 1px solid #e5e7eb; padding: 2px 2px 3px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cal-ad { border: 0; border-radius: 4px; padding: 2px 5px; text-align: left; font: inherit; font-size: 11px; line-height: 1.25; cursor: pointer; display: flex; flex-direction: column; min-width: 0; box-shadow: inset 3px 0 0 rgba(0,0,0,.18); }
+.cal-ad .ce-1 b, .cal-ad small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .cal-ad small { font-size: 10px; opacity: .92; }
+.cal-ad.picked { outline: 2px solid #111827; outline-offset: 1px; } .cal-ad.fade { opacity: .22; }
+:root[data-theme="dark"] .cal-adg, :root[data-theme="dark"] .cal-adc { border-color: var(--line); }
 .cal-ev.fade, .cal-mev.fade, .cal-li.fade { opacity: .22; } .cal-ev.notag { outline: 3px solid #e8710a; outline-offset: -1px; z-index: 2; } .cal-mev.notag, .cal-li.notag { outline: 2px solid #e8710a; outline-offset: -1px; }
 .cal-opn.warn { background: #e8710a; color: #fff; }
 .cal-mev:hover { background: #f1f5f9; } .cal-mev span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .cal-mev .cal-dot { width: 8px; height: 8px; margin-right: 3px; flex: 0 0 8px; } .cal-mev.picked { outline: 2px solid #111827; } .cal-mev.planned { outline: 1px dashed #111827; }
@@ -11317,6 +11324,10 @@ const calT = m => { const h = Math.floor(m / 60) % 24, mm = m % 60, ap = h < 12 
 const calSpan = (s, e) => { const f = m => { const h = Math.floor(m / 60) % 24; return `${h % 12 || 12}:${String(m % 60).padStart(2, "0")}`; }, ap = m => (Math.floor(m / 60) % 24 < 12 ? "am" : "pm"); return `${f(s)}${ap(s) === ap(e) ? "" : ap(s)}-${f(e)}${ap(e)}`; };
 /** An estimate: Housecall Pro's, or a ServiceTitan job with an estimate built inside it and nothing billed (ev[21]). */
 const calIsEst = ev => ev[10] === "e" || ev[21] === "e";
+/** An estimate made at an address with no job (ServiceTitan): no visit and no time, on the day it was made (ev[28] "d";
+ *  ev[27] its estimates' ids). The top of its day, not in the hours. */
+const calDayOnly = ev => ev[28] === "d";
+const CAL_LOCEST_API = 353;   // the Google script that sends them (and opens one as its page)
 /** A ServiceTitan job with no job tags (Repeat Client, Google Client…): not an estimate, an event or time off. */
 const calNoTag = ev => ev[0] === "st" && ev[10] !== "n" && !calIsEst(ev) && Array.isArray(ev[17]) && !ev[17].length;
 /** "No tags" on: the jobs with tags fade, the ones with none stay bright (outlined). */
@@ -11357,19 +11368,30 @@ function calBlock(d, x, hStart) {
     ev[14] ? h("span", { class: "ce-4", text: calMoney(ev[14]) }) : null,
     ev[25] === "h" ? h("span", { class: "ce-hold", title: "On hold", text: "On hold" }) : null);
 }
+/** An estimate with no job: a chip at the top of its day (the client; Estimate · Open or Sold · its amount). */
+function calAdChip(d, ev) {
+  const col = calColor(d, ev), k = calKey(ev);
+  return h("button", { type: "button", class: "cal-ad" + (titanCal.pick.has(k) ? " picked" : "") + calTagCls(ev), "data-k": k, style: `background:${col};color:${calInk(col)}`,
+      "aria-label": [ev[6], ev[7], calMoney(ev[14]), "no time"].filter(Boolean).join(" · "), title: [ev[16], ev[11]].filter(Boolean).join("\n") || null,
+      onclick: () => { calHoverOff(true); calTap(d, ev); }, onmouseenter: e => calHoverOn(d, ev, e.currentTarget), onmouseleave: () => calHoverOff() },
+    h("span", { class: "ce-1" }, calIco("e"), h("b", { text: ev[6] || "Estimate" }), calYbTag(calYb(ev))),
+    h("small", { text: [ev[7], calMoney(ev[14])].filter(Boolean).join(" · ") }));
+}
 /** A grid of columns (days, or technicians on a day) with the hours down the side. */
 function calGrid(d, cols, list, hStart, hEnd) {
   const today = lbToday(), now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
   const hours = []; for (let hh = hStart; hh < hEnd; hh++) hours.push(hh);
+  const top = cols.map(c => list.filter(ev => calDayOnly(ev) && c.has(ev)));
   return h("div", { class: "cal-grid", style: `--cols:${cols.length}` },
-    h("div", { class: "cal-head" }, h("div", { class: "cal-gut cal-tz", text: "GMT-05" }), cols.map(c => h("div", { class: "cal-ch" + (c.today ? " today" : "") }, c.head))),
+    h("div", { class: "cal-head" }, h("div", { class: "cal-gut cal-tz", text: "GMT-05" }), cols.map(c => h("div", { class: "cal-ch" + (c.today ? " today" : "") }, c.head)),
+      top.some(l => l.length) ? [h("div", { class: "cal-gut cal-adg", text: "No time" }), top.map(l => h("div", { class: "cal-adc" }, l.map(ev => calAdChip(d, ev))))] : null),
     h("div", { class: "cal-body", style: `height:${(hEnd - hStart) * CAL_HPX}px` },
       h("div", { class: "cal-gut" }, hours.map(hh => hh === hStart ? null : h("div", { class: "cal-hr", style: `top:${(hh - hStart) * CAL_HPX}px`, text: calHr(hh) }))),
       cols.map(c => h("div", { class: "cal-col" + (c.today ? " today" : "") + (c.off ? " off" : "") },
         hStart < 8 ? h("div", { class: "cal-shade", style: `top:0;height:${(8 - hStart) * CAL_HPX}px` }) : null,
         hEnd > 17 ? h("div", { class: "cal-shade", style: `top:${(17 - hStart) * CAL_HPX}px;height:${(hEnd - 17) * CAL_HPX}px` }) : null,
         hours.map(hh => [h("div", { class: "cal-line", style: `top:${(hh - hStart) * CAL_HPX}px` }), h("div", { class: "cal-line half", style: `top:${(hh - hStart + 0.5) * CAL_HPX}px` })]),
-        calLayout(list.filter(c.has)).map(x => calBlock(d, x, hStart)),
+        calLayout(list.filter(ev => !calDayOnly(ev) && c.has(ev))).map(x => calBlock(d, x, hStart)),
         c.today && nowM >= hStart * 60 && nowM <= hEnd * 60 ? h("div", { class: "cal-now", style: `top:${(nowM - hStart * 60) / 60 * CAL_HPX}px` }) : null))));
 }
 /** The month: the weeks it's in, each day with its visits (the first few; a tap on the day: that day). */
@@ -11383,7 +11405,7 @@ function calMonth(d, r, list) {
       return h("div", { class: "cal-md" + (x.slice(0, 7) !== r.month.slice(0, 7) ? " out" : "") + (x === today ? " today" : "") + (new Date(`${x}T12:00:00`).getDay() === 0 ? " off" : "") },
         h("button", { type: "button", class: "cal-mn", onclick: () => { titanCal.view = "day"; titanCal.day = x; store.set(K_TITAN_CAL, { view: "day", by: titanCal.by }); renderTitan(); } }, String(Number(x.slice(8)))),
         evs.slice(0, MAX).map(ev => h("button", { type: "button", class: "cal-mev" + (titanCal.pick.has(calKey(ev)) ? " picked" : "") + (titanCal.plan.has(calKey(ev)) ? " planned" : "") + calTagCls(ev), "data-k": calKey(ev), onclick: () => calTap(d, ev) },
-          h("i", { class: "cal-dot", style: `background:${calColor(d, ev)}` }), h("span", { text: `${calT(calMin(ev[4]))} ${ev[6] || ""}` }), calYbTag(calYb(ev)))),
+          h("i", { class: "cal-dot", style: `background:${calColor(d, ev)}` }), h("span", { text: `${calDayOnly(ev) ? "Est." : calT(calMin(ev[4]))} ${ev[6] || ""}` }), calYbTag(calYb(ev)))),
         evs.length > MAX ? h("button", { type: "button", class: "cal-mmore", onclick: () => { titanCal.view = "day"; titanCal.day = x; store.set(K_TITAN_CAL, { view: "day", by: titanCal.by }); renderTitan(); } }, `+${evs.length - MAX} more`) : null);
     }));
 }
@@ -11394,7 +11416,7 @@ function calList(d, days, list) {
     return h("div", { class: "cal-lday" + (day === lbToday() ? " today" : "") }, h("div", { class: "cal-lh" }, h("b", { text: lbDayText(day) }), h("small", { class: "meta", text: evs.length ? `${evs.length} visit${evs.length === 1 ? "" : "s"}` : "nothing" })),
       evs.map(ev => h("button", { type: "button", class: "cal-li" + (ev[9] === "c" ? " done" : "") + (titanCal.plan.has(calKey(ev)) ? " planned" : "") + (titanCal.pick.has(calKey(ev)) ? " picked" : "") + calTagCls(ev), "data-k": calKey(ev), style: ev[9] === "c" && ev[10] !== "n" ? calDoneVars(calColor(d, ev)) : null, onclick: () => calTap(d, ev) },
         h("span", { class: "cal-bar", style: `background:${calColor(d, ev)}` }),
-        h("span", { class: "cal-lt", text: `${calT(calMin(ev[4]))}–${calT(calEnd(ev))}` }),
+        h("span", { class: "cal-lt", text: calDayOnly(ev) ? "No time" : `${calT(calMin(ev[4]))}–${calT(calEnd(ev))}` }),
         h("span", { class: "cal-lb" }, h("b", null, ev[6] || (ev[10] === "e" ? "Estimate" : "–"), calYbTag(calYb(ev))), h("small", { class: "meta", text: [ev[7], calTechs(ev).join(", "), calMoney(ev[14])].filter(Boolean).join(" · ") })),
         h("span", { class: "cal-lx" }, ev[10] === "p" ? "P " : "", ev[9] === "c" ? "✓" : "", ev[0] === "hc" ? " HCP" : ""))));
   }));
@@ -11668,10 +11690,12 @@ async function calJobOpen(ev, fresh) {
   if (calJob.back && !(ev && ev[10] === "e" && String(ev[2] || "") === calJob.back.job) && !(ev && calJob.back.ev && ev[2] === calJob.back.ev[2])) calJob.back = null;   // (opened something else)
   if (!ev || ev[10] === "n") return;
   if (apiLevel && apiLevel < CAL_JOB_API) { toast("To open jobs here: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
-  const sys = ev[0], kind = ev[10] === "e" ? "e" : "j", id = sys === "hc" ? ev[1] : ev[2];
+  const loc = calDayOnly(ev) && /^[\d,]{1,90}$/.test(String(ev[27] || ""));   // an estimate with no job: opened by its estimates
+  if (loc && apiLevel && apiLevel < CAL_LOCEST_API) { toast("To open it here: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
+  const sys = ev[0], kind = ev[10] === "e" ? "e" : "j", id = sys === "hc" ? ev[1] : loc ? String(ev[27]).split(",")[0] : ev[2];
   if (!id) return;
-  const est = kind === "e" && /^[\d,]{1,90}$/.test(String(ev[13] || "")) ? String(ev[13]) : "";   // the estimate(s) by id (made at the address, not on the job)
-  const key = `${sys}${kind}_${id}${est ? `_${est}` : ""}`;
+  const est = loc ? String(ev[27]) : kind === "e" && /^[\d,]{1,90}$/.test(String(ev[13] || "")) ? String(ev[13]) : "";   // the estimate(s) by id (made at the address, not on the job)
+  const key = `${sys}${kind}_${id}${est ? `_${est}` : ""}${loc ? "_l" : ""}`;
   calJob.ev = ev; calJob.key = key; calJob.shut = false;
   if (ev[3]) {   // the client's photos and files (the same as Clients reads)
     const who = { sys, id: ev[3], name: ev[6], street: ev[11] || "" };
@@ -11681,7 +11705,7 @@ async function calJobOpen(ev, fresh) {
   calJobDraw();
   if (calJob.data[key] && !calJob.data[key].stored && !fresh) return;
   calJob.busy = key; delete calJob.err[key]; calJobDraw();
-  try { const d = await api("calJob", Object.assign({ sys, kind, id, fresh: !!fresh }, est ? { est } : {}), 120000); if (d && d.ok || !calJob.data[key]) calJob.data[key] = d; calJobKeep(key); }
+  try { const d = await api("calJob", Object.assign({ sys, kind, id, fresh: !!fresh }, est ? { est } : {}, loc ? { loc: 1 } : {}), 120000); if (d && d.ok || !calJob.data[key]) calJob.data[key] = d; calJobKeep(key); }
   catch (e) { if (!calJob.data[key]) calJob.err[key] = titanDayErr(e); }
   calJob.busy = "";
   if (calJob.key === key) calJobDraw();
@@ -13490,7 +13514,7 @@ function calHoverOn(d, ev, el) {
     if (!el.isConnected) return;
     const s = calMin(ev[4]), e = calEnd(ev), techs = calTechs(ev), nj = ev[10] === "n";
     const T = m => { const hh = Math.floor(m / 60) % 24; return `${hh % 12 || 12}:${String(m % 60).padStart(2, "0")}${hh < 12 ? "AM" : "PM"}`; };
-    const day = new Date(`${calDayOf(ev[4])}T12:00:00`), when = `${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${day.getFullYear()} ${T(s)} - ${T(e)}`;
+    const day = new Date(`${calDayOf(ev[4])}T12:00:00`), when = `${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${day.getFullYear()} ${calDayOnly(ev) ? "· made that day, no visit" : `${T(s)} - ${T(e)}`}`;
     const row = (ico, ...kids) => h("div", { class: "ch-row" }, calIco(ico), h("div", { class: "ch-v" }, ...kids));
     const what = ev[16] || ev[7], kind = nj ? "" : calIsEst(ev) ? "Estimate" : "Job";
     const card = h("div", { class: "cal-hov" + (nj ? "" : " go"), id: "calHov", role: "tooltip", onmouseenter: () => clearTimeout(calHovOff), onmouseleave: () => calHoverOff(),
@@ -13619,7 +13643,8 @@ function calOpenClient(ev) {
   window.scrollTo(0, 0);
 }
 /** The visit in its CRM: ServiceTitan's job, Housecall Pro's job or estimate. */
-const calCrmUrl = ev => (ev[10] === "n" ? "" : ev[0] === "hc" ? findHcUrl(ev[10] === "e" ? "estimates" : "jobs", (ev[10] === "e" && ev[22]) || ev[1]) : ev[2] ? titanJobUrl(ev[2]) : "");
+const calCrmUrl = ev => (ev[10] === "n" ? "" : ev[0] === "hc" ? findHcUrl(ev[10] === "e" ? "estimates" : "jobs", (ev[10] === "e" && ev[22]) || ev[1]) : ev[2] ? titanJobUrl(ev[2])
+  : calDayOnly(ev) && ev[27] ? titanHref(`estimate/${String(ev[27]).split(",")[0]}`) : "");
 /** A visit tapped: what it is, when, who, where; the client in the Hub, or it in its CRM. */
 function calPop(d, ev) {
   const old = $("calPop"); if (old) old.remove();
@@ -13627,12 +13652,12 @@ function calPop(d, ev) {
   const s = calMin(ev[4]), e = calEnd(ev), col = calColor(d, ev), st = { s: "Scheduled", d: "Dispatched", w: "Working", c: "Done" }[ev[9]] || "";
   const openClient = () => { close(); calOpenClient(ev); };
   const crm = ev[10] === "n" ? null : ev[0] === "hc" ? h("a", { class: "btn small", href: findHcUrl(ev[10] === "e" ? "estimates" : "jobs", (ev[10] === "e" && ev[22]) || ev[1]), target: "_blank", rel: "noopener noreferrer" }, "Open in Housecall Pro ↗")
-    : h("a", { class: "btn small", href: titanJobUrl(ev[2]), target: titanTarget(), rel: "noopener noreferrer" }, "Open in ServiceTitan ↗");
+    : h("a", { class: "btn small", href: calCrmUrl(ev), target: titanTarget(), rel: "noopener noreferrer" }, "Open in ServiceTitan ↗");
   document.body.appendChild(h("div", { class: "cal-pop hub-ov", id: "calPop", onclick: e2 => { if (e2.target.id === "calPop") close(); } },
     h("div", { class: "cal-card", role: "dialog", "aria-label": ev[6] || "Visit" },
       h("div", { class: "cal-cbar", style: `background:${col}` }),
       h("div", { class: "cal-ctop" }, h("b", { text: ev[6] || (ev[10] === "e" ? "Estimate" : "–") }), h("button", { class: "btn small", type: "button", "aria-label": "Close", onclick: close }, "✕")),
-      h("p", { class: "meta", text: `${lbDayText(calDayOf(ev[4]))} · ${calT(s)} – ${calT(e)}${st ? ` · ${st}` : ""}${ev[0] === "hc" ? " · Housecall Pro" : " · ServiceTitan"}` }),
+      h("p", { class: "meta", text: `${lbDayText(calDayOf(ev[4]))} · ${calDayOnly(ev) ? "made that day, no visit" : `${calT(s)} – ${calT(e)}${st ? ` · ${st}` : ""}`}${ev[0] === "hc" ? " · Housecall Pro" : " · ServiceTitan"}` }),
       ev[7] ? h("p", { text: ev[7] }) : null, ev[11] ? h("p", { class: "meta", text: ev[11] }) : null,
       titanCal.plan.has(calKey(ev)) ? h("p", { class: "cal-planned", text: `Planned here (not saved yet): ${calTechs(ev).join(", ") || "no one"} · now in ${ev[0] === "hc" ? "Housecall Pro" : "ServiceTitan"}: ${(ev[8] || []).join(", ") || "no one"}` }) : null,
       calTechs(ev).length ? h("div", { class: "cal-ctechs" }, calTechs(ev).map(t => h("span", null, h("i", { class: "cal-dot", style: `background:${(d.colors || {})[t] || CAL_BLUE}` }), t))) : h("p", { class: "meta", text: "No technician assigned" }),
@@ -13646,7 +13671,7 @@ function calTap(d, ev) {
   // a tap or click: the job (or estimate) opens here at once, on a phone too (its CRM: the button up top; the client: its
   // name on the page); a break or time off: its card
   if (!titanCal.bulk) return ev[10] !== "n" && (!apiLevel || apiLevel >= CAL_JOB_API) ? calJobOpen(ev) : calPop(d, ev);
-  if (ev[10] === "n") return;   // (not a job: no one to assign)
+  if (ev[10] === "n" || calDayOnly(ev)) return;   // (not a job, or an estimate with no visit: no one to assign)
   const k = calKey(ev);
   if (titanCal.pick.has(k)) titanCal.pick.delete(k); else titanCal.pick.add(k);
   renderTitan();
@@ -13809,7 +13834,7 @@ function renderTitanCal(box) {
   const all = (d ? d.ev || [] : []).filter(ev => (titanCal.breaks || ev[10] !== "n") && (!dept || evDepts(ev).includes(dept))), techs = [...new Set(all.flatMap(calTechs))].filter(techOk).sort(calOrd(d));   // meals and time off: only when asked (⚙)
   for (const t of [...titanCal.who]) if (!techs.includes(t)) titanCal.who.delete(t);
   const who = titanCal.who;   // the people picked (none: all)
-  const isOpen = ev => ev[10] !== "n" && !calTechs(ev).length;   // a visit no technician is on (planned ones count as they're planned)
+  const isOpen = ev => ev[10] !== "n" && !calDayOnly(ev) && !calTechs(ev).length;   // a visit no technician is on (planned ones count as they're planned)
   const inView = ev => (titanCal.view === "month" ? calDayOf(ev[4]).slice(0, 7) === (r.month || "").slice(0, 7) : calDayOf(ev[4]) >= r.from && calDayOf(ev[4]) <= r.to);
   const nOpen = all.filter(ev => isOpen(ev) && inView(ev)).length;
   if (titanCal.open && !nOpen) titanCal.open = false;
@@ -13878,7 +13903,7 @@ function renderTitanCal(box) {
   else if (phone) body = calList(d, titanCal.view === "month" ? days.filter(x => x.slice(0, 7) === r.month.slice(0, 7) && list.some(ev => calDayOf(ev[4]) === x)) : days, list);
   else if (titanCal.view === "month") body = calMonth(d, r, list);
   else {
-    const mins = list.filter(ev => days.includes(calDayOf(ev[4]))).flatMap(ev => [calMin(ev[4]), calEnd(ev)]);
+    const mins = list.filter(ev => !calDayOnly(ev) && days.includes(calDayOf(ev[4]))).flatMap(ev => [calMin(ev[4]), calEnd(ev)]);
     const hStart = Math.max(0, Math.min(6, ...mins.map(m => Math.floor(m / 60)))), hEnd = Math.min(24, Math.max(20, ...mins.map(m => Math.ceil(m / 60))));
     const wd = x => new Date(`${x}T12:00:00`).getDay();
     const cols = titanCal.view === "day"
@@ -34503,7 +34528,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 677;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 678;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

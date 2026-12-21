@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 352;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 353;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7324,7 +7324,7 @@ function calHcColors_(fresh) {
 function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cal4_" + from + "_" + to;
+  const C = CacheService.getScriptCache(), ck = "cal5_" + from + "_" + to;
   if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) return c; }   // (a month is often over 100 KB: zipped, in parts)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
@@ -7348,9 +7348,12 @@ function titanCal_(req) {
       const ids = live.map(function (a) { return String(a.id); });
       // the jobs, who's on each visit and what isn't a job: asked for side by side (each read below finds its answer here)
       const njQ = { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 };
+      // estimates made at an address with no job (no visit, no time): on the day they were made, at the top of it
+      const leQ = { createdOnOrAfter: titanUtc_(stFrom), createdBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 200, active: "True" };
       fetchMix_(calChunks_("/jpm/v2/tenant/{tenant}/jobs", "ids", live.map(function (a) { return String(a.jobId || ""); }))
         .concat(calChunks_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", ids))
-        .concat([{ sys: "st", path: "/dispatch/v2/tenant/{tenant}/non-job-appointments", query: Object.assign({ page: 1 }, njQ) }]), k);
+        .concat([{ sys: "st", path: "/dispatch/v2/tenant/{tenant}/non-job-appointments", query: Object.assign({ page: 1 }, njQ) },
+          { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: Object.assign({ page: 1 }, leQ) }]), k);
       lap("jobs");
       const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", live.map(function (a) { return String(a.jobId || ""); }).filter(Boolean), k);
       const asg = ids.length ? titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", ids, k) : { list: [] };
@@ -7360,6 +7363,11 @@ function titanCal_(req) {
       else out.warn.techs = asg.error;
       const custIds = [], locIds = [];
       Object.keys(jobs).forEach(function (id) { const j = jobs[id]; if (j.customerId) custIds.push(String(j.customerId)); if (j.locationId) locIds.push(String(j.locationId)); });
+      let le = { list: [] };
+      try { le = calStLocEsts_(leQ, k, tz); } catch (e) { le = { list: [], error: "read" }; }
+      if (le.error) out.warn.locEst = le.error;
+      le.list.forEach(function (x) { if (x.cust) custIds.push(x.cust); locIds.push(x.loc); });
+      lap("locEst");
       // clients' names and addresses: kept 6 hours each (they hardly change); only the ones not kept are read, side by side
       const cust = {}, loc = {}, locFull = {};   // (locFull: the hover card's whole address, for the map)
       const kc = function (id) { return "calcu_" + k.tenant + "_" + id; }, kl = function (id) { return "callo_" + k.tenant + "_" + id; };
@@ -7397,6 +7405,14 @@ function titanCal_(req) {
         if (j.campaignId != null && camp[String(j.campaignId)]) out.ev[out.ev.length - 1][26] = camp[String(j.campaignId)];
       });
       calStEstAmts_(out, jobs, k, !!req.fresh);
+      // the estimates with no job: [27] their ids (the page opens them), [28] "d": a day, no time
+      le.list.forEach(function (x) {
+        const ev = ["st", "le" + x.ids[0], "", x.cust, x.day + "T12:00:00", "", cust[x.cust] || "", x.sold ? "Estimate · Sold" : "Estimate · Open", [], "s", "e", loc[x.loc] || "", x.ids[0],
+          sc.bu[x.bu] || "", x.cents, bu[x.bu] || x.buName, x.name, [], "", "", locFull[x.loc] || ""];
+        while (ev.length < 27) ev.push("");
+        ev.push(x.ids.join(","), "d");
+        out.ev.push(ev);
+      });
       lap("estimates");
       // what isn't a job (a meeting, time off, a meal): grey
       const nj = titanAll_("/dispatch/v2/tenant/{tenant}/non-job-appointments", njQ, k, 5);
@@ -7453,6 +7469,39 @@ function titanCal_(req) {
   pickCachePut_(C, out, ck, CAL_KEEP_S);
   return out;
 }
+/** The Calendar: estimates made at an address with no job (ServiceTitan's "location opportunity": no visit, no time),
+ *  on the day they were made. The ones at one address that day are one (its options): the highest amount. Shown while
+ *  open, or sold with no job made at the address since (once booked, the job is on the calendar itself). Dismissed: not
+ *  shown. { list: [{ loc, cust, day, ids, cents, sold, name, bu, buName }] } or { error }. */
+function calStLocEsts_(q, k, tz) {
+  const r = titanAll_("/sales/v2/tenant/{tenant}/estimates", q, k, 3);
+  if (r.error) return { error: r.error, list: [] };
+  const g = {};
+  r.list.forEach(function (e) {
+    if (!e || e.id == null || e.active === false || (e.jobId != null && String(e.jobId) !== "0") || e.locationId == null) return;
+    const st = titanEstSt_(e), day = findDay_(e.createdOn, tz);
+    if (st === "d" || !day) return;
+    const key = String(e.locationId) + "_" + day;
+    const x = g[key] || (g[key] = { loc: String(e.locationId), cust: "", day: day, ids: [], cents: 0, sold: "", name: "", bu: "", buName: "" });
+    x.ids.push(String(e.id));
+    x.cents = Math.max(x.cents, Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100));
+    if (st === "s") { const at = String(e.soldOn || e.modifiedOn || e.createdOn || ""); if (!x.sold || at < x.sold) x.sold = at; }
+    if (!x.cust && e.customerId != null) x.cust = String(e.customerId);
+    if (!x.name) x.name = stText_(e.name).slice(0, 400);
+    if (!x.bu && e.businessUnitId != null) { x.bu = String(e.businessUnitId); x.buName = stText_(e.businessUnitName || "").slice(0, 60); }
+  });
+  const list = Object.keys(g).map(function (key) { const x = g[key]; x.ids = x.ids.slice(0, 5); return x; });
+  // sold: booked once a job is made at the address on or after the day it was sold
+  const sold = list.filter(function (x) { return x.sold; }).slice(0, 30);
+  if (sold.length) {
+    const got = fetchMix_(sold.map(function (x) { return { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { locationId: x.loc, createdOnOrAfter: titanUtc_(findDay_(x.sold, tz) || x.day), pageSize: 50, page: 1 } }; }), k);
+    sold.forEach(function (x, i) {
+      const d = got[i] && !got[i].error && got[i].data && Array.isArray(got[i].data.data) ? got[i].data.data : null;
+      if (d && d.some(function (j) { return j && j.id != null && !/cancel/i.test(String(j.jobStatus || "")); })) x.booked = true;
+    });
+  }
+  return { list: list.filter(function (x) { return !x.booked; }) };
+}
 /** A list read by ids, as titanBatch_ asks for it (50 a time), to ask for side by side with fetchMix_. */
 function calChunks_(path, key, ids) {
   const u = ids.map(String).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; }), out = [];
@@ -7482,12 +7531,14 @@ function calJob_(req) {
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
   // est: the estimate(s) to show (by id), when it isn't on the job (an estimate made at the address, sold, the job made from it)
   const estIds = sys === "st" && kind === "e" ? String(req.est || "").split(",").filter(function (x) { return /^\d{1,15}$/.test(x); }).slice(0, 5) : [];
-  const cache = CacheService.getScriptCache(), ck = "cjob6_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "");
+  const loc = !!req.loc && estIds.length > 0;   // an estimate with no job at all (made at the address): the estimate by itself
+  const cache = CacheService.getScriptCache(), ck = "cjob6_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "");
   if (!req.fresh) { const c = pickCacheGet_(cache, ck); if (c && c.ok) return c; }   // (a big job's page is over 100 KB: zipped, in parts)
   const tz = Session.getScriptTimeZone();
   let out;
   if (sys === "hc" && kind === "e") out = calHcEstimate_(id, tz);
   else if (sys === "hc") out = finderInvoice_({ sys: "hc", id: id, fresh: !!req.fresh });
+  else if (loc) out = calStLocEst_(estIds, tz);
   else out = calStJob_(id, tz, !!req.fresh, kind === "e", estIds);
   if (out && out.ok && !(sys === "hc" && kind === "e")) { try { calPays_(out, tz); } catch (e) { out.paysErr = "read"; } }
   if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); pickCachePut_(cache, out, ck, FIND_KEEP_S); }
@@ -7557,12 +7608,7 @@ function calStJob_(id, tz, fresh, asEst, estIds) {
   const billed = (out.lines || []).some(function (l) { return l[4]; }) || out.cents > 0;
   if (ests.length && (!billed || asEst)) {   // (asEst: opened as the estimate, from a job's Estimate tab)
     out.asEst = true; out.estJob = true;
-    out.options = ests.map(function (e) {
-      const st = e.active === false ? "d" : titanEstSt_(e), lines = findStEstLines_(e, tz);
-      const cents = Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100) || lines.reduce(function (a, l) { return a + (l[4] || 0); }, 0);
-      return { name: stText_(e.name).slice(0, 120) || "Estimate", num: "", id: String(e.id), cents: cents, st: st, lines: lines, msg: findDesc_(e.summary).slice(0, 2000),
-        day: findDay_(e.createdOn, tz), sold: findDay_(e.soldOn, tz), draft: e.isDraft === true || /draft/i.test(String((e.status && (e.status.name || e.status.value)) || e.status || "")) };
-    });
+    out.options = ests.map(function (e) { return calStEstOpt_(e, tz); });
     out.cents = Math.max.apply(null, [0].concat(out.options.map(function (o) { return o.cents; })));
     out.type = out.type || "Estimate";
     // sent to the client? As the Calendar and the Estimates tab tell it: sold, kept as sent before, emailed or viewed online
@@ -7595,6 +7641,46 @@ function calStJob_(id, tz, fresh, asEst, estIds) {
   }
   lap("booked");
   out.tp = tp;   // how long each part took (ms)
+  return out;
+}
+/** An estimate's page: one option (a ServiceTitan estimate) with its line items. */
+function calStEstOpt_(e, tz) {
+  const st = e.active === false ? "d" : titanEstSt_(e), lines = findStEstLines_(e, tz);
+  const cents = Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100) || lines.reduce(function (a, l) { return a + (l[4] || 0); }, 0);
+  return { name: stText_(e.name).slice(0, 120) || "Estimate", num: "", id: String(e.id), cents: cents, st: st, lines: lines, msg: findDesc_(e.summary).slice(0, 2000),
+    day: findDay_(e.createdOn, tz), sold: findDay_(e.soldOn, tz), draft: e.isDraft === true || /draft/i.test(String((e.status && (e.status.name || e.status.value)) || e.status || "")) };
+}
+/** The Calendar: an estimate made at an address with no job (no visit) opened as its page: its options and line items,
+ *  the client and address, made / sent / sold (estOnly). No job: no visits, invoice, notes or files. */
+function calStLocEst_(estIds, tz) {
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys" };
+  PRE_ = {};
+  const ests = estIds.map(function (x) { const r = titanGet_("/sales/v2/tenant/{tenant}/estimates/" + x, {}, k); return r.error ? null : r.data; })
+    .filter(function (e) { return e && e.id != null; });
+  if (!ests.length) return { ok: false, error: "not_found" };
+  const e0 = ests.filter(function (e) { return titanEstSt_(e) === "s"; })[0] || ests[0];
+  const lr = e0.locationId != null ? titanGet_("/crm/v2/tenant/{tenant}/locations/" + e0.locationId, {}, k) : { error: "none" };
+  const cid = e0.customerId != null ? e0.customerId : !lr.error && lr.data ? lr.data.customerId : null;
+  const cr = cid != null ? titanGet_("/crm/v2/tenant/{tenant}/customers/" + cid, {}, k) : { error: "none" };
+  let ppl = {};
+  try { ppl = titanPeople_(k, false) || {}; } catch (e) { ppl = {}; }
+  const nmOf = function (v) { return v != null ? ppl["u" + v] || ppl[String(v)] || "" : ""; }, sold = titanEstSt_(e0) === "s";
+  const out = { ok: true, sys: "st", id: "", job: "", project: "", num: String(e0.id), jobNum: String(e0.id), day: findDay_(e0.createdOn, tz),
+    client: cr.error ? "" : stText_(cr.data && cr.data.name).slice(0, 120), custId: cid != null ? String(cid) : "",
+    address: lr.error ? "" : fxAddr_(lr.data && lr.data.address), phone: "", email: "", type: "Estimate", summary: stText_(e0.name).slice(0, 600),
+    status: "", due: 0, terms: "", visits: [], lines: [], linesErr: "", proj: null, locEst: true, asEst: true, estJob: true, tags: [], notes: [], booked: null };
+  out.options = ests.map(function (e) { return calStEstOpt_(e, tz); });
+  out.cents = Math.max.apply(null, [0].concat(out.options.filter(function (o) { return o.st !== "d"; }).map(function (o) { return o.cents; })));
+  try { calStEstSent_(out, ""); } catch (e) { out.estSent = ""; }
+  out.estOnly = { made: String(e0.createdOn || ""), sold: sold ? String(e0.soldOn || "") : "", soldBy: sold ? nmOf(e0.soldBy) : "",
+    madeBy: nmOf(e0.createdById != null ? e0.createdById : e0.createdBy), follow: String(e0.followUpOn || e0.followUpDate || "").slice(0, 10), job: null };
+  const nm = titanNames_(k, false);
+  out.bu = String((nm.error ? {} : nm.bu || {})[String(e0.businessUnitId || "")] || stText_(e0.businessUnitName || "")).slice(0, 60);
+  if (cid != null) {
+    const ct = titanAll_("/crm/v2/tenant/{tenant}/customers/" + cid + "/contacts", { pageSize: 50 }, k, 1);
+    if (!ct.error) ct.list.forEach(function (x) { const t = String((x && x.type) || ""), v = String((x && x.value) || "").slice(0, 80); if (!v) return; if (/phone/i.test(t) && !out.phone) out.phone = v; else if (/email/i.test(t) && !out.email) out.email = v; });
+  }
   return out;
 }
 /** An estimate's page: each option's o.sent ("y" | "n" | "") and o.how (sold, emailed, viewed online, marked sent); the
