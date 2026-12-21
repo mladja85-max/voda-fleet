@@ -3521,7 +3521,8 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .bdmc-body .cal-ev .ce-1 b, .bdmc-body .cal-ev .ce-3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .bdmc-n { align-self: flex-end; font-size: .68rem; color: #70757a; margin: -2px 2px 0; }
 .cal-mev.bdmc-c { text-decoration: none; } .cal-md.out { opacity: .5; } a.cal-li { text-decoration: none; color: inherit; }
-.bdmc-foot { margin: 8px 14px 4px; }
+.bdmc-foot { margin: 8px 14px 4px; } .bdmc-day .bdmc-body .cal-col { padding: 6px 10px 12px; } .bdmc-day .bdmc-body .cal-ev { max-width: 640px; align-self: center; } .bdmc-day .bdmc-n { align-self: center; }
+#bdmcView { font-weight: 600; color: #1d4ed8; border-color: #1d4ed8; border-radius: 999px; padding: 4px 10px; }
 .bdmp-card { width: min(560px, 100%); max-height: 86vh; display: flex; flex-direction: column; } .bdmp-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .bdmp-who { font-size: .88rem; } .bdmp-lead { color: #1d4ed8; font-weight: 600; text-decoration: underline; } :root[data-theme="dark"] .bdmp-lead { color: var(--accent); } .bdmp-h { margin: 10px 0 4px; } .bdmp-notes { overflow: auto; max-height: 46vh; margin: 0; }
 .bdmc-body button.cal-ev, button.cal-mev.bdmc-c, button.cal-li.bdmc-c { border: 0; font: inherit; text-align: left; cursor: pointer; width: 100%; }
@@ -10938,11 +10939,13 @@ function bdmLeadRow(l, today, fu) {
    day it was made. Follow-ups: the open leads (not lost), on the follow-up day that counts (bdmFu); a passed one red.
    Overdue: only those, oldest first. Lead type: one type. Week (Sun–Sat) or Month; a lead tapped: it in ServiceTitan. ---- */
 const bdmCal = Object.assign({ view: "week", day: "", vis: true, fu: true, over: false, type: "" }, store.get("voda.bdmCal") || {});
+if (!["day", "week", "month"].includes(bdmCal.view)) bdmCal.view = "week";
 bdmCal.day = ""; bdmCal.over = false;
 const bdmCalSave = () => store.set("voda.bdmCal", { view: bdmCal.view, vis: bdmCal.vis, fu: bdmCal.fu, type: bdmCal.type });
 const bdmWd = x => new Date(`${x}T12:00:00`).getDay();
 function bdmCalRange(today) {
   const at = bdmCal.day || today;
+  if (bdmCal.view === "day") return { from: at, to: at, label: new Date(`${at}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" }) };
   if (bdmCal.view === "month") {
     const first = `${at.slice(0, 7)}-01`, from = lbAddDays(first, -bdmWd(first));
     let last = lbAddDays(`${lbAddDays(first, 31).slice(0, 7)}-01`, -1);
@@ -10961,25 +10964,28 @@ function bdmCalEl(L, today, d, busy, reread) {
   const visits = L.filter(l => typeOk(l) && inR(l.day)), fus = L.filter(l => typeOk(l) && fuOpen(l) && inR(bdmFu(l)));
   const over = L.filter(l => typeOk(l) && fuOpen(l) && bdmFu(l) < today).sort((a, b) => bdmFu(a).localeCompare(bdmFu(b)) || a.day.localeCompare(b.day));
   const types = [...new Set(L.flatMap(bdmTypes))].sort((a, b) => (a === BDM_NONE) - (b === BDM_NONE) || a.localeCompare(b));
-  const step = n => { const at = bdmCal.day || today; bdmCal.day = bdmCal.view === "month" ? `${lbAddDays(`${at.slice(0, 7)}-15`, n * 30).slice(0, 7)}-01` : lbAddDays(at, n * 7); renderBdm(); };
+  const step = n => { const at = bdmCal.day || today; bdmCal.day = bdmCal.view === "month" ? `${lbAddDays(`${at.slice(0, 7)}-15`, n * 30).slice(0, 7)}-01` : lbAddDays(at, n * (bdmCal.view === "day" ? 1 : 7)); renderBdm(); };
   // the bar: as the Calendar's (Today ‹ › the days ▾, the buttons with their counts, Lead type, Week / Month, ↻)
   const tog = (k, t, n, cls) => h("button", { class: `cal-open bdmc-f ${cls}` + (bdmCal[k] ? " on" : ""), type: "button", id: `bdmc-${k}`, "aria-pressed": String(!!bdmCal[k]),
     title: k === "over" ? (bdmCal.over ? "Back to the calendar" : "Only the late follow-ups, oldest first") : bdmCal[k] ? `Hide the ${t.toLowerCase()}` : `Show the ${t.toLowerCase()}`,
     onclick: () => { bdmCal[k] = !bdmCal[k]; re(); } }, t, h("i", { class: "cal-opn", text: String(n) }));
-  const pickDay = h("input", { type: "date", class: "cal-dpick", id: "bdmcDay", value: bdmCal.day || today, tabindex: "-1", "aria-hidden": "true",
-    onchange: e => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) { bdmCal.day = e.target.value; bdmCal.over = false; renderBdm(); } } });
+  // the days ▾: a day (Day, Week: its week) or a month (Month) picked
+  const mon = bdmCal.view === "month", at0 = bdmCal.day || today;
+  const pickDay = h("input", { type: mon ? "month" : "date", class: "cal-dpick", id: "bdmcDay", value: mon ? at0.slice(0, 7) : at0, tabindex: "-1", "aria-hidden": "true",
+    onchange: e => { const v = e.target.value; if (/^\d{4}-\d{2}(-\d{2})?$/.test(v)) { bdmCal.day = v.length === 7 ? `${v}-01` : v; bdmCal.over = false; renderBdm(); } } });
   const sel = (id, label, opts, val, on) => h("label", { class: "cal-pick" }, h("select", { id, "aria-label": label, onchange: e => on(e.target.value) },
     opts.map(([v, t]) => h("option", { value: v, text: t, selected: v === val }))));
   const bar = h("section", { class: "dash-card titan-card cal-top", id: "bdmCalBar" }, h("div", { class: "cal-tools cal-one" },
-    h("button", { class: "cal-today", type: "button", id: "bdmcToday", onclick: () => { bdmCal.day = ""; bdmCal.over = false; renderBdm(); } }, "Today"),
+    // Today / Day / Week / Month (Today: the day view, on today), then ‹ the days ▾ › (tap: pick the day or the month)
+    sel("bdmcView", "Show", [["today", "Today"], ["day", "Day"], ["week", "Week"], ["month", "Month"]], bdmCal.view === "day" && at0 === today ? "today" : bdmCal.view,
+      v => { if (v === "today") { bdmCal.view = "day"; bdmCal.day = ""; } else bdmCal.view = v; bdmCal.over = false; re(); }),
     h("button", { class: "cal-arrow", type: "button", "aria-label": "Before", onclick: () => step(-1) }, "‹"),
-    h("button", { class: "cal-arrow", type: "button", "aria-label": "After", onclick: () => step(1) }, "›"),
-    h("span", { class: "cal-lwrap" }, h("button", { class: "cal-label", type: "button", id: "bdmcLabel", title: "Pick a day", onclick: () => { try { pickDay.showPicker(); } catch (e) { pickDay.focus(); pickDay.click(); } } },
+    h("span", { class: "cal-lwrap" }, h("button", { class: "cal-label", type: "button", id: "bdmcLabel", title: mon ? "Pick a month" : "Pick a day", onclick: () => { try { pickDay.showPicker(); } catch (e) { pickDay.focus(); pickDay.click(); } } },
       bdmCal.over ? "Overdue follow-ups" : r.label, h("i", { class: "cal-caret", text: "▾" })), pickDay),
+    h("button", { class: "cal-arrow", type: "button", "aria-label": "After", onclick: () => step(1) }, "›"),
     h("span", { class: "cal-flt" }, tog("vis", "Visits (provided)", visits.length, "v"), tog("fu", "Follow-ups", fus.length, "f"), tog("over", "Overdue", over.length, "x"),
       sel("bdmcType", "Lead type", [["", "All lead types"]].concat(types.map(t => [t, t])), bdmCal.type, v => { bdmCal.type = v; re(); })),
     h("span", { class: "cal-right" },
-      sel("bdmcView", "Week or month", [["week", "Week"], ["month", "Month"]], bdmCal.view, v => { bdmCal.view = v; re(); }),
       h("button", { class: "cal-icon", type: "button", id: "bdmRead", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: reread }, busy ? "…" : "↻"))));
   if (bdmCal.over) {   // only the overdue ones, oldest first (the lead table, as Follow-ups)
     return [bar, h("section", { class: "dash-card titan-card cal-card-main bdm-fu", id: "bdmcOver" }, h("h3", { class: "jp-h bdmc-oh", text: `Overdue follow-ups · ${over.length}${bdmCal.type ? ` · ${bdmCal.type}` : ""}` }),
@@ -10995,7 +11001,7 @@ function bdmCalEl(L, today, d, busy, reread) {
   const wd = x => bdmWd(x), foot = h("p", { class: "meta bdmc-foot", text: `Visits: every lead on the day it was made. Follow-ups: open leads on their follow-up day (ServiceTitan's, or a later next step a note gives); late ones red. Leads made in the past 12 months${d.more ? ` (${d.more} older not read)` : ""}. Tap one: its notes, and a link to it in ServiceTitan.` });
   let body;
   if (phone) {   // as the Calendar on a phone: the days one under another, a line each
-    body = h("div", { class: "cal-list", id: "bdmcGrid" }, days.filter(x => bdmCal.view === "week" || (x.slice(0, 7) === r.month.slice(0, 7) && items(x).length)).map(x => {
+    body = h("div", { class: "cal-list", id: "bdmcGrid" }, days.filter(x => bdmCal.view !== "month" || (x.slice(0, 7) === r.month.slice(0, 7) && items(x).length)).map(x => {
       const it = items(x);
       return h("div", { class: "cal-lday bdmc-d" + (x === today ? " today" : ""), "data-day": x }, h("div", { class: "cal-lh" }, h("b", { text: lbDayText(x) }), h("small", { class: "meta", text: it.length ? `${it.length}` : "nothing" })),
         it.map(([l, k]) => { const o = info(l, k); return h("button", { type: "button", class: `cal-li bdmc-c ${k}${o.late ? " late" : ""}`, "data-id": l.id, title: o.title, onclick: () => bdmPop(l, k, o, today) },
@@ -11012,7 +11018,7 @@ function bdmCalEl(L, today, d, busy, reread) {
             h("i", { class: "cal-dot", style: `background:${o.col}` }), h("span", { text: l.cust || `Lead ${l.id}` })); }),
           it.length > MAX ? h("button", { type: "button", class: "cal-mmore", onclick: () => { bdmCal.view = "week"; bdmCal.day = x; re(); } }, `+${it.length - MAX} more`) : null); }));
   } else {   // the week: as the Calendar's head (Sun 20, today in a blue circle), each day a column of blocks (no hours: none have a time)
-    body = h("div", { class: "lb-scroll cal-wrap" }, h("div", { class: "cal-grid bdmc-wk", style: "--cols:7;--gut:0px", id: "bdmcGrid" },
+    body = h("div", { class: "lb-scroll cal-wrap" }, h("div", { class: "cal-grid bdmc-wk" + (days.length === 1 ? " bdmc-day" : ""), style: `--cols:${days.length};--gut:0px`, id: "bdmcGrid" },
       h("div", { class: "cal-head" }, h("div", { class: "cal-gut cal-tz", text: "" }), days.map(x => h("div", { class: "cal-ch" + (x === today ? " today" : "") },
         h("small", { text: new Date(`${x}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" }) }), h("b", { text: x.slice(8) })))),
       h("div", { class: "bdmc-body" }, h("div", { class: "cal-gut" }), days.map(x => { const it = items(x);
@@ -34679,7 +34685,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 686;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 687;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
