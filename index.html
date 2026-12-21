@@ -3874,6 +3874,8 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .cal-ev.picked, .cal-li.picked { outline: 3px solid #111827; outline-offset: -1px; z-index: 3; } .cal-ev.picked::after { content: "✓"; position: absolute; top: 2px; right: 4px; font-weight: 900; }
 /* done: the technician's colour, very light (no strip: clean) */
 .cal-ev.done:not(.nj) { background: var(--cv-l); color: var(--cv-lt); }
+.cal-ev.sent:not(.done):not(.nj), .cal-ad.sent { background: var(--cs-l); color: var(--cs-lt); box-shadow: inset 3px 0 0 var(--cs), 0 0 0 1px #fff; }
+:root[data-theme="dark"] .cal-ev.sent:not(.done):not(.nj), :root[data-theme="dark"] .cal-ad.sent { background: var(--cs-d); color: var(--cs-dt); }
 .cal-li.done { background: var(--cv-l); }
 :root[data-theme="dark"] .cal-ev.done:not(.nj) { background: var(--cv-d); color: var(--cv-dt); }
 :root[data-theme="dark"] .cal-li.done { background: var(--cv-d); }
@@ -11520,6 +11522,8 @@ function calMix(hex, other, t) {
 // with a touch of the colour
 const calDoneVars = col => { const g = calMix(col, "#9aa0a6", 0.4);
   return `--cv:${col};--cv-l:${calMix(g, "#ffffff", 0.88)};--cv-lt:${calMix(g, "#3c4043", 0.72)};--cv-d:${calMix(g, "#161b22", 0.8)};--cv-dt:${calMix(g, "#e8eaed", 0.6)}`; };
+/** An estimate emailed to the client: its own colour, light (not greyed like a finished visit), a strip of the full colour. */
+const calSentVars = col => `--cs:${col};--cs-l:${calMix(col, "#ffffff", 0.7)};--cs-lt:${calMix(col, "#111827", 0.74)};--cs-d:${calMix(col, "#161b22", 0.7)};--cs-dt:${calMix(col, "#ffffff", 0.7)}`;
 /** White or near-black writing, whichever reads on the colour. */
 function calInk(hex) {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || ""); if (!m) return "#ffffff";
@@ -11546,6 +11550,8 @@ const calIsEst = ev => ev[10] === "e" || ev[21] === "e";
 /** An estimate made at an address with no job (ServiceTitan): no visit and no time, on the day it was made (ev[28] "d";
  *  ev[27] its estimates' ids). The top of its day, not in the hours. */
 const calDayOnly = ev => ev[28] === "d";
+/** An estimate (ServiceTitan) emailed to the client (its report: Email Sent, opened, viewed online; or sold): lighter. */
+const calEstSent = ev => ev[0] === "st" && calIsEst(ev) && ev[22] === "y";
 /** An estimate with no job (ServiceTitan, made at an address): opened by its estimates (ev[27]), timed or not. */
 const calLocEst = ev => ev[0] === "st" && !ev[2] && /^[\d,]{1,90}$/.test(String(ev[27] || ""));
 const CAL_LOCEST_API = 353;   // the Google script that sends them (and opens one as its page)
@@ -11579,9 +11585,9 @@ function calBlock(d, x, hStart) {
   const ev = x.ev, col = calColor(d, ev), fg = calInk(col), techs = calTechs(ev), k = calKey(ev), nj = ev[10] === "n";
   const av = techs.slice(0, 2).map(t => h("i", { class: "ce-av", title: t, text: calInit(t) }));
   if (techs.length > 2) av.push(h("i", { class: "ce-av", title: techs.slice(2).join(", "), text: `+${techs.length - 2}` }));
-  return h("button", { type: "button", class: "cal-ev" + (ev[9] === "c" ? " done" : "") + (nj ? " nj" : "") + (titanCal.plan.has(k) ? " planned" : "") + (titanCal.pick.has(k) ? " picked" : "") + calTagCls(ev),
-      "data-k": k, "aria-label": [ev[6], calSpan(x.s, x.e), ev[7], techs.join(", "), calMoney(ev[14])].filter(Boolean).join(" · "),
-      style: `top:${(x.s - hStart * 60) / 60 * CAL_HPX}px;height:${Math.max(18, (x.e - x.s) / 60 * CAL_HPX - 1)}px;left:calc(${x.c / x.n * 100}% + 1px);width:calc(${x.w / x.n * 100}% - 2px);` + (ev[9] === "c" && !nj ? calDoneVars(col) : `background:${col};color:${fg}`),
+  return h("button", { type: "button", class: "cal-ev" + (ev[9] === "c" ? " done" : "") + (calEstSent(ev) ? " sent" : "") + (nj ? " nj" : "") + (titanCal.plan.has(k) ? " planned" : "") + (titanCal.pick.has(k) ? " picked" : "") + calTagCls(ev),
+      "data-k": k, "aria-label": [ev[6], calSpan(x.s, x.e), ev[7], techs.join(", "), calMoney(ev[14]), calEstSent(ev) ? "emailed to the client" : ""].filter(Boolean).join(" · "),
+      style: `top:${(x.s - hStart * 60) / 60 * CAL_HPX}px;height:${Math.max(18, (x.e - x.s) / 60 * CAL_HPX - 1)}px;left:calc(${x.c / x.n * 100}% + 1px);width:calc(${x.w / x.n * 100}% - 2px);` + (ev[9] === "c" && !nj ? calDoneVars(col) : calEstSent(ev) && !nj ? calSentVars(col) : `background:${col};color:${fg}`),
       onclick: () => { calHoverOff(true); calTap(d, ev); }, onmouseenter: e => calHoverOn(d, ev, e.currentTarget), onmouseleave: () => calHoverOff() },
     h("span", { class: "ce-1" }, calIco(nj ? "n" : calIsEst(ev) ? "e" : "j"), h("b", { text: ev[6] || (ev[10] === "e" ? "Estimate" : "–") }), calYbTag(calYb(ev)), nj ? null : h("span", { class: "ce-avs" }, av)),
     nj ? null : h("span", { class: "ce-2" }, calIco("t"), h("em", { text: calSpan(x.s, x.e) })),
@@ -11592,7 +11598,7 @@ function calBlock(d, x, hStart) {
 /** An estimate with no job: a chip at the top of its day (the client; Estimate · Open or Sold · its amount). */
 function calAdChip(d, ev) {
   const col = calColor(d, ev), k = calKey(ev);
-  return h("button", { type: "button", class: "cal-ad" + (titanCal.pick.has(k) ? " picked" : "") + calTagCls(ev), "data-k": k, style: `background:${col};color:${calInk(col)}`,
+  return h("button", { type: "button", class: "cal-ad" + (calEstSent(ev) ? " sent" : "") + (titanCal.pick.has(k) ? " picked" : "") + calTagCls(ev), "data-k": k, style: calEstSent(ev) ? calSentVars(col) : `background:${col};color:${calInk(col)}`,
       "aria-label": [ev[6], ev[7], calMoney(ev[14]), "no time"].filter(Boolean).join(" · "), title: [ev[16], ev[11]].filter(Boolean).join("\n") || null,
       onclick: () => { calHoverOff(true); calTap(d, ev); }, onmouseenter: e => calHoverOn(d, ev, e.currentTarget), onmouseleave: () => calHoverOff() },
     h("span", { class: "ce-1" }, calIco("e"), h("b", { text: ev[6] || "Estimate" }), calYbTag(calYb(ev))),
@@ -35060,7 +35066,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 695;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 696;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

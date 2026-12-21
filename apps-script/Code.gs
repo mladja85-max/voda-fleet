@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 362;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 363;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7449,7 +7449,7 @@ function calHcColors_(fresh) {
 function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cal7_" + from + "_" + to;
+  const C = CacheService.getScriptCache(), ck = "cal8_" + from + "_" + to;
   if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) return c; }   // (a month is often over 100 KB: zipped, in parts)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
@@ -7545,6 +7545,9 @@ function titanCal_(req) {
           sc.bu[x.bu] || "", x.cents, bu[x.bu] || x.buName, x.name, [], "", "", locFull[x.loc] || ""];
         while (ev.length < 27) ev.push("");
         ev.push(x.ids.join(","), timed ? "" : "d");
+        // emailed to the client (the report: Email Sent, opened or viewed online; or sold): y — lighter; every one in the report, none emailed: n
+        const ws = x.ids.map(function (id) { return leWho[id]; });
+        ev[22] = x.sold || ws.some(function (w) { return w && (w.mail || w.viewed || w.opened); }) ? "y" : ws.length && ws.every(function (w) { return w && w.mail === false; }) ? "n" : "";
         out.ev.push(ev);
       });
       lap("estimates");
@@ -8917,7 +8920,7 @@ function calStEstAmts_(out, jobs, k, fresh) {
     e[21] = "e";
     if (nm[e[2]]) e[24] = nm[e[2]];   // (the estimate's type, on the hover card)
     if (sent[e[2]]) out.estSent.known++;
-    if (sent[e[2]] === "n") e[22] = "n";   // (Estimates not sent)
+    if (sent[e[2]] === "n" || sent[e[2]] === "y") e[22] = sent[e[2]];   // (n: Estimates not sent; y: emailed — lighter on the calendar)
   });
 }
 /** Invoices not sent: a finished visit (not an estimate) whose job's invoice has an amount and wasn't sent (Housecall Pro:
