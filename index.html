@@ -3513,7 +3513,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .cal-ev.fade, .cal-mev.fade, .cal-li.fade { opacity: .22; }
 /* BDM › Calendar: as the Calendar tab */
 .lb.bdm.bdm-calon { max-width: none; } .bdm-calon .cal-top .cal-label { min-width: 170px; text-align: left; }
-.bdmc-f.v .cal-opn { background: #1a73e8; } .bdmc-f.f .cal-opn { background: #e37400; } .bdmc-f.x .cal-opn { background: #d93025; } .bdmc-f.on .cal-opn { background: #fff; color: #1d4ed8; }
+.bdmc-f.m .cal-opn { background: #8e24aa; } .bdmc-f.v .cal-opn { background: #1a73e8; } .bdmc-f.f .cal-opn { background: #e37400; } .bdmc-f.x .cal-opn { background: #d93025; } .bdmc-f.on .cal-opn { background: #fff; color: #1d4ed8; }
 .bdmc-f.x.on { background: #d93025; border-color: #d93025; } .bdmc-f.x.on .cal-opn { color: #d93025; }
 .bdmc-wk .cal-head { position: static; } .bdmc-body { display: grid; grid-template-columns: var(--gut) repeat(var(--cols), 1fr); min-height: 560px; }
 .bdmc-body .cal-col { padding: 4px 3px 10px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -10850,6 +10850,39 @@ const BDM_KIND = [["visit", /\b(in[- ]person|stopped by|dropped (?:off|by)|met w
 const BDM_KIND_T = { visit: ["visit", "visits"], call: ["call", "calls"], email: ["email", "emails"], text: ["text", "texts"] };
 /** A day in a note's text after the day it was written (the next step), or "": "the week of Dec 21", "12/21", "Jan 5th",
  *  "tomorrow", "next week", "in 2 weeks", "next Tuesday", "after the holidays". base: the note's day. */
+/** A meeting a lead's notes (newest first) or its Call Summary give: { day, time ("2:00 PM" or ""), from (the note's day),
+ *  text } or null. "Meeting with owner scheduled Fri Dec 18, 2026, 2:00 PM"; "rescheduled it to Monday, Dec 21" (the day
+ *  after "rescheduled … to"); a newer note saying it didn't take place / was canceled, with no new day: none. */
+function bdmMeetIn(text, base) {
+  const t = String(text || "").replace(/^\s*(?:correction,?\s*)?(?:\d{1,2}\/\d{1,2}\/\d{2,4}|[a-z]{3,9}\.? \d{1,2},? \d{4})\s*[:\-–]\s*/i, " ");   // (the day it was written, on its front)
+  if (!/\b(meet(?:ing)?s?|appointment|appt|walk[- ]?through|presentation|lunch|site visit|scheduled|rescheduled)\b/i.test(t)) return null;
+  const y0 = Number(String(base).slice(0, 4)) || new Date().getFullYear();
+  const md = (m, dd, y) => { if (!(m >= 1 && m <= 12 && dd >= 1 && dd <= 31)) return ""; const yy = y ? (y < 100 ? 2000 + y : y) : y0; let k = `${yy}-${String(m).padStart(2, "0")}-${String(dd).padStart(2, "0")}`; if (!y && base && k < lbAddDays(base, -1)) k = `${yy + 1}${k.slice(4)}`; return k; };
+  const ds = []; let x;
+  const re1 = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/g;
+  while ((x = re1.exec(t))) ds.push({ at: x.index, end: x.index + x[0].length, day: md(Number(x[1]), Number(x[2]), x[3] ? Number(x[3]) : 0) });
+  const re2 = /\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s*(\d{4}))?/gi;
+  while ((x = re2.exec(t))) ds.push({ at: x.index, end: x.index + x[0].length, day: md(BDM_MON[x[1].toLowerCase()], Number(x[2]), x[3] ? Number(x[3]) : 0) });
+  const ok = ds.filter(d => d.day).sort((a, b) => a.at - b.at);
+  const rs = /\breschedul\w*\b[^.]{0,60}?\b(?:to|for)\b/i.exec(t);
+  let pick = rs ? ok.find(d => d.at > rs.index) : null;
+  if (!pick && !rs && /\b(did not|didn'?t|never) (?:take place|happen)|\bcancel+(?:ed|led)?\b/i.test(t)) return { none: true };
+  if (!pick) { const k = /\b(meet(?:ing)?|appointment|appt|scheduled)\b/i.exec(t); pick = (k && ok.find(d => d.at > k.index)) || ok[0]; }
+  if (!pick) return null;
+  const tm = /^[^.;]{0,30}?\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)/i.exec(t.slice(pick.end));
+  const time = tm ? `${Number(tm[1])}:${tm[2] || "00"} ${/^p/i.test(tm[3]) ? "PM" : "AM"}` : "";
+  return { day: pick.day, time };
+}
+function bdmMeet(l) {
+  if ("_m" in l) return l._m;
+  const notes = Array.isArray(l.nl) && l.nl.length ? l.nl : l.last ? [l.last] : [];
+  let m = null;
+  for (const n of notes) { const x = bdmMeetIn(n[2], n[0] || l.day); if (x) { m = x.none ? null : Object.assign(x, { from: n[0] || "", text: n[2] }); break; } }
+  if (!m && !notes.some(n => (bdmMeetIn(n[2], n[0] || l.day) || {}).none) && l.sum) { const x = bdmMeetIn(l.sum, l.day); if (x && !x.none) m = Object.assign(x, { from: "", text: l.sum }); }
+  return (l._m = m);
+}
+/** minutes from "2:00 PM" (for the order of a day's meetings); no time: after the timed ones */
+const bdmMin = t => { const x = /^(\d{1,2}):(\d{2}) (AM|PM)$/.exec(t || ""); return x ? (Number(x[1]) % 12 + (x[3] === "PM" ? 12 : 0)) * 60 + Number(x[2]) : 9999; };
 function bdmNoteNext(text, base) {
   const t = String(text || "").replace(/^\s*\d{1,2}\/\d{1,2}\/\d{2,4}\s*[:\-–]\s*/, " ");   // (the day it was written, on its front)
   const b = new Date(`${base}T12:00:00`), y0 = b.getFullYear();
@@ -10938,10 +10971,11 @@ function bdmLeadRow(l, today, fu) {
 /* ---- BDM › Calendar: the leads by day (ServiceTitan gives them a day, no time). Visits (provided): every lead, on the
    day it was made. Follow-ups: the open leads (not lost), on the follow-up day that counts (bdmFu); a passed one red.
    Overdue: only those, oldest first. Lead type: one type. Week (Sun–Sat) or Month; a lead tapped: it in ServiceTitan. ---- */
-const bdmCal = Object.assign({ view: "week", day: "", vis: true, fu: true, over: false, type: "" }, store.get("voda.bdmCal") || {});
+const bdmCal = Object.assign({ view: "week", day: "", vis: true, fu: true, meet: true, over: false, type: "" }, store.get("voda.bdmCal") || {});
 if (!["day", "week", "month"].includes(bdmCal.view)) bdmCal.view = "week";
 bdmCal.day = ""; bdmCal.over = false;
-const bdmCalSave = () => store.set("voda.bdmCal", { view: bdmCal.view, vis: bdmCal.vis, fu: bdmCal.fu, type: bdmCal.type });
+const bdmCalSave = () => store.set("voda.bdmCal", { view: bdmCal.view, vis: bdmCal.vis, fu: bdmCal.fu, meet: bdmCal.meet, type: bdmCal.type });
+if (bdmCal.meet === undefined) bdmCal.meet = true;
 const bdmWd = x => new Date(`${x}T12:00:00`).getDay();
 function bdmCalRange(today) {
   const at = bdmCal.day || today;
@@ -10962,6 +10996,9 @@ function bdmCalEl(L, today, d, busy, reread) {
   const fuOpen = l => l.st === "open" && !bdmFacts(l).lost && bdmFu(l);
   const inR = x => x && x >= r.from && x <= r.to;
   const visits = L.filter(l => typeOk(l) && inR(l.day)), fus = L.filter(l => typeOk(l) && fuOpen(l) && inR(bdmFu(l)));
+  // meetings: a day (and time) the notes or the Call Summary give; not a dismissed lead's
+  const meets = L.filter(l => typeOk(l) && l.st !== "dismissed" && bdmMeet(l) && inR(bdmMeet(l).day));
+  const fus0 = fus.length; fus.splice(0, fus0, ...fus.filter(l => !(bdmCal.meet && bdmMeet(l) && bdmMeet(l).day === bdmFu(l))));   // (its follow-up is that meeting: counted once, as the meeting)
   const over = L.filter(l => typeOk(l) && fuOpen(l) && bdmFu(l) < today).sort((a, b) => bdmFu(a).localeCompare(bdmFu(b)) || a.day.localeCompare(b.day));
   const types = [...new Set(L.flatMap(bdmTypes))].sort((a, b) => (a === BDM_NONE) - (b === BDM_NONE) || a.localeCompare(b));
   const step = n => { const at = bdmCal.day || today; bdmCal.day = bdmCal.view === "month" ? `${lbAddDays(`${at.slice(0, 7)}-15`, n * 30).slice(0, 7)}-01` : lbAddDays(at, n * (bdmCal.view === "day" ? 1 : 7)); renderBdm(); };
@@ -10983,7 +11020,7 @@ function bdmCalEl(L, today, d, busy, reread) {
     h("span", { class: "cal-lwrap" }, h("button", { class: "cal-label", type: "button", id: "bdmcLabel", title: mon ? "Pick a month" : "Pick a day", onclick: () => { try { pickDay.showPicker(); } catch (e) { pickDay.focus(); pickDay.click(); } } },
       bdmCal.over ? "Overdue follow-ups" : r.label, h("i", { class: "cal-caret", text: "▾" })), pickDay),
     h("button", { class: "cal-arrow", type: "button", "aria-label": "After", onclick: () => step(1) }, "›"),
-    h("span", { class: "cal-flt" }, tog("vis", "Visits (provided)", visits.length, "v"), tog("fu", "Follow-ups", fus.length, "f"), tog("over", "Overdue", over.length, "x"),
+    h("span", { class: "cal-flt" }, tog("meet", "Meetings", meets.length, "m"), tog("vis", "Visits (provided)", visits.length, "v"), tog("fu", "Follow-ups", fus.length, "f"), tog("over", "Overdue", over.length, "x"),
       sel("bdmcType", "Lead type", [["", "All lead types"]].concat(types.map(t => [t, t])), bdmCal.type, v => { bdmCal.type = v; re(); })),
     h("span", { class: "cal-right" },
       h("button", { class: "cal-icon", type: "button", id: "bdmRead", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: reread }, busy ? "…" : "↻"))));
@@ -10991,14 +11028,18 @@ function bdmCalEl(L, today, d, busy, reread) {
     return [bar, h("section", { class: "dash-card titan-card cal-card-main bdm-fu", id: "bdmcOver" }, h("h3", { class: "jp-h bdmc-oh", text: `Overdue follow-ups · ${over.length}${bdmCal.type ? ` · ${bdmCal.type}` : ""}` }),
       over.length ? bdmLeadTable(over, today, true) : h("p", { class: "meta bdmc-oh", text: "Nothing overdue. 🎉" }))];
   }
-  const COL = { v: "#1a73e8", f: "#e37400", late: "#d93025" };
+  const COL = { v: "#1a73e8", f: "#e37400", late: "#d93025", m: "#8e24aa" };
   const lead = l => ({ href: titanHref(`lead/${encodeURIComponent(l.id)}`), target: titanTarget(), rel: "noopener noreferrer" });
   const info = (l, kind) => { const late = kind === "f" && bdmFu(l) < today, t = bdmTypes(l).filter(x => x !== BDM_NONE).join(", ");
-    return { late, col: late ? COL.late : COL[kind], what: `${kind === "v" ? "Visit" : late ? "Follow-up · late" : "Follow-up"}`, t, st: kind === "v" && l.st !== "open" ? bdmSt[l.st][0] : "",
-      title: [`${kind === "v" ? "Visit / lead made" : late ? "Follow-up overdue" : "Follow-up due"} · #${l.id}`, l.last ? `Last note (${l.last[0]}): ${l.last[2]}` : "", "Tap: its notes"].filter(Boolean).join("\n") }; };
-  const items = x => [].concat(bdmCal.fu ? fus.filter(l => bdmFu(l) === x).map(l => [l, "f"]) : [], bdmCal.vis ? visits.filter(l => l.day === x).map(l => [l, "v"]) : []);
+    const m = kind === "m" ? bdmMeet(l) : null;
+    return { late, col: late ? COL.late : COL[kind], what: m ? `${m.time ? `${m.time} · ` : ""}Meeting` : `${kind === "v" ? "Visit" : late ? "Follow-up · late" : "Follow-up"}`, t, st: kind === "v" && l.st !== "open" ? bdmSt[l.st][0] : "", m,
+      title: [`${m ? `Meeting${m.time ? ` at ${m.time}` : ""}` : kind === "v" ? "Visit / lead made" : late ? "Follow-up overdue" : "Follow-up due"} · #${l.id}`, l.last ? `Last note (${l.last[0]}): ${l.last[2]}` : "", "Tap: its notes"].filter(Boolean).join("\n") }; };
+  const items = x => {   // a day: its meetings (by time), the follow-ups (not one with a meeting that day), the visits
+    const ms = bdmCal.meet ? meets.filter(l => bdmMeet(l).day === x).sort((a, b) => bdmMin(bdmMeet(a).time) - bdmMin(bdmMeet(b).time)) : [];
+    return [].concat(ms.map(l => [l, "m"]), bdmCal.fu ? fus.filter(l => bdmFu(l) === x && !ms.includes(l)).map(l => [l, "f"]) : [], bdmCal.vis ? visits.filter(l => l.day === x).map(l => [l, "v"]) : []);
+  };
   const days = []; for (let x = r.from; x <= r.to; x = lbAddDays(x, 1)) days.push(x);
-  const wd = x => bdmWd(x), foot = h("p", { class: "meta bdmc-foot", text: `Visits: every lead on the day it was made. Follow-ups: open leads on their follow-up day (ServiceTitan's, or a later next step a note gives); late ones red. Leads made in the past 12 months${d.more ? ` (${d.more} older not read)` : ""}. Tap one: its notes, and a link to it in ServiceTitan.` });
+  const wd = x => bdmWd(x), foot = h("p", { class: "meta bdmc-foot", text: `Meetings: a day (and time) a note or the Call Summary gives — the newest note wins ("rescheduled to …"). Visits: every lead on the day it was made. Follow-ups: open leads on their follow-up day (ServiceTitan's, or a later next step a note gives); late ones red. Leads made in the past 12 months${d.more ? ` (${d.more} older not read)` : ""}. Tap one: its notes, and a link to it in ServiceTitan.` });
   let body;
   if (phone) {   // as the Calendar on a phone: the days one under another, a line each
     body = h("div", { class: "cal-list", id: "bdmcGrid" }, days.filter(x => bdmCal.view !== "month" || (x.slice(0, 7) === r.month.slice(0, 7) && items(x).length)).map(x => {
@@ -11040,7 +11081,7 @@ function bdmPop(l, kind, o, today) {
   document.addEventListener("keydown", esc);
   const f = bdmFacts(l), c = f.contact, nfu = bdmFu(l), dt = x => (x ? (x === today ? "Today" : lbDayText(x)) : "");
   const href = titanHref(`lead/${encodeURIComponent(l.id)}`);
-  const when = kind === "v" ? `Visit · made ${dt(l.day)}` : `Follow-up · ${o.late ? "was due" : "due"} ${dt(nfu)}${o.late ? " · late" : ""}`;
+  const when = kind === "m" ? `Meeting · ${dt(o.m.day)}${o.m.time ? ` · ${o.m.time}` : ""}` : kind === "v" ? `Visit · made ${dt(l.day)}` : `Follow-up · ${o.late ? "was due" : "due"} ${dt(nfu)}${o.late ? " · late" : ""}`;
   const notes = Array.isArray(l.nl) && l.nl.length ? l.nl : l.last ? [l.last] : [];
   document.body.appendChild(h("div", { class: "cal-pop hub-ov", id: "bdmPop", onclick: e => { if (e.target.id === "bdmPop") close(); } },
     h("div", { class: "cal-card bdmp-card", role: "dialog", "aria-label": l.cust || `Lead ${l.id}` },
@@ -11051,7 +11092,8 @@ function bdmPop(l, kind, o, today) {
       h("div", { class: "bdmp-tags" }, bdmTypes(l).map(t => h("span", { class: "bdm-tag" + (t === BDM_NONE ? " none" : ""), text: t })),
         f.lost && l.st === "open" ? h("span", { class: "bdm-flag lost", text: "Lost?", title: `A note says: "${f.lost}"` }) : null,
         f.hot && l.st === "open" ? h("span", { class: "bdm-flag hot", text: "Hot", title: `A note says: "${f.hot}"` }) : null),
-      kind === "v" && l.st === "open" && nfu ? h("p", { class: "meta", text: `Follow-up: ${dt(nfu)}${nfu < today ? " (late)" : ""}` }) : null,
+      kind !== "f" && l.st === "open" && nfu ? h("p", { class: "meta", text: `Follow-up: ${dt(nfu)}${nfu < today ? " (late)" : ""}` }) : null,
+      kind === "m" ? h("p", { class: "meta bdmp-from", id: "bdmPopFrom", text: `From ${o.m.from ? `the ${lbDayText(o.m.from).replace(/, \d{4}$/, "")} note` : "the Call Summary"}` }) : null,
       c.name || c.phone || c.email ? h("p", { class: "bdmp-who", id: "bdmPopWho" }, c.name ? h("b", { text: c.name }) : null,
         c.phone ? [c.name ? " · " : "", h("a", { href: `tel:${c.phone.replace(/[^\d+]/g, "")}`, text: c.phone })] : null,
         c.email ? [c.name || c.phone ? " · " : "", h("a", { href: `mailto:${c.email}`, text: c.email })] : null) : null,
@@ -34685,7 +34727,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 687;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 688;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
