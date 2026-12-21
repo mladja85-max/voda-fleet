@@ -16740,7 +16740,7 @@ const userAccess = () => (session && Array.isArray(session.access) ? session.acc
 const canSee = sec => isAdmin() || userAccess().includes(sec);
 const visLists = s => ((s && s.lists) || []).filter(l => canSee(l.id));
 // what someone may see that isn't a checklist (the rest are checklists)
-const NOT_LISTS = ["trucks", "office", "office-edit", "attendance", "revenue", "repairs", "marketing", "contractors", "estimates", "estimates-all", "payroll", "pricecheck", "kpi", "calendar", "bdm"];
+const NOT_LISTS = ["trucks", "office", "office-edit", "attendance", "revenue", "repairs", "marketing", "contractors", "estimates", "estimates-all", "payroll", "pricecheck", "kpi", "calendar", "bdm", "referral-partners"];
 function allowedTabs() {
   const out = [];
   if (canSee("trucks")) out.push("trucks");
@@ -16750,7 +16750,7 @@ function allowedTabs() {
   if (canSee("revenue")) out.push("revenue");   // Operations
   if (bdmCan()) out.push("bdm");                // BDM: Admins, and whoever has BDM ticked
   if (canSee("estimates") || canSee("estimates-all")) out.push("estimates");
-  if (ofCan() || kpiCan()) out.push("office");   // KPI alone: Office with only its KPI tab
+  if (ofCan() || kpiCan() || rpCan()) out.push("office");   // KPI alone: Office with only its KPI tab; Referral Partners alone: only it
   if (canSee("attendance") && (!apiLevel || apiLevel >= AT_API)) out.push("attendance");
   if (canSee("marketing")) out.push("marketing");
   if (canSee("repairs")) out.push("repairs");   // Repairs Payroll
@@ -17849,7 +17849,8 @@ function accessItems() {
     apiLevel >= KPI_API ? [["kpi", "KPI", "more"]] : [],
     apiLevel >= CAL_ACC_API ? [["calendar", "Calendar", "more"]] : [],
     apiLevel >= BDM_API ? [["bdm", "BDM (leads)", "more"]] : [],
-    apiLevel >= TS_ACC_API ? [["timesheets", "Timesheets (ServiceTitan)", "more"]] : []);
+    apiLevel >= TS_ACC_API ? [["timesheets", "Timesheets (ServiceTitan)", "more"]] : [],
+    apiLevel >= RP_ACC_API ? [["referral-partners", "Referral Partners (to see)", "of"]] : []);
 }
 /* Jobs: a Job sets someone's role and what he sees in one go (after a yes); his ticks can still be changed one by one.
    A person's job is the one whose role and ticks are exactly his, else Custom. Checks price changes, VODA Payroll and
@@ -29502,6 +29503,11 @@ function renderOffice() {
   const box = $("ofView");
   if (!box || view.tab !== "office" || !session) return;
   if (lbHoldForDate(box, renderOffice)) return;   // a date being typed: draw once it's done
+  if (!ofCan() && !kpiCan() && rpCan()) {   // Referral Partners only: just its page
+    ofView.tab = "rp";
+    box.replaceChildren(h("div", { class: "lb-top" }, h("h2", { class: "lb-title", text: "Referral Partners" })), ...rpEl());
+    return;
+  }
   if (!ofCan()) {   // KPI only: just its page (with Attendance and Marketing beside it, when he sees them)
     ofView.tab = "kpi";
     box.replaceChildren(...(atInOf() || mkInOf() ? ofFoldTop("kpi") : [h("div", { class: "lb-top" }, h("h2", { class: "lb-title", text: "KPI" }))]), ...kpiEl());
@@ -30097,7 +30103,8 @@ const RP_KIND = { pct: "% of the money", job: "$ a job", month: "$ a month (with
 /** cents → "$170", "$16.50" (rewards keep their cents) */
 const rpMoney = c => { const n = Math.round(Number(c) || 0); return (n < 0 ? "-$" : "$") + (Math.abs(n) / 100).toLocaleString("en-US", { minimumFractionDigits: n % 100 ? 2 : 0, maximumFractionDigits: 2 }); };
 const rpPrevMonth = m => { const y = Number(m.slice(0, 4)), mo = Number(m.slice(5, 7)); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, "0")}`; };
-const rpCan = () => isAdmin() || canSee("revenue");
+const rpCan = () => isAdmin() || canSee("revenue") || canSee("referral-partners");
+const RP_ACC_API = 355;   // the Google script that lets Referral Partners be ticked on its own (see it; rewards stay Admins')
 /** A partner's name without the Excel's numbering or "Referral Client By" ("17) Referral Client By Maple Ridge Realty" →
  *  "Maple Ridge Realty"). */
 const rpClean = n => String(n || "").replace(/^\s*\d+\)\s*/, "").replace(/^\s*(?:referr?al|referred)\b[^,]*?\bby\b\s*[:\-–]?\s*/i, "").replace(/^\s*-\s*/, "").replace(/\s+/g, " ").trim();
@@ -34533,7 +34540,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 679;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 680;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

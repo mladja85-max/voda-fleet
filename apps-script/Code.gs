@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 354;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 355;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -603,8 +603,8 @@ function doPost(e) {
       case "revSync":
         if (!canSee_(user, "revenue") && !canSee_(user, "marketing")) return json_({ ok: false, error: "not_allowed" });
         return json_(revPrivate_(revSync_(req), user));
-      case "rpRead":
-        if (!canCpm_(user)) return json_({ ok: false, error: "not_allowed" });
+      case "rpRead":       // Referral Partners: Admins, Operations, or Referral Partners ticked (to see; rewards: Admins)
+        if (!canRp_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(rpRead_(req.force === true));
       case "rpRule":
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
@@ -5575,7 +5575,7 @@ function canSee_(user, section) { return !!user && (user.role === "admin" || par
 function cleanAccess_(raw) {
   if (!Array.isArray(raw)) return null;
   const lists = supLists_(supSheets_().l).map(function (l) { return l.id; });
-  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || x === BDM_ACC || x === TS_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
+  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || x === BDM_ACC || x === TS_ACC || x === RP_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
 }
 
 /* ---------------- leaderboard ---------------- */
@@ -12725,6 +12725,9 @@ function revSyncSt_(list, force) {
 const CPM_SHEET = "Clients per month", CPM_COLS = ["Month", "Days", "From", "Loaded at", "Loaded by"];
 const CPM_MAX = 400;   // months
 function canCpm_(user) { return !!user && (user.role === "admin" || canSee_(user, "revenue")); }
+/** Referral Partners: as Clients Per Month, or its own tick (Referral Partners only, without Operations' revenue). */
+const RP_ACC = "referral-partners";
+function canRp_(user) { return canCpm_(user) || (!!user && canSee_(user, RP_ACC)); }
 /** The Excel's months ({ "2019-04": { "1": { "Google": [cents, clients] } } }) and how Lead sources are matched (Marketing). */
 function cpmRead_() {
   const s = SpreadsheetApp.getActive().getSheetByName(CPM_SHEET), tz = Session.getScriptTimeZone(), months = {};
