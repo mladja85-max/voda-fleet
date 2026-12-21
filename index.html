@@ -29282,7 +29282,7 @@ function estHistEl(e, id) {
   const again = m => (m.cb && m.r !== "cb" ? ` · ${m.r === "em" ? "follow up" : "call again"} ${lbDayText(m.cb)}` : "");
   return h("ol", { class: "ec-hist", id }, ms.map(m => h("li", { "data-r": m.r },
     h("div", { class: "ec-h-top" }, h("span", { class: `pc-chip pc-${m.r}`, text: estCallText(m) }),
-      h("small", { text: `${lbDayText(m.d)}${m.w ? ` · ${m.w}` : ""}${again(m)}` })),
+      h("small", { text: `${lbDayText(m.d)}${m.w ? ` · ${m.w}` : ""}${again(m)}${m.pend ? " · saving…" : ""}` })),
     m.n ? h("p", { class: "ec-h-note", text: m.n }) : null)));
 }
 /** An estimate's notes (from Today's calls or the list): every call and email so far, the newest first, and a new one:
@@ -29316,14 +29316,26 @@ function estNotesDlg(e) {
   const save = async () => {
     if (whoOf(f.r) && !f.sw) { f.err = f.r === "sw" ? "Pick who you spoke with." : "Pick who you emailed."; draw(); return; }
     if (f.r === "cb" && !f.cb) { f.err = "Pick the day to call back."; draw(); return; }
-    f.busy = true; f.err = ""; draw();
+    // shown at once (in the list and here), saved behind; if the save fails it comes out again and the words come back
+    const ask = Object.assign({ id: e.id, r: f.r, note: String(f.note).trim(), one: 1 }, f.cb ? { cb: f.cb } : {}, whoOf(f.r) ? { sw: f.sw } : {});
+    const mine = { d: lbToday(), r: ask.r, w: session && session.name || "", at: new Date().toISOString(), pend: 1 };
+    if (ask.cb) mine.cb = ask.cb; if (ask.note) mine.n = ask.note.replace(/\s+/g, " "); if (ask.sw) mine.s = ask.sw;
+    const kept = { r: f.r, sw: f.sw, cb: f.cb, note: f.note };
+    e.calls = (e.calls || []).concat([mine]);
+    Object.assign(f, { sw: "", cb: "", note: "", busy: false, err: "" });
+    dlgDirty = false; draw(); renderEstimates(); toast("Saved");
     try {
-      const out = await api("estCall", Object.assign({ id: e.id, r: f.r, note: String(f.note).trim() }, f.cb ? { cb: f.cb } : {}, whoOf(f.r) ? { sw: f.sw } : {}));
-      e.calls = out.calls || [];
+      const out = await api("estCall", ask);
+      if (out.mark) { const i = (e.calls || []).indexOf(mine); if (i >= 0) e.calls.splice(i, 1, out.mark); else e.calls = (e.calls || []).concat([out.mark]); }
+      else e.calls = out.calls || [];
       if (estData) store.set(K_EST, estData);
-      Object.assign(f, { sw: "", cb: "", note: "", busy: false });
-      dlgDirty = false; draw(); toast("Saved"); renderEstimates();
-    } catch (err) { f.busy = false; f.err = errText(err, "The note"); draw(); }
+    } catch (err) {
+      e.calls = (e.calls || []).filter(m => m !== mine);
+      Object.assign(f, kept, { err: `Not saved: ${errText(err, "The note")}` }); dlgDirty = true;
+      toast("The note wasn't saved — it's back in the box");
+    }
+    if (document.getElementById("enSave")) draw();
+    renderEstimates();
   };
   openDialog(h("h3", { id: "dlgTitle", text: `Notes · ${e.client || "No name"}` }),
     h("p", { class: "hint" }, hcpLink("est", estOptId(e), `#${e.n}`), ` · ${lbMoney(estValue(e) / 100)} · ${e.inc || "Nobody assigned"}`),
@@ -35112,7 +35124,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 700;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 701;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
