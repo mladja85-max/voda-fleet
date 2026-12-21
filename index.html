@@ -17150,12 +17150,19 @@ function renderFmap() {
 }
 /** "Techs ▾": every tech that day (on the schedule, a truck's driver, picked for a truck) with the truck he's in; one
  *  picked: that truck followed. */
+/** The techs that day, each once: ServiceTitan's names (the visits', each truck's usual driver, the crews picked); a
+ *  truck card's short name ("Alex") left out when a full name ("Alexis Guevara") is the same person — it starts the
+ *  same and is in the same truck (or the short one is in none). */
+function fmapTechNames(d, list) {
+  const all = [...new Set([].concat(...((d.appts || []).map(a => a.who || [])), Object.values(d.usual || (d.person || {})), ...Object.values(d.crew || {})).map(n => String(n).replace(/\s+/g, " ").trim()).filter(Boolean))];
+  const truckOf = n => list.find(x => { const c = d.crew && d.crew[x.t.id] ? d.crew[x.t.id] : d.person && d.person[x.t.id] ? [d.person[x.t.id]] : []; return c.some(p => fmapHit(p, n)); });
+  const keep = all.filter(n => !(n.indexOf(" ") < 0 && all.some(m => m !== n && m.indexOf(" ") > 0 && fmapHit(m, n) && (!truckOf(n) || truckOf(n) === truckOf(m)))));
+  return { names: keep.sort((a, b) => a.localeCompare(b)), truckOf };
+}
 function fmapTechsEl(list) {
   const d = fmap.data;
   if (!d) return null;
-  const names = [...new Set([].concat(...((d.appts || []).map(a => a.who || [])), Object.values(d.usual || {}), ...Object.values(d.crew || {}), trucks.map(t => t.driver || "")).map(n => String(n).trim()).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b));
-  const truckOf = n => list.find(x => { const c = d.crew && d.crew[x.t.id] ? d.crew[x.t.id] : d.person && d.person[x.t.id] ? [d.person[x.t.id]] : []; return c.some(p => fmapHit(p, n)); });
+  const { names, truckOf } = fmapTechNames(d, list);
   const sched = new Set([].concat(...((d.appts || []).map(a => a.who || []))));
   const opts = names.map(n => { const x = truckOf(n); return [x ? String(x.t.id) : `none:${n}`, `${n} — ${x ? [x.t.unit, x.t.plate].filter(Boolean).join(" · ") : "no truck"}${sched.has(n) ? "" : " (no visits)"}`]; });
   return h("label", { class: "cal-pick fmap-techs" }, h("select", { id: "fmapTech", "aria-label": "Techs and their trucks", onchange: e => { const v = e.target.value; e.target.value = ""; if (v && !v.startsWith("none:")) fmapFollow(v); else if (v) toast(`${v.slice(5)} isn't in a truck ${fmap.day ? "that day" : "today"}`); } },
@@ -17164,9 +17171,13 @@ function fmapTechsEl(list) {
 /** "Techs in it today ▾": tick one or more (its usual driver ticked first; everyone on today's schedule; every truck's
  *  driver), Save; Nobody (parked); Back to its usual driver. For today only, for everyone. */
 function fmapCrewEl(x, id) {
-  const d = fmap.data || {}, usual = x.t.driver || "", sw = fmapSw(x.t.id), cur = sw ? fmapPs(sw) : usual ? [usual] : [];
+  const d = fmap.data || {}, sw = fmapSw(x.t.id);
   const sched = new Set([].concat(...((d.appts || []).map(a => a.who || []))).map(n => String(n).trim()).filter(Boolean));
-  const names = [...new Set([usual].concat([...sched].sort((a, b) => a.localeCompare(b)), trucks.map(t => t.driver || "").sort((a, b) => a.localeCompare(b))).map(n => String(n).trim()).filter(Boolean))];
+  // its usual driver first, then everyone that day (each once: a card's short name and the full one are one person)
+  const list0 = trucks.map(t => ({ t })), all = fmapTechNames(d, list0).names;
+  const u0 = (d.usual && d.usual[x.t.id]) || x.t.driver || "", usual = all.includes(u0) ? u0 : all.find(m => fmapHit(m, u0)) || u0;
+  const cur = sw ? fmapPs(sw) : usual ? [usual] : [];
+  const names = [...new Set([usual].filter(Boolean).concat([...sched].filter(n => all.includes(n)).sort((a, b) => a.localeCompare(b)), all))];
   const picked = new Set(cur);
   const box = h("details", { class: "fmap-crew", id, onclick: e => e.stopPropagation(), ontoggle: e => { fmap.crewOpen = e.target.open ? id : ""; } },
     h("summary", { class: "cal-open" + (sw ? " on" : ""), title: "Who's in this truck that day" }, `${fmap.day ? "Techs that day" : "Techs today"}: ${cur.join(" + ") || "nobody"}`, h("i", { class: "cal-caret", text: " ▾" })),
@@ -35049,7 +35060,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 694;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 695;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
