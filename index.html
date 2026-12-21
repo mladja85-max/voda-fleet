@@ -17178,13 +17178,14 @@ function fmapState(t, d, nowMin) {
 }
 const fmapSw = id => { const d = fmap.data; return d && d.swap ? d.swap[String(id)] : null; };
 const fmapPs = sw => (sw ? (Array.isArray(sw.ps) ? sw.ps : sw.p ? [sw.p] : []) : []);
-/** Who's in it today (a swap's tech, else its driver) · its unit. */
-const fmapName = x => { const sw = fmapSw(x.t.id); return [fmapPs(sw).join(" + ") || x.t.driver || x.person, x.t.unit, x.t.plate].filter(Boolean).join(" · ") || label(x.t); };
-/** The list's name: who's in it · its name, then its tag (the plate, as on its card). */
-const fmapNameEl = x => { const sw = fmapSw(x.t.id), who = [fmapPs(sw).join(" + ") || x.t.driver || x.person, x.t.unit].filter(Boolean).join(" · ") || label(x.t);
-  return [who, x.t.plate ? h("span", { class: "plate fmap-plate", title: "License plate", text: x.t.plate }) : null]; };
+/** A truck on the map by its tag, then whose truck it is: "VODA 7 (Dereck's truck)" (its plate, then its card's name);
+ *  who's in it today is said on its own line (a swap) and under Techs today. */
+const fmapTruck = t => { const tag = String(t.plate || "").trim(), n = String(t.unit || "").trim();
+  return tag && n ? `${tag} (${n}'s truck)` : tag || (n ? `${n}'s truck` : label(t)); };
+const fmapName = x => fmapTruck(x.t);
+const fmapNameEl = x => [fmapTruck(x.t)];
 /** Its usual driver is in another truck today: that truck's unit. */
-const fmapMoved = t => { const d = fmap.data; if (!d || !d.swap || !t.driver) return ""; const o = Object.keys(d.swap).find(id => id !== String(t.id) && fmapPs(d.swap[id]).some(p => fmapHit(p, t.driver))); const ot = o && trucks.find(x => String(x.id) === o); return ot ? ot.unit || label(ot) : ""; };
+const fmapMoved = t => { const d = fmap.data; if (!d || !d.swap || !t.driver) return ""; const o = Object.keys(d.swap).find(id => id !== String(t.id) && fmapPs(d.swap[id]).some(p => fmapHit(p, t.driver))); const ot = o && trucks.find(x => String(x.id) === o); return ot ? fmapTruck(ot) : ""; };
 /** Follow a truck: it's picked, the map goes to it and stays on it (each read: there again), read every minute. "": stop. */
 function fmapFollow(id) {
   fmap.follow = id; fmap.sel = id;
@@ -17292,14 +17293,14 @@ function fmapFollowEl(list) {
   const fx = fmap.follow && list.find(x => String(x.t.id) === fmap.follow);
   const close = () => { fmap.folOpen = false; const el = document.getElementById("fmapFol"); if (el) el.open = false; };
   const go = (id, who) => { close(); fmap.folWho = who || ""; fmapFollow(id); };
-  const trucksCol = list.slice().sort((a, b) => fmapName(a).localeCompare(fmapName(b))).map(x => h("button", { type: "button", class: "fmap-fol-i" + (String(x.t.id) === fmap.follow && !fmap.folWho ? " on" : ""), "data-id": x.t.id,
+  const trucksCol = list.slice().sort((a, b) => fmapName(a).localeCompare(fmapName(b), "en", { numeric: true })).map(x => h("button", { type: "button", class: "fmap-fol-i" + (String(x.t.id) === fmap.follow && !fmap.folWho ? " on" : ""), "data-id": x.t.id,
     onclick: () => go(String(x.t.id), "") }, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }), h("span", { text: fmapName(x) })));
   const techsCol = names.map(n => { const x = truckOf(n);
     return h("button", { type: "button", class: "fmap-fol-i" + (x && String(x.t.id) === fmap.follow && fmap.folWho === n ? " on" : "") + (x ? "" : " none"), "data-tech": n,
-      title: x ? `Follow ${x.t.unit || "his truck"}` : `Not in a truck ${fmap.day ? "that day" : "today"}`,
+      title: x ? `Follow ${fmapTruck(x.t)}` : `Not in a truck ${fmap.day ? "that day" : "today"}`,
       onclick: () => { if (x) go(String(x.t.id), n); else toast(`${n} isn't in a truck ${fmap.day ? "that day" : "today"}`); } },
-      h("span", { text: n }), h("small", { class: "meta", text: `${x ? [x.t.unit, x.t.plate].filter(Boolean).join(" · ") : "no truck"}${sched.has(n) ? "" : " · no visits"}` })); });
-  const label = fx ? `Following: ${fmap.folWho ? `${fmap.folWho} · ${fx.t.unit || fmapName(fx)}` : fmapName(fx)}` : "Follow a truck or tech…";
+      h("span", { text: n }), h("small", { class: "meta", text: `${x ? fmapTruck(x.t) : "no truck"}${sched.has(n) ? "" : " · no visits"}` })); });
+  const label = fx ? `Following: ${fmap.folWho ? `${fmap.folWho} · ${fmapTruck(fx.t)}` : fmapName(fx)}` : "Follow a truck or tech…";
   const box = h("details", { class: "fmap-fol" + (fx ? " on" : ""), id: "fmapFol", onclick: e => e.stopPropagation(), ontoggle: e => { fmap.folOpen = e.target.open; if (e.target.open) fmapFolFit(e.target); } },
     h("summary", { class: "cal-open" + (fx ? " on" : ""), title: fx ? label : "Follow a truck, or the truck a tech is in" }, h("span", { class: "fmap-fol-t", text: label }), h("i", { class: "cal-caret", text: " ▾" })),
     h("div", { class: "fmap-fol-box" },
@@ -35224,7 +35225,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 711;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 712;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
