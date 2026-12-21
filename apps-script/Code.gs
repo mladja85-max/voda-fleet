@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 367;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 368;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3969,7 +3969,8 @@ function fleetMap_(req) {
     let lat = a.lat, lng = a.lng;
     // the address looked up too (kept 6 hours): ServiceTitan's own spot for a location can be off (one brought over
     // from Housecall Pro, a building's other side); the street address found exactly, 300+ m from it, wins
-    if (a.addr && budget.n > 0) { budget.n--; try { const g = ghPlace_(a.addr);
+    // (a day gone by: only the visits with no spot are looked up — the check against ServiceTitan's is for today's On job)
+    if (a.addr && budget.n > 0 && !(past && isFinite(lat) && isFinite(lng))) { budget.n--; try { const g = ghPlace_(a.addr);
       if (g && (!(isFinite(lat) && isFinite(lng)) || (g.exact && fmapM_(lat, lng, g.lat, g.lng) > FMAP_OFF_M))) { lat = g.lat; lng = g.lng; } } catch (e) { /* no spot */ } }
     const m = /^st-(\d+)a/.exec(String(a.id || ""));
     return { id: String(a.id), job: m ? m[1] : "", n: String(a.n || ""), kind: a.kind, client: String(a.client || ""), addr: String(a.addr || ""), who: a.who || [], time: a.time || "", end: a.end || "",

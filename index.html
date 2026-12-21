@@ -17020,15 +17020,32 @@ function fmapLib() {
   });
   return fmap.lib;
 }
+// a day gone by, once read, is kept here (it doesn't change): going back to it is instant; and the day before the one
+// shown is read in the background (one at a time), so ‹ ‹ ‹ goes day to day without waiting
+fmap.days = {}; fmap.reading = {};
 async function fmapLoad(fresh) {
-  if (fmap.busy || !session) return;
-  fmap.busy = true; renderFmap();
+  if (!session) return;
   const day = fmap.day || "";
-  try { const d = await api("fleetMap", Object.assign(fresh ? { fresh: true } : {}, day ? { day } : {}), 120000);
-    if ((fmap.day || "") !== day) { fmap.busy = false; return fmapLoad(); }   // (another day picked meanwhile)
-    if (d && d.ok) { fmap.data = fmapPeople(d); fmap.err = ""; } else fmap.err = (d && d.error) || "error"; }
-  catch (e) { fmap.err = errText(e, "Couldn't read where the trucks are"); }
+  if (day && !fresh && fmap.days[day]) { fmap.data = fmap.days[day]; fmap.err = ""; fmap.busy = false; renderFmap(); fmapPrefetch(day); return; }
+  if (fmap.reading[day || "today"]) { fmap.busy = true; renderFmap(); return; }   // (already being read: it's shown when it lands)
+  fmap.busy = true; fmap.reading[day || "today"] = true; renderFmap();
+  let d = null, err = "";
+  try { d = await api("fleetMap", Object.assign(fresh ? { fresh: true } : {}, day ? { day } : {}), 120000); if (!(d && d.ok)) err = (d && d.error) || "error"; }
+  catch (e) { err = errText(e, "Couldn't read where the trucks are"); }
+  delete fmap.reading[day || "today"];
+  if (d && d.ok) { d = fmapPeople(d); if (day && d.past) fmap.days[day] = d; }
+  if ((fmap.day || "") !== day) return;   // (another day picked meanwhile: kept for it, not shown)
+  if (d && d.ok) { fmap.data = d; fmap.err = ""; } else fmap.err = err;
   fmap.busy = false; renderFmap();
+  if (d && d.ok) fmapPrefetch(day);
+}
+/** The day before the one shown, read quietly ahead (kept 62 days back at most). */
+function fmapPrefetch(day) {
+  const today = lbToday(), prev = lbAddDays(day || today, -1);
+  if (prev < lbAddDays(today, -62) || fmap.days[prev] || fmap.reading[prev] || fmap.pre) return;
+  fmap.pre = true; fmap.reading[prev] = true;
+  api("fleetMap", { day: prev }, 120000).then(d => { if (d && d.ok && d.past) fmap.days[prev] = fmapPeople(d); }).catch(() => { /* read when picked */ })
+    .finally(() => { delete fmap.reading[prev]; fmap.pre = false; if ((fmap.day || "") === prev && !fmap.data) fmapLoad(); });
 }
 /** Who's in each truck that day (as the server): the usual drivers, the day's swaps put in. */
 function fmapPeople(d) {
@@ -17136,7 +17153,9 @@ function fmapDayVisits(x, d) {
   const firstArr = arrs.length ? Math.min(...arrs) : 0, lastLeft = lefts.length ? Math.max(...lefts) : 0;
   const leftShop = (firstArr ? shopStops.filter(sp => sp[1] <= firstArr) : shopStops.filter(sp => sp[1] <= now)).slice(-1)[0];
   const back = lastLeft ? shopStops.find(sp => sp[0] >= lastLeft) : null;
-  const row = r => `<li>${fmapEsc(r.a.client || "a job")} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `${fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
+  // each visit's name opens its job in ServiceTitan
+  const nm = r => (r.a.job ? `<a href="${fmapEsc(titanJobUrl(r.a.job))}" target="_blank" rel="noopener noreferrer" title="Job #${fmapEsc(r.a.n || r.a.job)} in ServiceTitan">${fmapEsc(r.a.client || "a job")} ↗</a>` : fmapEsc(r.a.client || "a job"));
+  const row = r => `<li>${nm(r)} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `${fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
   return `<div class="fmap-pv"><b>His visits today</b>`
     + (leftShop ? `<div class="fmap-pvx">Left the shop · ${fmapEsc(hm(leftShop[1]))}</div>` : "")
     + `<ol class="fmap-pvl">${vs.slice(0, 10).map(row).join("")}</ol>`
@@ -17257,10 +17276,11 @@ function renderFmap() {
   if (!d && !fmap.busy && !fmap.err && !fmap.pend) { fmap.pend = true; setTimeout(() => { fmap.pend = false; fmapLoad(); }, 0); }   // (once, however often it's drawn first)
   clearTimeout(fmap.timer);
   if (!fmap.day) fmap.timer = setTimeout(() => { if (view.tab === "map" && !document.hidden && !fmap.day) fmapLoad(); }, fmap.follow ? FMAP_FOLLOW_EVERY : FMAP_EVERY);   // (following a truck: every minute; a day gone by: not read again)
-  const list = trucks.map(t => Object.assign({ t }, fmapState(t, d, nowMin)));
+  const waiting = !!fmap.day && !d;   // (a day gone by not read yet: nothing of today's shown meanwhile)
+  const list = waiting ? [] : trucks.map(t => Object.assign({ t }, fmapState(t, d, nowMin)));
   const n = k => list.filter(x => x.k === k).length;
   const today = lbToday(), day = fmap.day || today, past = !!(d && d.past), dayOk = !apiLevel || apiLevel >= FMAP_DAY_API;
-  const goDay = x => { if (!x || x > today) x = today; if (x < lbAddDays(today, -62)) x = lbAddDays(today, -62); fmap.day = x === today ? "" : x; fmap.data = null; fmap.err = ""; fmap.fitted = false; fmap.zoomed = false; fmap.f = "all"; fmapLoad(); };
+  const goDay = x => { if (!x || x > today) x = today; if (x < lbAddDays(today, -62)) x = lbAddDays(today, -62); fmap.day = x === today ? "" : x; fmap.data = null; fmap.err = ""; fmap.busy = false; fmap.fitted = false; fmap.zoomed = false; fmap.f = "all"; fmap.spread = ""; fmapLoad(); };
   const pickD = h("input", { type: "date", class: "cal-dpick", id: "fmapDay", value: day, max: today, min: lbAddDays(today, -62), tabindex: "-1", "aria-hidden": "true", onchange: e => goDay(e.target.value) });
   const dateEl = dayOk ? h("span", { class: "fmap-date" },
     h("button", { class: "cal-today", type: "button", id: "fmapToday", disabled: !fmap.day, onclick: () => goDay(today) }, "Today"),
@@ -17297,7 +17317,7 @@ function renderFmap() {
         on && (!apiLevel || apiLevel >= FMAP_SWAP_API) ? fmapCrewEl(x, "fmapCrewRow") : null);
     })));
   $("fmapList").replaceChildren(...(fmap.err && !d ? [h("p", { class: "dlg-err", text: fmap.err })] : []),
-    ...(rows.length ? rows : [h("p", { class: "meta fmap-none", text: d || trucks.length ? "No truck here." : "Reading the trucks…" })]));
+    ...(rows.length ? rows : [h("p", { class: "meta fmap-none", id: "fmapWait", text: waiting && !fmap.err ? `Reading ${lbDayText(fmap.day)}…` : d || trucks.length ? "No truck here." : "Reading the trucks…" })]));
   const note = $("fmapNote"), notes = [d && d.liveErr ? "One Step GPS didn't answer just now: spots from its last sync." : "", ...((d && d.note) || [])].filter(Boolean);
   note.hidden = !notes.length; note.textContent = notes.join(" ");
   fmapDraw(list);
@@ -35294,7 +35314,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 718;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 719;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
