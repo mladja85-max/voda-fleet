@@ -3539,7 +3539,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmc-g small { display: block; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #64748b; margin-bottom: 1px; }
 .fmap-lbl { background: rgba(255,255,255,.92); border: 1px solid #cbd5e1; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.15); padding: 1px 6px; font: 600 11px/16px Roboto, Arial, sans-serif; color: #1e293b; }
 .fmap-lbl::before { display: none; } .fmap-zfar .fmap-lbl { display: none; }
-.fmap-pv { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: .92em; } .fmap-pvl { margin: 2px 0 0; padding-left: 18px; } .fmap-pvl li { margin: 1px 0; } .fmap-mapw { position: relative; z-index: 0; isolation: isolate; } /* (the map's own layers stay under the top bar when the page scrolls) */ .fmap-map { height: 72vh; min-height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #e8eef3; overflow: hidden; }
+.fmap-pv { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: .92em; } .fmap-pvl { margin: 2px 0 0; padding-left: 18px; } .fmap-pvx { margin: 3px 0 0; color: #475569; font-weight: 600; } .fmap-pvl li { margin: 1px 0; } .fmap-mapw { position: relative; z-index: 0; isolation: isolate; } /* (the map's own layers stay under the top bar when the page scrolls) */ .fmap-map { height: 72vh; min-height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #e8eef3; overflow: hidden; }
 .fmap-note { position: absolute; left: 10px; bottom: 26px; z-index: 500; background: var(--surface); border-radius: 8px; padding: 4px 8px; font-size: .78rem; margin: 0; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .fmap-nomap { padding: 20px; color: var(--muted); }
 .fmap-fol { position: relative; } .fmap-fol > summary { list-style: none; min-width: 210px; } .fmap-fol > summary::-webkit-details-marker { display: none; }
@@ -17105,12 +17105,26 @@ function fmapArrLeft(x, d) {
 /** The popup's other visits today (2 or more): each one's arrived–left, or not visited. */
 function fmapDayVisits(x, d) {
   if (d && d.past) return "";
-  const vs = (x.visits || []).filter(r => r.a !== x.ap);
+  const vs = (x.visits || []).slice();
   if (!vs.length) return "";
-  const hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  // numbered, in the day's order: "1. Linda Lei · arrived 9:57 AM, left 10:19 AM"
-  // (a visit he's done and left is here, not the window's job: the job is only the one he's at or heading to)
-  return `<div class="fmap-pv"><b>${x.ap ? "His other visits today" : "His visits today"}</b><ol class="fmap-pvl">${vs.slice(0, 8).map(r => `<li>${fmapEsc(r.a.client || "a job")} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > Date.now() ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `not visited (job ${fmapEsc(fmapT(r.a.time))})`}</li>`).join("")}</ol></div>`;
+  const hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), now = Date.now();
+  // his day: Left the shop (the end of his last stop at the shop before his first visit), every visit numbered in the
+  // order he got there (one not made yet: by its job time), Returned to the shop (his first stop there after his last visit)
+  const shop = d && d.shop, st = ((d && d.stops) || {})[x.t.id] || [];
+  const isShop = sp => !!shop && fmapM(sp[2], sp[3], shop.lat, shop.lng) <= (shop.radius || 150) + 50;
+  const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+  const at = r => (r.hit ? r.hit[0] : day0.getTime() + (fmapMin(r.a.time) || 0) * 60e3);
+  vs.sort((p, q) => at(p) - at(q));
+  const arrs = vs.filter(r => r.hit).map(r => r.hit[0]), lefts = vs.filter(r => r.hit && r.hit[1] <= now && !(r.a === x.ap && x.k === "on")).map(r => r.hit[1]);
+  const shopStops = st.filter(isShop);
+  const firstArr = arrs.length ? Math.min(...arrs) : 0, lastLeft = lefts.length ? Math.max(...lefts) : 0;
+  const leftShop = (firstArr ? shopStops.filter(sp => sp[1] <= firstArr) : shopStops.filter(sp => sp[1] <= now)).slice(-1)[0];
+  const back = lastLeft ? shopStops.find(sp => sp[0] >= lastLeft) : null;
+  const row = r => `<li>${fmapEsc(r.a.client || "a job")} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `${fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
+  return `<div class="fmap-pv"><b>His visits today</b>`
+    + (leftShop ? `<div class="fmap-pvx">Left the shop · ${fmapEsc(hm(leftShop[1]))}</div>` : "")
+    + `<ol class="fmap-pvl">${vs.slice(0, 10).map(row).join("")}</ol>`
+    + (back ? `<div class="fmap-pvx">Returned to the shop · ${fmapEsc(hm(back[0]))}</div>` : "") + `</div>`;
 }
 /** A truck now: { k (late / on / drv / park / shop / off), pos, person, ap (the visit it's about), dist (m), head, sub }. */
 /** A day gone by: the truck's stops that day against the visits of who was in it — every visit stopped at (within
@@ -35232,7 +35246,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 716;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 717;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
