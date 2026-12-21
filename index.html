@@ -4577,7 +4577,7 @@ dialog#dlg .dlg-foot.lb-emp-foot { position: sticky; bottom: 0; z-index: 3; back
 .est-st { display: grid; } .est-st b { font-size: .84rem; } .est-st small { color: var(--muted); font-size: .74rem; white-space: nowrap; }
 .est-st.ok b { color: var(--ok); } .est-st.no b { color: var(--due); } .est-st.cx b { color: var(--muted); text-decoration: line-through; }
 .est-st .est-sent { color: var(--ok); font-style: normal; }
-.est-st small.est-vw { color: var(--soon); font-weight: 600; } .est-st small.est-vw.y { color: var(--ok); }
+.est-st small.est-vw { color: var(--soon); font-weight: 600; } .est-st small.est-vw.y { color: var(--ok); } .est-st small.est-vw.n { color: var(--muted); font-weight: 500; }
 .est-hdr span:nth-child(5) { text-align: right; }   /* Amount: over its numbers (right) */
 .est-st .est-marksent { justify-self: start; font-size: .74rem; padding: 2px 0; } .est-st .est-marksent.sure { color: var(--due); font-weight: 700; }
 .est-st.op b { color: var(--soon); } .est-st.op.slow small { color: var(--soon); font-weight: 600; } .est-st.op.late small { color: var(--due); font-weight: 700; }
@@ -11667,7 +11667,7 @@ const jpWhen = iso => { const t = new Date(iso); return isNaN(t) ? "" : `${lbDay
 function jpEstOnlyAct(EO, d) {
   const how = (d.options || []).map(o => o.how || ""), rows = [];
   if (EO.made) rows.push([EO.made, EO.madeBy, "Estimate created"]);
-  if (how.some(x => /emailed|viewed/.test(x))) rows.push(["", "", `Estimate sent${how.includes("viewed online") ? " · opened by the client" : ""}`]);
+  if (how.some(x => /emailed|viewed|opened/.test(x))) rows.push(["", "", `Estimate sent${how.includes("viewed online") ? " · the client viewed it" : how.includes("opened email") ? " · the client opened the email, didn't click" : ""}`]);
   if (EO.follow) rows.push([EO.follow, "", "Follow up on"]);
   if (EO.sold) rows.push([EO.sold, EO.soldBy, "Estimate sold"]);
   if (EO.job && EO.job.made) rows.push([EO.job.made, "", `Job #${EO.job.num} made from it`]);
@@ -13352,14 +13352,15 @@ function calJobDraw() {
     const eoHow = EO ? (d.options || []).map(o => o.how || "") : [];
     const steps = EO ? h("div", { class: "jp-card jp-steps", id: "jpSteps" },
         step("c", "Created", [EO.made ? jpWhen(EO.made) : "", EO.madeBy].filter(Boolean).join("\n"), !!EO.made),
-        step("d", "Sent", eoHow.some(x => /emailed|viewed|sold/.test(x)) ? "sent" : d.estSent === "n" ? "not sent" : "", eoHow.some(x => /emailed|viewed|sold/.test(x)) || d.estSent === "y"),
-        step("e", "Opened", eoHow.includes("viewed online") ? "by the client" : "", eoHow.includes("viewed online")),
+        step("d", "Sent", eoHow.some(x => /emailed|viewed|opened|sold/.test(x)) ? "sent" : d.estSent === "n" ? "not sent" : "", eoHow.some(x => /emailed|viewed|opened|sold/.test(x)) || d.estSent === "y"),
+        step("e", "Opened", eoHow.some(x => /opened email|viewed online/.test(x)) ? "the email" : "", eoHow.some(x => /opened email|viewed online/.test(x))),
+        step("j", "Clicked", eoHow.includes("viewed online") ? "viewed it" : "", eoHow.includes("viewed online")),
         step("a", "Sold", EO.sold ? [jpWhen(EO.sold), EO.soldBy ? `by ${EO.soldBy}` : ""].filter(Boolean).join("\n") : "", !!EO.sold, EO.sold ? "paid" : ""))
       : h("div", { class: "jp-card jp-steps", id: "jpSteps" },
       step("c", "Schedule", [z.day ? lbDayText(z.day) : "", z.win].filter(Boolean).join("\n"), !!z.day), step("t", "OMW", z.omw, !!z.omw), step("j", "Start", z.arr, !!z.arr),
       step("n", "Finish", z.done ? z.done + (z.on ? ` · ${findVisitTime(z.on)}` : "") : "", !!z.done),
       // an estimate: sent to the client or not (as the Calendar's Estimates not sent tells it), blue once sent
-      est && d.estSent !== undefined ? h("div", { id: "jpEstStep", style: "display:contents" }, step("d", "Estimate", `#${num || "–"}\n${d.estSent === "y" ? `sent${d.estHow && d.estHow !== "marked sent" ? ` · ${d.estHow}` : ""}` : d.estSent === "n" ? "not sent" : "not known yet"}`, d.estSent === "y", d.estSent === "n" ? "notsent" : "")) : null,
+      est && d.estSent !== undefined ? h("div", { id: "jpEstStep", style: "display:contents" }, step("d", "Estimate", `#${num || "–"}\n${d.estSent === "y" ? `sent${d.estHow && d.estHow !== "marked sent" ? ` · ${({ "viewed online": "viewed by the client", "opened email": "email opened, not clicked" })[d.estHow] || d.estHow}` : ""}` : d.estSent === "n" ? "not sent" : "not known yet"}`, d.estSent === "y", d.estSent === "n" ? "notsent" : "")) : null,
       est ? null : step("d", "Invoice", z.invNum ? (z.inv ? [invLink(), sentKnown ? (sent ? "\nsent" : "\nnot sent") : ""] : `#${z.invNum}${sentKnown ? (sent ? "\nsent" : "\nnot sent") : ""}`) : "", !!z.inv && (!sentKnown || sent)),
       est ? null : step("a", "Pay", z.inv ? (jpDueLater(z) ? `${money(z.due)}\n${jpLaterWord(z)}` : z.due > 0 ? `Due ${money(z.due)}` : z.cents ? ["Paid", (pl => pl ? `${pl[0]} · ${pl[2] ? lbDayText(pl[2]) : ""}` : "")(pays.filter(p => !jpPayFailed(p)).slice(-1)[0])].filter(Boolean).join("\n") : "") : "", !!(z.inv && z.cents && !z.due), z.inv && jpDueNow(z) ? "owed" : ""));   // Pay: blue when paid in full, red while money is due (as Payments)
     // how it was paid: each payment's way (Zelle, Credit Card, Check…), amount, day, its reference (never a card or account #)
@@ -28228,9 +28229,13 @@ function estWhoText(w) {
   return miss.length ? `The ServiceTitan report \u201cVODA Hub estimates\u201d is missing ${miss.join(", ")}: every estimate counts as sent until it's added (Edit Report, tick it, Apply, Save Changes).` : "";
 }
 /** Open and not sent to the client yet (an older Google script: its own word). */
-/** ServiceTitan's open estimate: "y" the client opened it (viewed online), "n" emailed and not opened yet, "" not known
- *  (Housecall Pro's, or not emailed). */
-const estViewed = e => (!/^st-/.test(String(e.id)) || e.st !== "open" ? "" : /viewed online/i.test(e.hcpSt || "") ? "y" : /(^|,)\s*emailed/i.test(e.hcpSt || "") ? "n" : "");
+/** ServiceTitan's open estimate, the furthest the client got: "y" clicked through and viewed the estimate (viewed online),
+ *  "o" opened the email but didn't click, "n" emailed and not opened yet, "" not known (Housecall Pro's, or not emailed). */
+const estViewed = e => (!/^st-/.test(String(e.id)) || e.st !== "open" ? "" : /viewed online/i.test(e.hcpSt || "") ? "y" : /opened email/i.test(e.hcpSt || "") ? "o"
+  : /(^|,)\s*emailed/i.test(e.hcpSt || "") ? "n" : "");
+const EST_VW = { y: ["👁 Viewed the estimate", "The client clicked the link and viewed the estimate (ServiceTitan: viewed online / Clicked)"],
+  o: ["✉ Opened the email · didn't click", "The client opened the email but hasn't clicked through to the estimate yet"],
+  n: ["Not opened yet", "Emailed: the client hasn't opened it yet"] };
 const estNotSent = e => e.st === "open" && !e.sentBy && (typeof e.hcpSt === "string" ? !estSentSt(e.hcpSt) : e.sent === false);
 let estData = store.get(K_EST);                         // this year's: { year, estimates, years, all, readAt, done, connected }
 let estOther = {};                                      // other years' (looked at in this window)
@@ -28896,7 +28901,7 @@ function estRowEl(e, today) {
     return h("span", { class: "est-st op" + (age > 30 ? " late" : age > 14 ? " slow" : ""), title }, h("b", { text: "Open" }),
       h("small", null, ns ? h("i", { class: "est-ns", text: estSentSaving.has(e.id) ? "marking sent… · " : "not sent · " }) : sb ? h("i", { class: "est-sent", text: "sent · " })
         : estStage(e) ? h("i", { class: "est-stage", text: `${estStage(e)} · ` }) : null, days),
-      vw ? h("small", { class: "est-vw" + (vw === "y" ? " y" : ""), title: vw === "y" ? "The client opened it (ServiceTitan: viewed online)" : "Emailed: the client hasn't opened it yet" }, vw === "y" ? "✓ Opened by the client" : "Not opened yet") : null,
+      vw ? h("small", { class: `est-vw ${vw}`, title: EST_VW[vw][1] }, EST_VW[vw][0]) : null,
       mark, notes);
   };
   const row = e => {
@@ -34528,7 +34533,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 678;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 679;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
