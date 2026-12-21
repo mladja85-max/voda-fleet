@@ -3547,7 +3547,10 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 @keyframes fmapPulse { 50% { box-shadow: 0 0 0 1.5px #fff, 0 0 0 8px rgba(226,75,74,.3); } }
 @media (prefers-reduced-motion: reduce) { .fmap-pin.k-late span { animation: none; } }
 .fmap-ap { display: grid !important; place-items: center; background: #fff; border: 2px solid #475569; border-radius: 5px; color: #475569; font-size: 13px; line-height: 1; }
-.fmap-ap.late { border-color: #E24B4A; color: #E24B4A; } .fmap-shop { background: #1d4ed8; color: #fff; border-radius: 4px; font: 700 10px/18px Roboto, Arial, sans-serif; text-align: center; }
+.fmap-ap.late { border-color: #E24B4A; color: #E24B4A; } .fmap-ap.done { border-color: #1D9E75; color: #1D9E75; }
+.fmap-stop i { display: block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+.fmap-date { display: inline-flex; align-items: center; gap: 2px; margin-right: 6px; } .fmap-date .cal-label { min-width: 110px; text-align: left; }
+.fmap-techs select { max-width: 230px; } .fmap-shop { background: #1d4ed8; color: #fff; border-radius: 4px; font: 700 10px/18px Roboto, Arial, sans-serif; text-align: center; }
 @media (max-width: 760px) { .fmap-body { grid-template-columns: 1fr; } .fmap-mapw { order: -1; } .fmap-map { height: 48vh; min-height: 300px; } .fmap-list { max-height: none; } } .bdmc-day .bdmc-body .cal-col { padding: 6px 10px 12px; } .bdmc-day .bdmc-body .cal-ev { max-width: 640px; align-self: center; } .bdmc-day .bdmc-n { align-self: center; }
 #bdmcView { font-weight: 600; color: #1d4ed8; border-color: #1d4ed8; border-radius: 999px; padding: 4px 10px; }
 .bdmp-card { width: min(560px, 100%); max-height: 86vh; display: flex; flex-direction: column; } .bdmp-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
@@ -11543,6 +11546,8 @@ const calIsEst = ev => ev[10] === "e" || ev[21] === "e";
 /** An estimate made at an address with no job (ServiceTitan): no visit and no time, on the day it was made (ev[28] "d";
  *  ev[27] its estimates' ids). The top of its day, not in the hours. */
 const calDayOnly = ev => ev[28] === "d";
+/** An estimate with no job (ServiceTitan, made at an address): opened by its estimates (ev[27]), timed or not. */
+const calLocEst = ev => ev[0] === "st" && !ev[2] && /^[\d,]{1,90}$/.test(String(ev[27] || ""));
 const CAL_LOCEST_API = 353;   // the Google script that sends them (and opens one as its page)
 /** A ServiceTitan job with no job tags (Repeat Client, Google Client…): not an estimate, an event or time off. */
 const calNoTag = ev => ev[0] === "st" && ev[10] !== "n" && !calIsEst(ev) && Array.isArray(ev[17]) && !ev[17].length;
@@ -11906,7 +11911,7 @@ async function calJobOpen(ev, fresh) {
   if (calJob.back && !(ev && ev[10] === "e" && String(ev[2] || "") === calJob.back.job) && !(ev && calJob.back.ev && ev[2] === calJob.back.ev[2])) calJob.back = null;   // (opened something else)
   if (!ev || ev[10] === "n") return;
   if (apiLevel && apiLevel < CAL_JOB_API) { toast("To open jobs here: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
-  const loc = calDayOnly(ev) && /^[\d,]{1,90}$/.test(String(ev[27] || ""));   // an estimate with no job: opened by its estimates
+  const loc = calLocEst(ev);   // an estimate with no job: opened by its estimates
   if (loc && apiLevel && apiLevel < CAL_LOCEST_API) { toast("To open it here: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
   const sys = ev[0], kind = ev[10] === "e" ? "e" : "j", id = sys === "hc" ? ev[1] : loc ? String(ev[27]).split(",")[0] : ev[2];
   if (!id) return;
@@ -13861,7 +13866,7 @@ function calOpenClient(ev) {
 }
 /** The visit in its CRM: ServiceTitan's job, Housecall Pro's job or estimate. */
 const calCrmUrl = ev => (ev[10] === "n" ? "" : ev[0] === "hc" ? findHcUrl(ev[10] === "e" ? "estimates" : "jobs", (ev[10] === "e" && ev[22]) || ev[1]) : ev[2] ? titanJobUrl(ev[2])
-  : calDayOnly(ev) && ev[27] ? titanHref(`estimate/${String(ev[27]).split(",")[0]}`) : "");
+  : calLocEst(ev) ? titanHref(`estimate/${String(ev[27]).split(",")[0]}`) : "");
 /** A visit tapped: what it is, when, who, where; the client in the Hub, or it in its CRM. */
 function calPop(d, ev) {
   const old = $("calPop"); if (old) old.remove();
@@ -13888,7 +13893,7 @@ function calTap(d, ev) {
   // a tap or click: the job (or estimate) opens here at once, on a phone too (its CRM: the button up top; the client: its
   // name on the page); a break or time off: its card
   if (!titanCal.bulk) return ev[10] !== "n" && (!apiLevel || apiLevel >= CAL_JOB_API) ? calJobOpen(ev) : calPop(d, ev);
-  if (ev[10] === "n" || calDayOnly(ev)) return;   // (not a job, or an estimate with no visit: no one to assign)
+  if (ev[10] === "n" || calDayOnly(ev) || calLocEst(ev)) return;   // (not a job, or an estimate with no visit: no one to assign)
   const k = calKey(ev);
   if (titanCal.pick.has(k)) titanCal.pick.delete(k); else titanCal.pick.add(k);
   renderTitan();
@@ -14051,7 +14056,7 @@ function renderTitanCal(box) {
   const all = (d ? d.ev || [] : []).filter(ev => (titanCal.breaks || ev[10] !== "n") && (!dept || evDepts(ev).includes(dept))), techs = [...new Set(all.flatMap(calTechs))].filter(techOk).sort(calOrd(d));   // meals and time off: only when asked (⚙)
   for (const t of [...titanCal.who]) if (!techs.includes(t)) titanCal.who.delete(t);
   const who = titanCal.who;   // the people picked (none: all)
-  const isOpen = ev => ev[10] !== "n" && !calDayOnly(ev) && !calTechs(ev).length;   // a visit no technician is on (planned ones count as they're planned)
+  const isOpen = ev => ev[10] !== "n" && !calDayOnly(ev) && !calLocEst(ev) && !calTechs(ev).length;   // a visit no technician is on (planned ones count as they're planned)
   const inView = ev => (titanCal.view === "month" ? calDayOf(ev[4]).slice(0, 7) === (r.month || "").slice(0, 7) : calDayOf(ev[4]) >= r.from && calDayOf(ev[4]) <= r.to);
   const nOpen = all.filter(ev => isOpen(ev) && inView(ev)).length;
   if (titanCal.open && !nOpen) titanCal.open = false;
@@ -16959,7 +16964,7 @@ noteSupplies(store.get(K_SUP));
 const FMAP_API = 358, FMAP_EVERY = 120e3, FMAP_NEAR_M = 200, FMAP_GRACE = 15;
 const FMAP_LEAFLET = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/";
 const fmap = { data: null, busy: false, err: "", f: "all", sel: "", follow: "", map: null, layer: null, fitted: false, timer: 0, lib: null, libErr: false };
-const FMAP_FOLLOW_EVERY = 60e3, FMAP_SWAP_API = 360, FMAP_CREW_API = 360;
+const FMAP_FOLLOW_EVERY = 60e3, FMAP_SWAP_API = 360, FMAP_CREW_API = 360, FMAP_DAY_API = 362;
 const FMAP_K = { late: ["Late", "#E24B4A"], on: ["On site", "#1D9E75"], drv: ["Driving", "#378ADD"], park: ["Parked", "#64748b"], shop: ["At the shop", "#9aa0a6"], off: ["Offline", "#BA7517"] };
 const fmapCan = () => canSee("trucks") && (!apiLevel || apiLevel >= FMAP_API);
 /** A truck's own colour (its card's), else slate; and the text that reads on it. */
@@ -16980,9 +16985,20 @@ function fmapLib() {
 async function fmapLoad(fresh) {
   if (fmap.busy || !session) return;
   fmap.busy = true; renderFmap();
-  try { const d = await api("fleetMap", fresh ? { fresh: true } : {}, 120000); if (d && d.ok) { fmap.data = d; fmap.err = ""; } else fmap.err = (d && d.error) || "error"; }
+  const day = fmap.day || "";
+  try { const d = await api("fleetMap", Object.assign(fresh ? { fresh: true } : {}, day ? { day } : {}), 120000);
+    if ((fmap.day || "") !== day) { fmap.busy = false; return fmapLoad(); }   // (another day picked meanwhile)
+    if (d && d.ok) { fmap.data = fmapPeople(d); fmap.err = ""; } else fmap.err = (d && d.error) || "error"; }
   catch (e) { fmap.err = errText(e, "Couldn't read where the trucks are"); }
   fmap.busy = false; renderFmap();
+}
+/** Who's in each truck that day (as the server): the usual drivers, the day's swaps put in. */
+function fmapPeople(d) {
+  if (!d || !d.usual) return d;
+  const person = Object.assign({}, d.usual), crew = {}, swap = d.swap || {}, ps = x => (x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []);
+  Object.keys(swap).forEach(tid => ps(swap[tid]).forEach(p => Object.keys(person).forEach(q => { if (q !== tid && !swap[q] && fmapHit(person[q], p)) delete person[q]; })));
+  Object.keys(swap).forEach(tid => { const l = ps(swap[tid]); crew[tid] = l; if (l.length) person[tid] = l.join(", "); else delete person[tid]; });
+  return Object.assign(d, { person, crew });
 }
 const fmapM = (a, b, c, d) => { const r = x => x * Math.PI / 180, R = 6371000, dl = r(c - a), dn = r(d - b);
   const q = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(q)); };
@@ -16993,7 +17009,27 @@ const fmapT = hm => { const m = fmapMin(hm); if (!isFinite(m)) return ""; const 
 const fmapMi = m => (m < 160 ? `${Math.round(m)} m` : `${(m / 1609.34).toFixed(m < 16093 ? 1 : 0)} mi`);
 const fmapAgo = iso => { const ms = Date.now() - Date.parse(iso || ""); if (!isFinite(ms) || ms < 0) return ""; const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} m` : `${Math.floor(m / 1440)} d`; };
 /** A truck now: { k (late / on / drv / park / shop / off), pos, person, ap (the visit it's about), dist (m), head, sub }. */
+/** A day gone by: the truck's stops that day against the visits of who was in it — every visit stopped at (within
+ *  200 m): Visited all; one not: Missed a visit; none: No visits; no stops: No GPS. pos: its last stop. */
+function fmapStateDay(t, d) {
+  const st = ((d && d.stops) || {})[t.id] || [], person = d && d.person ? d.person[t.id] || "" : t.driver || "";
+  const crew = d && d.crew && Array.isArray(d.crew[t.id]) ? d.crew[t.id] : person ? [person] : [];
+  const mine = ((d && d.appts) || []).filter(a => (a.who || []).some(w => crew.some(p => fmapHit(w, p)))).sort((a, b) => fmapMin(a.time) - fmapMin(b.time));
+  const last = st[st.length - 1], pos = last ? { lat: last[2], lng: last[3], drive: "Parked", since: "", at: new Date(last[1]).toISOString(), online: 1 } : null;
+  const hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const res = mine.map(a => { const hit = a.lat == null ? null : st.find(x => fmapM(x[2], x[3], a.lat, a.lng) <= FMAP_NEAR_M); return { a, hit }; });
+  const out = { pos, person, mine, stops: st, visits: res };
+  const list = res.map(r => `${r.a.client || "a job"} ${r.hit ? `✓ ${hm(r.hit[0])}–${hm(r.hit[1])}` : "✗"}`).join(" · ");
+  if (!st.length) return Object.assign(out, { k: "off", head: "No GPS that day", sub: list });
+  const miss = res.filter(r => !r.hit && r.a.lat != null);
+  if (!mine.length) return Object.assign(out, { k: "park", head: `No visits · ${st.length} stop${st.length === 1 ? "" : "s"}`, sub: last ? `last: ${String(last[4] || "").split(",")[0] || "a stop"} at ${hm(last[0])}` : "" });
+  if (miss.length) return Object.assign(out, { k: "late", ap: miss[0].a, head: `Missed ${miss.length} of ${mine.length}: ${miss.map(r => r.a.client || "a job").join(", ")}`, sub: list });
+  return Object.assign(out, { k: "on", ap: res[0] && res[0].a, head: `Visited all ${mine.length}`, sub: list });
+}
+const FMAP_KP = { late: ["Missed a visit", "#E24B4A"], on: ["Visited all", "#1D9E75"], park: ["No visits", "#64748b"], off: ["No GPS", "#BA7517"] };
+const fmapK = k => ((fmap.data && fmap.data.past ? FMAP_KP : FMAP_K)[k] || FMAP_K[k] || ["", "#64748b"]);
 function fmapState(t, d, nowMin) {
+  if (d && d.past) return fmapStateDay(t, d);
   const lv = ((d && d.live) || []).find(x => String(x[0]) === String(t.id)), g = t.gps || {};
   const pos = lv ? { lat: lv[1], lng: lv[2], drive: lv[3], since: lv[4], at: lv[5], online: lv[6] }
     : g.lat != null && g.lng != null ? { lat: g.lat, lng: g.lng, drive: g.status, since: g.since, at: g.at, online: g.offline ? 0 : 1 } : null;
@@ -17037,9 +17073,24 @@ function fmapFollow(id) {
 }
 /** Who's in a truck today (a tech sent in another truck): for today, everyone's map. person: null back to its usual driver. */
 async function fmapSwap(tid, people) {
-  try { const d = await api("fleetSwap", { truck: tid, people }, 120000); if (d && d.ok) { fmap.data = d; toast(people === null ? "Back to its usual driver" : people.length ? `${people.join(" + ")} in it today` : "Nobody in it today"); } else toast(titanErr(d)); }
-  catch (e) { toast(errText(e, "Couldn't save it")); }
-  renderFmap();
+  const d = fmap.data, day = fmap.day || "";
+  if (!d) return;
+  // on screen at once (the server only saves it: nothing is read again), then its answer
+  const was = JSON.parse(JSON.stringify(d.swap || {})), next = JSON.parse(JSON.stringify(was));
+  const psOf = x => (x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []);
+  if (people === null) delete next[tid];
+  else {
+    Object.keys(next).forEach(o => { if (o === tid) return; const all = psOf(next[o]), l = all.filter(q => !people.some(p => fmapHit(q, p)));
+      if (l.length !== all.length) { if (l.length) next[o] = Object.assign({}, next[o], { ps: l, p: l[0] }); else delete next[o]; } });
+    next[tid] = { ps: people, p: people[0] || "", by: (session && session.name) || "", at: new Date().toISOString() };
+  }
+  d.swap = next; fmapPeople(d); renderFmap();
+  toast(people === null ? "Back to its usual driver" : people.length ? `${people.join(" + ")} in it ${day ? "that day" : "today"}` : `Nobody in it ${day ? "that day" : "today"}`);
+  try {
+    const r = await api("fleetSwap", Object.assign({ truck: tid, people }, day ? { day } : {}), 60000);
+    if (r && r.ok) { if (fmap.data === d) { d.swap = r.swap || {}; fmapPeople(d); renderFmap(); } }
+    else throw r;
+  } catch (e) { if (fmap.data === d) { d.swap = was; fmapPeople(d); renderFmap(); } toast(`Not saved: ${errText(e, "try again")}`); }
 }
 function fmapShowList() { const l = $("fmapList"); if (l) l.scrollTop = 0; }
 function renderFmap() {
@@ -17048,19 +17099,29 @@ function renderFmap() {
   const d = fmap.data, now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
   if (!d && !fmap.busy && !fmap.err && !fmap.pend) { fmap.pend = true; setTimeout(() => { fmap.pend = false; fmapLoad(); }, 0); }   // (once, however often it's drawn first)
   clearTimeout(fmap.timer);
-  fmap.timer = setTimeout(() => { if (view.tab === "map" && !document.hidden) fmapLoad(); }, fmap.follow ? FMAP_FOLLOW_EVERY : FMAP_EVERY);   // (following a truck: every minute)
+  if (!fmap.day) fmap.timer = setTimeout(() => { if (view.tab === "map" && !document.hidden && !fmap.day) fmapLoad(); }, fmap.follow ? FMAP_FOLLOW_EVERY : FMAP_EVERY);   // (following a truck: every minute; a day gone by: not read again)
   const list = trucks.map(t => Object.assign({ t }, fmapState(t, d, nowMin)));
   const n = k => list.filter(x => x.k === k).length;
+  const today = lbToday(), day = fmap.day || today, past = !!(d && d.past), dayOk = !apiLevel || apiLevel >= FMAP_DAY_API;
+  const goDay = x => { if (!x || x > today) x = today; if (x < lbAddDays(today, -62)) x = lbAddDays(today, -62); fmap.day = x === today ? "" : x; fmap.data = null; fmap.err = ""; fmap.fitted = false; fmap.zoomed = false; fmap.f = "all"; fmapLoad(); };
+  const pickD = h("input", { type: "date", class: "cal-dpick", id: "fmapDay", value: day, max: today, min: lbAddDays(today, -62), tabindex: "-1", "aria-hidden": "true", onchange: e => goDay(e.target.value) });
+  const dateEl = dayOk ? h("span", { class: "fmap-date" },
+    h("button", { class: "cal-today", type: "button", id: "fmapToday", disabled: !fmap.day, onclick: () => goDay(today) }, "Today"),
+    h("button", { class: "cal-arrow", type: "button", "aria-label": "The day before", onclick: () => goDay(lbAddDays(day, -1)) }, "‹"),
+    h("button", { class: "cal-arrow", type: "button", "aria-label": "The day after", disabled: !fmap.day, onclick: () => goDay(lbAddDays(day, 1)) }, "›"),
+    h("span", { class: "cal-lwrap" }, h("button", { class: "cal-label", type: "button", id: "fmapDayLabel", title: "Pick a day", onclick: () => { try { pickD.showPicker(); } catch (e) { pickD.focus(); pickD.click(); } } },
+      fmap.day ? lbDayText(day) : "Live", h("i", { class: "cal-caret", text: "▾" })), pickD)) : null;
   const chip = (k, txt, c) => h("button", { type: "button", class: "cal-open fmap-f" + (fmap.f === k ? " on" : ""), "data-k": k, id: `fmapF-${k}`, "aria-pressed": String(fmap.f === k),
     onclick: () => { fmap.f = fmap.f === k && k !== "all" ? "all" : k; renderFmap(); } }, txt, h("i", { class: "cal-opn", style: c && fmap.f !== k ? `background:${c}` : null, text: String(k === "all" ? list.length : n(k)) }));
   $("fmapBar").replaceChildren(h("section", { class: "dash-card titan-card cal-top fmap-bar" }, h("div", { class: "cal-tools cal-one" },
-    chip("all", "All", "#1d4ed8"), ...["on", "late", "drv", "shop", "park", "off"].map(k => chip(k, FMAP_K[k][0], FMAP_K[k][1])),
+    dateEl, chip("all", "All", "#1d4ed8"), ...(past ? ["on", "late", "park", "off"] : ["on", "late", "drv", "shop", "park", "off"]).map(k => chip(k, fmapK(k)[0], fmapK(k)[1])),
     // a truck to follow (a tech sent in another truck: pick it, the map stays on it)
     h("label", { class: "cal-pick fmap-follow" + (fmap.follow ? " on" : "") }, h("select", { id: "fmapTruck", "aria-label": "Follow a truck", onchange: e => fmapFollow(e.target.value) },
       [["", fmap.follow ? "Stop following" : "Follow a truck…"]].concat(list.slice().sort((a, b) => fmapName(a).localeCompare(fmapName(b))).map(x => [String(x.t.id), fmapName(x)]))
         .map(([v, t]) => h("option", { value: v, text: t, selected: v === fmap.follow })))),
     (() => { const fx = fmap.follow && list.find(x => String(x.t.id) === fmap.follow); return fx && (!apiLevel || apiLevel >= FMAP_CREW_API) ? fmapCrewEl(fx, "fmapCrewBar") : null; })(),
-    h("span", { class: "cal-right" }, h("span", { class: "meta", id: "fmapAt", text: fmap.busy ? "Reading…" : d ? `Live · ${fmtTime(new Date(d.at))}` : "" }),
+    fmapTechsEl(list),
+    h("span", { class: "cal-right" }, h("span", { class: "meta", id: "fmapAt", text: fmap.busy ? "Reading…" : d ? (past ? "Where they stopped that day" : `Live · ${fmtTime(new Date(d.at))}`) : "" }),
       h("button", { class: "cal-icon", type: "button", id: "fmapRead", title: "Read again", "aria-label": "Read again", disabled: fmap.busy, onclick: () => fmapLoad(true) }, fmap.busy ? "…" : "↻")))));
   // the list: by unit, the late first
   const order = ["late", "on", "drv", "park", "shop", "off"], shown = list.filter(x => fmap.f === "all" || x.k === fmap.f);
@@ -17071,14 +17132,14 @@ function renderFmap() {
   const rows = Object.keys(groups).sort((a, b) => gOrd(a) - gOrd(b) || a.localeCompare(b)).flatMap(g => [h("div", { class: "fmap-g" }, h("span", { text: g }), h("span", { text: String(groups[g].length) }))]
     .concat(groups[g].sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k) || label(a.t).localeCompare(label(b.t))).map(x => {
       const id = String(x.t.id), on = fmap.sel === id, ap = x.ap, sw = d && d.swap && d.swap[id];
-      return h("div", { role: "button", tabindex: "0", class: `fmap-t k-${x.k}` + (on ? " sel" : ""), "data-id": id, style: `--c:${FMAP_K[x.k][1]}`, "aria-pressed": String(on),
+      return h("div", { role: "button", tabindex: "0", class: `fmap-t k-${x.k}` + (on ? " sel" : ""), "data-id": id, style: `--c:${fmapK(x.k)[1]}`, "aria-pressed": String(on),
           onclick: e => { if (!e.target.closest("select, a, details")) pick(id); }, onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); pick(id); } } },
         h("b", null, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }), ...fmapNameEl(x)),
         h("span", { class: "fmap-s", text: x.head }), x.sub ? h("small", { class: "meta", text: x.sub }) : null,
         on && ap && ap.job ? h("a", { class: "fmap-job", href: titanJobUrl(ap.job), target: titanTarget(), rel: "noopener noreferrer", onclick: e => e.stopPropagation(), text: `Job #${ap.n || ap.job} · ${ap.addr || ""} ↗` }) : null,
-        on && x.mine.length > 1 ? h("small", { class: "meta fmap-day", text: `Today: ${x.mine.map(a => `${fmapT(a.time)} ${a.client || ""}`.trim()).join(" · ")}` }) : null,
-        sw && !on ? h("small", { class: "fmap-swapped", text: fmapPs(sw).length ? `${fmapPs(sw).join(" + ")} in it today (usually ${x.t.driver || "no one"})` : "Nobody in it today" }) : null,
-        fmapMoved(x.t) ? h("small", { class: "fmap-swapped", text: `${x.t.driver} is in ${fmapMoved(x.t)} today` }) : null,
+        on && x.mine.length > 1 && !past ? h("small", { class: "meta fmap-day", text: `Today: ${x.mine.map(a => `${fmapT(a.time)} ${a.client || ""}`.trim()).join(" · ")}` }) : null,
+        sw && !on ? h("small", { class: "fmap-swapped", text: fmapPs(sw).length ? `${fmapPs(sw).join(" + ")} in it ${past ? "that day" : "today"} (usually ${x.t.driver || "no one"})` : `Nobody in it ${past ? "that day" : "today"}` }) : null,
+        fmapMoved(x.t) ? h("small", { class: "fmap-swapped", text: `${x.t.driver} is in ${fmapMoved(x.t)} ${past ? "that day" : "today"}` }) : null,
         on && (!apiLevel || apiLevel >= FMAP_SWAP_API) ? fmapCrewEl(x, "fmapCrewRow") : null);
     })));
   $("fmapList").replaceChildren(...(fmap.err && !d ? [h("p", { class: "dlg-err", text: fmap.err })] : []),
@@ -17086,6 +17147,19 @@ function renderFmap() {
   const note = $("fmapNote"), notes = [d && d.liveErr ? "One Step GPS didn't answer just now: spots from its last sync." : "", ...((d && d.note) || [])].filter(Boolean);
   note.hidden = !notes.length; note.textContent = notes.join(" ");
   fmapDraw(list);
+}
+/** "Techs ▾": every tech that day (on the schedule, a truck's driver, picked for a truck) with the truck he's in; one
+ *  picked: that truck followed. */
+function fmapTechsEl(list) {
+  const d = fmap.data;
+  if (!d) return null;
+  const names = [...new Set([].concat(...((d.appts || []).map(a => a.who || [])), Object.values(d.usual || {}), ...Object.values(d.crew || {}), trucks.map(t => t.driver || "")).map(n => String(n).trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+  const truckOf = n => list.find(x => { const c = d.crew && d.crew[x.t.id] ? d.crew[x.t.id] : d.person && d.person[x.t.id] ? [d.person[x.t.id]] : []; return c.some(p => fmapHit(p, n)); });
+  const sched = new Set([].concat(...((d.appts || []).map(a => a.who || []))));
+  const opts = names.map(n => { const x = truckOf(n); return [x ? String(x.t.id) : `none:${n}`, `${n} — ${x ? [x.t.unit, x.t.plate].filter(Boolean).join(" · ") : "no truck"}${sched.has(n) ? "" : " (no visits)"}`]; });
+  return h("label", { class: "cal-pick fmap-techs" }, h("select", { id: "fmapTech", "aria-label": "Techs and their trucks", onchange: e => { const v = e.target.value; e.target.value = ""; if (v && !v.startsWith("none:")) fmapFollow(v); else if (v) toast(`${v.slice(5)} isn't in a truck ${fmap.day ? "that day" : "today"}`); } },
+    [["", `Techs (${names.length}) ▾`]].concat(opts).map(([v, t]) => h("option", { value: v, text: t }))));
 }
 /** "Techs in it today ▾": tick one or more (its usual driver ticked first; everyone on today's schedule; every truck's
  *  driver), Save; Nobody (parked); Back to its usual driver. For today only, for everyone. */
@@ -17095,16 +17169,16 @@ function fmapCrewEl(x, id) {
   const names = [...new Set([usual].concat([...sched].sort((a, b) => a.localeCompare(b)), trucks.map(t => t.driver || "").sort((a, b) => a.localeCompare(b))).map(n => String(n).trim()).filter(Boolean))];
   const picked = new Set(cur);
   const box = h("details", { class: "fmap-crew", id, onclick: e => e.stopPropagation(), ontoggle: e => { fmap.crewOpen = e.target.open ? id : ""; } },
-    h("summary", { class: "cal-open" + (sw ? " on" : ""), title: "Who's in this truck today" }, `Techs today: ${cur.join(" + ") || "nobody"}`, h("i", { class: "cal-caret", text: " ▾" })),
+    h("summary", { class: "cal-open" + (sw ? " on" : ""), title: "Who's in this truck that day" }, `${fmap.day ? "Techs that day" : "Techs today"}: ${cur.join(" + ") || "nobody"}`, h("i", { class: "cal-caret", text: " ▾" })),
     h("div", { class: "fmap-crew-box" },
-      h("p", { class: "meta", text: "Tick who's in this truck today (driver and helpers). For today only." }),
+      h("p", { class: "meta", text: fmap.day ? `Tick who was in this truck on ${lbDayText(fmap.day)} (driver and helpers).` : "Tick who's in this truck today (driver and helpers). For today only." }),
       h("div", { class: "fmap-crew-list" }, names.map(n => h("label", { class: "check" }, h("input", { type: "checkbox", value: n, checked: picked.has(n), onchange: e => { if (e.target.checked) picked.add(n); else picked.delete(n); } }),
         h("span", { text: n }), n === usual ? h("small", { class: "meta", text: " usual" }) : sched.has(n) ? h("small", { class: "meta", text: " on today" }) : null))),
       h("div", { class: "fmap-crew-btns" },
         h("button", { class: "btn small primary", type: "button", id: `${id}Save`, onclick: () => { fmap.crewOpen = ""; fmapSwap(String(x.t.id), [...picked].filter(n => names.includes(n))); } }, "Save"),
         h("button", { class: "btn small", type: "button", onclick: () => { fmap.crewOpen = ""; fmapSwap(String(x.t.id), []); } }, "Nobody (parked)"),
         sw ? h("button", { class: "btn small", type: "button", onclick: () => { fmap.crewOpen = ""; fmapSwap(String(x.t.id), null); } }, `Back to ${usual || "its usual driver"}`) : null),
-      sw ? h("small", { class: "meta", text: `Set by ${sw.by || "someone"} · today only` }) : null));
+      sw ? h("small", { class: "meta", text: `Set by ${sw.by || "someone"} · ${fmap.day ? "that day only" : "today only"}` }) : null));
   if (fmap.crewOpen === id) box.open = true;
   return box;
 }
@@ -17127,11 +17201,12 @@ function fmapDraw(list) {
   fmap.layer.clearLayers();
   const d = fmap.data, pts = [], seenAp = new Set();
   const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  // today's visits: a small house each (red: the late truck's)
-  const lateAp = new Set(list.filter(x => x.k === "late" && x.ap).map(x => x.ap.id));
+  // the day's visits: a small house each (red: the late truck's; a day gone by: green visited, red missed)
+  const lateAp = new Set(d && d.past ? list.flatMap(x => (x.visits || []).filter(r => !r.hit).map(r => r.a.id)) : list.filter(x => x.k === "late" && x.ap).map(x => x.ap.id));
+  const doneAp = new Set(d && d.past ? list.flatMap(x => (x.visits || []).filter(r => r.hit).map(r => r.a.id)) : []);
   ((d && d.appts) || []).forEach(a => {
     if (a.lat == null || a.lng == null || seenAp.has(a.id)) return; seenAp.add(a.id);
-    const m = L.marker([a.lat, a.lng], { icon: L.divIcon({ className: "fmap-ap" + (lateAp.has(a.id) ? " late" : ""), html: "⌂", iconSize: [20, 20] }), title: `${a.client} · ${fmapT(a.time)}` });
+    const m = L.marker([a.lat, a.lng], { icon: L.divIcon({ className: "fmap-ap" + (lateAp.has(a.id) ? " late" : doneAp.has(a.id) ? " done" : ""), html: "⌂", iconSize: [20, 20] }), title: `${a.client} · ${fmapT(a.time)}` });
     m.bindPopup(`<b>${esc(a.client)}</b><br>${esc(fmapT(a.time))}${a.end ? "–" + esc(fmapT(a.end)) : ""} · ${esc((a.who || []).join(", ") || "no one yet")}<br>${esc(a.addr)}${a.job ? `<br><a href="${esc(titanJobUrl(a.job))}" target="_blank" rel="noopener noreferrer">Job #${esc(a.n || a.job)} ↗</a>` : ""}`);
     fmap.layer.addLayer(m);
   });
@@ -17139,11 +17214,17 @@ function fmapDraw(list) {
   list.forEach(x => {
     if (!x.pos) return;
     if (fmap.f !== "all" && x.k !== fmap.f) return;
-    const c = FMAP_K[x.k][1], ini = String((fmapSw(x.t.id) || {}).p || x.t.driver || x.person || x.t.unit || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
-    if (x.ap && x.ap.lat != null && (x.k === "late" || x.k === "drv")) fmap.layer.addLayer(L.polyline([[x.pos.lat, x.pos.lng], [x.ap.lat, x.ap.lng]], { color: c, weight: 2, dashArray: "6 5" }));
+    const c = fmapK(x.k)[1], ini = String((fmapSw(x.t.id) || {}).p || x.t.driver || x.person || x.t.unit || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+    if (!(d && d.past) && x.ap && x.ap.lat != null && (x.k === "late" || x.k === "drv")) fmap.layer.addLayer(L.polyline([[x.pos.lat, x.pos.lng], [x.ap.lat, x.ap.lng]], { color: c, weight: 2, dashArray: "6 5" }));
+    if (d && d.past && x.stops && x.stops.length) {   // its route that day: its stops in order, a dot each (the time and street)
+      const tcol = fmapTc(x.t), hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+      if (x.stops.length > 1) fmap.layer.addLayer(L.polyline(x.stops.map(s2 => [s2[2], s2[3]]), { color: tcol, weight: 3, opacity: 0.7 }));
+      x.stops.slice(0, -1).forEach(s2 => fmap.layer.addLayer(L.marker([s2[2], s2[3]], { icon: L.divIcon({ className: "fmap-stop", html: `<i style="background:${tcol}"></i>`, iconSize: [12, 12] }), title: `${hm(s2[0])}–${hm(s2[1])}` })
+        .bindPopup(`<b>${esc(fmapName(x))}</b><br>${esc(hm(s2[0]))}–${esc(hm(s2[1]))}${s2[4] ? "<br>" + esc(s2[4]) : ""}`)));
+    }
     // the truck's own colour (as its card), its status as the ring and the small dot
     const tc = fmapTc(x.t);
-    const m = L.marker([x.pos.lat, x.pos.lng], { icon: L.divIcon({ className: `fmap-pin k-${x.k}` + (fmap.sel === String(x.t.id) ? " sel" : ""), html: `<span style="background:${tc};color:${fmapInk(tc)};--sc:${c}">${esc(ini)}<i></i></span>`, iconSize: [32, 32] }), title: `${label(x.t)} · ${FMAP_K[x.k][0]}`, zIndexOffset: x.k === "late" ? 500 : 0 });
+    const m = L.marker([x.pos.lat, x.pos.lng], { icon: L.divIcon({ className: `fmap-pin k-${x.k}` + (fmap.sel === String(x.t.id) ? " sel" : ""), html: `<span style="background:${tc};color:${fmapInk(tc)};--sc:${c}">${esc(ini)}<i></i></span>`, iconSize: [32, 32] }), title: `${label(x.t)} · ${fmapK(x.k)[0]}`, zIndexOffset: x.k === "late" ? 500 : 0 });
     m.bindPopup(`<b>${esc(fmapName(x))}</b><br><span style="color:${c};font-weight:600">${esc(x.head)}</span>${x.sub ? "<br>" + esc(x.sub) : ""}${x.ap && x.ap.job ? `<br><a href="${esc(titanJobUrl(x.ap.job))}" target="_blank" rel="noopener noreferrer">Job #${esc(x.ap.n || x.ap.job)} ↗</a>` : ""}`);
     m.on("click", () => { fmap.sel = String(x.t.id); renderFmap(); });
     fmap.layer.addLayer(m);
@@ -34968,7 +35049,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 693;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 694;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
