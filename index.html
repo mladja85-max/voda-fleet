@@ -3547,9 +3547,10 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-fol-box { position: absolute; z-index: 1200; top: calc(100% + 4px); left: 0; width: min(560px, 92vw); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px 12px; display: grid; gap: 8px; }
 .fmap-fol-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .fmap-fol-col { display: grid; align-content: start; gap: 1px; max-height: 52vh; overflow: auto; }
 .fmap-fol-col h4 { margin: 0 0 4px; font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); position: sticky; top: 0; background: var(--surface); padding: 2px 0; }
-.fmap-fol-i { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; text-align: left; border: 0; background: none; padding: 5px 6px; border-radius: 6px; font: inherit; font-size: .86rem; cursor: pointer; color: inherit; }
+.fmap-fol-i { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: nowrap; min-width: 0; text-align: left; border: 0; background: none; padding: 5px 6px; border-radius: 6px; font: inherit; font-size: .86rem; cursor: pointer; color: inherit; }
 .fmap-fol-i:hover { background: var(--surface-2); } .fmap-fol-i.on { background: #e8efff; color: #1d4ed8; font-weight: 600; } .fmap-fol-i.none { opacity: .6; } .fmap-fol-i small { font-size: .74rem; }
 .fmap-fol-i .fmap-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.fmap-fol-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .fmap-fol-tag { flex: none; margin-left: auto; padding-left: 8px; } b.fmap-fol-tag { font-weight: 600; color: var(--muted); font-size: .8rem; } #fmapFolTechs .fmap-fol-n { flex: none; } #fmapFolTechs .fmap-fol-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 560px) { .fmap-fol-cols { grid-template-columns: 1fr; } .fmap-fol-col { max-height: 32vh; } }
 .fmap-crew { position: relative; } .fmap-crew > summary { list-style: none; } .fmap-crew > summary::-webkit-details-marker { display: none; }
 .fmap-t .fmap-crew { margin-top: 6px; } .fmap-t .fmap-crew > summary { font-size: .78rem; min-height: 26px; }
@@ -17297,12 +17298,14 @@ function fmapFollowEl(list) {
   const close = () => { fmap.folOpen = false; const el = document.getElementById("fmapFol"); if (el) el.open = false; };
   const go = (id, who) => { close(); fmap.folWho = who || ""; fmapFollow(id); };
   const trucksCol = list.slice().sort((a, b) => fmapName(a).localeCompare(fmapName(b), "en", { numeric: true })).map(x => h("button", { type: "button", class: "fmap-fol-i" + (String(x.t.id) === fmap.follow && !fmap.folWho ? " on" : ""), "data-id": x.t.id,
-    onclick: () => go(String(x.t.id), "") }, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }), h("span", { text: fmapName(x) })));
+    title: fmapName(x), onclick: () => go(String(x.t.id), "") }, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }),
+    // one line: the tech(s) · its tag (whose truck it is is in the Techs column)
+    h("span", { class: "fmap-fol-n", text: fmapWho(x) || "Nobody" }), h("b", { class: "fmap-fol-tag", text: String(x.t.plate || x.t.unit || "").trim() })));
   const techsCol = names.map(n => { const x = truckOf(n);
     return h("button", { type: "button", class: "fmap-fol-i" + (x && String(x.t.id) === fmap.follow && fmap.folWho === n ? " on" : "") + (x ? "" : " none"), "data-tech": n,
-      title: x ? `Follow ${fmapTruck(x.t)}` : `Not in a truck ${fmap.day ? "that day" : "today"}`,
+      title: x ? `${n} · ${fmapTruck(x.t)}${sched.has(n) ? "" : " · no visits"}` : `Not in a truck ${fmap.day ? "that day" : "today"}`,
       onclick: () => { if (x) go(String(x.t.id), n); else toast(`${n} isn't in a truck ${fmap.day ? "that day" : "today"}`); } },
-      h("span", { text: n }), h("small", { class: "meta", text: `${x ? fmapTruck(x.t) : "no truck"}${sched.has(n) ? "" : " · no visits"}` })); });
+      h("span", { class: "fmap-fol-n", text: n }), h("small", { class: "meta fmap-fol-tag", text: `${x ? fmapTruck(x.t) : "no truck"}${sched.has(n) ? "" : " · no visits"}` })); });
   const label = fx ? `Following: ${fmap.folWho ? `${fmap.folWho} · ${fmapTruck(fx.t)}` : fmapName(fx)}` : "Follow a truck or tech…";
   const box = h("details", { class: "fmap-fol" + (fx ? " on" : ""), id: "fmapFol", onclick: e => e.stopPropagation(), ontoggle: e => { fmap.folOpen = e.target.open; if (e.target.open) fmapFolFit(e.target); } },
     h("summary", { class: "cal-open" + (fx ? " on" : ""), title: fx ? label : "Follow a truck, or the truck a tech is in" }, h("span", { class: "fmap-fol-t", text: label }), h("i", { class: "cal-caret", text: " ▾" })),
@@ -35228,7 +35231,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 714;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 715;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
