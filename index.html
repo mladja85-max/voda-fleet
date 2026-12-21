@@ -11894,12 +11894,19 @@ const jpWhen = iso => { const t = new Date(iso); return isNaN(t) ? "" : `${lbDay
 function jpEstOnlyAct(EO, d) {
   const how = (d.options || []).map(o => o.how || ""), rows = [];
   if (EO.made) rows.push([EO.made, EO.madeBy, "Estimate created"]);
-  if (how.some(x => /emailed|viewed|opened/.test(x))) rows.push(["", "", `Estimate sent${how.includes("viewed online") ? " · the client viewed it" : how.includes("opened email") ? " · the client opened the email, didn't click" : ""}`]);
+  // emailed, opened, clicked: when (as the Hub saw it, within about 10 minutes; or the report's own time); one from
+  // before the Hub kept times says so
+  const opts = d.options || [], first = k => opts.map(o => o[k] || "").filter(Boolean).sort()[0] || "";
+  const mailed = opts.some(o => o.mail || /emailed|opened|viewed/.test(o.how || "")), opened = opts.some(o => o.opened || /opened email|viewed online/.test(o.how || "")), viewed = opts.some(o => o.viewed || o.how === "viewed online");
+  const before = d.whoSince ? ` (before ${lbDayText(d.whoSince)}, when the Hub started keeping these times)` : "";
+  if (mailed) rows.push([first("mailAt"), "", `Emailed to the client${first("mailAt") ? "" : before}`, 1]);
+  if (opened) rows.push([first("openAt"), "", `The client opened the email${first("openAt") ? "" : before}`, 2]);
+  if (viewed) rows.push([first("viewAt"), "", `The client clicked the link and viewed the estimate${first("viewAt") ? "" : before}`, 3]);
   if (EO.follow) rows.push([EO.follow, "", "Follow up on"]);
   if (EO.sold) rows.push([EO.sold, EO.soldBy, "Estimate sold"]);
   if (EO.job && EO.job.made) rows.push([EO.job.made, "", `Job #${EO.job.num} made from it`]);
   // newest first; sent (no day known): just after it was made
-  const made = EO.made || "", key2 = r => r[0] || (made ? made + "~" : "");
+  const made = EO.made || "", key2 = r => r[0] || (made ? `${made}~${r[3] || 0}` : "");
   rows.sort((a, b) => key2(b).localeCompare(key2(a)));
   return h("section", { class: "jp-card", id: "jpAct" }, h("h3", { class: "jp-h", text: `Estimate activity · ${rows.length}` }),
     rows.map(r => h("div", { class: "jp-act" }, h("div", null, r[1] ? h("b", { text: `${r[1]} ` }) : null, r[2]),
@@ -12317,7 +12324,7 @@ function calJobFiles(d, z, V, key) {
   const vDays = v => new Set([v.day, ...(v.days || [])].filter(Boolean));
   const visitOf = f => V.find(v => String(v.job || "") === String(f[7] || "")) || V.find(v => vDays(v).has(f[5])) || null;
   const mine = proj.filter(f => visitOf(f) === z);
-  const whole = !!calJob.allFiles && calJob.allFiles.has(key), every = whole ? proj : mine;
+  const whole = (!!calJob.allFiles && calJob.allFiles.has(key)) || (!!d.estOnly && !d.job && !!d.project), every = whole ? proj : mine;   // (an estimate on a project: all of the project's)
   // Photos / Videos / Documents (and All): by its kind, else its name's ending
   const kindOf = f => f[3] === "img" || (f[3] === "file" && /\.(jpe?g|png|heic|heif|gif|webp|bmp)$/i.test(f[2] || "")) ? "p"
     : f[3] === "vid" || (f[3] === "file" && /\.(mp4|mov|m4v|avi|3gp|webm|mkv)$/i.test(f[2] || "")) ? "v" : "d";
@@ -13577,11 +13584,12 @@ function calJobDraw() {
       title: `Open the invoice in ${z.sys === "hc" ? "Housecall Pro" : "ServiceTitan"}`, text: `#${z.invNum}` });
     const EO = est && d.estOnly ? d.estOnly : null;   // an estimate by itself (made at the address, no visit): its own steps
     const eoHow = EO ? (d.options || []).map(o => o.how || "") : [];
+    const eoAt = k => (d.options || []).map(o => o[k] || "").filter(Boolean).sort()[0] || "";
     const steps = EO ? h("div", { class: "jp-card jp-steps", id: "jpSteps" },
         step("c", "Created", [EO.made ? jpWhen(EO.made) : "", EO.madeBy].filter(Boolean).join("\n"), !!EO.made),
-        step("d", "Sent", eoHow.some(x => /emailed|viewed|opened|sold/.test(x)) ? "sent" : d.estSent === "n" ? "not sent" : "", eoHow.some(x => /emailed|viewed|opened|sold/.test(x)) || d.estSent === "y"),
-        step("e", "Opened", eoHow.some(x => /opened email|viewed online/.test(x)) ? "the email" : "", eoHow.some(x => /opened email|viewed online/.test(x))),
-        step("j", "Clicked", eoHow.includes("viewed online") ? "viewed it" : "", eoHow.includes("viewed online")),
+        step("d", "Sent", eoHow.some(x => /emailed|viewed|opened|sold/.test(x)) ? (eoAt("mailAt") ? jpWhen(eoAt("mailAt")) : "sent") : d.estSent === "n" ? "not sent" : "", eoHow.some(x => /emailed|viewed|opened|sold/.test(x)) || d.estSent === "y"),
+        step("e", "Opened", eoHow.some(x => /opened email|viewed online/.test(x)) ? (eoAt("openAt") ? `the email\n${jpWhen(eoAt("openAt"))}` : "the email") : "", eoHow.some(x => /opened email|viewed online/.test(x))),
+        step("j", "Clicked", eoHow.includes("viewed online") ? (eoAt("viewAt") ? `viewed it\n${jpWhen(eoAt("viewAt"))}` : "viewed it") : "", eoHow.includes("viewed online")),
         step("a", "Sold", EO.sold ? [jpWhen(EO.sold), EO.soldBy ? `by ${EO.soldBy}` : ""].filter(Boolean).join("\n") : "", !!EO.sold, EO.sold ? "paid" : ""))
       : h("div", { class: "jp-card jp-steps", id: "jpSteps" },
       step("c", "Schedule", [z.day ? lbDayText(z.day) : "", z.win].filter(Boolean).join("\n"), !!z.day), step("t", "OMW", z.omw, !!z.omw), step("j", "Start", z.arr, !!z.arr),
@@ -13701,7 +13709,7 @@ function calJobDraw() {
         (d.tags || []).length ? h("div", { class: "ch-tags" }, d.tags.map(t => h("i", { text: t }))) : h("p", { class: "meta", text: "None." })),
       d.camp || ev[26] ? h("div", { class: "jp-info-i", id: "jpCamp" }, h("h3", { class: "jp-h" }, calIco("f"), "Campaign"), h("span", { text: d.camp || ev[26] })) : null,
       h("div", { class: "jp-info-i", id: "jpBu" }, h("h3", { class: "jp-h", text: "Business unit" }), h("span", { text: d.bu || ev[15] || "–" })));
-    const files = d.job && (!est || d.estJob) ? calJobFiles(d, z, V, key) : null;
+    const files = (d.job && (!est || d.estJob)) || (EO && d.project) ? calJobFiles(d, z, V, key) : null;   // (no job of its own, on a project: the project's)
     // the job's visits in order (not the estimate's, not canceled): the first one, and who was on the ones before this one
     const JV = V.filter(x => x.job && !estVisit(x) && !/cancel/i.test(String(x.st || ""))).sort((a, b) => String(a.day || "").localeCompare(String(b.day || ""))),
       zi = JV.findIndex(x => String(x.job) === String(z.job || "")),
@@ -17010,6 +17018,11 @@ const fmapM = (a, b, c, d) => { const r = x => x * Math.PI / 180, R = 6371000, d
   const q = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(q)); };
 const fmapHit = (emp, who) => { const a = String(emp || "").toLowerCase().replace(/\s+/g, " ").trim(), b = String(who || "").toLowerCase().replace(/\s+/g, " ").trim();
   return !!a && !!b && (a === b || (b.length >= 3 && a.startsWith(b)) || (a.length >= 3 && b.startsWith(a))); };
+/** "910 M Street Northwest Apt 810, Washington…" → "910 m st nw" (number, street, its kind and quarter; no unit). */
+const fmapStreet = a => { const W = { street: "st", avenue: "ave", road: "rd", drive: "dr", boulevard: "blvd", place: "pl", court: "ct", lane: "ln", terrace: "ter", parkway: "pkwy", highway: "hwy", circle: "cir",
+  northwest: "nw", northeast: "ne", southwest: "sw", southeast: "se", north: "n", south: "s", east: "e", west: "w" };
+  const first = String(a || "").split(",")[0].toLowerCase().replace(/\b(apt|apartment|unit|suite|ste|#)\b.*$/, "").replace(/#.*$/, "").replace(/[^a-z0-9 ]+/g, " ");
+  const w = first.split(/\s+/).filter(Boolean).map(x => W[x] || x); return /^\d/.test(w[0] || "") && w.length > 1 ? w.join(" ") : ""; };
 const fmapMin = hm => { const x = /^(\d{1,2}):(\d{2})/.exec(hm || ""); return x ? Number(x[1]) * 60 + Number(x[2]) : NaN; };
 const fmapT = hm => { const m = fmapMin(hm); if (!isFinite(m)) return ""; const h = Math.floor(m / 60), mm = m % 60; return `${h % 12 || 12}:${String(mm).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
 const fmapMi = m => (m < 160 ? `${Math.round(m)} m` : `${(m / 1609.34).toFixed(m < 16093 ? 1 : 0)} mi`);
@@ -17047,9 +17060,14 @@ function fmapState(t, d, nowMin) {
   const when = a => (a ? `${fmapT(a.time)}${a.end ? `–${fmapT(a.end)}` : ""}` : "");
   if (!pos) return Object.assign(out, { k: "off", head: "No GPS spot", sub: "" });
   if (!pos.online || (Date.now() - Date.parse(pos.at || "")) / 36e5 > 2) return Object.assign(out, { k: "off", head: "Offline", sub: pos.at ? `last report ${fmapAgo(pos.at)} ago` : "" });
+  const dTo0 = a => (a && a.lat != null ? fmapM(pos.lat, pos.lng, a.lat, a.lng) : NaN);
   const near = mine.filter(a => a.lat != null && a.lng != null).map(a => [a, fmapM(pos.lat, pos.lng, a.lat, a.lng)]).sort((a, b) => a[1] - b[1]);
   const since = pos.since && /park|idl/i.test(pos.drive || "") ? ` · ${fmapAgo(pos.since)}` : "";
-  if (near[0] && near[0][1] <= FMAP_NEAR_M) { const a = near[0][0]; return Object.assign(out, { k: "on", ap: a, dist: near[0][1], head: `On site · ${a.client || "the job"}`, sub: `job ${when(a)}${since ? ` · there${since}` : ""}` }); }
+  // the truck's street address the same as the job's (when the job's map spot is off): on site too
+  const gAddr = g.address && g.lat != null && fmapM(pos.lat, pos.lng, g.lat, g.lng) <= FMAP_NEAR_M ? fmapStreet(g.address) : "";
+  const byAddr = gAddr ? mine.find(a => fmapStreet(a.addr) === gAddr) : null;
+  if (byAddr && !(near[0] && near[0][1] <= FMAP_NEAR_M)) near.unshift([byAddr, isFinite(dTo0(byAddr)) ? dTo0(byAddr) : 0]);
+  if (near[0] && (near[0][1] <= FMAP_NEAR_M || near[0][0] === byAddr)) { const a = near[0][0]; return Object.assign(out, { k: "on", ap: a, dist: near[0][1], head: `On site · ${a.client || "the job"}`, sub: `job ${when(a)}${since ? ` · there${since}` : ""}` }); }
   const cur = mine.find(a => { const w = win(a); return w[0] <= nowMin && nowMin <= w[1]; }), next = mine.find(a => win(a)[0] > nowMin);
   const dTo = a => (a && a.lat != null ? fmapM(pos.lat, pos.lng, a.lat, a.lng) : NaN);
   const atShop = !!(d && d.shop && fmapM(pos.lat, pos.lng, d.shop.lat, d.shop.lng) <= (d.shop.radius || 150));
@@ -35066,7 +35084,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 696;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 697;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 363;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 364;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3926,7 +3926,10 @@ function stopNameHit_(emp, who) {
  * lat, lng, drive ("Driving" / "Idling" / "Parked"), since, last report, 1 online / 0 not]; stops: { truck: [[from ms,
  * to ms, lat, lng, address]] }; usual: { truck id: the person who drives it (as Truck stops has it) }; swap: that day's
  * swaps (who was in which truck); person / crew: usual with the swaps put in; appts: the day's visits not canceled. ---------- */
-const FMAP_KEEP_S = 60, FMAP_GEO = 10, FMAP_DAYS = 62;
+const FMAP_KEEP_S = 60, FMAP_GEO = 40, FMAP_DAYS = 62, FMAP_OFF_M = 300;
+/** Meters between two spots. */
+function fmapM_(a, b, c, d) { const r = function (x) { return x * Math.PI / 180; }, dl = r(c - a), dn = r(d - b);
+  const q = Math.pow(Math.sin(dl / 2), 2) + Math.cos(r(a)) * Math.cos(r(c)) * Math.pow(Math.sin(dn / 2), 2); return 2 * 6371000 * Math.asin(Math.sqrt(q)); }
 function fleetMap_(req) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day || "")) ? String(req.day) : today;
@@ -3956,7 +3959,10 @@ function fleetMap_(req) {
   const budget = { n: FMAP_GEO };
   const appts = (ap.days[day] || []).filter(function (a) { return a && !a.gone; }).map(function (a) {
     let lat = a.lat, lng = a.lng;
-    if (!(isFinite(lat) && isFinite(lng)) && a.addr && budget.n > 0) { budget.n--; try { const g = ghPlace_(a.addr); if (g) { lat = g.lat; lng = g.lng; } } catch (e) { /* no spot */ } }
+    // the address looked up too (kept 6 hours): ServiceTitan's own spot for a location can be off (one brought over
+    // from Housecall Pro, a building's other side); the street address found exactly, 300+ m from it, wins
+    if (a.addr && budget.n > 0) { budget.n--; try { const g = ghPlace_(a.addr);
+      if (g && (!(isFinite(lat) && isFinite(lng)) || (g.exact && fmapM_(lat, lng, g.lat, g.lng) > FMAP_OFF_M))) { lat = g.lat; lng = g.lng; } } catch (e) { /* no spot */ } }
     const m = /^st-(\d+)a/.exec(String(a.id || ""));
     return { id: String(a.id), job: m ? m[1] : "", n: String(a.n || ""), kind: a.kind, client: String(a.client || ""), addr: String(a.addr || ""), who: a.who || [], time: a.time || "", end: a.end || "",
       lat: isFinite(lat) ? Math.round(lat * 1e5) / 1e5 : null, lng: isFinite(lng) ? Math.round(lng * 1e5) / 1e5 : null, st: String(a.st || "") };
@@ -7806,7 +7812,7 @@ function calStLocEst_(estIds, tz) {
   let ppl = {};
   try { ppl = titanPeople_(k, false) || {}; } catch (e) { ppl = {}; }
   const nmOf = function (v) { return v != null ? ppl["u" + v] || ppl[String(v)] || "" : ""; }, sold = titanEstSt_(e0) === "s";
-  const out = { ok: true, sys: "st", id: "", job: "", project: "", num: String(e0.id), jobNum: String(e0.id), day: findDay_(e0.createdOn, tz),
+  const out = { ok: true, sys: "st", id: "", job: "", project: e0.projectId != null && String(e0.projectId) !== "0" ? String(e0.projectId) : "", num: String(e0.id), jobNum: String(e0.id), day: findDay_(e0.createdOn, tz),
     client: cr.error ? "" : stText_(cr.data && cr.data.name).slice(0, 120), custId: cid != null ? String(cid) : "",
     address: lr.error ? "" : fxAddr_(lr.data && lr.data.address), phone: "", email: "", type: "Estimate", summary: stText_(e0.name).slice(0, 600),
     status: "", due: 0, terms: "", visits: [], lines: [], linesErr: "", proj: null, locEst: true, asEst: true, estJob: true, tags: [], notes: [], booked: null };
@@ -7833,6 +7839,7 @@ function calStEstSent_(out, jobId) {
   (out.options || []).forEach(function (o) {
     const w = who[String(o.id)];
     o.how = o.st === "s" ? "sold" : w && w.viewed ? "viewed online" : w && w.opened ? "opened email" : w && w.mail ? "emailed" : k ? "marked sent" : "";
+    if (w) { o.mailAt = w.mailAt || ""; o.openAt = w.openAt || ""; o.viewAt = w.viewAt || ""; o.mail = !!w.mail; o.opened = !!(w.opened || w.viewed); o.viewed = !!w.viewed; }
     o.sent = o.how ? "y" : w && w.mail === false ? "n" : "";
   });
   const live = (out.options || []).filter(function (o) { return o.st !== "d"; }), all = live.length ? live : out.options || [];
@@ -7840,6 +7847,7 @@ function calStEstSent_(out, jobId) {
   out.estSent = yes || k ? "y" : all.length && all.every(function (o) { return o.sent === "n"; }) ? "n" : "";
   out.estHow = yes ? yes.how : k ? "marked sent" : "";
   out.estAt = k && k.at ? String(k.at).slice(0, 10) : "";
+  try { out.whoSince = String(PropertiesService.getScriptProperties().getProperty(EST_WHO_SINCE) || "").slice(0, 10); } catch (e) { out.whoSince = ""; }
 }
 /* ---------- Calendar › a job's page › Activity (ServiceTitan's History, as near as its API has it) ----------
  * Every thing that happened on a job, newest first: [ISO time, who, what, kind] — kind "e" events (booked, assigned,
@@ -14026,11 +14034,33 @@ function estStOpt_(e) {
    minutes; Read all or a new way of reading: from a week before the switch), and keeps what it read on the
    "Estimates ST who" tab (an estimate read before stays as it was read). ---- */
 const EST_WHO_REPORT = "VODA Hub estimates", EST_WHO_SHEET = "Estimates ST who", EST_WHO_LOC = "EST_WHO_REPORT", EST_WHO_AT = "EST_WHO_AT";
-const EST_WHO_EVERY_MS = 5 * 60e3, EST_WHO_MIN_MS = 65e3, EST_WHO_DAYS = 45;
-const EST_WHO_COLS = ["Estimate id", "Created by", "Sold by", "Lead generated by", "Email sent", "Viewed online", "Created on", "Email opened"];
+const EST_WHO_EVERY_MS = 5 * 60e3, EST_WHO_MIN_MS = 65e3, EST_WHO_DAYS = 45, EST_WHO_SINCE = "EST_WHO_SINCE";
+/** The report read every 10 minutes in the day (6 AM–10 PM), so an estimate's emailed / opened / viewed times are kept
+ *  within about 10 minutes (made once, the first time the report is read). */
+function estWhoTimer_() {
+  let C = null;
+  try { C = CacheService.getScriptCache(); if (C.get("estwhotick")) return; } catch (e) { C = null; }   // (looked for in the last 6 hours)
+  try {
+    if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "estWhoTick"; })) ScriptApp.newTrigger("estWhoTick").timeBased().everyMinutes(10).create();
+    if (C) C.put("estwhotick", "1", 21600);
+  } catch (e) { /* made the next time */ }
+}
+function estWhoTick() {
+  const hr = Number(Utilities.formatDate(tmNow_(), Session.getScriptTimeZone(), "HH"));
+  if (hr < 6 || hr >= 22) return;
+  const k = titanKeys_();
+  if (k.missing.length) return;
+  try { estWhoRead_(k, stFrom_(), false); } catch (e) { /* the next time */ }
+}
+const EST_WHO_COLS = ["Estimate id", "Created by", "Sold by", "Lead generated by", "Email sent", "Viewed online", "Created on", "Email opened", "Emailed at", "Opened at", "Viewed at"];
+// (Emailed / Opened / Viewed at: when the Hub first saw it so — the report is read every 10 minutes in the day — or the
+//  report's own day and time when it has such a column; "" for ones already so when the Hub started keeping times)
 // (Email opened: optional. Whether the client opened the email (not the estimate), when the report has a column for it —
 //  a yes/no, or the email's status (Opened, Clicked). Viewed online is the client clicking through to the estimate.)
-const EST_WHO_OPT = { opened: ["emailopened", "estimateemailopened", "emailstatus", "estimateemailstatus", "openedemail", "emailopenedon"] };
+const EST_WHO_OPT = { opened: ["emailopened", "estimateemailopened", "emailstatus", "estimateemailstatus", "openedemail", "emailopenedon"],
+  mailOn: ["emailsenton", "emailsentdate", "emaileddate", "emailedon", "lastemailed", "lastemailedon", "estimateemailedon", "estimateemaileddate"],
+  openOn: ["emailopeneddate", "emailopenedat", "estimateopenedon", "openedon"],
+  viewOn: ["estimateviewedonlineon", "viewedonlinedate", "viewedonlineon", "estimateviewedon", "estimateviewedonlinedate", "vieweddate"] };
 // the report's columns the app reads, by ServiceTitan's name or heading (letters and digits only, lower case)
 const EST_WHO_FIELDS = { id: "estimateid", by: "estimatecreatedby", sold: "soldby", lead: "leadgeneratedby", mail: "emailsent", viewed: "estimateviewedonline", made: "creationdate" };
 const EST_WHO_NAMES = { id: "Estimate Id", by: "Estimate Created By", sold: "Sold By", lead: "Lead Generated By", mail: "Email Sent", viewed: "Estimate Viewed Online", made: "Creation Date" };
@@ -14040,7 +14070,8 @@ function estWhoMap_() {
   const out = {}, yn = function (v) { const t = String(v || ""); return t === "yes" ? true : t === "no" ? false : null; };
   pcRows_(EST_WHO_SHEET, EST_WHO_COLS.length).forEach(function (r) {
     const id = String(r[0] || "");
-    if (id) out[id] = { by: String(r[1] || ""), sold: String(r[2] || ""), lead: String(r[3] || ""), mail: yn(r[4]), viewed: yn(r[5]), made: String(r[6] || ""), opened: yn(r[7]) };
+    if (id) out[id] = { by: String(r[1] || ""), sold: String(r[2] || ""), lead: String(r[3] || ""), mail: yn(r[4]), viewed: yn(r[5]), made: String(r[6] || ""), opened: yn(r[7]),
+      mailAt: String(r[8] || ""), openAt: String(r[9] || ""), viewAt: String(r[10] || "") };
   });
   return out;
 }
@@ -14145,9 +14176,27 @@ function estWhoRead_(k, cut, force) {
   rows.forEach(function (row) {
     const id = String(cell(row, "id")).replace(/\D/g, "");
     if (!id) return;
-    out.push([id, stText_(cell(row, "by")).slice(0, 60), stText_(cell(row, "sold")).slice(0, 60), stText_(cell(row, "lead")).slice(0, 60), yn("mail", row), yn("viewed", row), String(cell(row, "made")).slice(0, 30), op(row)]);
+    const on = function (f) { if (col[f] == null) return ""; const v = cell(row, f), t = v instanceof Date ? v.getTime() : Date.parse(String(v || "")); return isFinite(t) && t > 0 ? new Date(t).toISOString() : ""; };
+    out.push([id, stText_(cell(row, "by")).slice(0, 60), stText_(cell(row, "sold")).slice(0, 60), stText_(cell(row, "lead")).slice(0, 60), yn("mail", row), yn("viewed", row), String(cell(row, "made")).slice(0, 30), op(row),
+      on("mailOn"), on("openOn"), on("viewOn")]);
   });
-  if (out.length) withTabLock_(function () { pcUpsert_(EST_WHO_SHEET, EST_WHO_COLS, out); });
+  // when each became emailed / opened / viewed: the report's time if it has one; else the first read that saw it (the
+  // first read of all, with nothing kept before: "" — when isn't known); a time once kept stays
+  const tracked = !!P.getProperty(EST_WHO_SINCE), nowIso = new Date(now).toISOString();
+  if (!tracked) P.setProperty(EST_WHO_SINCE, nowIso);
+  const keep = function (row, old) {
+    [[8, 4], [9, 7], [10, 5]].forEach(function (x) {
+      const at = x[0], flag = x[1], was = old ? String(old[at] instanceof Date ? old[at].toISOString() : old[at] || "") : "";
+      if (row[at]) return;                                  // (the report's own time)
+      if (was) { row[at] = was; return; }
+      const yes = row[flag] === "yes" || (at === 9 && row[5] === "yes");   // (viewed online: it was opened too)
+      const wasYes = old && (String(old[flag]) === "yes" || (at === 9 && String(old[5]) === "yes"));
+      row[at] = yes && tracked && !wasYes ? nowIso : "";
+    });
+    return row;
+  };
+  if (out.length) withTabLock_(function () { pcUpsert_(EST_WHO_SHEET, EST_WHO_COLS, out, keep); });
+  estWhoTimer_();
   P.deleteProperty("EST_WHO_ERR");
   return { ok: true, read: out.length, more: !!d.hasMore, missing: missing, map: out.length ? estWhoMap_() : kept };
 }
