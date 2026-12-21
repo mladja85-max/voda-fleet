@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 355;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 356;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8535,7 +8535,8 @@ function calSalesRead_(job) {
 /* ---------- BDM (business development): ServiceTitan's leads (Follow Up › Leads) created in some days. Each lead's
    kind is its tags (Carrie tags them: Plumber, Roofer, Condominium…). Won: Converted (a job booked from it); its money:
    the customer's invoices from that job's day for 12 months. ---------- */
-const BDM_MAX = 400, BDM_DAYS = 400, BDM_WON_MONTHS = 12;
+const BDM_MAX = 5000, BDM_DAYS = 400, BDM_WON_MONTHS = 12;
+const BDM_NOTES_KEEP_S = 21600;   // each lead's notes kept 6 hours (read again sooner when the lead changes, or on Read again when it's active)
 /** { from, to, fresh } → { ok, from, to, at, leads: [{ id, st (open | won | dismissed), day, by, cust, camp, bu, jt, tags,
  *  fu (follow-up day), notes, last: [day, by, text], job: { id, num, day }, cents }], more, seen: the fields a lead has }. */
 function bdm_(req) {
@@ -8544,17 +8545,17 @@ function bdm_(req) {
   const from = String(req.from || ""), to0 = String(req.to || "");
   if (!okDay(from) || !okDay(to0) || to0 < from || (Date.parse(to0) - Date.parse(from)) / 864e5 > BDM_DAYS) return { ok: false, error: "bad_request" };
   const to = to0 > today ? today : to0;
-  const cache = CacheService.getScriptCache(), ck = "bdm3_" + from + "_" + to;
+  const cache = CacheService.getScriptCache(), ck = "bdm4_" + from + "_" + to;
   if (!req.fresh) { const c = bdmCacheGet_(cache, ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys" };
   PRE_ = {};
   const nextDay = Utilities.formatDate(new Date(Date.parse(to + "T12:00:00Z") + 864e5), "UTC", "yyyy-MM-dd");
-  const lr = titanAll_("/crm/v2/tenant/{tenant}/leads", { createdOnOrAfter: from + "T00:00:00", createdBefore: nextDay + "T00:00:00", pageSize: 500 }, k, 4);
+  const lr = titanAll_("/crm/v2/tenant/{tenant}/leads", { createdOnOrAfter: from + "T00:00:00", createdBefore: nextDay + "T00:00:00", pageSize: 500 }, k, 10);
   if (lr.error) return { ok: false, error: lr.error, message: lr.message || "" };
   let raw = lr.list.filter(function (x) { const d = x && findDay_(x.createdOn, tz); return d && d >= from && d <= to; });
   raw.sort(function (a, b) { return String(b.createdOn).localeCompare(String(a.createdOn)); });
-  const more = Math.max(0, raw.length - BDM_MAX);
+  const more = Math.max(0, raw.length - BDM_MAX) + (lr.more ? 1 : 0);
   raw = raw.slice(0, BDM_MAX);
   const names = titanNames_(k, false), mkt = titanMktNames_(k, !!req.fresh);   // (Read again: a tag made just now is named)
   let ppl = {}; try { ppl = titanPeople_(k, false); } catch (e) { ppl = {}; }
@@ -8563,7 +8564,16 @@ function bdm_(req) {
   const custIds = raw.map(function (x) { return x.customerId; }).filter(function (v, i, a) { return v != null && a.indexOf(v) === i; });
   const reqs = [];
   for (let i = 0; i < custIds.length; i += 50) reqs.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/customers", query: { ids: custIds.slice(i, i + 50).join(","), pageSize: 50, active: "Any", page: 1 } });
-  raw.forEach(function (x) { reqs.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/leads/" + x.id + "/notes", query: { pageSize: 50, page: 1 } }); });
+  // each lead's notes: the kept ones (6 hours; a lead changed since: read again), the rest read. Read again: also the
+  // open leads active now (made, or a follow-up due, within 14 days of today) — a note added shows at once
+  const nKey = function (x) { return "bdmn2_" + x.id + "_" + String(x.modifiedOn || "").replace(/\D/g, "").slice(0, 14); };
+  const keptN = {};
+  for (let i = 0; i < raw.length; i += 400) { try { Object.assign(keptN, cache.getAll(raw.slice(i, i + 400).map(nKey)) || {}); } catch (e) { /* read them */ } }
+  const near = function (d) { return d && d >= tmAddDays_(today, -14) && d <= tmAddDays_(today, 14); };
+  const active = function (x) { return /open|new/i.test(String(x.status || "Open")) && (near(findDay_(x.followUpDate, tz)) || near(findDay_(x.createdOn, tz))); };
+  const notesOf = {};
+  raw.forEach(function (x) { const v = keptN[nKey(x)]; if (typeof v === "string" && !(req.fresh && active(x))) { try { notesOf[x.id] = JSON.parse(v); } catch (e) { /* read it */ } } });
+  raw.forEach(function (x) { if (!notesOf[x.id]) reqs.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/leads/" + x.id + "/notes", query: { pageSize: 50, page: 1 } }); });
   fetchMix_(reqs, k);
   const cust = {}, ctag = {};   // (a lead's page can't be tagged: Carrie tags the customer — Edit Customer › Tags)
   for (let i = 0; i < custIds.length; i += 50) {
@@ -8584,19 +8594,27 @@ function bdm_(req) {
   const span = function (j) { const a = new Date(j.at || (j.day + "T00:00:00")); const b = new Date(a.getTime()); b.setMonth(b.getMonth() + BDM_WON_MONTHS); return [a, b]; };
   fetchMix_(won.filter(function (x) { return jobOf[x.id]; }).map(function (x) { const s2 = span(jobOf[x.id]);
     return { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { customerId: x.customerId, invoicedOnOrAfter: new Date(s2[0].getTime() - 864e5).toISOString(), pageSize: 100, page: 1 } }; }), k);
+  const putN = {};
   const leads = raw.map(function (x) {
-    const nr = titanAll_("/crm/v2/tenant/{tenant}/leads/" + x.id + "/notes", { pageSize: 50 }, k, 1);
-    const notes = nr.error ? null : nr.list.filter(Boolean).map(function (n) { return [String(n.createdOn || n.modifiedOn || ""), who(n.createdById), stText_(n.text || n.note || "").slice(0, 400)]; })
-      .sort(function (a, b) { return b[0].localeCompare(a[0]); });
+    let notes = notesOf[x.id] || null;
+    if (!notes) {
+      const nr = titanAll_("/crm/v2/tenant/{tenant}/leads/" + x.id + "/notes", { pageSize: 50 }, k, 1);
+      notes = nr.error ? null : nr.list.filter(Boolean).map(function (n) { return [String(n.createdOn || n.modifiedOn || ""), who(n.createdById), stText_(n.text || n.note || "").slice(0, 400)]; })
+        .sort(function (a, b) { return b[0].localeCompare(a[0]); });
+      if (notes) { notes = notes.slice(0, 15).concat(notes.length > 15 ? [["", "", "", notes.length]] : []); putN[nKey(x)] = JSON.stringify(notes); }
+    }
+    const nAll = notes && notes.length && notes[notes.length - 1][3] ? notes[notes.length - 1][3] : notes ? notes.length : null;   // (more than 15: the count kept at the end)
+    if (notes && notes.length && notes[notes.length - 1][3]) notes = notes.slice(0, -1);
     const st = /convert/i.test(String(x.status || "")) ? "won" : /dismiss/i.test(String(x.status || "")) ? "dismissed" : "open";
     // its kind: the lead's tags and its customer's tags (the lead page has no way to tag it)
     const tags = (Array.isArray(x.tagTypeIds) ? x.tagTypeIds : []).concat(ctag[String(x.customerId)] || []).map(function (t) { return mkt.tag[String(t)] || ""; })
       .filter(function (t, i, a) { return t && a.indexOf(t) === i; });
     const out = { id: String(x.id), st: st, day: findDay_(x.createdOn, tz), by: who(x.createdById), cust: cust[String(x.customerId)] || stText_(x.summary || "").slice(0, 60),
       camp: mkt.camp[String(x.campaignId)] || "", bu: (names.bu || {})[String(x.businessUnitId)] || "", jt: (names.jt || {})[String(x.jobTypeId)] || "",
-      tags: tags, fu: findDay_(x.followUpDate, tz), notes: notes ? notes.length : null, last: notes && notes[0] ? [findDay_(notes[0][0], tz), notes[0][1], notes[0][2].slice(0, 160)] : null, job: null, cents: 0,
+      tags: tags, fu: findDay_(x.followUpDate, tz), notes: nAll, last: notes && notes[0] ? [findDay_(notes[0][0], tz), notes[0][1], notes[0][2].slice(0, 160)] : null, job: null, cents: 0,
       // its notes (newest first, 15 at most): the app reads them — the next step's day, calls / emails / visits, lost or hot, the contact
-      nl: notes ? notes.slice(0, 15).map(function (n) { return [findDay_(n[0], tz), n[1], n[2]]; }) : null };
+      // (many leads: only the open ones carry them, to stay small; a closed one keeps its count and last note)
+      nl: notes && (st === "open" || raw.length <= 400) ? notes.slice(0, 15).map(function (n) { return [findDay_(n[0], tz), n[1], n[2]]; }) : null };
     const j = jobOf[x.id];
     if (j) {
       const s2 = span(j);
@@ -8607,6 +8625,8 @@ function bdm_(req) {
     }
     return out;
   });
+  const pk = Object.keys(putN);
+  for (let i = 0; i < pk.length; i += 200) { const o = {}; pk.slice(i, i + 200).forEach(function (kk) { o[kk] = putN[kk]; }); try { cache.putAll(o, BDM_NOTES_KEEP_S); } catch (e) { /* read next time */ } }
   const res = { ok: true, from: from, to: to, at: new Date().toISOString(), leads: leads, more: more, seen: raw[0] ? Object.keys(raw[0]).slice(0, 40) : [] };
   try { bdmCachePut_(cache, ck, JSON.stringify(res), 600); } catch (e) { /* only a speed-up */ }
   return res;
@@ -8614,7 +8634,7 @@ function bdm_(req) {
 /** The leads with their notes can be more than one cache entry holds (100 KB): kept in parts (90 KB each, 20 at most). */
 function bdmCachePut_(cache, ck, t, secs) {
   const n = Math.ceil(t.length / 90000);
-  if (n > 20) return;
+  if (n > 60) return;
   const o = {}; o[ck] = "parts:" + n;
   for (let i = 0; i < n; i++) o[ck + "_" + i] = t.slice(i * 90000, (i + 1) * 90000);
   cache.putAll(o, secs);
