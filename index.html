@@ -3534,7 +3534,10 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-note { position: absolute; left: 10px; bottom: 26px; z-index: 500; background: var(--surface); border-radius: 8px; padding: 4px 8px; font-size: .78rem; margin: 0; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .fmap-nomap { padding: 20px; color: var(--muted); }
 .fmap-follow select { min-width: 190px; } .fmap-follow.on select { border-color: #1d4ed8; color: #1d4ed8; font-weight: 600; }
-.fmap-who { display: grid; gap: 3px; margin-top: 6px; font-size: .75rem; color: var(--muted); } .fmap-who select { font-size: .82rem; padding: 3px 6px; }
+.fmap-crew { position: relative; } .fmap-crew > summary { list-style: none; } .fmap-crew > summary::-webkit-details-marker { display: none; }
+.fmap-t .fmap-crew { margin-top: 6px; } .fmap-t .fmap-crew > summary { font-size: .78rem; min-height: 26px; }
+.fmap-crew-box { position: absolute; z-index: 1200; top: calc(100% + 4px); left: 0; width: 270px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px 12px; display: grid; gap: 8px; }
+.fmap-crew-list { display: grid; gap: 2px; max-height: 240px; overflow: auto; } .fmap-crew-list .check { font-size: .85rem; } .fmap-crew-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .fmap-swapped { color: #7c3aed; font-weight: 600; font-size: .74rem; }
 .fmap-pin span { position: relative; display: grid; place-items: center; width: 32px; height: 32px; box-sizing: border-box; border-radius: 50%; color: #fff; font: 700 11px/1 Roboto, Arial, sans-serif; border: 3px solid var(--sc, #fff); box-shadow: 0 0 0 1.5px #fff, 0 1px 4px rgba(0,0,0,.4); }
 .fmap-pin span i { position: absolute; right: -4px; bottom: -4px; width: 11px; height: 11px; border-radius: 50%; background: var(--sc); border: 2px solid #fff; }
@@ -16955,7 +16958,7 @@ noteSupplies(store.get(K_SUP));
 const FMAP_API = 358, FMAP_EVERY = 120e3, FMAP_NEAR_M = 200, FMAP_GRACE = 15;
 const FMAP_LEAFLET = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/";
 const fmap = { data: null, busy: false, err: "", f: "all", sel: "", follow: "", map: null, layer: null, fitted: false, timer: 0, lib: null, libErr: false };
-const FMAP_FOLLOW_EVERY = 60e3, FMAP_SWAP_API = 359;
+const FMAP_FOLLOW_EVERY = 60e3, FMAP_SWAP_API = 360, FMAP_CREW_API = 360;
 const FMAP_K = { late: ["Late", "#E24B4A"], on: ["On site", "#1D9E75"], drv: ["Driving", "#378ADD"], park: ["Parked", "#64748b"], shop: ["At the shop", "#9aa0a6"], off: ["Offline", "#BA7517"] };
 const fmapCan = () => canSee("trucks") && (!apiLevel || apiLevel >= FMAP_API);
 /** A truck's own colour (its card's), else slate; and the text that reads on it. */
@@ -16994,8 +16997,9 @@ function fmapState(t, d, nowMin) {
   const pos = lv ? { lat: lv[1], lng: lv[2], drive: lv[3], since: lv[4], at: lv[5], online: lv[6] }
     : g.lat != null && g.lng != null ? { lat: g.lat, lng: g.lng, drive: g.status, since: g.since, at: g.at, online: g.offline ? 0 : 1 } : null;
   const person = d && d.person ? d.person[t.id] || "" : t.driver || "";   // (the server's: today's swaps in, a tech moved out of his usual truck)
+  const crew = d && d.crew && Array.isArray(d.crew[t.id]) ? d.crew[t.id] : person ? [person] : [];   // (several techs in it today: all their visits)
   const win = a => { const s0 = fmapMin(a.time), e0 = fmapMin(a.end); return [s0, isFinite(e0) && e0 > s0 ? e0 : s0 + 120]; };
-  const mine = ((d && d.appts) || []).filter(a => person && (a.who || []).some(w => fmapHit(w, person))).sort((a, b) => fmapMin(a.time) - fmapMin(b.time));
+  const mine = ((d && d.appts) || []).filter(a => (a.who || []).some(w => crew.some(p => fmapHit(w, p)))).sort((a, b) => fmapMin(a.time) - fmapMin(b.time));
   const out = { pos, person, mine };
   const when = a => (a ? `${fmapT(a.time)}${a.end ? `–${fmapT(a.end)}` : ""}` : "");
   if (!pos) return Object.assign(out, { k: "off", head: "No GPS spot", sub: "" });
@@ -17015,10 +17019,11 @@ function fmapState(t, d, nowMin) {
   return Object.assign(out, { k: "park", ap: a, dist: dTo(a), head: `Parked${(t.gps && t.gps.address) ? ` · ${String(t.gps.address).split(",")[0]}` : ""}`, sub: [since.replace(/^ · /, ""), a ? `next: ${a.client || "a job"} at ${fmapT(a.time)}` : ""].filter(Boolean).join(" · ") });
 }
 const fmapSw = id => { const d = fmap.data; return d && d.swap ? d.swap[String(id)] : null; };
+const fmapPs = sw => (sw ? (Array.isArray(sw.ps) ? sw.ps : sw.p ? [sw.p] : []) : []);
 /** Who's in it today (a swap's tech, else its driver) · its unit. */
-const fmapName = x => { const sw = fmapSw(x.t.id); return [(sw ? sw.p : "") || x.t.driver || x.person, x.t.unit].filter(Boolean).join(" · ") || label(x.t); };
+const fmapName = x => { const sw = fmapSw(x.t.id); return [fmapPs(sw).join(" + ") || x.t.driver || x.person, x.t.unit].filter(Boolean).join(" · ") || label(x.t); };
 /** Its usual driver is in another truck today: that truck's unit. */
-const fmapMoved = t => { const d = fmap.data; if (!d || !d.swap || !t.driver) return ""; const o = Object.keys(d.swap).find(id => id !== String(t.id) && d.swap[id].p && fmapHit(d.swap[id].p, t.driver)); const ot = o && trucks.find(x => String(x.id) === o); return ot ? ot.unit || label(ot) : ""; };
+const fmapMoved = t => { const d = fmap.data; if (!d || !d.swap || !t.driver) return ""; const o = Object.keys(d.swap).find(id => id !== String(t.id) && fmapPs(d.swap[id]).some(p => fmapHit(p, t.driver))); const ot = o && trucks.find(x => String(x.id) === o); return ot ? ot.unit || label(ot) : ""; };
 /** Follow a truck: it's picked, the map goes to it and stays on it (each read: there again), read every minute. "": stop. */
 function fmapFollow(id) {
   fmap.follow = id; fmap.sel = id;
@@ -17027,8 +17032,8 @@ function fmapFollow(id) {
   if (id) fmapLoad();
 }
 /** Who's in a truck today (a tech sent in another truck): for today, everyone's map. person: null back to its usual driver. */
-async function fmapSwap(tid, person) {
-  try { const d = await api("fleetSwap", { truck: tid, person }, 120000); if (d && d.ok) { fmap.data = d; toast(person === null ? "Back to its usual driver" : person ? `${person} is in it today` : "Nobody in it today"); } else toast(titanErr(d)); }
+async function fmapSwap(tid, people) {
+  try { const d = await api("fleetSwap", { truck: tid, people }, 120000); if (d && d.ok) { fmap.data = d; toast(people === null ? "Back to its usual driver" : people.length ? `${people.join(" + ")} in it today` : "Nobody in it today"); } else toast(titanErr(d)); }
   catch (e) { toast(errText(e, "Couldn't save it")); }
   renderFmap();
 }
@@ -17050,6 +17055,7 @@ function renderFmap() {
     h("label", { class: "cal-pick fmap-follow" + (fmap.follow ? " on" : "") }, h("select", { id: "fmapTruck", "aria-label": "Follow a truck", onchange: e => fmapFollow(e.target.value) },
       [["", fmap.follow ? "Stop following" : "Follow a truck…"]].concat(list.slice().sort((a, b) => fmapName(a).localeCompare(fmapName(b))).map(x => [String(x.t.id), fmapName(x)]))
         .map(([v, t]) => h("option", { value: v, text: t, selected: v === fmap.follow })))),
+    (() => { const fx = fmap.follow && list.find(x => String(x.t.id) === fmap.follow); return fx && (!apiLevel || apiLevel >= FMAP_CREW_API) ? fmapCrewEl(fx, "fmapCrewBar") : null; })(),
     h("span", { class: "cal-right" }, h("span", { class: "meta", id: "fmapAt", text: fmap.busy ? "Reading…" : d ? `Live · ${fmtTime(new Date(d.at))}` : "" }),
       h("button", { class: "cal-icon", type: "button", id: "fmapRead", title: "Read again", "aria-label": "Read again", disabled: fmap.busy, onclick: () => fmapLoad(true) }, fmap.busy ? "…" : "↻")))));
   // the list: by unit, the late first
@@ -17062,14 +17068,14 @@ function renderFmap() {
     .concat(groups[g].sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k) || label(a.t).localeCompare(label(b.t))).map(x => {
       const id = String(x.t.id), on = fmap.sel === id, ap = x.ap, sw = d && d.swap && d.swap[id];
       return h("div", { role: "button", tabindex: "0", class: `fmap-t k-${x.k}` + (on ? " sel" : ""), "data-id": id, style: `--c:${FMAP_K[x.k][1]}`, "aria-pressed": String(on),
-          onclick: e => { if (!e.target.closest("select, a, label.fmap-who")) pick(id); }, onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); pick(id); } } },
+          onclick: e => { if (!e.target.closest("select, a, details")) pick(id); }, onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); pick(id); } } },
         h("b", null, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }), fmapName(x)),
         h("span", { class: "fmap-s", text: x.head }), x.sub ? h("small", { class: "meta", text: x.sub }) : null,
         on && ap && ap.job ? h("a", { class: "fmap-job", href: titanJobUrl(ap.job), target: titanTarget(), rel: "noopener noreferrer", onclick: e => e.stopPropagation(), text: `Job #${ap.n || ap.job} · ${ap.addr || ""} ↗` }) : null,
         on && x.mine.length > 1 ? h("small", { class: "meta fmap-day", text: `Today: ${x.mine.map(a => `${fmapT(a.time)} ${a.client || ""}`.trim()).join(" · ")}` }) : null,
-        sw && !on ? h("small", { class: "fmap-swapped", text: sw.p ? `${sw.p} in it today (usually ${x.t.driver || "no one"})` : "Nobody in it today" }) : null,
+        sw && !on ? h("small", { class: "fmap-swapped", text: fmapPs(sw).length ? `${fmapPs(sw).join(" + ")} in it today (usually ${x.t.driver || "no one"})` : "Nobody in it today" }) : null,
         fmapMoved(x.t) ? h("small", { class: "fmap-swapped", text: `${x.t.driver} is in ${fmapMoved(x.t)} today` }) : null,
-        on && (!apiLevel || apiLevel >= FMAP_SWAP_API) ? fmapWhoEl(x, sw) : null);
+        on && (!apiLevel || apiLevel >= FMAP_SWAP_API) ? fmapCrewEl(x, "fmapCrewRow") : null);
     })));
   $("fmapList").replaceChildren(...(fmap.err && !d ? [h("p", { class: "dlg-err", text: fmap.err })] : []),
     ...(rows.length ? rows : [h("p", { class: "meta fmap-none", text: d || trucks.length ? "No truck here." : "Reading the trucks…" })]));
@@ -17077,16 +17083,26 @@ function renderFmap() {
   note.hidden = !notes.length; note.textContent = notes.join(" ");
   fmapDraw(list);
 }
-/** "In this truck today: [tech ▾]": the usual driver, everyone on today's schedule, every truck's driver; nobody. */
-function fmapWhoEl(x, sw) {
-  const d = fmap.data || {}, usual = x.t.driver || "";
-  const names = [...new Set([].concat(...((d.appts || []).map(a => a.who || [])), trucks.map(t => t.driver || ""), Object.values(d.person || {})).map(n => String(n).trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  const cur = sw ? (sw.p ? `p:${sw.p}` : "none") : "";
-  return h("label", { class: "fmap-who", onclick: e => e.stopPropagation() }, h("span", { text: "In this truck today" }),
-    h("select", { id: "fmapWho", "aria-label": "In this truck today", onchange: e => { const v = e.target.value; fmapSwap(String(x.t.id), v === "" ? null : v === "none" ? "" : v.slice(2)); } },
-      [["", `${usual || "Its usual driver"}${usual ? " (usual)" : ""}`]].concat(names.filter(n => !usual || n !== usual).map(n => [`p:${n}`, n]), [["none", "Nobody (parked)"]])
-        .map(([v, t]) => h("option", { value: v, text: t, selected: v === cur }))),
-    sw ? h("small", { class: "meta", text: `today only · set by ${sw.by || "someone"}` }) : null);
+/** "Techs in it today ▾": tick one or more (its usual driver ticked first; everyone on today's schedule; every truck's
+ *  driver), Save; Nobody (parked); Back to its usual driver. For today only, for everyone. */
+function fmapCrewEl(x, id) {
+  const d = fmap.data || {}, usual = x.t.driver || "", sw = fmapSw(x.t.id), cur = sw ? fmapPs(sw) : usual ? [usual] : [];
+  const sched = new Set([].concat(...((d.appts || []).map(a => a.who || []))).map(n => String(n).trim()).filter(Boolean));
+  const names = [...new Set([usual].concat([...sched].sort((a, b) => a.localeCompare(b)), trucks.map(t => t.driver || "").sort((a, b) => a.localeCompare(b))).map(n => String(n).trim()).filter(Boolean))];
+  const picked = new Set(cur);
+  const box = h("details", { class: "fmap-crew", id, onclick: e => e.stopPropagation(), ontoggle: e => { fmap.crewOpen = e.target.open ? id : ""; } },
+    h("summary", { class: "cal-open" + (sw ? " on" : ""), title: "Who's in this truck today" }, `Techs today: ${cur.join(" + ") || "nobody"}`, h("i", { class: "cal-caret", text: " ▾" })),
+    h("div", { class: "fmap-crew-box" },
+      h("p", { class: "meta", text: "Tick who's in this truck today (driver and helpers). For today only." }),
+      h("div", { class: "fmap-crew-list" }, names.map(n => h("label", { class: "check" }, h("input", { type: "checkbox", value: n, checked: picked.has(n), onchange: e => { if (e.target.checked) picked.add(n); else picked.delete(n); } }),
+        h("span", { text: n }), n === usual ? h("small", { class: "meta", text: " usual" }) : sched.has(n) ? h("small", { class: "meta", text: " on today" }) : null))),
+      h("div", { class: "fmap-crew-btns" },
+        h("button", { class: "btn small primary", type: "button", id: `${id}Save`, onclick: () => { fmap.crewOpen = ""; fmapSwap(String(x.t.id), [...picked].filter(n => names.includes(n))); } }, "Save"),
+        h("button", { class: "btn small", type: "button", onclick: () => { fmap.crewOpen = ""; fmapSwap(String(x.t.id), []); } }, "Nobody (parked)"),
+        sw ? h("button", { class: "btn small", type: "button", onclick: () => { fmap.crewOpen = ""; fmapSwap(String(x.t.id), null); } }, `Back to ${usual || "its usual driver"}`) : null),
+      sw ? h("small", { class: "meta", text: `Set by ${sw.by || "someone"} · today only` }) : null));
+  if (fmap.crewOpen === id) box.open = true;
+  return box;
 }
 /** The map: made once (Leaflet, OpenStreetMap tiles), then each read redraws the pins. */
 function fmapDraw(list) {
@@ -34948,7 +34964,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 691;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 692;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 359;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 360;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3941,10 +3941,11 @@ function fleetMap_(req) {
   } catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
   const prefs = stopPrefs_(), person = {}, swap = fleetSwaps_(today);
   readTrucks_().forEach(function (x) { const t = x.truck, p = String(prefs.person[t.id] !== undefined ? prefs.person[t.id] : t.driver || "").trim(); if (p) person[String(t.id)] = p; });
-  // today's swaps: the tech picked for a truck is in it, and not in his usual one
-  Object.keys(swap).forEach(function (tid) { const p = swap[tid].p;
-    Object.keys(person).forEach(function (o) { if (o !== tid && stopNameHit_(person[o], p)) delete person[o]; }); });
-  Object.keys(swap).forEach(function (tid) { if (swap[tid].p) person[tid] = swap[tid].p; else delete person[tid]; });
+  // today's swaps: the techs picked for a truck are in it (crew: all of them), and not in their usual ones
+  const crew = {};
+  Object.keys(swap).forEach(function (tid) { fleetCrew_(swap[tid]).forEach(function (p) {
+    Object.keys(person).forEach(function (o) { if (o !== tid && !swap[o] && stopNameHit_(person[o], p)) delete person[o]; }); }); });
+  Object.keys(swap).forEach(function (tid) { const ps = fleetCrew_(swap[tid]); crew[tid] = ps; if (ps.length) person[tid] = ps.join(", "); else delete person[tid]; });
   let ap = { days: {}, note: [] };
   try { ap = stopAppts_(today, today, tz, estRowsKept_(), !!req.fresh); } catch (e) { ap.note = ["The schedule couldn't be read just now."]; }
   const budget = { n: FMAP_GEO };
@@ -3955,7 +3956,7 @@ function fleetMap_(req) {
     return { id: String(a.id), job: m ? m[1] : "", n: String(a.n || ""), kind: a.kind, client: String(a.client || ""), addr: String(a.addr || ""), who: a.who || [], time: a.time || "", end: a.end || "",
       lat: isFinite(lat) ? Math.round(lat * 1e5) / 1e5 : null, lng: isFinite(lng) ? Math.round(lng * 1e5) / 1e5 : null, st: String(a.st || "") };
   });
-  const out = { ok: true, day: today, at: new Date().toISOString(), live: live, liveErr: liveErr, person: person, swap: swap, appts: appts, shop: shopAt_(), note: (ap.note || []).slice(0, 3) };
+  const out = { ok: true, day: today, at: new Date().toISOString(), live: live, liveErr: liveErr, person: person, crew: crew, swap: swap, appts: appts, shop: shopAt_(), note: (ap.note || []).slice(0, 3) };
   try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
   return out;
 }
@@ -3965,16 +3966,25 @@ function fleetSwaps_(today) {
   try { v = JSON.parse(PropertiesService.getScriptProperties().getProperty("FMAP_SWAP") || "{}") || {}; } catch (e) { v = {}; }
   return v.day === today && v.by && typeof v.by === "object" ? v.by : {};
 }
-/** { truck, person ("" nobody; null: back to its usual driver) }: who's in a truck today. */
+/** A swap's techs: ps (several), else p (one, as first kept). */
+function fleetCrew_(x) { return x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []; }
+/** { truck, people: [names] ([]: nobody; null: back to its usual driver) } (or person: one name): who's in a truck today. */
 function fleetSwap_(req, user) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), tid = String(req.truck || "");
   if (!readTrucks_().some(function (x) { return String(x.truck.id) === tid; })) return { ok: false, error: "not_found" };
   const by = fleetSwaps_(today);
-  if (req.person === null || req.person === undefined) delete by[tid];
+  const raw = Array.isArray(req.people) ? req.people : req.person === null || req.person === undefined ? null : [req.person];
+  if (raw === null) delete by[tid];
   else {
-    const p = String(req.person).replace(/\s+/g, " ").trim().slice(0, 60);
-    Object.keys(by).forEach(function (o) { if (o !== tid && p && stopNameHit_(by[o].p, p)) delete by[o]; });   // (one truck a tech at a time)
-    by[tid] = { p: p, by: String((user && user.name) || "").slice(0, 40), at: new Date().toISOString() };
+    const ps = raw.map(function (p) { return String(p || "").replace(/\s+/g, " ").trim().slice(0, 60); }).filter(function (p, i, a) { return p && a.indexOf(p) === i; }).slice(0, 6);
+    // a tech in one truck at a time: taken out of another truck's crew (a crew left empty: back to its usual driver)
+    Object.keys(by).forEach(function (o) {
+      if (o === tid) return;
+      const was = fleetCrew_(by[o]), left = was.filter(function (q) { return !ps.some(function (p) { return stopNameHit_(q, p); }); });
+      if (left.length === was.length) return;
+      if (left.length) by[o] = Object.assign({}, by[o], { ps: left, p: left[0] }); else delete by[o];
+    });
+    by[tid] = { ps: ps, p: ps[0] || "", by: String((user && user.name) || "").slice(0, 40), at: new Date().toISOString() };
   }
   PropertiesService.getScriptProperties().setProperty("FMAP_SWAP", JSON.stringify({ day: today, by: by }));
   try { CacheService.getScriptCache().remove("fmap1_" + today); } catch (e) { /* a minute then */ }
