@@ -17301,7 +17301,8 @@ function renderFmap() {
   const order = ["late", "on", "drv", "park", "shop", "off"], shown = list.filter(x => fmap.f === "all" || x.k === fmap.f);
   const groups = {};
   shown.forEach(x => { const g = x.t.division || "Other"; (groups[g] = groups[g] || []).push(x); });
-  const pick = id => { fmap.sel = fmap.sel === id ? "" : id; fmap.centerOn = fmap.sel; renderFmap(); };   // (the map centers on it: renderFmap)
+  // a click on a truck in the list: the map goes to it every time (a second click centers it again, it doesn't let go)
+  const pick = id => { fmap.sel = id; fmap.centerOn = id; renderFmap(); };   // (the map centers on it: renderFmap)
   const gOrd = g => (g === "Restoration" ? 0 : g === "Cleaning" ? 1 : 2);
   const rows = Object.keys(groups).sort((a, b) => gOrd(a) - gOrd(b) || a.localeCompare(b)).flatMap(g => [h("div", { class: "fmap-g" }, h("span", { text: g }), h("span", { text: String(groups[g].length) }))]
     .concat(groups[g].sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k) || label(a.t).localeCompare(label(b.t))).map(x => {
@@ -17479,7 +17480,9 @@ function fmapDraw(list) {
     pts.push(pin);
     if (fmap.sel === String(x.t.id)) {
       const center = fmap.centerOn === fmap.sel; if (center) fmap.centerOn = "";
-      setTimeout(() => { try { if (center) fmapCenterOn(m, pin); else m.openPopup(); } catch (e) { /* ok */ } }, 0);
+      // (centered on where it really is, not its spot in a spread pile: that spot is laid out for the zoom before, far
+      //  out it can be miles off — the pile is laid out again at the new zoom, round the truck)
+      setTimeout(() => { try { if (center) fmapCenterOn(m, [x.pos.lat, x.pos.lng]); else m.openPopup(); } catch (e) { /* ok */ } }, 0);
     }
   });
   const fx = fmap.follow && list.find(x => String(x.t.id) === fmap.follow);
@@ -35314,7 +35317,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 719;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 720;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
