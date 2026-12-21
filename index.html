@@ -3530,6 +3530,14 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-t { display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-left: 4px solid var(--c); background: none; padding: 8px 12px; font: inherit; cursor: pointer; color: var(--ink); }
 .fmap-t:hover { background: rgba(29,78,216,.04); } .fmap-t.sel { background: rgba(29,78,216,.09); } .fmap-t b { font-size: .9rem; }
 .fmap-s { font-weight: 600; font-size: .82rem; color: var(--c); } .fmap-t small { font-size: .75rem; } .fmap-job { font-size: .78rem; margin-top: 3px; color: #1d4ed8; }
+.fmap-pop .leaflet-popup-content { margin: 12px 14px; } .fmc { font-size: 12.5px; line-height: 1.35; }
+.fmc-h { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; } .fmc-h b { font-size: 13.5px; }
+.fmc-st { color: #fff; border-radius: 4px; padding: 1px 7px; font-size: 11.5px; font-weight: 700; white-space: nowrap; flex: none; }
+.fmc-what { font-weight: 600; margin-top: 4px; } .fmc-sub { color: #475569; }
+.fmc-g { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e5e7eb; }
+.fmc-g small { display: block; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #64748b; margin-bottom: 1px; }
+.fmap-lbl { background: rgba(255,255,255,.92); border: 1px solid #cbd5e1; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.15); padding: 1px 6px; font: 600 11px/16px Roboto, Arial, sans-serif; color: #1e293b; }
+.fmap-lbl::before { display: none; } .fmap-zfar .fmap-lbl { display: none; }
 .fmap-pv { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); font-size: .92em; } .fmap-pvl { margin: 2px 0 0; padding-left: 18px; } .fmap-pvl li { margin: 1px 0; } .fmap-mapw { position: relative; z-index: 0; isolation: isolate; } /* (the map's own layers stay under the top bar when the page scrolls) */ .fmap-map { height: 72vh; min-height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #e8eef3; overflow: hidden; }
 .fmap-note { position: absolute; left: 10px; bottom: 26px; z-index: 500; background: var(--surface); border-radius: 8px; padding: 4px 8px; font-size: .78rem; margin: 0; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .fmap-nomap { padding: 20px; color: var(--muted); }
@@ -17044,7 +17052,7 @@ const fmapEsc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&":
  *  open over it — the pin a little below the middle, so the pin and the window both sit centered. */
 function fmapCenterOn(m, ll) {
   const map = fmap.map; if (!map) return;
-  const z = Math.max(map.getZoom ? map.getZoom() : 13, 13);
+  const z = Math.max(map.getZoom ? map.getZoom() : FMAP_PICK_Z, FMAP_PICK_Z);   // (close in, as One Step: the street and the building)
   try { if (m.getPopup && m.getPopup()) m.getPopup().options.autoPan = false; } catch (e) { /* ok */ }
   m.openPopup();
   let at = ll;
@@ -17054,6 +17062,33 @@ function fmapCenterOn(m, ll) {
   } catch (e) { at = ll; }
   map.setView(at, z, { animate: true });
 }
+const FMAP_PICK_Z = 17, FMAP_LABEL_Z = 12;
+/** A truck's window, laid out as One Step's: its name and a status badge (how long), what it's doing, then Location /
+ *  Here since, the job (and Arrived / Left), Techs today, Engine hours; his other visits today, numbered. */
+function fmapCard(x, d, c) {
+  const e = fmapEsc, g = x.t.gps || {}, pos = x.pos || {}, past = !!(d && d.past);
+  const dt = iso => { const t = Date.parse(iso || ""); return isFinite(t) ? new Date(t).toLocaleString("en-US", { month: "numeric", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : ""; };
+  const still = /park|idl|stop/i.test(pos.drive || "") || ["on", "shop", "park"].includes(x.k);
+  const how = x.k === "off" ? fmapAgo(pos.at) : ["on", "park", "shop"].includes(x.k) ? fmapAgo(pos.since) : "";   // (late / driving: no time on it)
+  const badge = `${fmapK(x.k)[0]}${how ? ` ${how}` : ""}`;
+  // where it is: One Step's street address when that spot is where it is now; else its last stop's (that day)
+  const near = g.address && g.lat != null && pos.lat != null && fmapM(pos.lat, pos.lng, g.lat, g.lng) <= FMAP_NEAR_M;
+  const lastStop = (x.stops || ((d && d.stops) || {})[x.t.id] || []).slice(-1)[0];
+  const where = near ? g.address : lastStop && pos.lat != null && fmapM(pos.lat, pos.lng, lastStop[2], lastStop[3]) <= FMAP_NEAR_M ? lastStop[4] : "";
+  const cell = (k, v) => (v ? `<div><small>${k}</small>${v}</div>` : "");
+  const crew = (d && d.crew && d.crew[x.t.id] && d.crew[x.t.id].length ? d.crew[x.t.id] : [x.person || x.t.driver]).filter(Boolean).join(", ");
+  const job = x.ap ? `${e(x.ap.client || "a job")}${x.ap.time ? ` · ${e(fmapT(x.ap.time))}${x.ap.end ? "–" + e(fmapT(x.ap.end)) : ""}` : ""}${x.ap.addr ? `<br>${e(x.ap.addr)}` : ""}${x.ap.job ? `<br><a href="${e(titanJobUrl(x.ap.job))}" target="_blank" rel="noopener noreferrer">Job #${e(x.ap.n || x.ap.job)} ↗</a>` : ""}` : "";
+  const al = fmapArrLeft(x, d).replace(/^<br>/, "");
+  return `<div class="fmc"><div class="fmc-h"><b>${e(fmapName(x))}</b><span class="fmc-st" style="background:${c}">${e(badge)}</span></div>`
+    + `<div class="fmc-what" style="color:${c}">${e(x.head)}</div>${x.sub ? `<div class="fmc-sub">${e(x.sub)}</div>` : ""}`
+    + `<div class="fmc-g">${cell("Location", e(String(where || "").replace(/, USA$/, "")) || (pos.lat != null ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : ""))}`
+    + `${cell(past ? "Last stop" : still ? "Here since" : "Last report", e(dt(past ? (lastStop ? new Date(lastStop[0]).toISOString() : "") : still ? pos.since : pos.at)))}`
+    + `${cell(x.ap && !past && fmapMin(x.ap.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "Next job" : "Job", job)}${cell("Arrived / left", al)}`
+    + `${cell(past ? "Techs that day" : "Techs today", e(crew))}${cell("Engine hours", g.engineHrs != null && g.engineHrs !== "" ? e(Number(g.engineHrs).toLocaleString("en-US")) : "")}</div>`
+    + `${fmapDayVisits(x, d)}</div>`;
+}
+/** Names by the pins: shown zoomed in (12+), hidden further out where they'd pile up. */
+function fmapLabels() { const map = fmap.map; if (!map || !map.getContainer || !map.getZoom) return; try { map.getContainer().classList.toggle("fmap-zfar", map.getZoom() < FMAP_LABEL_Z); } catch (e) { /* ok */ } }
 /** The popup's "Arrived … · Left …" for its job (today: still there while the stop goes on; no stops read: on site,
  *  parked since → arrived then). */
 function fmapArrLeft(x, d) {
@@ -17309,6 +17344,7 @@ function fmapDraw(list) {
     // smoother zoom: the wheel in small steps (a quarter level; a full level takes 3x the scroll Leaflet's default asks),
     // + / − half a level; tiles kept around the view and swapped once the zoom settles (no blank flashes midway)
     fmap.map = L.map(el, { zoomControl: true, attributionControl: true, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 180, wheelDebounceTime: 40 }).setView([38.85, -77.25], 10);
+    if (fmap.map.on) fmap.map.on("zoomend", fmapLabels);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, keepBuffer: 6, updateWhenZooming: false, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(fmap.map);
     fmap.layer = L.layerGroup().addTo(fmap.map);
   }
@@ -17340,7 +17376,9 @@ function fmapDraw(list) {
     // the truck's own colour (as its card), its status as the ring and the small dot
     const tc = fmapTc(x.t);
     const m = L.marker([x.pos.lat, x.pos.lng], { icon: L.divIcon({ className: `fmap-pin k-${x.k}` + (fmap.sel === String(x.t.id) ? " sel" : ""), html: `<span style="background:${tc};color:${fmapInk(tc)};--sc:${c}">${esc(ini)}<i></i></span>`, iconSize: [32, 32] }), title: `${label(x.t)} · ${fmapK(x.k)[0]}`, zIndexOffset: x.k === "late" ? 500 : 0 });
-    m.bindPopup(`<b>${esc(fmapName(x))}</b><br><span style="color:${c};font-weight:600">${esc(x.head)}</span>${x.sub ? "<br>" + esc(x.sub) : ""}${x.ap && x.ap.addr ? `<br>${esc(x.ap.addr)}` : ""}${fmapArrLeft(x, d)}${x.ap && x.ap.job ? `<br><a href="${esc(titanJobUrl(x.ap.job))}" target="_blank" rel="noopener noreferrer">Job #${esc(x.ap.n || x.ap.job)} ↗</a>` : ""}${fmapDayVisits(x, d)}`);
+    m.bindPopup(fmapCard(x, d, c), { maxWidth: 440, minWidth: 300, className: "fmap-pop" });
+    // its name by the pin (as One Step), when zoomed in enough to read them (fmapLabels)
+    if (m.bindTooltip) m.bindTooltip(fmapEsc(fmapName(x)), { permanent: true, direction: "right", offset: [16, 0], className: "fmap-lbl", interactive: false });
     m.on("click", () => { fmap.sel = String(x.t.id); fmap.centerOn = fmap.sel; renderFmap(); });
     fmap.layer.addLayer(m);
     pts.push([x.pos.lat, x.pos.lng]);
@@ -17352,6 +17390,7 @@ function fmapDraw(list) {
   const fx = fmap.follow && list.find(x => String(x.t.id) === fmap.follow);
   if (fx && fx.pos) { try { fmap.map.setView([fx.pos.lat, fx.pos.lng], fmap.zoomed ? fmap.map.getZoom() : 14); fmap.zoomed = true; } catch (e) { /* as it is */ } fmap.fitted = true; }
   if (!fmap.fitted && pts.length && d) { fmap.fitted = true; try { fmap.map.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 13 }); } catch (e) { /* as it is */ } }
+  fmapLabels();
 }
 function renderFmapList() { const s = fmap.sel; document.querySelectorAll("#fmapList .fmap-t").forEach(b => b.classList.toggle("sel", b.dataset.id === s)); const b = document.querySelector(`#fmapList .fmap-t[data-id="${CSS.escape(s)}"]`); if (b) b.scrollIntoView({ block: "nearest" }); }
 
@@ -35180,7 +35219,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 706;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 707;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
