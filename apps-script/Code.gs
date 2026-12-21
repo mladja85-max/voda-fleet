@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 366;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 367;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3975,7 +3975,9 @@ function fleetMap_(req) {
     return { id: String(a.id), job: m ? m[1] : "", n: String(a.n || ""), kind: a.kind, client: String(a.client || ""), addr: String(a.addr || ""), who: a.who || [], time: a.time || "", end: a.end || "",
       lat: isFinite(lat) ? Math.round(lat * 1e5) / 1e5 : null, lng: isFinite(lng) ? Math.round(lng * 1e5) / 1e5 : null, st: String(a.st || "") };
   });
-  const out = { ok: true, day: day, today: today, past: past, at: new Date().toISOString(), live: live, stops: stops, liveErr: liveErr, usual: usual, appts: appts, shop: shopAt_(), note: (ap.note || []).slice(0, 3) };
+  // the places named on Truck stops ("Don't flag this place": a supplier, a repair shop, home): the map says the name
+  const places = prefs.places.slice(0, 80).map(function (p) { return { n: String(p.n || "").slice(0, 40), lat: Math.round(Number(p.lat) * 1e5) / 1e5, lng: Math.round(Number(p.lng) * 1e5) / 1e5, r: Number(p.r) || STOP_PLACE_M }; });
+  const out = { ok: true, day: day, today: today, past: past, at: new Date().toISOString(), live: live, stops: stops, liveErr: liveErr, usual: usual, appts: appts, shop: shopAt_(), places: places, note: (ap.note || []).slice(0, 3) };
   try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, past ? 21600 : FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
   return fleetPeople_(out, fleetSwaps_(day));
 }

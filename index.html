@@ -17081,7 +17081,7 @@ function fmapCard(x, d, c) {
   const al = fmapArrLeft(x, d).replace(/^<br>/, "");
   return `<div class="fmc"><div class="fmc-h"><b>${e(fmapName(x))}</b><span class="fmc-st" style="background:${c}">${e(badge)}</span></div>`
     + `<div class="fmc-what" style="color:${c}">${e(x.head)}</div>${x.sub ? `<div class="fmc-sub">${e(x.sub)}</div>` : ""}`
-    + `<div class="fmc-g">${cell("Location", e(String(where || "").replace(/, USA$/, "")) || (pos.lat != null ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : ""))}`
+    + `<div class="fmc-g">${cell("Location", `${x.place ? `<b>${e(x.place)}</b><br>` : ""}${e(String(where || "").replace(/, USA$/, "")) || (pos.lat != null ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : "")}`)}`
     + `${cell(past ? "Last stop" : still ? "Here since" : "Last report", e(dt(past ? (lastStop ? new Date(lastStop[0]).toISOString() : "") : still ? pos.since : pos.at)))}`
     + `${cell(x.ap && !past && fmapMin(x.ap.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "Next job" : "Job", job)}${cell("Arrived / left", al)}`
     + `${cell(past ? "Techs that day" : "Techs today", e(crew))}</div>`
@@ -17149,6 +17149,9 @@ function fmapState(t, d, nowMin) {
   if (!pos) return Object.assign(out, { k: "off", head: "No GPS spot", sub: "" });
   if (!pos.online || (Date.now() - Date.parse(pos.at || "")) / 36e5 > 2) return Object.assign(out, { k: "off", head: "Offline", sub: pos.at ? `last report ${fmapAgo(pos.at)} ago` : "" });
   const dTo0 = a => (a && a.lat != null ? fmapM(pos.lat, pos.lng, a.lat, a.lng) : NaN);
+  // at a place named on Truck stops (IVP Auto Repair, the supply store…): said by its name
+  const atPlace = ((d && d.places) || []).find(p => fmapM(pos.lat, pos.lng, p.lat, p.lng) <= (p.r || 150));
+  if (atPlace) out.place = atPlace.n;
   const near = mine.filter(a => a.lat != null && a.lng != null).map(a => [a, fmapM(pos.lat, pos.lng, a.lat, a.lng)]).sort((a, b) => a[1] - b[1]);
   const since = pos.since && /park|idl/i.test(pos.drive || "") ? ` · ${fmapAgo(pos.since)}` : "";
   // the truck's street address the same as the job's (when the job's map spot is off): on site too
@@ -17170,7 +17173,7 @@ function fmapState(t, d, nowMin) {
   if (/driv/i.test(pos.drive || "")) { const a = cur || next;
     return Object.assign(out, { k: "drv", ap: a, dist: dTo(a), head: a ? `Driving to ${a.client || "the job"}` : "Driving", sub: [a ? `job at ${fmapT(a.time)}${isFinite(dTo(a)) ? ` · ${fmapMi(dTo(a))} away` : ""}` : "", leftTxt].filter(Boolean).join(" · ") }); }
   const a = cur || next;
-  return Object.assign(out, { k: "park", ap: a, dist: dTo(a), head: `Parked${(t.gps && t.gps.address) ? ` · ${String(t.gps.address).split(",")[0]}` : ""}`, sub: [since.replace(/^ · /, ""), a ? `next: ${a.client || "a job"} at ${fmapT(a.time)}` : "", a ? "" : leftTxt].filter(Boolean).join(" · ") });
+  return Object.assign(out, { k: "park", ap: a, dist: dTo(a), head: `Parked${out.place ? ` · at ${out.place}` : (t.gps && t.gps.address) ? ` · ${String(t.gps.address).split(",")[0]}` : ""}`, sub: [since.replace(/^ · /, ""), a ? `next: ${a.client || "a job"} at ${fmapT(a.time)}` : "", a ? "" : leftTxt].filter(Boolean).join(" · ") });
 }
 const fmapSw = id => { const d = fmap.data; return d && d.swap ? d.swap[String(id)] : null; };
 const fmapPs = sw => (sw ? (Array.isArray(sw.ps) ? sw.ps : sw.p ? [sw.p] : []) : []);
@@ -35220,7 +35223,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 709;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 710;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
