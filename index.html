@@ -3541,6 +3541,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-swapped { color: #7c3aed; font-weight: 600; font-size: .74rem; }
 .fmap-pin span { position: relative; display: grid; place-items: center; width: 32px; height: 32px; box-sizing: border-box; border-radius: 50%; color: #fff; font: 700 11px/1 Roboto, Arial, sans-serif; border: 3px solid var(--sc, #fff); box-shadow: 0 0 0 1.5px #fff, 0 1px 4px rgba(0,0,0,.4); }
 .fmap-pin span i { position: absolute; right: -4px; bottom: -4px; width: 11px; height: 11px; border-radius: 50%; background: var(--sc); border: 2px solid #fff; }
+.fmap-plate { margin-left: 6px; font-size: .68rem; vertical-align: 1px; }
 .fmap-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; box-shadow: 0 0 0 1px rgba(0,0,0,.15); }
 .fmap-pin.sel span { outline: 3px solid #111827; } .fmap-pin.k-late span { animation: fmapPulse 1.6s ease-in-out infinite; }
 @keyframes fmapPulse { 50% { box-shadow: 0 0 0 1.5px #fff, 0 0 0 8px rgba(226,75,74,.3); } }
@@ -17021,7 +17022,10 @@ function fmapState(t, d, nowMin) {
 const fmapSw = id => { const d = fmap.data; return d && d.swap ? d.swap[String(id)] : null; };
 const fmapPs = sw => (sw ? (Array.isArray(sw.ps) ? sw.ps : sw.p ? [sw.p] : []) : []);
 /** Who's in it today (a swap's tech, else its driver) · its unit. */
-const fmapName = x => { const sw = fmapSw(x.t.id); return [fmapPs(sw).join(" + ") || x.t.driver || x.person, x.t.unit].filter(Boolean).join(" · ") || label(x.t); };
+const fmapName = x => { const sw = fmapSw(x.t.id); return [fmapPs(sw).join(" + ") || x.t.driver || x.person, x.t.unit, x.t.plate].filter(Boolean).join(" · ") || label(x.t); };
+/** The list's name: who's in it · its name, then its tag (the plate, as on its card). */
+const fmapNameEl = x => { const sw = fmapSw(x.t.id), who = [fmapPs(sw).join(" + ") || x.t.driver || x.person, x.t.unit].filter(Boolean).join(" · ") || label(x.t);
+  return [who, x.t.plate ? h("span", { class: "plate fmap-plate", title: "License plate", text: x.t.plate }) : null]; };
 /** Its usual driver is in another truck today: that truck's unit. */
 const fmapMoved = t => { const d = fmap.data; if (!d || !d.swap || !t.driver) return ""; const o = Object.keys(d.swap).find(id => id !== String(t.id) && fmapPs(d.swap[id]).some(p => fmapHit(p, t.driver))); const ot = o && trucks.find(x => String(x.id) === o); return ot ? ot.unit || label(ot) : ""; };
 /** Follow a truck: it's picked, the map goes to it and stays on it (each read: there again), read every minute. "": stop. */
@@ -17069,7 +17073,7 @@ function renderFmap() {
       const id = String(x.t.id), on = fmap.sel === id, ap = x.ap, sw = d && d.swap && d.swap[id];
       return h("div", { role: "button", tabindex: "0", class: `fmap-t k-${x.k}` + (on ? " sel" : ""), "data-id": id, style: `--c:${FMAP_K[x.k][1]}`, "aria-pressed": String(on),
           onclick: e => { if (!e.target.closest("select, a, details")) pick(id); }, onkeydown: e => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); pick(id); } } },
-        h("b", null, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }), fmapName(x)),
+        h("b", null, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }), ...fmapNameEl(x)),
         h("span", { class: "fmap-s", text: x.head }), x.sub ? h("small", { class: "meta", text: x.sub }) : null,
         on && ap && ap.job ? h("a", { class: "fmap-job", href: titanJobUrl(ap.job), target: titanTarget(), rel: "noopener noreferrer", onclick: e => e.stopPropagation(), text: `Job #${ap.n || ap.job} · ${ap.addr || ""} ↗` }) : null,
         on && x.mine.length > 1 ? h("small", { class: "meta fmap-day", text: `Today: ${x.mine.map(a => `${fmapT(a.time)} ${a.client || ""}`.trim()).join(" · ")}` }) : null,
@@ -34964,7 +34968,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 692;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 693;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
