@@ -26117,21 +26117,27 @@ function openRepMonInv() {
     if (!pick.length) return;
     if (sending) { const bad = to ? to.bad() : "Loading the email addresses…"; if (bad) { err.textContent = bad; return; } }
     busy = true; err.textContent = ""; draw();
-    let failed = false;
-    for (const c of pick) if (!c.saved && !isOwn(c) && !(await saveOne(c))) failed = true;
+    // at the same time (Dec 21, 2026: one after another took 25 seconds for 2): the invoices saved on their jobs (3 at
+    // a time: the script saves one after another anyway) and, when sending, their PDFs uploaded
+    const pool = async (list, n, fn) => { const out = new Array(list.length); let k = 0;
+      await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (k < list.length) { const i = k++; out[i] = await fn(list[i]); } })); return out; };
+    const toSave = pick.filter(c => !c.saved && !isOwn(c));
+    const toUp = sending ? pick.filter((c, i) => !fileIds.has(c.fobj) && pick.findIndex(x => x.fobj === c.fobj) === i) : [];
+    status.textContent = [toSave.length ? `Saving ${cpPlural(toSave.length, "invoice")}` : "", toUp.length ? `uploading ${cpPlural(toUp.length, "PDF")}` : ""].filter(Boolean).join(" · ") + "…";
+    const ups = pool(toUp, 3, async c => {
+      if (c.fobj.size > 8 * 1024 * 1024) throw { error: "file_big", file: c.file };
+      const o = await api("cpFile", { name: c.file, data: await cpB64(c.fobj) }, 120000);
+      fileIds.set(c.fobj, o.id);
+    }).then(() => null, e => e || { error: "upload" });
+    const failed = (await pool(toSave, 3, saveOne)).includes(false);
+    const upErr = await ups;
     if (!sending) {
       pick.forEach(c => { if (c.saved) c.done = true; });
       return finish(pick.filter(c => c.done).length ? `Saved ${cpPlural(pick.filter(c => c.done).length, "Monumental invoice")}` : "");
     }
     if (failed) { busy = false; status.textContent = ""; err.textContent = "Fix the invoices marked above, then send again."; draw(); return; }
     try {
-      for (const c of pick) {
-        if (fileIds.has(c.fobj)) continue;
-        status.textContent = `Uploading ${c.file}…`;
-        if (c.fobj.size > 8 * 1024 * 1024) throw { error: "file_big", file: c.file };
-        const o = await api("cpFile", { name: c.file, data: await cpB64(c.fobj) }, 120000);
-        fileIds.set(c.fobj, o.id);
-      }
+      if (upErr) throw upErr;
       status.textContent = "Sending to accounting…";
       const o = await api("cpSend", { vendor: cpVendorName(), to: to.list(), reuse: pick.filter(c => c.reuse).map(nOf),
         items: pick.map(c => (isOwn(c) ? { own: 1, n: nOf(c), d: c.d || "", a: c.item.a / 100, name: c.item.name || "", k: c.item.desc || "", addr: c.item.addr || "", f: fileIds.get(c.fobj) }
@@ -34497,7 +34503,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 676;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 677;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
