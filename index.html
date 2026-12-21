@@ -17107,7 +17107,8 @@ function fmapDayVisits(x, d) {
   if (!vs.length) return "";
   const hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   // numbered, in the day's order: "1. Linda Lei · arrived 9:57 AM, left 10:19 AM"
-  return `<div class="fmap-pv"><b>His other visits today</b><ol class="fmap-pvl">${vs.slice(0, 8).map(r => `<li>${fmapEsc(r.a.client || "a job")} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > Date.now() ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `not visited (job ${fmapEsc(fmapT(r.a.time))})`}</li>`).join("")}</ol></div>`;
+  // (a visit he's done and left is here, not the window's job: the job is only the one he's at or heading to)
+  return `<div class="fmap-pv"><b>${x.ap ? "His other visits today" : "His visits today"}</b><ol class="fmap-pvl">${vs.slice(0, 8).map(r => `<li>${fmapEsc(r.a.client || "a job")} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > Date.now() ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `not visited (job ${fmapEsc(fmapT(r.a.time))})`}</li>`).join("")}</ol></div>`;
 }
 /** A truck now: { k (late / on / drv / park / shop / off), pos, person, ap (the visit it's about), dist (m), head, sub }. */
 /** A day gone by: the truck's stops that day against the visits of who was in it — every visit stopped at (within
@@ -17165,11 +17166,11 @@ function fmapState(t, d, nowMin) {
   const atShop = !!(d && d.shop && fmapM(pos.lat, pos.lng, d.shop.lat, d.shop.lng) <= (d.shop.radius || 150));
   if (cur && nowMin >= win(cur)[0] + FMAP_GRACE) { const m = dTo(cur);
     return Object.assign(out, { k: "late", ap: cur, dist: m, head: `Late · not at ${cur.client || "the job"} yet`, sub: [`job ${when(cur)}`, isFinite(m) ? `${fmapMi(m)} away` : "", atShop ? "at the shop" : /driv/i.test(pos.drive || "") ? "driving" : `parked${since}`].filter(Boolean).join(" · ") }); }
-  if (atShop) return Object.assign(out, { k: "shop", ap: next || done, head: "At the shop", sub: next ? `next: ${next.client || "a job"} at ${fmapT(next.time)}` : [leftTxt, mine.length ? "no more jobs today" : ""].filter(Boolean).join(" · ") });
+  if (atShop) return Object.assign(out, { k: "shop", ap: next, head: "At the shop", sub: next ? `next: ${next.client || "a job"} at ${fmapT(next.time)}` : [leftTxt, mine.length ? "no more jobs today" : ""].filter(Boolean).join(" · ") });
   if (/driv/i.test(pos.drive || "")) { const a = cur || next;
-    return Object.assign(out, { k: "drv", ap: a || done, dist: dTo(a), head: a ? `Driving to ${a.client || "the job"}` : "Driving", sub: [a ? `job at ${fmapT(a.time)}${isFinite(dTo(a)) ? ` · ${fmapMi(dTo(a))} away` : ""}` : "", leftTxt].filter(Boolean).join(" · ") }); }
+    return Object.assign(out, { k: "drv", ap: a, dist: dTo(a), head: a ? `Driving to ${a.client || "the job"}` : "Driving", sub: [a ? `job at ${fmapT(a.time)}${isFinite(dTo(a)) ? ` · ${fmapMi(dTo(a))} away` : ""}` : "", leftTxt].filter(Boolean).join(" · ") }); }
   const a = cur || next;
-  return Object.assign(out, { k: "park", ap: a || done, dist: dTo(a), head: `Parked${(t.gps && t.gps.address) ? ` · ${String(t.gps.address).split(",")[0]}` : ""}`, sub: [since.replace(/^ · /, ""), a ? `next: ${a.client || "a job"} at ${fmapT(a.time)}` : "", a ? "" : leftTxt].filter(Boolean).join(" · ") });
+  return Object.assign(out, { k: "park", ap: a, dist: dTo(a), head: `Parked${(t.gps && t.gps.address) ? ` · ${String(t.gps.address).split(",")[0]}` : ""}`, sub: [since.replace(/^ · /, ""), a ? `next: ${a.client || "a job"} at ${fmapT(a.time)}` : "", a ? "" : leftTxt].filter(Boolean).join(" · ") });
 }
 const fmapSw = id => { const d = fmap.data; return d && d.swap ? d.swap[String(id)] : null; };
 const fmapPs = sw => (sw ? (Array.isArray(sw.ps) ? sw.ps : sw.p ? [sw.p] : []) : []);
@@ -35219,7 +35220,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 707;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 708;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
