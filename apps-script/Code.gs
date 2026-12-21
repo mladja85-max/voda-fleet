@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 364;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 365;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3948,6 +3948,14 @@ function fleetMap_(req) {
         .forEach(function (o) { if (seen[o.x.truck]) return; seen[o.x.truck] = 1; const i = o.d.info;
           live.push([o.x.truck, Math.round(i.lat * 1e5) / 1e5, Math.round(i.lng * 1e5) / 1e5, i.drive || "", i.since || "", i.at || "", i.online === false ? 0 : 1]); });
     } catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
+    // today's stops so far (kept 5 minutes): when each truck got to a job and left it
+    try {
+      const sk = "fstopT_" + day, hit = cache.get(sk);
+      let got = null;
+      if (hit && !req.fresh) { try { got = JSON.parse(hit); } catch (e) { got = null; } }
+      if (!got) { got = fleetStops_(devs, day); try { const j = JSON.stringify(got); if (j.length < 90000) cache.put(sk, j, 300); } catch (e) { /* only a speed-up */ } }
+      Object.keys(got).forEach(function (t) { stops[t] = got[t]; });
+    } catch (e) { /* the map without arrived / left */ }
   } else {
     try { const got = fleetStops_(devs, day); Object.keys(got).forEach(function (t) { stops[t] = got[t]; }); }
     catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
