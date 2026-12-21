@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 360;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 361;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7400,7 +7400,7 @@ function calHcColors_(fresh) {
 function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cal5_" + from + "_" + to;
+  const C = CacheService.getScriptCache(), ck = "cal6_" + from + "_" + to;
   if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) return c; }   // (a month is often over 100 KB: zipped, in parts)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
@@ -7482,8 +7482,11 @@ function titanCal_(req) {
       });
       calStEstAmts_(out, jobs, k, !!req.fresh);
       // the estimates with no job: [27] their ids (the page opens them), [28] "d": a day, no time
+      let lePpl = {};
+      if (le.list.some(function (x) { return x.by.length; })) { try { lePpl = titanPeople_(k, false) || {}; } catch (e) { lePpl = {}; } }
       le.list.forEach(function (x) {
-        const ev = ["st", "le" + x.ids[0], "", x.cust, x.day + "T12:00:00", "", cust[x.cust] || "", x.sold ? "Estimate · Sold" : "Estimate · Open", [], "s", "e", loc[x.loc] || "", x.ids[0],
+        const who = x.by.map(function (v) { return name(lePpl["u" + v] || lePpl[v] || ""); }).filter(function (n, i, a) { return n && a.indexOf(n) === i; }).slice(0, 3);
+        const ev = ["st", "le" + x.ids[0], "", x.cust, x.day + "T12:00:00", "", cust[x.cust] || "", x.sold ? "Estimate · Sold" : "Estimate · Open", who, "s", "e", loc[x.loc] || "", x.ids[0],
           sc.bu[x.bu] || "", x.cents, bu[x.bu] || x.buName, x.name, [], "", "", locFull[x.loc] || ""];
         while (ev.length < 27) ev.push("");
         ev.push(x.ids.join(","), "d");
@@ -7558,7 +7561,9 @@ function calStLocEsts_(q, k, tz) {
     const st = titanEstSt_(e), day = findDay_(e.createdOn, tz);
     if (st === "d" || !day) return;
     const key = String(e.locationId) + "_" + day;
-    const x = g[key] || (g[key] = { loc: String(e.locationId), cust: "", day: day, ids: [], cents: 0, sold: "", name: "", bu: "", buName: "" });
+    const x = g[key] || (g[key] = { loc: String(e.locationId), cust: "", day: day, ids: [], cents: 0, sold: "", name: "", bu: "", buName: "", by: [] });
+    // who it's under on the calendar: who made it (and who sold it): an estimate with no job has no technician
+    [e.createdById != null ? e.createdById : e.createdBy, st === "s" ? e.soldBy : null].forEach(function (v) { if (v != null && v !== "" && x.by.indexOf(String(v)) < 0) x.by.push(String(v)); });
     x.ids.push(String(e.id));
     x.cents = Math.max(x.cents, Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100));
     if (st === "s") { const at = String(e.soldOn || e.modifiedOn || e.createdOn || ""); if (!x.sold || at < x.sold) x.sold = at; }
