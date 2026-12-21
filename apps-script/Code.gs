@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 357;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 358;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -357,6 +357,9 @@ function doPost(e) {
         return json_(rcptFile_(req));
       case "setShop":
         return json_(setShop_(req));
+      case "fleetMap":     // Warehouse › Map: every truck's spot now and today's visits (who, where, when): admins and whoever has Trucks
+        if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
+        return json_(fleetMap_(req));
       case "gpsStops":     // a truck's stops vs the schedule: admins, and whoever has Truck stops
         if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
         return json_(gpsStops_(req));
@@ -3914,6 +3917,41 @@ function stopNameHit_(emp, who) {
   return a === b || (b.length >= 3 && a.indexOf(b) === 0) || (a.length >= 3 && b.indexOf(a) === 0);
 }
 
+/* ---------- Warehouse › Map: every truck where it is now (One Step, read at most once a minute) and today's visits
+ * (ServiceTitan: who's on each, where, its window), for the app to say which truck is on site, late, driving, at the
+ * shop. live: [truck id, lat, lng, drive ("Driving" / "Idling" / "Parked"), since, last report, 1 online / 0 not];
+ * person: { truck id: the person who drives it (as Truck stops has it) }; appts: today's visits not canceled. ---------- */
+const FMAP_KEEP_S = 60, FMAP_GEO = 10;
+function fleetMap_(req) {
+  const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
+  const cache = CacheService.getScriptCache(), ck = "fmap1_" + today;
+  if (!req.fresh) { const hit = cache.get(ck); if (hit) { try { return JSON.parse(hit); } catch (e) { /* read again */ } } }
+  const devs = ghDevices_(), live = [], seen = {};
+  let liveErr = "";
+  try {
+    const by = {};
+    gpsDevices_(gpsFetch_().json).forEach(function (d) { by[d.id] = d; });
+    devs.map(function (x) { return { x: x, d: by[x.device] }; }).filter(function (o) { return o.d && o.d.info && o.d.info.lat !== null && o.d.info.lng !== null; })
+      .sort(function (a, b) { return String(b.d.info.at).localeCompare(String(a.d.info.at)); })   // (two trackers on a truck: the newest report)
+      .forEach(function (o) { if (seen[o.x.truck]) return; seen[o.x.truck] = 1; const i = o.d.info;
+        live.push([o.x.truck, Math.round(i.lat * 1e5) / 1e5, Math.round(i.lng * 1e5) / 1e5, i.drive || "", i.since || "", i.at || "", i.online === false ? 0 : 1]); });
+  } catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
+  const prefs = stopPrefs_(), person = {};
+  readTrucks_().forEach(function (x) { const t = x.truck, p = String(prefs.person[t.id] !== undefined ? prefs.person[t.id] : t.driver || "").trim(); if (p) person[String(t.id)] = p; });
+  let ap = { days: {}, note: [] };
+  try { ap = stopAppts_(today, today, tz, estRowsKept_(), !!req.fresh); } catch (e) { ap.note = ["The schedule couldn't be read just now."]; }
+  const budget = { n: FMAP_GEO };
+  const appts = (ap.days[today] || []).filter(function (a) { return a && !a.gone; }).map(function (a) {
+    let lat = a.lat, lng = a.lng;
+    if (!(isFinite(lat) && isFinite(lng)) && a.addr && budget.n > 0) { budget.n--; try { const g = ghPlace_(a.addr); if (g) { lat = g.lat; lng = g.lng; } } catch (e) { /* no spot */ } }
+    const m = /^st-(\d+)a/.exec(String(a.id || ""));
+    return { id: String(a.id), job: m ? m[1] : "", n: String(a.n || ""), kind: a.kind, client: String(a.client || ""), addr: String(a.addr || ""), who: a.who || [], time: a.time || "", end: a.end || "",
+      lat: isFinite(lat) ? Math.round(lat * 1e5) / 1e5 : null, lng: isFinite(lng) ? Math.round(lng * 1e5) / 1e5 : null, st: String(a.st || "") };
+  });
+  const out = { ok: true, day: today, at: new Date().toISOString(), live: live, liveErr: liveErr, person: person, appts: appts, shop: shopAt_(), note: (ap.note || []).slice(0, 3) };
+  try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
+  return out;
+}
 /** One Step's stops for a device from..to (Dates): [{ f, t, lat, lng, a }] (ms, ms, coords, its address if it sends one). */
 function stopUrl_(device, from, to) {
   const iso = function (d) { return d.toISOString().replace(/\.\d{3}Z$/, "Z"); };
@@ -4190,7 +4228,7 @@ function stopApptsSt_(from, to, tz, force) {
     const lat = num(ad.latitude), lng = num(ad.longitude), start = new Date(a.start), end = new Date(a.end || a.start);
     const x = { kind: /\bestimates?\b/i.test(jt) ? "est" : "job", id: "st-" + j.id + "a" + a.id, n: String(j.jobNumber || j.id).slice(0, 20), client: stText_(c.name).slice(0, 80),
       addr: [street, stText_(ad.city), [ad.state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ").slice(0, 120), who: (techs[String(a.id)] || []).slice(0, 8),
-      time: Utilities.formatDate(start, tz, "HH:mm"), st: gone ? "canceled" : String(a.status || j.jobStatus || "").slice(0, 30), lat: isFinite(lat) && isFinite(lng) ? lat : NaN, lng: isFinite(lat) && isFinite(lng) ? lng : NaN,
+      time: Utilities.formatDate(start, tz, "HH:mm"), end: isNaN(end) || end <= start ? "" : Utilities.formatDate(end, tz, "HH:mm"), st: gone ? "canceled" : String(a.status || j.jobStatus || "").slice(0, 30), lat: isFinite(lat) && isFinite(lng) ? lat : NaN, lng: isFinite(lat) && isFinite(lng) ? lng : NaN,
       k: stopAddrKey_(street, zip), gone: gone, cust: "", sys: "st" };
     const first = Utilities.formatDate(start, tz, "yyyy-MM-dd"), last0 = isNaN(end) || end <= start ? first : Utilities.formatDate(new Date(end.getTime() - 1), tz, "yyyy-MM-dd");
     const last = last0 > tmAddDays_(first, 6) ? tmAddDays_(first, 6) : last0;
