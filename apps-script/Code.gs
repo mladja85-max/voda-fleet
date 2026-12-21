@@ -8611,7 +8611,8 @@ function bdm_(req) {
       .filter(function (t, i, a) { return t && a.indexOf(t) === i; });
     const out = { id: String(x.id), st: st, day: findDay_(x.createdOn, tz), by: who(x.createdById), cust: cust[String(x.customerId)] || stText_(x.summary || "").slice(0, 60),
       camp: mkt.camp[String(x.campaignId)] || "", bu: (names.bu || {})[String(x.businessUnitId)] || "", jt: (names.jt || {})[String(x.jobTypeId)] || "",
-      tags: tags, fu: findDay_(x.followUpDate, tz), notes: nAll, sum: stText_(x.summary || "").slice(0, 500),   // (its Call Summary: a meeting's day and time) last: notes && notes[0] ? [findDay_(notes[0][0], tz), notes[0][1], notes[0][2].slice(0, 160)] : null, job: null, cents: 0,
+      tags: tags, fu: findDay_(x.followUpDate, tz), notes: nAll, sum: stText_(x.summary || "").slice(0, 500), last: notes && notes[0] ? [findDay_(notes[0][0], tz), notes[0][1], notes[0][2].slice(0, 160)] : null, job: null, cents: 0,
+      // (sum: its Call Summary — a meeting's day and time)
       // its notes (newest first, 15 at most): the app reads them — the next step's day, calls / emails / visits, lost or hot, the contact
       // (many leads: only the open ones carry them, to stay small; a closed one keeps its count and last note)
       nl: notes && (st === "open" || raw.length <= 400) ? notes.slice(0, 15).map(function (n) { return [findDay_(n[0], tz), n[1], n[2]]; }) : null };
