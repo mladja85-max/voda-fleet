@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 351;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 352;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -12997,7 +12997,7 @@ function repRows_(s) {
   const out = {};
   if (!s || s.getLastRow() < 2) return out;
   const tz = Session.getScriptTimeZone();
-  s.getRange(2, 1, s.getLastRow() - 1, REP_COLS.length).getValues().forEach(function (r) {
+  s.getRange(2, 1, s.getLastRow() - 1, REP_COLS.length).getValues().forEach(function (r, i) {
     const id = String(r[0] || "").trim();
     if (!id) return;
     r[1] = repDay_(r[1], tz);
@@ -13005,6 +13005,7 @@ function repRows_(s) {
     r[25] = String(r[25]).trim() === "before" ? "before" : repDay_(r[25], tz);   // paid before the app: no day
     [12, 13, 28].forEach(function (c) { if (r[c] instanceof Date) r[c] = r[c].toISOString(); });
     out[id] = r;
+    REP_AT.set(r, i + 2);   // its row in the tab (repWriteSome_: only the rows that changed)
   });
   return out;
 }
@@ -13038,14 +13039,30 @@ function repMonList_(r) {
   try { const v = JSON.parse(String(r[32] || "[]")); return Array.isArray(v) ? v : []; } catch (e) { return []; }
 }
 /** Writes every row back, by day, with the split worked out. */
+const REP_AT = new WeakMap();   // a row read by repRows_ → its row number in the tab
+/** The money columns worked out from a row (the split, its Monumental invoices). */
+function repDerive_(r) {
+  const x = repSplit_(r), inv = repMonList_(r);
+  r[29] = x.mon / 100; r[30] = x.owed / 100; r[31] = x.voda / 100;
+  r[33] = inv.reduce(function (n, i) { return n + (Number(i.a) || 0); }, 0) / 100;
+  r[34] = r[25] ? 0 : inv.reduce(function (n, i) { return n + (i.paid ? 0 : Number(i.a) || 0); }, 0) / 100;
+}
+/** Only these jobs' rows written, each where it is (Dec 21, 2026: the whole tab took seconds each time). A row that
+ *  isn't in the tab yet, or a day changed (the tab is kept in day order): the whole tab as before. */
+function repWriteSome_(s, rows, ids) {
+  const list = ids.filter(function (id, k) { return rows[id] && ids.indexOf(id) === k; }).map(function (id) { return rows[id]; });
+  if (!list.length) return;
+  if (list.some(function (r) { return !REP_AT.get(r); })) return repWrite_(s, rows);
+  list.forEach(function (r) {
+    repDerive_(r);
+    const at = REP_AT.get(r);
+    s.getRange(at, 1, 1, 3).setNumberFormat("@");
+    s.getRange(at, 1, 1, REP_COLS.length).setValues([r]);
+  });
+}
 function repWrite_(s, rows) {
   const all = Object.keys(rows).map(function (id) { return rows[id]; }).sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : String(a[2]) < String(b[2]) ? -1 : String(a[2]) > String(b[2]) ? 1 : 0; });
-  all.forEach(function (r) {
-    const x = repSplit_(r), inv = repMonList_(r);
-    r[29] = x.mon / 100; r[30] = x.owed / 100; r[31] = x.voda / 100;
-    r[33] = inv.reduce(function (n, i) { return n + (Number(i.a) || 0); }, 0) / 100;
-    r[34] = r[25] ? 0 : inv.reduce(function (n, i) { return n + (i.paid ? 0 : Number(i.a) || 0); }, 0) / 100;
-  });
+  all.forEach(repDerive_);
   if (!all.length) return;
   if (s.getMaxRows() < all.length + 1) s.insertRowsAfter(s.getMaxRows(), all.length + 101 - s.getMaxRows());
   s.getRange(2, 1, all.length, 3).setNumberFormat("@");
@@ -17262,7 +17279,7 @@ function repMonInv_(req, user) {
   const s = repSheet_(true), rows = repRows_(s), r = rows[id];
   if (!id || !r) return { ok: false, error: id ? "gone" : "bad_request" };
   const at = new Date().toISOString(), who = user.name || user.id;
-  let list = repMonList_(r);
+  let list = repMonList_(r), moved = "";
   if (req.del) {
     // one sent to accounting can't come off its job until that batch is canceled
     const sent = list.filter(function (i) { return String(i.n) === String(req.del) && i.b && !i.paid; })[0];
@@ -17277,7 +17294,7 @@ function repMonInv_(req, user) {
     if (other && !req.move) return { ok: false, error: "on_other", other: { id: other, client: String(rows[other][3] || ""), day: rows[other][1] } };
     const inB = other && repMonList_(rows[other]).filter(function (i) { return String(i.n) === n && i.b; })[0];
     if (inB) return { ok: false, error: "in_batch", b: inB.b };
-    if (other) { rows[other][32] = JSON.stringify(repMonList_(rows[other]).filter(function (i) { return String(i.n) !== n; })); rows[other][27] = who; rows[other][28] = at; }
+    if (other) { rows[other][32] = JSON.stringify(repMonList_(rows[other]).filter(function (i) { return String(i.n) !== n; })); rows[other][27] = who; rows[other][28] = at; moved = other; }
     const was = list.filter(function (i) { return String(i.n) === n; })[0];
     list = list.filter(function (i) { return String(i.n) !== n; });
     const keep = { n: n, d: d, a: a, k: String(v.k || "").slice(0, 60), f: String(v.f || "").slice(0, 120), by: who, at: at, paid: was ? String(was.paid || "") : "" };
@@ -17294,7 +17311,7 @@ function repMonInv_(req, user) {
   }
   r[32] = JSON.stringify(list).slice(0, 45000);
   r[27] = who; r[28] = at;
-  repWrite_(s, rows);
+  repWriteSome_(s, rows, [id].concat(moved ? [moved] : []));
   return { ok: true, job: repOut_(rows[id]) };
 }
 /** Nobody has been paid yet (admins): "Date VODA paid Monumental" cleared on every job, and its invoices back to "to pay".
@@ -17674,7 +17691,7 @@ function cpSend_(req, user) {
     inv.forEach(function (v) { if (String(v.n) === i.n) { v.sent = day; v.b = id; } });
     r[32] = JSON.stringify(inv).slice(0, 45000); r[27] = who; r[28] = now;
   });
-  repWrite_(s, rows);
+  repWriteSome_(s, rows, items.map(function (i) { return i.j; }).filter(Boolean));
   cpPut_(cs, row, b);
   const ids = {};
   items.forEach(function (i) { if (rows[i.j]) ids[i.j] = true; });
