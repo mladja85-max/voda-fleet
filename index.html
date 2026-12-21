@@ -3533,9 +3533,11 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-mapw { position: relative; } .fmap-map { height: 72vh; min-height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #e8eef3; overflow: hidden; }
 .fmap-note { position: absolute; left: 10px; bottom: 26px; z-index: 500; background: var(--surface); border-radius: 8px; padding: 4px 8px; font-size: .78rem; margin: 0; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .fmap-nomap { padding: 20px; color: var(--muted); }
-.fmap-pin span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: #fff; font: 700 11px/1 Roboto, Arial, sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.fmap-pin span { position: relative; display: grid; place-items: center; width: 32px; height: 32px; box-sizing: border-box; border-radius: 50%; color: #fff; font: 700 11px/1 Roboto, Arial, sans-serif; border: 3px solid var(--sc, #fff); box-shadow: 0 0 0 1.5px #fff, 0 1px 4px rgba(0,0,0,.4); }
+.fmap-pin span i { position: absolute; right: -4px; bottom: -4px; width: 11px; height: 11px; border-radius: 50%; background: var(--sc); border: 2px solid #fff; }
+.fmap-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; box-shadow: 0 0 0 1px rgba(0,0,0,.15); }
 .fmap-pin.sel span { outline: 3px solid #111827; } .fmap-pin.k-late span { animation: fmapPulse 1.6s ease-in-out infinite; }
-@keyframes fmapPulse { 50% { box-shadow: 0 0 0 7px rgba(226,75,74,.25); } }
+@keyframes fmapPulse { 50% { box-shadow: 0 0 0 1.5px #fff, 0 0 0 8px rgba(226,75,74,.3); } }
 @media (prefers-reduced-motion: reduce) { .fmap-pin.k-late span { animation: none; } }
 .fmap-ap { display: grid !important; place-items: center; background: #fff; border: 2px solid #475569; border-radius: 5px; color: #475569; font-size: 13px; line-height: 1; }
 .fmap-ap.late { border-color: #E24B4A; color: #E24B4A; } .fmap-shop { background: #1d4ed8; color: #fff; border-radius: 4px; font: 700 10px/18px Roboto, Arial, sans-serif; text-align: center; }
@@ -16952,6 +16954,9 @@ const FMAP_LEAFLET = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/";
 const fmap = { data: null, busy: false, err: "", f: "all", sel: "", map: null, layer: null, fitted: false, timer: 0, lib: null, libErr: false };
 const FMAP_K = { late: ["Late", "#E24B4A"], on: ["On site", "#1D9E75"], drv: ["Driving", "#378ADD"], park: ["Parked", "#64748b"], shop: ["At the shop", "#9aa0a6"], off: ["Offline", "#BA7517"] };
 const fmapCan = () => canSee("trucks") && (!apiLevel || apiLevel >= FMAP_API);
+/** A truck's own colour (its card's), else slate; and the text that reads on it. */
+const fmapTc = t => (/^#[0-9a-f]{6}$/i.test(String(t.color || "")) ? t.color : "#475569");
+const fmapInk = hex => { const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255; return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? "#111827" : "#fff"; };
 function fmapLib() {
   if (window.L && window.L.map) return Promise.resolve(window.L);
   if (fmap.lib) return fmap.lib;
@@ -17031,7 +17036,7 @@ function renderFmap() {
     .concat(groups[g].sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k) || label(a.t).localeCompare(label(b.t))).map(x => {
       const id = String(x.t.id), on = fmap.sel === id, ap = x.ap;
       return h("button", { type: "button", class: `fmap-t k-${x.k}` + (on ? " sel" : ""), "data-id": id, style: `--c:${FMAP_K[x.k][1]}`, onclick: () => pick(id) },
-        h("b", { text: [x.t.driver || x.person, x.t.unit].filter(Boolean).join(" · ") || label(x.t) }),
+        h("b", null, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }), [x.t.driver || x.person, x.t.unit].filter(Boolean).join(" · ") || label(x.t)),
         h("span", { class: "fmap-s", text: x.head }), x.sub ? h("small", { class: "meta", text: x.sub }) : null,
         on && ap && ap.job ? h("a", { class: "fmap-job", href: titanJobUrl(ap.job), target: titanTarget(), rel: "noopener noreferrer", onclick: e => e.stopPropagation(), text: `Job #${ap.n || ap.job} · ${ap.addr || ""} ↗` }) : null,
         on && x.mine.length > 1 ? h("small", { class: "meta fmap-day", text: `Today: ${x.mine.map(a => `${fmapT(a.time)} ${a.client || ""}`.trim()).join(" · ")}` }) : null);
@@ -17075,7 +17080,9 @@ function fmapDraw(list) {
     if (fmap.f !== "all" && x.k !== fmap.f) return;
     const c = FMAP_K[x.k][1], ini = String(x.t.driver || x.person || x.t.unit || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase();
     if (x.ap && x.ap.lat != null && (x.k === "late" || x.k === "drv")) fmap.layer.addLayer(L.polyline([[x.pos.lat, x.pos.lng], [x.ap.lat, x.ap.lng]], { color: c, weight: 2, dashArray: "6 5" }));
-    const m = L.marker([x.pos.lat, x.pos.lng], { icon: L.divIcon({ className: `fmap-pin k-${x.k}` + (fmap.sel === String(x.t.id) ? " sel" : ""), html: `<span style="background:${c}">${esc(ini)}</span>`, iconSize: [28, 28] }), title: label(x.t), zIndexOffset: x.k === "late" ? 500 : 0 });
+    // the truck's own colour (as its card), its status as the ring and the small dot
+    const tc = fmapTc(x.t);
+    const m = L.marker([x.pos.lat, x.pos.lng], { icon: L.divIcon({ className: `fmap-pin k-${x.k}` + (fmap.sel === String(x.t.id) ? " sel" : ""), html: `<span style="background:${tc};color:${fmapInk(tc)};--sc:${c}">${esc(ini)}<i></i></span>`, iconSize: [32, 32] }), title: `${label(x.t)} · ${FMAP_K[x.k][0]}`, zIndexOffset: x.k === "late" ? 500 : 0 });
     m.bindPopup(`<b>${esc([x.t.driver || x.person, x.t.unit].filter(Boolean).join(" · "))}</b><br><span style="color:${c};font-weight:600">${esc(x.head)}</span>${x.sub ? "<br>" + esc(x.sub) : ""}${x.ap && x.ap.job ? `<br><a href="${esc(titanJobUrl(x.ap.job))}" target="_blank" rel="noopener noreferrer">Job #${esc(x.ap.n || x.ap.job)} ↗</a>` : ""}`);
     m.on("click", () => { fmap.sel = String(x.t.id); renderFmapList(); });
     fmap.layer.addLayer(m);
@@ -34898,7 +34905,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 689;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 690;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
