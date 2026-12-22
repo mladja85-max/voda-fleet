@@ -12583,6 +12583,41 @@ function dryMeterReads(raw) {
   flush();
   return out;
 }
+/** The other dehumidifier's screen (red, POWER · PURGE · NEXT · SET under it): "72°F IN 38% 44 gr/lb", "71°F OUT 38% 44
+ *  gr/lb", then the grain depression and the hours. Google's OCR gives it in rows or in columns, the small letters
+ *  (°F, gr/lb, IN) often lost: the numbers are told by what fits (the °F and RH give the GPP), IN the first one.
+ *  → null (not this screen) or { a: IN, d: OUT, sure }; a or d null: not read. */
+function dryRedScreen(raw) {
+  if (/\b(inlet|outlet|gpp|extech)\b/i.test(raw)) return null;
+  const screen = /\bgrain\b|\bdep\b|\bhrs\b|(?:\b|\d)life\b|\bgr\s*\/?\s*[1lI|]b\b/i.test(raw), keys = /\bpurge\b/i.test(raw);
+  if (!screen && !keys) return null;
+  const x = raw.replace(new RegExp(DRY_DATE.source, "g"), " ").replace(/\d[\d.,]* ?(?:job|life)\b/gi, " ")
+    .replace(/(\d{2})\s?9r\b/gi, "$1 gr").replace(/(^|[^\d.,])[1lI|]b\b/g, "$1 ").replace(/[0O]UT(?![a-z])/g, "OUT").replace(/[1lI|]N(?![a-zA-Z])/g, "IN");
+  const N = []; let m;
+  const re = /(?<![\d.,])\d{1,3}(?!\d|[.,]\d)/g;
+  while ((m = re.exec(x)) && N.length < 14) { const v = Number(m[0]); if (v <= 200) N.push({ v, at: m.index }); }
+  const fits = (t, rh, g) => Math.abs(dryGpp(t, rh) - g) <= Math.max(2.5, g * 0.05), okT = t => t >= 40 && t <= 130, okR = r => r >= 5 && r <= 100;
+  const tri = [];
+  for (let i = 0; i < N.length; i++) if (okT(N[i].v)) for (let j = i + 1; j < N.length; j++) if (okR(N[j].v)) for (let k = j + 1; k < N.length; k++)
+    if (N[k].v >= 5 && fits(N[i].v, N[j].v, N[k].v)) tri.push({ i, j, k, e: Math.abs(dryGpp(N[i].v, N[j].v) - N[k].v), s: { t: N[i].v, rh: N[j].v, gpp: N[k].v, calc: false } });
+  const str = o => `${o.t}|${o.rh}|${o.gpp}`;
+  let best = null, other = null;
+  tri.forEach(p => tri.forEach(q => {
+    if (p.i >= q.i || new Set([p.i, p.j, p.k, q.i, q.j, q.k]).size < 6) return;
+    // in rows (IN's three, then OUT's) or in columns (both °F, both RH, both gr/lb): what the screen can give, first
+    const rows = p.k < q.i, cols = q.i < p.j && p.j < q.j && q.j < p.k && p.k < q.k, c = { p: p.s, q: q.s, id: `${str(p.s)}/${str(q.s)}`, e: p.e + q.e + (rows || cols ? 0 : 5) };
+    if (!best || c.e < best.e) { if (best && best.id !== c.id) other = best; best = c; } else if (c.id !== best.id && (!other || c.e < other.e)) other = c;
+  }));
+  if (best) return { a: best.p, d: best.q, sure: !other || other.e - best.e > 1.5 };
+  // not both: by "IN" and "OUT" between the °F and the RH, then the one that fits
+  const side = L => { const r = new RegExp(`(?<![\\d.,])(\\d{2,3})[^\\d\\n]{0,6}${L}[^\\d\\n]{0,5}(\\d{1,3})(?![\\d.,])(?:[^\\d\\n]{1,8}(\\d{1,3})(?![\\d.,]))?`, "i").exec(x);
+    if (!r || !okT(Number(r[1])) || !okR(Number(r[2]))) return null;
+    const t = Number(r[1]), rh = Number(r[2]), g = r[3] != null ? Number(r[3]) : null, c = dryGpp(t, rh);
+    return g != null && g >= 5 && g <= 200 ? { t, rh, gpp: g, calc: false, odd: !fits(t, rh, g) } : { t, rh, gpp: c, calc: c != null }; };
+  const a = side("IN"), d = side("OUT");
+  if (a || d) return { a, d, sure: !(a && a.odd) && !(d && d.odd) };
+  return screen && (keys || N.length >= 2) ? { a: null, d: null, sure: false } : null;
+}
 /** What a photo's text says: { day, dayHow ("photo" written on it, "screen" the dehumidifier's, "added" when it was
  *  added), room (as written), kind ("dehu", "meter" or ""), a: the room's air { t, rh, gpp, calc }, d: the
  *  dehumidifier's (Outlet), check: [why to look at it] }. fileDay: when the photo was added (yyyy-mm-dd). */
@@ -12629,7 +12664,14 @@ function dryParse(text, fileDay) {
   const dehu = /\b(inlet|outlet)\b/i.test(raw) || pairs.length >= 2 || (pairs.length && /\bdehu/i.test(raw));
   const meter = !dehu && (/\b(extech|humidity meter|moist)\b/i.test(raw) || /\bRH\s*%/i.test(raw) || out.room === "Outside" || /\bdehu/i.test(raw) || /\d[.,]\d\s*°?\s*F\b/.test(raw));
   const side = (p, gp) => { const calc = dryGpp(p.t, p.rh); return { t: p.t, rh: p.rh, gpp: gp != null ? gp : calc, calc: gp == null && calc != null }; };
-  if (dehu) {
+  const red = dryRedScreen(raw);
+  if (red) {
+    const none = () => ({ t: null, rh: null, gpp: null, calc: false }), pick = v => ({ t: v.t, rh: v.rh, gpp: v.gpp, calc: v.calc });
+    out.kind = "dehu"; out.screen = true;   // (on the log even with no number read: "?", to type)
+    out.a = red.a ? pick(red.a) : none(); out.d = red.d ? pick(red.d) : none();
+    if (!red.a && !red.d) out.check.push("The numbers couldn't be read");
+    else { if (!red.a || !red.d) out.check.push("Some numbers couldn't be read"); if (!red.sure) out.check.push("Check the numbers on the photo"); }
+  } else if (dehu) {
     out.kind = "dehu";
     if (pairs.length >= 2) {
       const [p, q] = pairs.slice(0, 2), cp = dryGpp(p.t, p.rh), cq = dryGpp(q.t, q.rh);
@@ -12858,7 +12900,7 @@ function dryTable(st, rows) {
   rows.list.forEach(r => {
     if (!r.kind || !r.day || off(r.day)) return;
     [["a", r.a], ["d", r.kind === "dehu" ? r.d : null]].forEach(([t, v]) => {
-      if (!v || (v.t == null && v.rh == null && v.gpp == null && !r.hand)) return;   // no numbers: its photo isn't under a cell (unless it was set as a reading by hand: "?", to type)
+      if (!v || (v.t == null && v.rh == null && v.gpp == null && !r.hand && !r.screen)) return;   // no numbers: its photo isn't under a cell (unless it's a dehumidifier's screen for sure, or set as a reading by hand: "?", to type)
       const k = `${r.day}|${r.roomName}|${t}`;
       if (!by.has(k)) by.set(k, []);
       by.get(k).push(Object.assign({ r }, v));
