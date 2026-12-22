@@ -743,7 +743,6 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .dry-title { text-align: center; font-size: 16px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 10px; }
 .dry-scroll { overflow-x: auto; }
 .dry-tbl { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 13px; }
-td.dry-none { background: #f3f5f8; }
 .dry-tbl th, .dry-tbl td { border: 1px solid #cfd4da; padding: 0; text-align: center; }
 .dry-tbl thead th { background: #f3f5f8; padding: 4px 6px; font-weight: 700; }
 .dry-tbl th.dry-day { white-space: nowrap; padding: 4px 10px; font-weight: 700; background: #f3f5f8; }
@@ -12842,7 +12841,7 @@ function dryTable(st, rows) {
   const days = new Set(Object.keys(data.days || {}).filter(d => !off(d)));
   by.forEach((v, k) => days.add(k.split("|")[0]));
   Object.keys(cells).forEach(k => { const [day, room, t] = k.split("|"); if (off(day)) return; days.add(day); if (!first.has(`${t}|${room}`)) first.set(`${t}|${room}`, day); });
-  // both tables have the same rooms in the same order (Outside last: empty under Dehumidifiers), so a room's two readings
+  // both tables have the same rooms in the same order (Outside last, only under Ambient moisture), so a room's two readings
   // are one above the other; by the first day either was read
   const at = new Map();
   first.forEach((day, k) => { const room = k.slice(2); if (!at.has(room) || String(day) < String(at.get(room))) at.set(room, day); });
@@ -12860,7 +12859,7 @@ function dryTable(st, rows) {
     }
     return { v: "", how: src.length ? "miss" : "", photos: src.map(x => x.r) };
   };
-  return { days: [...days].filter(Boolean).sort(), removed: Object.keys(data.days || {}).filter(off).sort(), aRooms: rooms, dRooms: anyD ? rooms.slice() : [], cell };
+  return { days: [...days].filter(Boolean).sort(), removed: Object.keys(data.days || {}).filter(off).sort(), aRooms: rooms, dRooms: anyD ? rooms.filter(x => x !== "Outside") : [], cell };
 }
 /* ---- reading the photos ---- */
 async function dryShrink(b64, mime) {
@@ -13028,7 +13027,8 @@ function dryDraw(force) {
         h("h3", { class: "dry-title", text: title }),
         // (the columns' widths set, the same in both tables; on a narrow screen they scroll sideways together)
         h("div", { class: "dry-scroll", onscroll: e => { const x = e.target.scrollLeft; document.querySelectorAll("#dryPg .dry-scroll").forEach(o => { if (o !== e.target && Math.abs(o.scrollLeft - x) > 1) o.scrollLeft = x; }); } },
-          h("table", { class: "dry-tbl", style: `min-width:${108 + rooms.length * 222}px` },
+          // (Dehumidifiers has no Outside: its table ends a room sooner, its columns as wide as Ambient's)
+          h("div", { style: `min-width:${108 + T.aRooms.length * 222}px` }, h("table", { class: "dry-tbl", style: `width:calc(108px + (100% - 108px) * ${rooms.length} / ${T.aRooms.length})` },
           h("colgroup", null, h("col", { style: "width:108px" }), rooms.flatMap(() => [h("col"), h("col"), h("col")])),
           h("thead", null, h("tr", null, h("th", { class: "dry-day", rowspan: "2", text: "Date" }), rooms.map(r => dryRoomHead(st, rows, r, "3"))),
             h("tr", null, rooms.flatMap(() => ["RH", "T", "GPP"].map((x, i) => h("th", { class: `dry-f dry-${["rh", "t", "gpp"][i]}`, text: x }))))),
@@ -13036,7 +13036,6 @@ function dryDraw(force) {
             h("button", { type: "button", class: "dry-x", title: `Take ${dryMd(day)} off the log`, "aria-label": `Take ${dryMd(day)} off the log`,
               onclick: () => { st.data.days[day] = 0; drySave(st); dryDraw(true); toast(`${dryMd(day)} is off the log. To undo: Put back, under the tables`); } }, "✕")),
             rooms.flatMap(room => ["rh", "t", "gpp"].map(field => {
-              if (t === "d" && room === "Outside") return h("td", { class: "dry-c dry-none", "data-room": room, title: "No dehumidifier outside" });
               const c = T.cell(day, room, t, field), ph = field === "gpp" ? c.photos : [];
               return h("td", { class: `dry-c dry-${field} ${c.how ? `dry-${c.how}` : ""}`, "data-room": room },
                 h("input", { class: "dry-in", inputmode: "decimal", value: c.v, placeholder: c.how === "miss" ? "?" : "", "aria-label": `${room} ${field.toUpperCase()} ${dryMd(day)}`,
@@ -13044,7 +13043,7 @@ function dryDraw(force) {
                   onchange: e => set(day, room, field, e.target.value) }),
                 ph.length ? h("button", { type: "button", class: "dry-ph", title: `See the photo${ph.length > 1 ? "s" : ""}`, "aria-label": `See the photo of ${room} ${dryMd(day)}`,
                   onclick: () => findView(ph.map(r => r.f), 0) }, "📷") : null);
-            }))))))));
+            })))))))));
     };
     // add a day (none of the photos have it)
     const addDay = h("div", { class: "dry-add" }, h("input", { type: "date", id: "dryNewDay", class: "dry-date" }),
@@ -13126,8 +13125,8 @@ function dryPng(st, mime) {
   const line = (x1, y1, x2, y2, w) => { cx.beginPath(); cx.lineWidth = w || 1; cx.strokeStyle = "#000"; cx.moveTo(x1, y1); cx.lineTo(x2, y2); cx.stroke(); };
   const COL = { rh: "#3b6fd8", t: "#d93025", gpp: "#5f6368" };
   tables.forEach(([title, t, rooms]) => {
-    const w = tw(rooms), x0 = pad + (W - pad * 2 - w) / 2;
-    cx.fillStyle = "#000"; cx.font = font(700, 17); cx.textAlign = "center"; cx.fillText(title, x0 + w / 2, y + 16); y += 40;
+    const w = tw(rooms), wA = Math.max(...tables.map(x => tw(x[2]))), x0 = pad + (W - pad * 2 - wA) / 2;   // (both from the same left edge: a room over itself)
+    cx.fillStyle = "#000"; cx.font = font(700, 17); cx.textAlign = "center"; cx.fillText(title, x0 + wA / 2, y + 16); y += 40;
     const top = y, bottom = y + h1 + h2 + days.length * rowH;
     cx.fillStyle = "#f3f5f8"; cx.fillRect(x0, top, w, h1 + h2);
     // the head: Date, each room over RH / T / GPP
@@ -13148,7 +13147,7 @@ function dryPng(st, mime) {
       let xx = x0 + dayW;
       rooms.forEach(r => {
         const cw = roomW(r) / 3;
-        if (!(t === "d" && r === "Outside")) ["rh", "t", "gpp"].forEach((f, i) => { const c = T.cell(day, r, t, f); if (c.v !== "") { cx.font = font(400, 13, c.how === "calc"); cx.fillStyle = COL[f]; cx.fillText(c.v, xx + cw * i + cw / 2, ry + rowH / 2); } });
+        ["rh", "t", "gpp"].forEach((f, i) => { const c = T.cell(day, r, t, f); if (c.v !== "") { cx.font = font(400, 13, c.how === "calc"); cx.fillStyle = COL[f]; cx.fillText(c.v, xx + cw * i + cw / 2, ry + rowH / 2); } });
         xx += roomW(r);
       });
     });
@@ -35385,7 +35384,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 722;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 723;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
