@@ -3740,7 +3740,8 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-fhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; } .jp-fday { display: grid; gap: 6px; } .jp-fdh { font-size: 12px; border-bottom: 1px solid #f1f3f4; padding-bottom: 3px; }
 .jp-allfiles { justify-self: start; } .jp-estlink { margin-left: auto; font-size: 12px; font-weight: 400; } .jp-fdays { display: grid; gap: 14px; }
 .jp-toprow { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; } .jp-pays { align-content: start; }
-.jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; }
+.jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; } .jp-fkinds.five { grid-template-columns: .8fr 1fr 1.25fr 1fr .85fr; }
+.jp-eqnote { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; } .jp-rt { display: grid; gap: 4px; align-content: start; } .jp-rt > .ff-tile { width: 100%; aspect-ratio: 3 / 4; } .jp-rt > small { font-size: 11px; line-height: 1.35; } .jp-rt .ff-name { font-size: .78rem; font-weight: 700; } .jp-rgrid.jp-rgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .jp-fkinds .jp-act-tab { padding: 4px 2px; display: grid; justify-items: center; line-height: 1.25; } .jp-fkinds .jp-act-tab small { font-size: 11px; color: var(--muted); font-weight: 400; } .jp-act-tab:disabled { opacity: .45; cursor: default; }
 .jp-note-by { color: var(--ink); font-weight: 600; }   /* who wrote it, bold as on Activity */
 .jp-vs-wrap { overflow-x: auto; margin-top: 8px; border-top: 1px solid var(--line); padding-top: 4px; } .jp-vs-tbl { width: 100%; font-size: 13px; } .jp-vs-tbl td, .jp-vs-tbl th { padding: 4px 6px; } .jp-vs-tbl .n { width: 1%; white-space: nowrap; padding-left: 14px; }
@@ -12364,13 +12365,25 @@ function calJobFiles(d, z, V, key) {
   const kindOf = f => f[3] === "img" || (f[3] === "file" && /\.(jpe?g|png|heic|heif|gif|webp|bmp)$/i.test(f[2] || "")) ? "p"
     : f[3] === "vid" || (f[3] === "file" && /\.(mp4|mov|m4v|avi|3gp|webm|mkv)$/i.test(f[2] || "")) ? "v" : "d";
   const nK = { all: every.length, p: 0, v: 0, d: 0 }; every.forEach(f => { nK[kindOf(f)]++; });
-  const fKind = ["all", "p", "v", "d"].includes(calJob.fkind) ? calJob.fkind : "all";
-  const list = fKind === "all" ? every : every.filter(f => kindOf(f) === fKind);
-  const kinds = every.length ? h("div", { class: "jp-fkinds", role: "tablist", id: "jpFileKinds" }, [["all", "All"], ["p", "Photos"], ["v", "Videos"], ["d", "Docs"]].map(([kk, label]) =>
-    h("button", { type: "button", role: "tab", class: "jp-act-tab", "data-k": kk, "aria-selected": String(fKind === kk), disabled: kk !== "all" && !nK[kk],
-      onclick: () => { calJob.fkind = kk; calJobDraw(); } }, h("span", { text: label }), h("small", { text: String(nK[kk]) })))) : null;
+  // Readings (Restoration): the dehumidifiers' screens and the outside readings only, on this visit (or the whole project)
+  const eq = nK.p && all && all.ok && dryOk(d, calJob.ev && (calJob.ev[10] === "e" || d.asEst)) ? jpEq(d, V, proj, key) : null, eqMap = eq ? jpEqMap(eq) : new Map();
+  const eqLeft = eq ? every.filter(f => kindOf(f) === "p" && eq.asked.has(jpFileKey(f)) && eq.reads[jpFileKey(f)] == null) : [], eqTodo = eqLeft.filter(f => !eq.fail[jpFileKey(f)]);
+  nK.r = every.filter(f => eqMap.has(jpFileKey(f))).length;
+  const fKind = ["all", "p", "v", "d"].concat(eq ? ["r"] : []).includes(calJob.fkind) ? calJob.fkind : "all", rOn = fKind === "r";
+  if (eq) eq.now = every.filter(f => kindOf(f) === "p" && eq.asked.has(jpFileKey(f)));   // (photos only)
+  if (rOn && eq.loaded && !eq.going && !eq.err && eqTodo.length) setTimeout(() => { if (dryLive(eq)) dryReadAll(eq); }, 0);   // (the ones not read yet)
+  const list = fKind === "all" ? every : rOn ? every.filter(f => eqMap.has(jpFileKey(f))) : every.filter(f => kindOf(f) === fKind);
+  const cnt = kk => (kk !== "r" ? String(nK[kk]) : !eq.loaded ? "…" : `${nK.r}${eqTodo.length ? "+" : ""}`);
+  const kinds = every.length ? h("div", { class: "jp-fkinds" + (eq ? " five" : ""), role: "tablist", id: "jpFileKinds" }, [["all", "All"], ["p", "Photos"], ...(eq ? [["r", "Readings"]] : []), ["v", "Videos"], ["d", "Docs"]].map(([kk, label]) =>
+    h("button", { type: "button", role: "tab", class: "jp-act-tab", "data-k": kk, "aria-selected": String(fKind === kk), disabled: kk !== "all" && kk !== "r" && !nK[kk], title: kk === "r" ? "Only the dehumidifiers' screens and the outside readings" : null,
+      onclick: () => { calJob.fkind = kk; calJobDraw(); } }, h("span", { text: label }), h("small", { text: cnt(kk) })))) : null;
   const byDay = new Map();
-  list.slice().sort((a, b) => String(a[5] || "").localeCompare(String(b[5] || ""))).forEach(f => { const k = f[5] || ""; if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(f); });
+  // (Readings: by the day written on the photo; its rooms in order, Outside last)
+  const eqR = f => eqMap.get(jpFileKey(f)), dayOfF = f => String((rOn && eqR(f).day) || f[5] || ""), roomOf = f => (rOn ? `${eqR(f).roomName === "Outside" ? 1 : 0}${eqR(f).roomName}` : "");
+  list.slice().sort((a, b) => dayOfF(a).localeCompare(dayOfF(b)) || roomOf(a).localeCompare(roomOf(b))).forEach(f => { const k = dayOfF(f); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(f); });
+  const eqFail = rOn ? eqLeft.length - eqTodo.length : 0;
+  const eqNote = !rOn ? null : h("div", { id: "jpEqNote", class: "meta jp-eqnote" }, !eq.loaded ? "Finding the readings…" : eq.going ? `Reading the photos · ${eq.n} of ${eq.total}` : eq.err || (eqFail ? `${eqFail} photo${eqFail === 1 ? "" : "s"} couldn't be read` : "Dehumidifiers and outside only. A wrong one: fix it in the Dry log"),
+    eq.loaded && !eq.going && (eq.err || eqFail) ? h("button", { class: "linkish", type: "button", id: "jpEqAgain", onclick: () => { eq.fail = {}; eq.err = ""; eq.retried = false; calJobDraw(); } }, "Try again") : null);
   const order = [...byDay.values()].flat();   // (the viewer goes through them in this order)
   // picked to download: this page's, of the ones shown (another kind or visit: not picked)
   const pick = calJob.fpick && calJob.fpick.key === key ? calJob.fpick.set : new Set();
@@ -12385,16 +12398,16 @@ function calJobFiles(d, z, V, key) {
       h("span", { class: "jp-fbtns" }, toggle,
         // the dry log (Restoration jobs): beside the photos it's filled from
         dryOk(d, calJob.ev && (calJob.ev[10] === "e" || d.asEst)) ? h("button", { class: "btn small jp-dry", type: "button", id: "jpDry", title: "The dry log, filled from the job's photos (dehumidifiers, the meter outside)", onclick: dryOpen }, "💧 Dry log") : null)),
-    kinds,
+    kinds, eqNote,
     // Download: on top too (a long list: no scrolling down for it)
     list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? jpFilesBar(list, pick, d, true) : null,
     !all || (!list.length && findFilesBusy.has(fk)) ? h("p", { class: "loading", text: "Finding the photos, videos and files…" })
       : !all.ok ? h("p", { class: "dlg-err", text: all.error || "They couldn't be read." })
       : noForms ? h("p", { class: "dlg-err", text: "ServiceTitan's files couldn't be read: in the Developer Portal, tick Read for Forms (job attachments) in VODA Hub's API scopes, then approve the app again." })
-      : !list.length ? [jpDryPicsEl(d, V), h("p", { class: "meta", id: "jpNoFiles", text: every.length ? "None of these." : proj.length ? "None from this visit." : "None on this job or its project." })]
-      : [jpDryPicsEl(d, V)].concat([...byDay.entries()].map(([day, fs]) => h("div", { class: "jp-fday", "data-day": day },
+      : !list.length ? [rOn ? null : jpDryPicsEl(d, V), h("p", { class: "meta", id: "jpNoFiles", text: rOn ? (!eq.loaded || eq.going || eqTodo.length ? "Looking for the readings…" : whole ? "No dehumidifier or outside readings on its photos." : "No dehumidifier or outside readings on this visit's photos.") : every.length ? "None of these." : proj.length ? "None from this visit." : "None on this job or its project." })]
+      : [rOn ? null : jpDryPicsEl(d, V)].concat([...byDay.entries()].map(([day, fs]) => h("div", { class: "jp-fday", "data-day": day },
           h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length}${whole ? ` · ${[...new Set(fs.map(f => { const v = visitOf(f); return v ? `#${v.num || v.invNum}` : ""; }).filter(Boolean))].join(", ")}` : ""}` })),
-          h("div", { class: "ff-grid" + (pick.size ? " jp-picking" : "") }, fs.map(f => jpFileTile(f, order, pick)))))),
+          h("div", { class: "ff-grid" + (rOn ? " jp-rgrid" : "") + (pick.size ? " jp-picking" : "") }, fs.map(f => (rOn ? jpEqTile(f, order, pick, eqR(f)) : jpFileTile(f, order, pick))))))),
     ...(() => {   // the bottom: Download and All of their files side by side (no download: All of their files alone)
       const allBtn = !titanCan() ? null : h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›");
       return list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? [jpFilesBar(list, pick, d, false, allBtn)] : [allBtn];
@@ -12949,6 +12962,9 @@ async function dryShrink(b64, mime) {
     return "";
   } finally { if (url) URL.revokeObjectURL(url); if (img && img.close) img.close(); }
 }
+/** Is it still wanted: the dry log open, or (st.tab) the job page's Readings on that job; and what draws it. */
+const dryLive = st => (st.tab ? !dry && !!$("jobPg") && calJob.key === st.page && calJob.fkind === "r" : dry === st);
+const dryShow = st => { if (st.tab) { if ($("jobPg") && calJob.key === st.page) calJobDraw(); } else dryDraw(); };
 async function dryReadPart(st, part) {
   const keyOf = jpFileKey, mark = (f, why) => { st.fail[keyOf(f)] = why; };
   let r;
@@ -12963,7 +12979,7 @@ async function dryReadPart(st, part) {
     try { const b = await dryShrink(x[2], x[1]); if (b) items.push([keyOf(f), b]); else mark(f, "open"); }
     catch (e) { mark(f, "open"); }
   }));
-  if (!items.length || dry !== st) return;
+  if (!items.length || !dryLive(st)) return;
   let o;
   try { o = await api("dryOcr", { items }, 150000); }
   catch (e) { if (e && (e.error === "bad_code" || e.error === "signed_out")) throw e; items.forEach(([k]) => { st.fail[k] = "ocr"; }); return; }
@@ -12972,29 +12988,29 @@ async function dryReadPart(st, part) {
 }
 async function dryReadAll(st) {
   if (st.going) return;
-  const todo = st.files.filter(f => st.reads[jpFileKey(f)] == null && !st.fail[jpFileKey(f)]);
+  const todo = (st.tab ? st.now : st.files).filter(f => st.reads[jpFileKey(f)] == null && !st.fail[jpFileKey(f)]);
   if (!todo.length) return;
-  st.going = true; st.n = 0; st.total = todo.length; st.err = ""; dryDraw();
+  st.going = true; st.n = 0; st.total = todo.length; st.err = ""; dryShow(st);
   const queue = []; for (let i = 0; i < todo.length; i += DRY_PART) queue.push(todo.slice(i, i + DRY_PART));
   const worker = async () => {
-    while (queue.length && dry === st) {
+    while (queue.length && dryLive(st)) {
       const part = queue.shift();
       try { await dryReadPart(st, part); }
       catch (e) { st.err = titanErr(e || {}); queue.length = 0; if (e && (e.error === "bad_code" || e.error === "signed_out")) { signOut("Your sign-in ended. Please sign in again."); } }
       st.n += part.length;
-      if (dry === st) dryDraw();
+      if (dryLive(st)) dryShow(st);
     }
   };
   await Promise.all(Array.from({ length: Math.min(DRY_PAR, queue.length) }, worker));
   // the ones that failed (Google busy, a slow answer): once more, one at a time
   const again = todo.filter(f => ["ocr", "get", "busy"].includes(st.fail[jpFileKey(f)]));
-  if (again.length && dry === st && !st.err && !st.retried) {
+  if (again.length && dryLive(st) && !st.err && !st.retried) {
     st.retried = true; again.forEach(f => { delete st.fail[jpFileKey(f)]; });
     queue.push(...again.map(f => [f])); st.total += again.length;
     await worker();
   }
   st.going = false;
-  if (dry === st) dryDraw();
+  if (dryLive(st)) dryShow(st);
 }
 /* ---- open, save, close ---- */
 function dryJobKey(d, V) {
@@ -13022,10 +13038,10 @@ async function dryOpen() {
   const P = d.proj && Array.isArray(d.proj.visits) && d.proj.visits.length ? d.proj : { visits: [{ job: d.job, day: d.day }] };
   const V = P.visits, k = dryJobKey(d, V);
   const st = { key: k, d, V, files: [], reads: {}, fail: {}, data: { rooms: {}, fix: {}, cells: {}, days: {} }, going: false, n: 0, total: 0, loaded: false, err: "", show: "", saved: "" };
-  dry = st; dryDraw();
+  dry = st; dryShow(st);
   // the photos (read with the client's), then what's kept, then the ones not read yet
-  for (let i = 0; i < 240 && dry === st; i++) { const fs = dryPhotos(d, V); if (fs) { st.files = fs; break; } await new Promise(r => setTimeout(r, 500)); }
-  if (dry !== st) return;
+  for (let i = 0; i < 240 && dryLive(st); i++) { const fs = dryPhotos(d, V); if (fs) { st.files = fs; break; } await new Promise(r => setTimeout(r, 500)); }
+  if (!dryLive(st)) return;
   try {
     const o = await api("dryLog", { k, files: st.files.map(jpFileKey) }, 90000);
     st.reads = dryReadsOk(o.reads);
@@ -13034,8 +13050,8 @@ async function dryOpen() {
     st.saved = o.data && o.data.at ? `Saved ${new Date(o.data.at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}${o.data.by ? ` by ${o.data.by}` : ""}` : "";
   } catch (e) { st.err = titanErr(e || {}); }
   st.loaded = true;
-  if (dry !== st) return;
-  dryDraw();
+  if (!dryLive(st)) return;
+  dryShow(st);
   if (!st.err) dryReadAll(st);
 }
 let dryT = 0;
@@ -13044,11 +13060,16 @@ function drySave(st) {
   dryT = setTimeout(async () => {
     try { const o = await api("dryLogSave", { k: st.key, data: st.data }, 60000); st.saved = `Saved ${new Date(o.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`; }
     catch (e) { st.saved = `Not saved: ${titanErr(e || {})}`; }
-    if (dry === st) dryHead(st);
+    if (dryLive(st)) dryHead(st);
   }, 900);
 }
 function dryHead(st) { const x = $("drySaved"); if (x) x.textContent = st.saved || ""; }
-function dryClose() { const x = $("dryPg"); if (x) x.remove(); dry = null; }
+function dryClose() {
+  const x = $("dryPg"), st = dry, eq = st && st.loaded ? jpEqOf[st.key] : null;
+  if (x) x.remove();
+  dry = null;
+  if (eq) { Object.assign(eq.reads, st.reads); eq.data = st.data; eq.sig = ""; if ($("jobPg")) calJobDraw(); }   // (what was read or fixed there: in the job page's Readings too)
+}
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("dryPg") && !(ffv.box && ffv.box.isConnected) && !(e.target && e.target.classList && e.target.classList.contains("dry-rn-in"))) { e.stopImmediatePropagation(); dryClose(); } }, true);
 /* ---- the page ---- */
 const dryMd = x => (x ? `${Number(x.slice(5, 7))}/${Number(x.slice(8, 10))}/${x.slice(2, 4)}` : "");
@@ -13181,7 +13202,7 @@ function dryDraw(force) {
       dryPicsEl(st), roomsEl, photosEl, otherEl);
   }
   const pg = h("div", { class: "jobpg hub-ov", id: "dryPg", role: "dialog", "aria-label": "Dry log",
-    onfocusout: () => setTimeout(() => { if (dry === st && st.pend) dryDraw(); }, 60) }, bar, body);
+    onfocusout: () => setTimeout(() => { if (dryLive(st) && st.pend) dryShow(st); }, 60) }, bar, body);
   if (old) old.replaceWith(pg); else document.body.appendChild(pg);
   const nb = pg.querySelector(".jp-body"); if (nb && top) nb.scrollTop = top;
 }
@@ -13260,7 +13281,7 @@ async function dryPicSave(st, fmt) {
     toast(fmt ? "Downloaded, and saved with the job" : "Dry log picture saved with the job");
   } catch (e) { toast(`${fmt ? "Downloaded, but couldn't save it with the job" : "Couldn't save the picture"}: ${titanErr(e || {})}`); }
   st.picBusy = false;
-  if (dry === st) dryDraw(true);
+  if (dryLive(st)) dryDraw(true);
   if ($("jobPg")) calJobDraw();
 }
 /** A dry log picture off the job (after asking): its file to the Drive trash; the job page, the viewer and the dry log
@@ -13294,10 +13315,42 @@ function dryPicsEl(st) {
           h("button", { class: "btn small", type: "button", onclick: () => findView(files, i) }, "Open"),
           h("button", { class: "btn small dry-del", type: "button", onclick: () => dryPicDelete(st.key, p[0]) }, "🗑 Delete")))))));
 }
-/** The job page's Photos & files: the dry log's pictures first (a Restoration job; read once). */
+/* ---- Photos & files › Readings (a Restoration job): only the photos of a dehumidifier's screen and of the outside reading,
+   by the day written on them, each with its room and numbers. As the dry log reads them (and as fixed there); the ones
+   not read yet are read when Readings is opened. ---- */
+const jpEqOf = {};   // job key → { key, reads, fail, data, files, now (this page's), asked, loaded, going, … }
+function jpEq(d, V, proj, key) {
+  const k = dryJobKey(d, V), st = jpEqOf[k] || (jpEqOf[k] = { tab: true, key: k, d, V, files: [], now: [], reads: {}, fail: {}, data: {}, asked: new Set(), going: false, n: 0, total: 0, loaded: false, err: "" });
+  st.page = key; st.d = d; st.V = V;
+  st.files = proj.filter(f => f[3] === "img" || (f[3] === "file" && /\.(jpe?g|png|heic|heif|webp)$/i.test(f[2] || "")));
+  if (!st.asking && st.files.some(f => !st.asked.has(jpFileKey(f)))) {   // what's kept of them (and the dry log's saved pictures): one read
+    st.asking = true; st.files.forEach(f => st.asked.add(jpFileKey(f)));
+    api("dryLog", { k, files: st.files.map(jpFileKey) }, 90000).then(o => { Object.assign(st.reads, dryReadsOk(o.reads)); if (o.data) st.data = o.data; if (!dryPicsOf[k]) dryPicsOf[k] = o.pics || []; })
+      .catch(e => { st.err = titanErr(e || {}); if (!dryPicsOf[k]) dryPicsOf[k] = []; })
+      .finally(() => { st.asking = false; st.loaded = true; st.sig = ""; if ($("jobPg") && calJob.key === st.page) calJobDraw(); });
+  }
+  return st;
+}
+/** Its readings: file key → { room, day, kind, a, d } (a dehumidifier's screen, or the meter outside). */
+function jpEqMap(st) {
+  const sig = `${Object.keys(st.reads).length}|${st.files.length}|${JSON.stringify([st.data.fix, st.data.rooms])}`;
+  if (st.sig !== sig || !st.map) {
+    st.sig = sig;
+    st.map = new Map(dryRows(st).list.filter(r => r.kind === "dehu" || (r.kind === "meter" && r.roomName === "Outside")).map(r => [r.key, r]));
+  }
+  return st.map;
+}
+function jpEqTile(f, order, pick, r) {
+  const t = jpFileTile(f, order, pick), nm = t.querySelector(".ff-name"), room = r.roomName === DRY_NOROOM ? "No room written" : r.roomName;
+  if (nm) nm.textContent = room;
+  const v = x => (x && (x.t != null || x.rh != null || x.gpp != null) ? `${x.t != null ? x.t : "?"}°F ${x.rh != null ? x.rh : "?"}% ${x.gpp != null ? x.gpp : "?"} GPP` : "not read");
+  return h("div", { class: "jp-rt" }, t, h("small", { class: "meta" }, ...(r.kind === "dehu" ? [`In ${v(r.a)}`, h("br"), `Out ${v(r.d)}`] : [v(r.a)])));
+}
+/** The job page's Photos & files: the dry log's pictures first (a Restoration job; read once, with its readings). */
 function jpDryPicsEl(d, V) {
   if (!dryIsJob(d) || (apiLevel && apiLevel < DRY_PIC_API)) return null;
   const k = dryJobKey(d, V), list = dryPicsOf[k];
+  if (!list && jpEqOf[k] && jpEqOf[k].asking) return null;   // (being read with the readings)
   if (list === undefined) {
     dryPicsOf[k] = null;
     api("dryLog", { k, files: [] }, 60000).then(o => { dryPicsOf[k] = o.pics || []; if ($("jobPg") && (o.pics || []).length) calJobDraw(); }).catch(() => { dryPicsOf[k] = []; });
@@ -35477,7 +35530,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 726;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 727;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
