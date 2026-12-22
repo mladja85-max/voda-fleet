@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 372;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 373;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -14177,7 +14177,7 @@ const titanReportPath_ = loc => "/reporting/v2/tenant/{tenant}/report-category/"
    65 seconds, ServiceTitan's limit; from the day before the last read, the first time the last 90 days) onto the "Texts
    ST" tab of the private Sheet, and shows that client's: the same phone number, or the same ServiceTitan customer. The
    report's columns are found by name; when the message's own column isn't there, its columns' names are said, to fix. ---- */
-const TXT_REPORT = "VODA Hub texts", TXT_SHEET = "Texts ST", TXT_LOC = "TXT_REPORT", TXT_AT = "TXT_AT", TXT_DAY = "TXT_DAY", TXT_ERR = "TXT_ERR", TXT_FIRST_DAYS = 90, TXT_V = "2";
+const TXT_REPORT = "VODA Hub texts", TXT_SHEET = "Texts ST", TXT_LOC = "TXT_REPORT", TXT_AT = "TXT_AT", TXT_DAY = "TXT_DAY", TXT_ERR = "TXT_ERR", TXT_FIRST_DAYS = 90, TXT_V = "3";
 const TXT_COLS = ["Key", "Phone", "Customer id", "Customer", "Sent at", "In or out", "By", "Text", "Status"];
 const TXT_NAMES = {
   text: ["messagebody", "messagetext", "smsbody", "smstext", "smsmessage", "smscontent", "messagecontent", "message", "body", "text", "content"],
@@ -14187,6 +14187,15 @@ const TXT_NAMES = {
   cust: ["customerid", "customernumber"], name: ["customername", "customer"],
   by: ["sentbyname", "sentby", "sentbyuser", "username", "user", "employee", "employeename", "createdby", "author"], sender: ["sender", "sendername"],
   dir: ["direction", "messagedirection", "smsdirection"], st: ["status", "deliverystatus", "smsstatus", "messagestatus"] };
+/** When a text was sent. The report's clock is UTC, but it doesn't say so (no zone, or the office's zone on UTC's hour:
+ *  3:06 PM came as 8:06 PM): its day and hour are read as UTC, whatever zone is written. */
+function txtWhen_(v) {
+  if (v instanceof Date) return v.getTime();
+  const x = String(v == null ? "" : v).trim(); let m;
+  if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?/.exec(x))) return Date.UTC(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:,? +(\d{1,2}):(\d{2})(?::(\d{2}))? *([AP]M)?)?/i.exec(x))) return Date.UTC(+m[3], m[1] - 1, +m[2], m[4] == null ? 0 : m[7] ? (m[4] % 12) + (/p/i.test(m[7]) ? 12 : 0) : +m[4], +(m[5] || 0), +(m[6] || 0));
+  return NaN;
+}
 const txtPhone_ = v => { const d = String(v == null ? "" : v).replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; };
 /** Which column is which: { text: 3, at: 0, … } by ServiceTitan's name or heading; the message: else any column that says message, text or body. */
 function txtColumns_(fields) {
@@ -14231,7 +14240,7 @@ function txtRead_(k) {
     }
     rows.forEach(function (row) {
       const cell = function (f) { if (col[f] == null) return ""; const v = Array.isArray(row) ? row[col[f]] : row && typeof row === "object" ? row[String(fields[col[f]].name || "")] : ""; return v == null ? "" : v; };
-      const text = String(cell("text")).replace(/\r/g, "").trim().slice(0, 1600), raw = cell("at"), t = raw instanceof Date ? raw.getTime() : Date.parse(String(raw || ""));
+      const text = String(cell("text")).replace(/\r/g, "").trim().slice(0, 1600), t = txtWhen_(cell("at"));
       if (!text) return;
       // (Sender: who it's from, "Employee"; "Customer": a reply, sent To VODA's own number, so it goes by the customer's name)
       const role = String(cell("sender")).trim(), reply = /^(customer|client|contact)\b/i.test(role), inn = reply || /^in|receiv|from customer/i.test(String(cell("dir")));
@@ -14244,10 +14253,16 @@ function txtRead_(k) {
     });
     more = !!d.hasMore;
   }
-  if (out.length) withTabLock_(function () { pcUpsert_(TXT_SHEET, TXT_COLS, out); });
-  if (!more) { P.setProperty(TXT_DAY, today); P.setProperty("TXT_VER", TXT_V); }
+  const fresh = P.getProperty("TXT_VER") !== TXT_V;   // (a new way of reading: what the old one kept goes, not twice)
+  if (out.length || fresh) withTabLock_(function () { if (fresh) txtClear_(); pcUpsert_(TXT_SHEET, TXT_COLS, out); });
+  if (fresh) { P.deleteProperty(TXT_DAY); P.setProperty("TXT_VER", TXT_V); }
+  if (!more) P.setProperty(TXT_DAY, today);
   P.deleteProperty(TXT_ERR);
   return { ok: true, read: out.length };
+}
+function txtClear_() {
+  const s = SpreadsheetApp.getActive().getSheetByName(TXT_SHEET), n = s ? s.getLastRow() - 1 : 0;
+  if (n > 0) s.getRange(2, 1, n, TXT_COLS.length).clearContent();
 }
 /** A client's texts, oldest first: { ok, list: [[at, "in" | "out", by, text, status]], total, asOf, err? }. req: phones, cust
  *  (ServiceTitan's customer id), name; quick: only what's kept. An error reading the report comes with what's kept. */
