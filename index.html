@@ -7736,6 +7736,7 @@ async function apiOnce(action, data, ms) {
     throw { error: "network" };
   } finally {
     clearTimeout(timer);
+    if (out && out.tp && typeof out.tp === "object") speedParts(action, performance.now() - t0, out.tp);
     speedNote(action, performance.now() - t0, out && typeof out._ms === "number" ? out._ms : null, size, !!(out && out.ok),
       out && typeof out._hcp === "number" ? out._hcp : null, out && typeof out._lock === "number" ? out._lock : null, why);
   }
@@ -7746,6 +7747,10 @@ async function apiOnce(action, data, ms) {
 const K_SPEED = "voda.speed", SPEED_KEEP = 400, SPEED_EVERY = 10 * 60e3, SPEED_API = 135;
 const speedLog = (() => { const v = store.get(K_SPEED); return v && Array.isArray(v.list) ? v : { list: [], sent: 0 }; })();
 let speedSaveT = 0, speedSending = false, speedOpened = false;
+/** How long each part of an answer took in the script (the Calendar's, the map's): the newest 150 kept here, in this
+ *  device's part of the downloaded report. */
+const K_SPEED_TP = "voda.speedParts";
+function speedParts(action, ms, tp) { const l = store.get(K_SPEED_TP); store.set(K_SPEED_TP, (Array.isArray(l) ? l : []).concat([[Date.now(), String(action), Math.round(ms), tp]]).slice(-150)); }
 function speedNote(action, ms, server, bytes, ok, hcp, lock, why) {
   if (action === "speedPut" || action === "speedRead" || action === "speedReport") return;
   speedLog.list.push([Date.now(), String(action || ""), Math.round(ms), server == null ? -1 : Math.round(server), bytes || 0, ok ? 1 : 0,
@@ -8233,7 +8238,7 @@ function showSignIn(message, mode) {
 }
 
 function signOut(message) {
-  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
+  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); fmap.data = null; fmap.days = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
   lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
@@ -11313,17 +11318,22 @@ const titanSum = rows => rows.reduce((a, j) => [a[0] + (j[6] || 0), a[1] + 1], [
    grid; on a phone a list by day) or a day (a column for each technician). A tap: what it is, who, where; the client in
    the Hub, or it in its CRM. Read only. ---------- */
 const CAL_JOB_API = 251;   // the Google script that reads a job or an estimate as a page (calJob)
-const TITAN_CAL_API = 245, K_TITAN_CAL = "voda.titanCal", CAL_HPX = 46, CAL_STALE = 120000;
-/* The Calendar reads ServiceTitan again by itself every CAL_AUTO while it's on screen (any week shown, not only this
-   one): the office moves visits all day. Not while a job's page, a dialog, the hover card, the employee list or Bulk
+const TITAN_CAL_API = 245, K_TITAN_CAL = "voda.titanCal", CAL_HPX = 46, CAL_STALE = 120000, CAL_AHEAD = 30 * 60e3;
+/* The Calendar reads ServiceTitan again by itself every CAL_AUTO while it's on screen (this week or a later one): the
+   office moves visits all day. A week gone by: every 10 minutes; nobody touching this device for 10 minutes: every 5
+   (and at once when they're back). Not while a job's page, a dialog, the hover card, the employee list or Bulk
    actions is open, or the window is hidden (it catches up when shown). */
-const CAL_AUTO = 60000;
+const CAL_AUTO = 120e3, CAL_AUTO_PAST = 600e3, CAL_AUTO_IDLE = 300e3, CAL_IDLE_AFTER = 600e3;
+let usedAt = Date.now();
+["pointermove", "pointerdown", "keydown", "wheel", "touchstart"].forEach(t => document.addEventListener(t, () => {
+  const away = Date.now() - usedAt > CAL_IDLE_AFTER; usedAt = Date.now(); if (away) setTimeout(calAutoTick, 300); }, { capture: true, passive: true }));
+const calEvery = r => (r.to < lbToday() ? CAL_AUTO_PAST : Date.now() - usedAt > CAL_IDLE_AFTER ? CAL_AUTO_IDLE : CAL_AUTO);
 function calAutoTick() {
   if (!session || !titanOn() || view.tab !== "calendar" || document.visibilityState !== "visible" || !apiLevel) return;
   if (dlg.open || $("jobPg") || $("calHov") || $("calPop") || titanCal.whoOpen || titanCal.bulk || titanCal.busy || titanCal.pre) return;
   const r = calRange(), d = titanCal.data[r.key];
-  if (d && !d.stored && Date.now() - (d.got || 0) < CAL_AUTO) return;
-  if (Date.now() - (titanCal.autoAt || 0) < CAL_AUTO) return;   // (couldn't read: tried again a minute later)
+  if (d && !d.stored && Date.now() - (d.got || 0) < calEvery(r)) return;
+  if (Date.now() - (titanCal.autoAt || 0) < CAL_AUTO) return;   // (couldn't read: tried again 2 minutes later)
   titanCal.autoAt = Date.now();
   titanCalLoad(r, false, true);
 }
@@ -11366,7 +11376,7 @@ function calKeep() {
 async function calReadAhead(r) {
   if (titanCal.view === "day" || titanCal.view === "month" || titanCal.pre || titanCal.busy) return;
   const day = lbAddDays(r.from, 7), from = day, to = lbAddDays(day, 6), key = `${from}_${to}`, have = titanCal.data[key];
-  if (have && !have.stored && Date.now() - (have.got || 0) < CAL_STALE * 5) return;
+  if (have && !have.stored && Date.now() - (have.got || 0) < CAL_AHEAD) return;
   titanCal.pre = key;
   try { const d = await api("titanCal", { from, to }, 120000); if (d && d.ok) { titanCal.data[key] = Object.assign(d, { got: Date.now() }); calKeep(); } } catch (e) { /* read when it's shown */ }
   titanCal.pre = "";
@@ -11393,13 +11403,13 @@ function calRange() {
 async function titanCalLoad(r, fresh, quiet) {
   titanCal.busy = r.key; titanCal.err = ""; renderTitan();
   let got = false;
-  // quiet (read again by itself): it didn't work: the week stays as it was, tried again a minute later
+  // quiet (read again by itself): it didn't work: the week stays as it was, tried again 2 minutes later
   const fail = msg => { if (!(quiet && titanCal.data[r.key])) titanCal.err = msg; };
   try { const d = await api("titanCal", { from: r.from, to: r.to, fresh: !!fresh }, 120000); if (d && d.ok) { titanCal.data[r.key] = Object.assign(d, { got: Date.now() }); got = true; calKeep(); } else fail(titanErr(d)); }
   catch (e) { fail(titanDayErr(e)); }
   titanCal.busy = "";
   if (titanOn()) renderTitan();
-  if (got && !fresh) setTimeout(() => calReadAhead(r), 400);
+  if (got && !fresh && !quiet) setTimeout(() => calReadAhead(r), 400);   // (a week opened; not each time it's read again by itself)
 }
 /* ---------------- Address history (Trucks): paste an address, see which truck was there, which days and times ----------------
  * Every truck's GPS stops, back as far as One Step keeps them (3 years); the Google script reads them on a timer. */
@@ -17027,18 +17037,35 @@ async function fmapLoad(fresh) {
   if (!session) return;
   const day = fmap.day || "";
   if (day && !fresh && fmap.days[day]) { fmap.data = fmap.days[day]; fmap.err = ""; fmap.busy = false; renderFmap(); fmapPrefetch(day); return; }
+  if (!day && !fmap.data) fmap.data = fmapKept();   // (the last spots, straight away; read again below)
   if (fmap.reading[day || "today"]) { fmap.busy = true; renderFmap(); return; }   // (already being read: it's shown when it lands)
+  if (!day) fmap.askedAt = Date.now();
   fmap.busy = true; fmap.reading[day || "today"] = true; renderFmap();
   let d = null, err = "";
-  try { d = await api("fleetMap", Object.assign(fresh ? { fresh: true } : {}, day ? { day } : {}), 120000); if (!(d && d.ok)) err = (d && d.error) || "error"; }
+  // now: the trucks' spots with the schedule and stops as last worked out (quick)
+  try { d = await api("fleetMap", Object.assign(fresh ? { fresh: true } : day ? {} : { quick: true }, day ? { day } : {}), 120000); if (!(d && d.ok)) err = (d && d.error) || "error"; }
   catch (e) { err = errText(e, "Couldn't read where the trucks are"); }
   delete fmap.reading[day || "today"];
-  if (d && d.ok) { d = fmapPeople(d); if (day && d.past) fmap.days[day] = d; }
+  if (!session) return;
+  if (d && d.ok) { d = fmapPeople(d); if (day && d.past) fmap.days[day] = d; if (!day) store.set(K_FMAP, d); }
   if ((fmap.day || "") !== day) return;   // (another day picked meanwhile: kept for it, not shown)
   if (d && d.ok) { fmap.data = d; fmap.err = ""; } else fmap.err = err;
   fmap.busy = false; renderFmap();
-  if (d && d.ok) fmapPrefetch(day);
+  if (d && d.ok) { if (!day && d.stale) fmapFull(); else fmapPrefetch(day); }
 }
+/** Today's schedule and stops are over 5 minutes old: worked out again behind the map (it stays as it is meanwhile). */
+async function fmapFull() {
+  if (fmap.fulling || !session) return;
+  fmap.fulling = true;
+  try { const d = await api("fleetMap", {}, 120000);
+    if (session && d && d.ok && !d.past) { fmapPeople(d); store.set(K_FMAP, d); if (!fmap.day) { fmap.data = d; fmap.err = ""; renderFmap(); } } }
+  catch (e) { /* the next time */ }
+  fmap.fulling = false;
+  if (session && !fmap.day) fmapPrefetch("");
+}
+// today's map as last read, kept on this device (half an hour; signing out clears it): shown at once when the tab opens
+const K_FMAP = "voda.fmap", FMAP_KEPT = 30 * 60e3;
+function fmapKept() { const d = store.get(K_FMAP); return d && d.ok && !d.past && d.day === lbToday() && Date.now() - Date.parse(d.at) < FMAP_KEPT ? d : null; }
 /** The day before the one shown, read quietly ahead (kept 62 days back at most). */
 function fmapPrefetch(day) {
   const today = lbToday(), prev = lbAddDays(day || today, -1);
@@ -17273,7 +17300,9 @@ function renderFmap() {
   const box = $("mapView");
   if (!box || view.tab !== "map") return;
   const d = fmap.data, now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
-  if (!d && !fmap.busy && !fmap.err && !fmap.pend) { fmap.pend = true; setTimeout(() => { fmap.pend = false; fmapLoad(); }, 0); }   // (once, however often it's drawn first)
+  // not read yet; or back on the map with what's here over 2 minutes old
+  const due = d ? !fmap.day && Date.now() - Date.parse(d.at) > FMAP_EVERY && Date.now() - (fmap.askedAt || 0) > FMAP_EVERY : !fmap.err;
+  if (due && !fmap.busy && !fmap.pend) { fmap.pend = true; setTimeout(() => { fmap.pend = false; fmapLoad(); }, 0); }   // (once, however often it's drawn first)
   clearTimeout(fmap.timer);
   if (!fmap.day) fmap.timer = setTimeout(() => { if (view.tab === "map" && !document.hidden && !fmap.day) fmapLoad(); }, fmap.follow ? FMAP_FOLLOW_EVERY : FMAP_EVERY);   // (following a truck: every minute; a day gone by: not read again)
   const waiting = !!fmap.day && !d;   // (a day gone by not read yet: nothing of today's shown meanwhile)
@@ -17295,7 +17324,7 @@ function renderFmap() {
     // a truck to follow (a tech sent in another truck: pick it, the map stays on it)
     fmapFollowEl(list),
     (() => { const fx = fmap.follow && list.find(x => String(x.t.id) === fmap.follow); return fx && (!apiLevel || apiLevel >= FMAP_CREW_API) ? fmapCrewEl(fx, "fmapCrewBar") : null; })(),
-    h("span", { class: "cal-right" }, h("span", { class: "meta", id: "fmapAt", text: fmap.busy ? "Reading…" : d ? (past ? "Where they stopped that day" : `Live · ${fmtTime(new Date(d.at))}`) : "" }),
+    h("span", { class: "cal-right" }, h("span", { class: "meta", id: "fmapAt", text: fmap.busy ? (d && !past ? `Live · ${fmtTime(new Date(d.at))} · updating…` : "Reading…") : d ? (past ? "Where they stopped that day" : `Live · ${fmtTime(new Date(d.at))}`) : "" }),
       h("button", { class: "cal-icon", type: "button", id: "fmapRead", title: "Read again", "aria-label": "Read again", disabled: fmap.busy, onclick: () => fmapLoad(true) }, fmap.busy ? "…" : "↻")))));
   // the list: by unit, the late first
   const order = ["late", "on", "drv", "park", "shop", "off"], shown = list.filter(x => fmap.f === "all" || x.k === fmap.f);
@@ -27727,7 +27756,8 @@ async function speedReportDownload(btn, days) {
       names: Object.fromEntries([...acts].map(a => [a, speedName(a)])),
       thisDevice: { sentUpTo: speedLog.sent ? new Date(speedLog.sent).toISOString() : null,
         cols: ["when", "request", "total ms", "script ms", "size KB", "ok", "Housecall Pro ms", "waiting ms", "error", "sent"],
-        rows: speedLog.list.map(([at, a, t, sv, b, ok, hp, lk, why]) => [new Date(at).toISOString(), a, t, sv >= 0 ? sv : null, Math.round((b || 0) / 102.4) / 10, ok, hp >= 0 ? hp : null, lk >= 0 ? lk : null, why || "", at <= speedLog.sent ? 1 : 0]) },
+        rows: speedLog.list.map(([at, a, t, sv, b, ok, hp, lk, why]) => [new Date(at).toISOString(), a, t, sv >= 0 ? sv : null, Math.round((b || 0) / 102.4) / 10, ok, hp >= 0 ? hp : null, lk >= 0 ? lk : null, why || "", at <= speedLog.sent ? 1 : 0]),
+        parts: (store.get(K_SPEED_TP) || []).map(([at, a, t, tp]) => [new Date(at).toISOString(), a, t, tp]) },
       everyone: srv };
     const name = `voda-hub-speed-${lbToday()}-${days === 1 ? "today" : `${days}-days`}.json`;
     downloadFile(name, JSON.stringify(rep), "application/json");
@@ -35317,7 +35347,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 720;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 721;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
