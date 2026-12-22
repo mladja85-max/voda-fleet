@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 368;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 369;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3926,7 +3926,7 @@ function stopNameHit_(emp, who) {
  * lat, lng, drive ("Driving" / "Idling" / "Parked"), since, last report, 1 online / 0 not]; stops: { truck: [[from ms,
  * to ms, lat, lng, address]] }; usual: { truck id: the person who drives it (as Truck stops has it) }; swap: that day's
  * swaps (who was in which truck); person / crew: usual with the swaps put in; appts: the day's visits not canceled. ---------- */
-const FMAP_KEEP_S = 60, FMAP_GEO = 40, FMAP_DAYS = 62, FMAP_OFF_M = 300;
+const FMAP_BASE_MS = 5 * 60e3, FMAP_KEEP_S = 45, FMAP_GEO = 40, FMAP_DAYS = 62, FMAP_OFF_M = 300;
 /** Meters between two spots. */
 function fmapM_(a, b, c, d) { const r = function (x) { return x * Math.PI / 180; }, dl = r(c - a), dn = r(d - b);
   const q = Math.pow(Math.sin(dl / 2), 2) + Math.cos(r(a)) * Math.cos(r(c)) * Math.pow(Math.sin(dn / 2), 2); return 2 * 6371000 * Math.asin(Math.sqrt(q)); }
@@ -3935,10 +3935,21 @@ function fleetMap_(req) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day || "")) ? String(req.day) : today;
   if (day > today || day < tmAddDays_(today, -FMAP_DAYS)) return { ok: false, error: "bad_request" };
   const past = day < today;
-  const cache = CacheService.getScriptCache(), ck = (past ? "fday2_" : "fmap2_") + day;
-  if (!req.fresh) { const hit = cache.get(ck); if (hit) { try { const o = JSON.parse(hit); return fleetPeople_(o, fleetSwaps_(day)); } catch (e) { /* read again */ } } }
+  const cache = CacheService.getScriptCache(), ck = (past ? "fday2_" : "fmap3_") + day;
+  // today in two parts: where the trucks are (read each time, quick), and the rest — the schedule, the stops so far, whose
+  // truck, the places (slow: kept, worked out again every FMAP_BASE_MS). { quick } takes the kept part however old and
+  // says { stale }: the app shows it at once, then asks for the whole. { fresh }: everything again
+  const old = function (o) { return !past && !(Date.now() - Date.parse(o.baseAt || "") < FMAP_BASE_MS); };
+  if (!req.fresh) { const hit = cache.get(ck); if (hit) { try { const o = JSON.parse(hit);
+    if (req.quick || !old(o)) { if (!past) o.stale = old(o); return fleetPeople_(o, fleetSwaps_(day)); } } catch (e) { /* read again */ } } }
+  const tp = {}; let tt = Date.now();   // how long each part took (ms)
+  const lap = function (n) { tp[n] = Date.now() - tt; tt = Date.now(); };
+  const bk = "fbase1_" + day;
+  let base = null, bad = false;
+  if (!past && !req.fresh) { try { base = JSON.parse(cache.get(bk) || "null"); } catch (e) { base = null; } if (base && old(base) && !req.quick) base = null; }
   const devs = ghDevices_(), live = [], stops = {}, seen = {};
   let liveErr = "";
+  lap("trucks");
   if (!past) {
     try {
       const by = {};
@@ -3948,22 +3959,29 @@ function fleetMap_(req) {
         .forEach(function (o) { if (seen[o.x.truck]) return; seen[o.x.truck] = 1; const i = o.d.info;
           live.push([o.x.truck, Math.round(i.lat * 1e5) / 1e5, Math.round(i.lng * 1e5) / 1e5, i.drive || "", i.since || "", i.at || "", i.online === false ? 0 : 1]); });
     } catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
-    // today's stops so far (kept 5 minutes): when each truck got to a job and left it
-    try {
-      const sk = "fstopT_" + day, hit = cache.get(sk);
-      let got = null;
-      if (hit && !req.fresh) { try { got = JSON.parse(hit); } catch (e) { got = null; } }
-      if (!got) { got = fleetStops_(devs, day); try { const j = JSON.stringify(got); if (j.length < 90000) cache.put(sk, j, 300); } catch (e) { /* only a speed-up */ } }
-      Object.keys(got).forEach(function (t) { stops[t] = got[t]; });
-    } catch (e) { /* the map without arrived / left */ }
+    lap("gps");
+    if (base) {
+      const o0 = { ok: true, day: day, today: today, past: false, at: new Date().toISOString(), live: live, stops: base.stops, liveErr: liveErr, usual: base.usual, appts: base.appts, shop: base.shop, places: base.places, note: base.note, baseAt: base.baseAt };
+      try { const t = JSON.stringify(o0); if (t.length < 95000) cache.put(ck, t, FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
+      o0.stale = old(o0); o0.tp = tp;
+      return fleetPeople_(o0, fleetSwaps_(day));
+    }
+    // today's stops so far: when each truck got to a job and left it
+    try { const got = fleetStops_(devs, day); Object.keys(got).forEach(function (t) { stops[t] = got[t]; }); }
+    catch (e) { bad = true; /* the map without arrived / left */ }
   } else {
     try { const got = fleetStops_(devs, day); Object.keys(got).forEach(function (t) { stops[t] = got[t]; }); }
     catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
   }
+  lap("stops");
   const prefs = stopPrefs_(), usual = {};
   readTrucks_().forEach(function (x) { const t = x.truck, p = String(prefs.person[t.id] !== undefined ? prefs.person[t.id] : t.driver || "").trim(); if (p) usual[String(t.id)] = p; });
   let ap = { days: {}, note: [] };
-  try { ap = stopAppts_(day, day, tz, estRowsKept_(), !!req.fresh); } catch (e) { ap.note = ["The schedule couldn't be read just now."]; }
+  // (the Estimates tab only for days Housecall Pro still had: a big tab, and from the switch on every visit is ServiceTitan's)
+  const stDay = day >= stFrom_() && !titanKeys_().missing.length;
+  try { ap = stopAppts_(day, day, tz, stDay ? {} : estRowsKept_(), !!req.fresh); } catch (e) { ap.note = ["The schedule couldn't be read just now."]; }
+  if (/couldn't be read/.test((ap.note || []).join(" "))) bad = true;
+  lap("schedule");
   const budget = { n: FMAP_GEO };
   const appts = (ap.days[day] || []).filter(function (a) { return a && !a.gone; }).map(function (a) {
     let lat = a.lat, lng = a.lng;
@@ -3976,10 +3994,17 @@ function fleetMap_(req) {
     return { id: String(a.id), job: m ? m[1] : "", n: String(a.n || ""), kind: a.kind, client: String(a.client || ""), addr: String(a.addr || ""), who: a.who || [], time: a.time || "", end: a.end || "",
       lat: isFinite(lat) ? Math.round(lat * 1e5) / 1e5 : null, lng: isFinite(lng) ? Math.round(lng * 1e5) / 1e5 : null, st: String(a.st || "") };
   });
+  lap("addresses");
   // the places named on Truck stops ("Don't flag this place": a supplier, a repair shop, home): the map says the name
   const places = prefs.places.slice(0, 80).map(function (p) { return { n: String(p.n || "").slice(0, 40), lat: Math.round(Number(p.lat) * 1e5) / 1e5, lng: Math.round(Number(p.lng) * 1e5) / 1e5, r: Number(p.r) || STOP_PLACE_M }; });
   const out = { ok: true, day: day, today: today, past: past, at: new Date().toISOString(), live: live, stops: stops, liveErr: liveErr, usual: usual, appts: appts, shop: shopAt_(), places: places, note: (ap.note || []).slice(0, 3) };
+  if (!past) {
+    out.baseAt = out.at;
+    // kept for the day (a part that couldn't be read isn't: tried again the next time)
+    if (!bad) { try { const t = JSON.stringify({ baseAt: out.at, stops: stops, usual: usual, appts: appts, shop: out.shop, places: places, note: out.note }); if (t.length < 95000) cache.put(bk, t, 21600); } catch (e) { /* only a speed-up */ } }
+  }
   try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, past ? 21600 : FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
+  out.tp = tp;
   return fleetPeople_(out, fleetSwaps_(day));
 }
 /** Who's in each truck that day: the usual drivers, the day's swaps put in (a tech picked for a truck is in it and not in
@@ -4303,6 +4328,9 @@ function stopApptsSt_(from, to, tz, force) {
   if (ap.error) return fail(ap, "appts");
   const visits = ap.list.filter(function (a) { return a && a.id != null && a.jobId != null && !isNaN(Date.parse(a.start)); });
   if (!visits.length) return { list: [] };
+  // the jobs and who's on each visit asked for side by side, then the clients and addresses (each read below finds its answer)
+  fetchMix_(calChunks_("/jpm/v2/tenant/{tenant}/jobs", "ids", visits.map(function (a) { return String(a.jobId); }))
+    .concat(calChunks_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", visits.map(function (a) { return String(a.id); }))), k);
   const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", visits.map(function (a) { return String(a.jobId); }), k);
   if (jr.error) return fail(jr, "jobs");
   const jobBy = {};
@@ -4317,6 +4345,8 @@ function stopApptsSt_(from, to, tz, force) {
     if (t.indexOf(n) < 0) t.push(n);
   });
   const ids = function (f) { return Object.keys(jobBy).map(function (id) { return String(f(jobBy[id]) || ""); }).filter(function (v, i, a) { return v && a.indexOf(v) === i; }); };
+  fetchMix_(calChunks_("/crm/v2/tenant/{tenant}/customers", "ids", ids(function (j) { return j.customerId; }))
+    .concat(calChunks_("/crm/v2/tenant/{tenant}/locations", "ids", ids(function (j) { return j.locationId; }))), k);
   const cu = titanBatch_("/crm/v2/tenant/{tenant}/customers", "ids", ids(function (j) { return j.customerId; }), k), cuBy = {};
   if (!cu.error) cu.list.forEach(function (c) { if (c && c.id != null) cuBy[String(c.id)] = c; });
   const lo = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", ids(function (j) { return j.locationId; }), k), loBy = {};
@@ -7419,7 +7449,7 @@ function finderHcProject_(cur, tz) {
    and its non-job events only (so nothing twice). Each in its first technician's colour, as ServiceTitan's Schedule Board
    does: the colour set in ServiceTitan (Settings › People › Technicians) when its API gives it, else the same person's
    colour in Housecall Pro, else none (the app gives them one of its own, the same each time). Read only. ---------- */
-const CAL_MAX_DAYS = 42, CAL_KEEP_S = 45;   // (the app reads again every minute: a week kept 45 seconds for everyone looking at it)
+const CAL_MAX_DAYS = 42, CAL_KEEP_S = 45;   // (the app reads again every 2 minutes: a week kept 45 seconds for everyone looking at it)
 const CAL_ST_FROM = "2026-12-01";   // the days from it: ServiceTitan only; before it: Housecall Pro only
 const calHex_ = function (v) { const t = String(v || "").trim(); return /^#?[0-9a-f]{6}$/i.test(t) ? (t[0] === "#" ? t : "#" + t).toLowerCase() : ""; };
 const calColorOf_ = function (x) { return x ? calHex_(x.color) || calHex_(x.colorCode) || calHex_(x.hexColor) || calHex_(x.tagColor) || calHex_(x.badgeColor) || calHex_(x.dispatchColor) : ""; };
@@ -7467,7 +7497,7 @@ function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
   const C = CacheService.getScriptCache(), ck = "cal8_" + from + "_" + to;
-  if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) return c; }   // (a month is often over 100 KB: zipped, in parts)
+  if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) { delete c.tp; return c; } }   // (a month is often over 100 KB: zipped, in parts)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
   // ---- ServiceTitan
