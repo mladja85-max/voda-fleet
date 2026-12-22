@@ -13139,6 +13139,8 @@ function dryDraw(force) {
   const fa = document.activeElement, was = $("dryPg");
   if (!force && was && fa && was.contains(fa) && /^(INPUT|SELECT)$/.test(fa.tagName)) { st.pend = true; return; }   // typing: drawn once they're done
   st.pend = false;
+  const ls = was && was.querySelector(".dry-scroll"), left = ls ? ls.scrollLeft : 0;
+  const cellOn = fa && fa.dataset && was && was.contains(fa) ? fa.dataset.cell || "" : "";   // (a box of the log being typed in: the cursor back in it)
   const d = st.d, old = was, keep = old ? old.querySelector(".jp-body") : null, top = keep ? keep.scrollTop : 0;
   const num = String(d.jobNum || (d.sys === "hc" ? String(d.num || "").split("-")[0] : d.num) || "");
   const bar = h("div", { class: "jp-top" },
@@ -13175,9 +13177,9 @@ function dryDraw(force) {
       const set = (day, room, field, v) => {
         const ck = `${day}|${room}|${t}|${field}`, c = T.cell(day, room, t, field);
         v = String(v).trim();
-        if (v !== "" && !/^\d{1,3}(?:\.\d{1,2})?$/.test(v)) { toast("A number, like 71.3"); dryDraw(true); return; }
-        if (c.how !== "typed" && v === c.v) return;
-        st.data.cells[ck] = v; drySave(st); dryDraw(true);
+        if (v !== "" && !/^\d{1,3}(?:\.\d{1,2})?$/.test(v)) { toast("A number, like 71.3"); setTimeout(() => { if (dry === st) dryDraw(true); }, 0); return; }
+        if (v === c.v) return;
+        st.data.cells[ck] = v; drySave(st); setTimeout(() => { if (dry === st) dryDraw(true); }, 0);   // (once the next box clicked, or tabbed to, has the cursor: it keeps it)
       };
       return h("section", { class: "jp-card dry-card", id: `dry${t === "a" ? "Amb" : "Dehu"}` },
         h("h3", { class: "dry-title", text: title }),
@@ -13194,7 +13196,18 @@ function dryDraw(force) {
             rooms.flatMap(room => ["rh", "t", "gpp"].map(field => {
               const c = T.cell(day, room, t, field), ph = field === "gpp" ? c.photos : [];
               return h("td", { class: `dry-c dry-${field} ${c.how ? `dry-${c.how}` : ""}`, "data-room": room },
-                h("input", { class: "dry-in", inputmode: "decimal", value: c.v, placeholder: c.how === "miss" ? "?" : "", "aria-label": `${room} ${field.toUpperCase()} ${dryMd(day)}`,
+                h("input", { class: "dry-in", inputmode: "decimal", "data-cell": `${t}|${day}|${room}|${field}`,
+                  // a click in a box (or Tab to it) picks its whole value: type over it, or Delete; a second click puts the cursor in it
+                  onmousedown: e => { const i = e.currentTarget; if (e.button || document.activeElement === i) return; e.preventDefault(); i.focus(); i.select(); }, onfocus: e => e.currentTarget.select(),
+                  // Tab (Shift+Tab: back; Enter: down) goes box to box, over the camera buttons; out of the last one, on as usual
+                  onkeydown: e => {
+                    const i = e.currentTarget, all = [...document.querySelectorAll("#dryPg .dry-in")], k = all.indexOf(i);
+                    const to = e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey ? all[k + (e.shiftKey ? -1 : 1)] : e.key === "Enter" ? all[k + rooms.length * 3] && all[k + rooms.length * 3].dataset.cell[0] === t ? all[k + rooms.length * 3] : i : null;
+                    if (!to) return;
+                    e.preventDefault();
+                    if (to === i) { i.blur(); i.focus(); return; }   // (Enter in the last row: saved, still there)
+                    to.focus(); to.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  }, value: c.v, placeholder: c.how === "miss" ? "?" : "", "aria-label": `${room} ${field.toUpperCase()} ${dryMd(day)}`,
                   title: c.how === "calc" ? "Worked out from °F and RH (the GPP isn't on the photo)" : c.how === "typed" ? "Typed" : c.how === "miss" ? "On a photo but not read: type it" : "",
                   onchange: e => set(day, room, field, e.target.value) }),
                 ph.length ? h("button", { type: "button", class: "dry-ph", title: `See the photo${ph.length > 1 ? "s" : ""}`, "aria-label": `See the photo of ${room} ${dryMd(day)}`,
@@ -13267,6 +13280,9 @@ function dryDraw(force) {
     onfocusout: () => setTimeout(() => { if (dryLive(st) && st.pend) dryShow(st); }, 60) }, bar, body);
   if (old) old.replaceWith(pg); else document.body.appendChild(pg);
   const nb = pg.querySelector(".jp-body"); if (nb && top) nb.scrollTop = top;
+  if (left) pg.querySelectorAll(".dry-scroll").forEach(x => { x.scrollLeft = left; });
+  const at = cellOn ? [...pg.querySelectorAll(".dry-in")].find(i => i.dataset.cell === cellOn) : null;
+  if (at) { at.focus({ preventScroll: true }); at.select(); }
 }
 /* ---- the dry log as a picture (PNG): the head and the two tables only (no status, no 📷 or "?"), drawn here,
    kept with the job in VODA Hub (Drive › VODA Hub › Dry logs, private) ---- */
@@ -35668,7 +35684,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 735;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 736;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
