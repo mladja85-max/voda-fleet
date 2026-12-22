@@ -11962,6 +11962,7 @@ async function calJobOpen(ev, fresh) {
   if (!id) return;
   const est = loc ? String(ev[27]) : kind === "e" && /^[\d,]{1,90}$/.test(String(ev[13] || "")) ? String(ev[13]) : "";   // the estimate(s) by id (made at the address, not on the job)
   const key = `${sys}${kind}_${id}${est ? `_${est}` : ""}${loc ? "_l" : ""}`;
+  if (ev[1] && calJob.ev && calJob.ev[2] === ev[2] && calJob.ev[1] !== ev[1]) delete calJob.vi[key];   // (another day of the same job: on that day)
   calJob.ev = ev; calJob.key = key; calJob.shut = false;
   if (ev[3]) {   // the client's photos and files (the same as Clients reads)
     const who = { sys, id: ev[3], name: ev[6], street: ev[11] || "" };
@@ -12161,12 +12162,14 @@ function jpJobCard(t, day, jk, nAll) {
 }
 const precNorm = list => JSON.stringify((list || []).map(t => [t[0], (t[1] || []).map(v => v ?? null).join(","), (t[2] || []).map(v => v ?? null).join(","), JSON.stringify(t[3] || [])]));
 const precHas = list => (list || []).some(t => (t[1] || []).some(v => v != null) || (t[2] || []).some(v => v != null) || (t[3] || []).length);
+/** The records saved for this visit: the job's; a job on several days: that day's only. */
+const precMine = ctx => (prec.recs[ctx.k] || []).filter(r => !ctx.part || !r.day || r.day === ctx.day);
 /** Save a record (auto: only when something changed since the last one, and something is typed). */
 async function precSave(ctx, auto, imp) {
   if (!ctx || prec.saving || (apiLevel && apiLevel < PREC_API)) return;
   try { await lbFlush(); } catch (e) { /* saved with the next save */ }
   if (auto && !Array.isArray(prec.recs[ctx.k])) return;   // what was saved before isn't known yet: nothing to compare with
-  const techs = precSnap(ctx), last = (prec.recs[ctx.k] || [])[0];
+  const techs = precSnap(ctx), last = precMine(ctx)[0];
   if (auto && (!precHas(techs) && !last || (last && precNorm(last.techs) === precNorm(techs) && last.proj === ctx.proj && last.cents === ctx.cents))) return;
   prec.saving = true;
   if (!auto) calJobDraw();
@@ -12224,7 +12227,7 @@ function precImport(ctx) {
     precSave(ctx, false, imp);
     return;
   }
-  const recs = prec.recs[ctx.k] || [], prev = recs.find(r => (r.imp || []).length), was = new Map((prev ? prev.imp : []).map(x => [x[0].toLowerCase(), x]));
+  const recs = precMine(ctx), prev = recs.find(r => (r.imp || []).length), was = new Map((prev ? prev.imp : []).map(x => [x[0].toLowerCase(), x]));
   const n = Math.max(ctx.n || 0, ctx.teams.length), imp = [], key = ctx.day.slice(0, 7), patch = {};
   const d = lbDayDoc(ctx.day);
   for (const team of ctx.teams) {
@@ -12297,13 +12300,13 @@ function calJobProd(z, more) {
     if (jk && jpIsAsst(t[0], lb)) { asst.add(lb.toLowerCase()); return Object.assign({}, team, { asst: true }); }
     return team;
   }).filter(Boolean).map(team => (jk ? jpJobCard(team, day, jk, Math.max(all.size, 1)) : lbTotalCard(team, day)));
-  const ctx = more ? { k: precKey(z), sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean), n: all.size, asst: [...asst], jk, first: more.first || "",
+  const ctx = more ? { k: precKey(z), part: z.part || 0, sys: z.sys, job: String(z.job || ""), jobs: more.jobs, day, cents: more.cents, proj: more.proj, lines: more.lines, teams: [...seen].map(x => (cards.find(c => c.dataset.team.toLowerCase() === x) || {}).dataset?.team).filter(Boolean), n: all.size, asst: [...asst], jk, first: more.first || "",
     had: Array.isArray(more.before) ? [...new Set(more.before.filter(t => !JP_NOT_TECH.test(t || "")).map(t => String(titanLbName(t, roster) || t).toLowerCase()))] : null } : null;
-  if (ctx && prec.ctx && prec.ctx.k !== ctx.k) precSave(prec.ctx, true);   // another visit's tab: the one left is kept
+  if (ctx && prec.ctx && (prec.ctx.k !== ctx.k || prec.ctx.day !== ctx.day)) precSave(prec.ctx, true);   // another visit's tab: the one left is kept
   prec.ctx = ctx;
   const canRec = ctx && ctx.job && (!apiLevel || apiLevel >= PREC_API);
   if (canRec && !prec.recs[ctx.k] && !prec.err[ctx.k]) setTimeout(() => precLoad(ctx.k, ctx.sys, ctx.job), 0);
-  const recs = canRec ? prec.recs[ctx.k] : null, last = recs && recs[0];
+  const recs = canRec && prec.recs[ctx.k] ? precMine(ctx) : null, last = recs && recs[0];
   const lastImp = recs && recs.find(r => (r.imp || []).length);
   const nT = ctx ? Math.max(ctx.n || 0, ctx.teams.length) : 0, solo = ctx && nT === 1, impRev = jk && ctx ? jpImpRev(ctx) : solo ? Math.round(ctx.cents) / 100 : 0;
   const impSame = lastImp && lastImp.imp.length === ctx.teams.length && lastImp.imp.every(x => ctx.teams.some(t => t.toLowerCase() === x[0].toLowerCase()) && (x[2] || 0) === (jk && jpAsstOf(ctx, x[0]) ? 0 : impRev));
@@ -12354,7 +12357,7 @@ function calJobFiles(d, z, V, key) {
   }
   const proj = all && all.ok ? (all.files || []).filter(f => f[0] === d.sys && (jobs.has(String(f[7] || "")) || (d.sys === "st" && d.project && f[8] === String(d.project)))) : [];
   const vDays = v => new Set([v.day, ...(v.days || [])].filter(Boolean));
-  const visitOf = f => V.find(v => String(v.job || "") === String(f[7] || "")) || V.find(v => vDays(v).has(f[5])) || null;
+  const visitOf = f => V.find(v => v.part && String(v.job || "") === String(f[7] || "") && v.day === f[5]) || V.filter(v => String(v.job || "") === String(f[7] || "")).pop() || V.find(v => vDays(v).has(f[5])) || null;
   const mine = proj.filter(f => visitOf(f) === z);
   const whole = (!!calJob.allFiles && calJob.allFiles.has(key)) || (!!d.estOnly && !d.job && !!d.project), every = whole ? proj : mine;   // (an estimate on a project: all of the project's)
   // Photos / Videos / Documents (and All): by its kind, else its name's ending
@@ -12869,7 +12872,8 @@ function dryRoomHead(st, rows, room, span) {
 /* ---- the log: every photo's reading (as read, then as fixed) → the table ---- */
 function dryRows(st) {
   const data = st.data, fix = data.fix || {}, raws = {}, list = [];
-  const visitDay = new Map((st.V || []).filter(v => v.job && v.day).map(v => [String(v.job), String(v.day).slice(0, 10)]));
+  const visitDay = new Map(), visitDays = new Map();   // (a job on several days: any of them is its visit's)
+  (st.V || []).filter(v => v.job && v.day).forEach(v => { const j = String(v.job), x = String(v.day).slice(0, 10); visitDay.set(j, x); if (!visitDays.has(j)) visitDays.set(j, new Set()); visitDays.get(j).add(x); });
   st.files.forEach(f => {
     const k = jpFileKey(f), text = st.reads[k];
     if (text == null) return;
@@ -12878,7 +12882,7 @@ function dryRows(st) {
     const r = Object.assign({ key: k, f, hand: !!fx.kind && fx.kind !== "skip", skip: fx.kind === "skip" }, p, { kind: fx.kind === "skip" ? "" : fx.kind === "dehu" ? "dehu" : fx.kind === "air" || fx.kind === "out" ? "meter" : p.kind });
     // the day on the photo (or the dehumidifier's screen) isn't its visit's: added to the wrong visit, or the date mistyped
     const vd = visitDay.get(String(f[7] || ""));
-    if (r.kind && vd && r.day && r.day !== vd && (r.dayHow === "photo" || r.dayHow === "screen")) { r.visitDay = vd; r.check.push(`The photo's date (${dryMd(r.day)}) isn't its visit's (${dryMd(vd)})`); }
+    if (r.kind && vd && r.day && !visitDays.get(String(f[7] || "")).has(r.day) && (r.dayHow === "photo" || r.dayHow === "screen")) { r.visitDay = vd; r.check.push(`The photo's date (${dryMd(r.day)}) isn't its visit's (${dryMd(vd)})`); }
     if (fx.day) { r.day = fx.day; r.dayHow = "fixed"; r.visitDay = ""; r.check = r.check.filter(c => !/date/i.test(c)); }
     if (fx.kind === "out") r.room = "Outside";
     if (fx.room) { r.fixedRoom = fx.room; r.check = r.check.filter(c => !/room/i.test(c)); }
@@ -13671,7 +13675,11 @@ function calJobDraw() {
     : calJobPreview(ev, word));
   else {
     const P = d.proj && Array.isArray(d.proj.visits) && d.proj.visits.length ? d.proj : { visits: [{ sys: d.sys, job: d.job, num: d.num, inv: d.id, invNum: d.num, day: d.day, days: d.visits || [], st: d.status, win: "", omw: "", arr: "", done: "", on: 0, techs: [], cents: d.cents, due: d.due, lines: d.lines, cur: true }] };
-    const V = P.visits, cur0 = Math.max(0, V.findIndex(z => z.cur));
+    const V = P.visits;
+    // a job on several days: on the day opened from the Calendar (its appointment, else its day), else on the one with the invoice
+    const evDay = ev[0] === "st" && !est && ev[4] ? calDayOf(ev[4]) : "", mineV = V.map((x, i) => [x, i]).filter(a => a[0].part && String(a[0].job) === String(ev[2] || ""));
+    const evAt = mineV.find(a => ev[1] && (a[0].aps || []).includes(String(ev[1]))) || (evDay ? mineV.find(a => a[0].day === evDay) : null);
+    const cur0 = evAt ? evAt[1] : Math.max(0, V.findIndex(z => z.cur));
     // the visit whose invoice carries the most money (a project's line items are often on one of its jobs only)
     const mi = V.length > 1 ? V.reduce((b, x, i) => ((x.cents || 0) > (V[b].cents || 0) ? i : b), 0) : -1, mHas = mi > -1 && (V[mi].cents || 0) > 0;
     // opened from Price changes to check: on the visit with the money when the one opened has none
@@ -13699,7 +13707,7 @@ function calJobDraw() {
     const efCard = back ? jpEstWhoEl(EF) : null;
     // the visit that was only there to make the estimate (the estimate's own job, no money, no line items): no tab of
     // its own — the Estimate tab is it. Opened on it (from the Calendar): the estimate's page.
-    const estVisit = x => !!(EF && EF.how !== "opp" && x && String(x.job || "") === String(EF.job) && !(x.cents || 0) && !(x.lines || []).some(l => Number(l && l[4]) || 0));
+    const estVisit = x => !!(EF && !(x && x.part) && EF.how !== "opp" && x && String(x.job || "") === String(EF.job) && !(x.cents || 0) && !(x.lines || []).some(l => Number(l && l[4]) || 0));
     if (!back && EF && estVisit(z) && !(calJob.efAuto || (calJob.efAuto = {}))[key]) {
       calJob.efAuto[key] = 1;
       setTimeout(() => { const t = $("jpEstTab"); if (t && calJob.key === key) t.click(); }, 0);
@@ -13859,7 +13867,7 @@ function calJobDraw() {
     const files = (d.job && (!est || d.estJob)) || (EO && d.project) ? calJobFiles(d, z, V, key) : null;   // (no job of its own, on a project: the project's)
     // the job's visits in order (not the estimate's, not canceled): the first one, and who was on the ones before this one
     const JV = V.filter(x => x.job && !estVisit(x) && !/cancel/i.test(String(x.st || ""))).sort((a, b) => String(a.day || "").localeCompare(String(b.day || ""))),
-      zi = JV.findIndex(x => String(x.job) === String(z.job || "")),
+      zi = JV.findIndex(x => x === z || (!z.part && String(x.job) === String(z.job || ""))),
       before = (zi < 0 ? JV.filter(x => String(x.day || "") < String(z.day || "")) : JV.slice(0, zi)).flatMap(x => (x.techs || []).map(t => t[0]).filter(Boolean));
     const prod = !est && jobProdOn() ? calJobProd(z, { jobs: V.map(x => String(x.job || "")).filter(Boolean),
       first: String((JV[0] || {}).job || ""), before, cents: z.cents || sub, proj: P.cents || z.cents || sub,
@@ -35464,7 +35472,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 724;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 725;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
