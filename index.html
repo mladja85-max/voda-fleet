@@ -14002,18 +14002,23 @@ function calQMatch(q) {
  *  clients › (Admins) searches every client in both systems (ServiceTitan › Clients) for the same words. */
 function calSearchEl(sq, n) {
   const input = h("input", { type: "search", id: "calQ", class: "cal-q", value: titanCal.q || "", placeholder: "Search name, address, phone, job #…", "aria-label": "Search the calendar", autocomplete: "off",
-    oninput: e => { const v = e.target.value; clearTimeout(titanCal.qTimer); titanCal.qTimer = setTimeout(() => { titanCal.q = v; calQRedraw(); }, 150); },
+    oninput: e => { titanCal.q = e.target.value; clearTimeout(titanCal.qTimer); titanCal.qTimer = setTimeout(calQRedraw, 150); },   // (kept at once: a refresh in between draws what's typed)
     onkeydown: e => { if (e.key === "Escape") { e.preventDefault(); titanCal.q = ""; calQRedraw(); } else if (e.key === "Enter" && e.target.value.trim() && titanCan()) calQAll(e.target.value); } });
   return h("span", { class: "cal-qwrap" + (sq ? " on" : "") }, h("i", { class: "cal-qi", "aria-hidden": "true", text: "⌕" }), input,
     sq ? h("span", { class: "cal-qn", id: "calQN", text: n ? `${n} here` : "none here" }) : null,
     sq ? h("button", { class: "cal-qx", type: "button", id: "calQX", "aria-label": "Clear the search", onclick: () => { titanCal.q = ""; calQRedraw(); } }, "✕") : null,
     sq && titanCan() ? h("button", { class: "linkish cal-qall", type: "button", id: "calQAll", title: "Search every client in Housecall Pro and ServiceTitan (ServiceTitan › Clients)", onclick: () => calQAll(sq) }, "All clients ›") : null);
 }
-function calQRedraw() {
-  const was = $("calQ"), at = was && document.activeElement === was ? (was.selectionStart ?? String(titanCal.q || "").length) : -1;
-  renderTitan();
-  const i = $("calQ");
-  if (i && at >= 0) { i.focus(); try { i.setSelectionRange(at, at); } catch (e) { /* (type search) */ } }
+function calQRedraw() { clearTimeout(titanCal.qTimer); renderTitan(); }
+/** The Calendar drawn again (its own refresh, the app's, a search): the box being typed in keeps the cursor where it was. */
+function calDraw(box) {
+  const was = document.activeElement, id = was && was.id && box.contains(was) && /^(INPUT|TEXTAREA)$/.test(was.tagName) ? was.id : "";
+  const from = id ? was.selectionStart : null, to = id ? was.selectionEnd : null;
+  renderTitanCal(box);
+  const now = id ? $(id) : null;
+  if (!now || now === was || !box.contains(now)) return;
+  now.focus({ preventScroll: true });
+  if (from != null) { try { now.setSelectionRange(from, to); } catch (e) { /* (a box with no cursor: a date) */ } }
 }
 /** Every client (both systems) found by the Calendar's search, right here on the Calendar (‹ Calendar: back to it);
  *  one client found: theirs at once. */
@@ -14347,7 +14352,7 @@ function renderTitan() {
   const box = $("titanView");
   if (!box || !titanOn() || !session) return;
   box.setAttribute("aria-label", view.tab === "calendar" ? "Calendar" : "ServiceTitan (preview)");
-  if (view.tab === "calendar") return titanCal.find && (!apiLevel || apiLevel >= FIND_API) ? renderTitanFind(box, true) : renderTitanCal(box);
+  if (view.tab === "calendar") return titanCal.find && (!apiLevel || apiLevel >= FIND_API) ? renderTitanFind(box, true) : calDraw(box);
   if (titanSubOn() === "find") return renderTitanFind(box);
   if (titanSubOn() === "prod") return renderTitanProd(box);
   if (titanSubOn() === "est") return renderTitanEst(box);
@@ -35472,7 +35477,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 725;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 726;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
