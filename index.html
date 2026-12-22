@@ -758,6 +758,7 @@ td.dry-miss { background: #fff4e5; }
 .dry-warn { color: #b06000; }
 .dry-key { font-size: 12px; } .dry-calc-k { font-style: italic; font-weight: 600; } .dry-typed-k { color: #1a56db; font-weight: 700; } .dry-miss-k { background: #fff4e5; padding: 0 5px; font-weight: 700; }
 .dry-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .dry-off { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: 10px; }
+.dry-newroom { width: 150px; margin-left: 10px; padding: 5px 8px; border: 1px solid #dadce0; border-radius: 8px; font: inherit; font-size: 13px; } .dry-lost { display: inline-flex; align-items: center; gap: 2px; }
 .dry-x { border: 0; background: none; cursor: pointer; font-size: 12px; line-height: 1; color: #80868b; padding: 5px 5px; margin-left: 4px; border-radius: 6px; font-weight: 400; } .dry-x:hover, .dry-x:focus-visible { background: #fce8e6; color: #c5221f; }
 .dry-groups { display: flex; flex-direction: column; gap: 10px; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -12582,6 +12583,41 @@ function dryMeterReads(raw) {
   flush();
   return out;
 }
+/** The other dehumidifier's screen (red, POWER · PURGE · NEXT · SET under it): "72°F IN 38% 44 gr/lb", "71°F OUT 38% 44
+ *  gr/lb", then the grain depression and the hours. Google's OCR gives it in rows or in columns, the small letters
+ *  (°F, gr/lb, IN) often lost: the numbers are told by what fits (the °F and RH give the GPP), IN the first one.
+ *  → null (not this screen) or { a: IN, d: OUT, sure }; a or d null: not read. */
+function dryRedScreen(raw) {
+  if (/\b(inlet|outlet|gpp|extech)\b/i.test(raw)) return null;
+  const screen = /\bgrain\b|\bdep\b|\bhrs\b|(?:\b|\d)life\b|\bgr\s*\/?\s*[1lI|]b\b/i.test(raw), keys = /\bpurge\b/i.test(raw);
+  if (!screen && !keys) return null;
+  const x = raw.replace(new RegExp(DRY_DATE.source, "g"), " ").replace(/\d[\d.,]* ?(?:job|life)\b/gi, " ")
+    .replace(/(\d{2})\s?9r\b/gi, "$1 gr").replace(/(^|[^\d.,])[1lI|]b\b/g, "$1 ").replace(/[0O]UT(?![a-z])/g, "OUT").replace(/[1lI|]N(?![a-zA-Z])/g, "IN");
+  const N = []; let m;
+  const re = /(?<![\d.,])\d{1,3}(?!\d|[.,]\d)/g;
+  while ((m = re.exec(x)) && N.length < 14) { const v = Number(m[0]); if (v <= 200) N.push({ v, at: m.index }); }
+  const fits = (t, rh, g) => Math.abs(dryGpp(t, rh) - g) <= Math.max(2.5, g * 0.05), okT = t => t >= 40 && t <= 130, okR = r => r >= 5 && r <= 100;
+  const tri = [];
+  for (let i = 0; i < N.length; i++) if (okT(N[i].v)) for (let j = i + 1; j < N.length; j++) if (okR(N[j].v)) for (let k = j + 1; k < N.length; k++)
+    if (N[k].v >= 5 && fits(N[i].v, N[j].v, N[k].v)) tri.push({ i, j, k, e: Math.abs(dryGpp(N[i].v, N[j].v) - N[k].v), s: { t: N[i].v, rh: N[j].v, gpp: N[k].v, calc: false } });
+  const str = o => `${o.t}|${o.rh}|${o.gpp}`;
+  let best = null, other = null;
+  tri.forEach(p => tri.forEach(q => {
+    if (p.i >= q.i || new Set([p.i, p.j, p.k, q.i, q.j, q.k]).size < 6) return;
+    // in rows (IN's three, then OUT's) or in columns (both °F, both RH, both gr/lb): what the screen can give, first
+    const rows = p.k < q.i, cols = q.i < p.j && p.j < q.j && q.j < p.k && p.k < q.k, c = { p: p.s, q: q.s, id: `${str(p.s)}/${str(q.s)}`, e: p.e + q.e + (rows || cols ? 0 : 5) };
+    if (!best || c.e < best.e) { if (best && best.id !== c.id) other = best; best = c; } else if (c.id !== best.id && (!other || c.e < other.e)) other = c;
+  }));
+  if (best) return { a: best.p, d: best.q, sure: !other || other.e - best.e > 1.5 };
+  // not both: by "IN" and "OUT" between the °F and the RH, then the one that fits
+  const side = L => { const r = new RegExp(`(?<![\\d.,])(\\d{2,3})[^\\d\\n]{0,6}${L}[^\\d\\n]{0,5}(\\d{1,3})(?![\\d.,])(?:[^\\d\\n]{1,8}(\\d{1,3})(?![\\d.,]))?`, "i").exec(x);
+    if (!r || !okT(Number(r[1])) || !okR(Number(r[2]))) return null;
+    const t = Number(r[1]), rh = Number(r[2]), g = r[3] != null ? Number(r[3]) : null, c = dryGpp(t, rh);
+    return g != null && g >= 5 && g <= 200 ? { t, rh, gpp: g, calc: false, odd: !fits(t, rh, g) } : { t, rh, gpp: c, calc: c != null }; };
+  const a = side("IN"), d = side("OUT");
+  if (a || d) return { a, d, sure: !(a && a.odd) && !(d && d.odd) };
+  return screen && (keys || N.length >= 2) ? { a: null, d: null, sure: false } : null;
+}
 /** What a photo's text says: { day, dayHow ("photo" written on it, "screen" the dehumidifier's, "added" when it was
  *  added), room (as written), kind ("dehu", "meter" or ""), a: the room's air { t, rh, gpp, calc }, d: the
  *  dehumidifier's (Outlet), check: [why to look at it] }. fileDay: when the photo was added (yyyy-mm-dd). */
@@ -12607,6 +12643,9 @@ function dryParse(text, fileDay) {
     const ws = (l.toLowerCase().match(/[a-z0-9]+/g) || []);
     if (!ws.some(w => DRY_ROOM_W.has(w) || /^(bed|bath)/.test(w))) return;
     (l.match(/[A-Za-z0-9]+/g) || []).forEach(w => { if (!/^(dehu|dehus|dehumidifier|dehumidifiers|in|at|the|reading|readings)$/i.test(w) && !/^\d+$/.test(w)) words.push(w); });
+    // (a numbered room, "Bedroom 2": its own room, not "Bedroom")
+    const no = /\b(?:bed\s?room|bath\s?room|bed|bath|room|office|closet)\s*#?\s*([1-9])(?![\d.,]|\s*(?:%|°|[FC]\b|G\s?P\s?P))/i.exec(l);
+    if (no) words.push(no[1]);
   });
   const seen = new Set();
   out.room = words.filter(w => { const k = w.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).join(" ").slice(0, 48);
@@ -12625,7 +12664,14 @@ function dryParse(text, fileDay) {
   const dehu = /\b(inlet|outlet)\b/i.test(raw) || pairs.length >= 2 || (pairs.length && /\bdehu/i.test(raw));
   const meter = !dehu && (/\b(extech|humidity meter|moist)\b/i.test(raw) || /\bRH\s*%/i.test(raw) || out.room === "Outside" || /\bdehu/i.test(raw) || /\d[.,]\d\s*°?\s*F\b/.test(raw));
   const side = (p, gp) => { const calc = dryGpp(p.t, p.rh); return { t: p.t, rh: p.rh, gpp: gp != null ? gp : calc, calc: gp == null && calc != null }; };
-  if (dehu) {
+  const red = dryRedScreen(raw);
+  if (red) {
+    const none = () => ({ t: null, rh: null, gpp: null, calc: false }), pick = v => ({ t: v.t, rh: v.rh, gpp: v.gpp, calc: v.calc });
+    out.kind = "dehu"; out.screen = true;   // (on the log even with no number read: "?", to type)
+    out.a = red.a ? pick(red.a) : none(); out.d = red.d ? pick(red.d) : none();
+    if (!red.a && !red.d) out.check.push("The numbers couldn't be read");
+    else { if (!red.a || !red.d) out.check.push("Some numbers couldn't be read"); if (!red.sure) out.check.push("Check the numbers on the photo"); }
+  } else if (dehu) {
     out.kind = "dehu";
     if (pairs.length >= 2) {
       const [p, q] = pairs.slice(0, 2), cp = dryGpp(p.t, p.rh), cq = dryGpp(q.t, q.rh);
@@ -12739,15 +12785,15 @@ function dryRoomKey(name) {
 /** The rooms as written (raw key → { name, n, first }) → raw key → the room it goes in (its name), by themselves:
  *  the same core words together; a plain one ("Bedroom") into the only one that has it ("Master Bedroom"). */
 function dryAutoRooms(raws) {
-  const groups = new Map();
+  const groups = new Map(), numbered = k => /(^| )\d( |$)/.test(k);
   Object.entries(raws).forEach(([rk, r]) => { const k = dryRoomKey(r.name); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(rk); });
   [...groups.keys()].forEach(k => {
     if (k === "outside" || k.includes(" ") || !groups.has(k)) return;
-    const bigger = [...groups.keys()].filter(o => o !== k && o.split(" ").includes(k));
+    const bigger = [...groups.keys()].filter(o => o !== k && !numbered(o) && o.split(" ").includes(k));   // ("Bedroom" isn't "Bedroom 2")
     if (bigger.length === 1) { groups.get(bigger[0]).push(...groups.get(k)); groups.delete(k); }
   });
   // a word mistyped on the photo ("Basaopen Area"): into the room whose words are all in it ("Basement Open Area")
-  const known = w => DRY_ROOM_W.has(w) || DRY_SKIP_W.has(w) || !!DRY_SYN[w] || /^(bed|bath)/.test(w);
+  const known = w => /^\d$/.test(w) || DRY_ROOM_W.has(w) || DRY_SKIP_W.has(w) || !!DRY_SYN[w] || /^(bed|bath)/.test(w);
   [...groups.keys()].forEach(k => {
     if (k === "outside" || !groups.has(k) || k.split(" ").every(known)) return;
     const letters = k.replace(/ /g, "");
@@ -12776,16 +12822,39 @@ function dryRename(st, rows, from, to) {
   const data = st.data, named = data.rooms || (data.rooms = {});
   Object.entries(rows.raws).forEach(([rk, r]) => { if ((named[rk] || rows.auto[rk] || dryTitle(r.name)) === from) named[rk] = to; });
   if ((named[""] || DRY_NOROOM) === from) named[""] = to;
+  Object.keys(named).forEach(k => { if (k[0] === "+" && named[k] === from) named[k] = to; });
   Object.values(data.fix || {}).forEach(fx => { if (fx.room === from) fx.room = to; });
   const cells = data.cells || {};
   Object.keys(cells).forEach(ck => { const p = ck.split("|"); if (p[1] === from) { p[1] = to; const nk = p.join("|"); if (!(nk in cells)) cells[nk] = cells[ck]; delete cells[ck]; } });
   return true;
 }
+/** The rooms added by hand (kept with the names, under "+Name"). */
+const dryAdded = st => [...new Set(Object.entries(st.data.rooms || {}).filter(([k, v]) => k[0] === "+" && v).map(x => x[1]))];
+function dryAddRoom(st, name, have) {
+  name = String(name || "").replace(/[|\s]+/g, " ").trim().slice(0, 40);
+  if (!name) return false;
+  const same = have.find(x => x.toLowerCase() === name.toLowerCase());
+  if (same) { toast(`${same} is already on the log`); return false; }
+  if (!st.data.rooms) st.data.rooms = {};
+  st.data.rooms[`+${name}`] = name; drySave(st); dryDraw(true);
+  toast(`${name} is on the log: type its numbers in`);
+  return true;
+}
+/** A room added by hand comes off, with any numbers typed in it. */
+function dryRoomOff(st, room) {
+  const cells = st.data.cells || {}, mine = Object.keys(cells).filter(k => k.split("|")[1] === room);
+  if (mine.some(k => cells[k] !== "") && !confirm(`Take ${room} off the log? The numbers typed in it are deleted.`)) return;
+  mine.forEach(k => { delete cells[k]; });
+  Object.keys(st.data.rooms).forEach(k => { if (k[0] === "+" && st.data.rooms[k] === room) delete st.data.rooms[k]; });
+  drySave(st); dryDraw(true);
+}
 /** A room's name in the table's head: click it to rename the room (Enter or leaving it saves; Esc: as it was). */
 function dryRoomHead(st, rows, room, span) {
   const th = h("th", { colspan: span, class: "dry-room" + (room === DRY_NOROOM ? " dry-noroom" : "") });
-  const show = () => th.replaceChildren(room === "Outside" ? document.createTextNode(room)
-    : h("button", { type: "button", class: "dry-rn", title: "Rename this room", "aria-label": `Rename ${room}`, onclick: edit }, h("span", { text: room }), h("i", { "aria-hidden": "true", text: " ✎" })));
+  const byHand = dryAdded(st).includes(room) && !rows.list.some(r => r.kind && r.roomName === room);   // (no photo has it: it can come off)
+  const show = () => th.replaceChildren(...room === "Outside" ? [document.createTextNode(room)]
+    : [h("button", { type: "button", class: "dry-rn", title: "Rename this room", "aria-label": `Rename ${room}`, onclick: edit }, h("span", { text: room }), h("i", { "aria-hidden": "true", text: " ✎" })),
+    ...(byHand ? [h("button", { type: "button", class: "dry-x", title: `Take ${room} off the log`, "aria-label": `Take ${room} off the log`, onclick: () => dryRoomOff(st, room) }, "✕")] : [])]);
   const edit = () => {
     let done = false;
     const inp = h("input", { class: "dry-rn-in", value: room === DRY_NOROOM ? "" : room, placeholder: "Room name", "aria-label": `New name for ${room}` });
@@ -12806,7 +12875,7 @@ function dryRows(st) {
     if (text == null) return;
     const p = dryParse(text, f[5]);
     const fx = fix[k] || {};
-    const r = Object.assign({ key: k, f }, p, { kind: fx.kind === "skip" ? "" : fx.kind === "dehu" ? "dehu" : fx.kind === "air" || fx.kind === "out" ? "meter" : p.kind });
+    const r = Object.assign({ key: k, f, hand: !!fx.kind && fx.kind !== "skip", skip: fx.kind === "skip" }, p, { kind: fx.kind === "skip" ? "" : fx.kind === "dehu" ? "dehu" : fx.kind === "air" || fx.kind === "out" ? "meter" : p.kind });
     // the day on the photo (or the dehumidifier's screen) isn't its visit's: added to the wrong visit, or the date mistyped
     const vd = visitDay.get(String(f[7] || ""));
     if (r.kind && vd && r.day && r.day !== vd && (r.dayHow === "photo" || r.dayHow === "screen")) { r.visitDay = vd; r.check.push(`The photo's date (${dryMd(r.day)}) isn't its visit's (${dryMd(vd)})`); }
@@ -12831,7 +12900,7 @@ function dryTable(st, rows) {
   rows.list.forEach(r => {
     if (!r.kind || !r.day || off(r.day)) return;
     [["a", r.a], ["d", r.kind === "dehu" ? r.d : null]].forEach(([t, v]) => {
-      if (!v || (v.t == null && v.rh == null && v.gpp == null)) return;   // no numbers: its photo isn't under a cell
+      if (!v || (v.t == null && v.rh == null && v.gpp == null && !r.hand && !r.screen)) return;   // no numbers: its photo isn't under a cell (unless it's a dehumidifier's screen for sure, or set as a reading by hand: "?", to type)
       const k = `${r.day}|${r.roomName}|${t}`;
       if (!by.has(k)) by.set(k, []);
       by.get(k).push(Object.assign({ r }, v));
@@ -12845,6 +12914,7 @@ function dryTable(st, rows) {
   // are one above the other; by the first day either was read
   const at = new Map();
   first.forEach((day, k) => { const room = k.slice(2); if (!at.has(room) || String(day) < String(at.get(room))) at.set(room, day); });
+  const added = dryAdded(st); added.forEach(room => { if (!at.has(room)) at.set(room, "9999"); });   // (added by hand, no numbers yet: after the others)
   const rooms = [...at.entries()].sort((a, b) => (a[0] === "Outside") - (b[0] === "Outside") || String(a[1]).localeCompare(String(b[1])) || a[0].localeCompare(b[0])).map(x => x[0]);
   if (!rooms.includes("Outside")) rooms.push("Outside");
   const anyD = [...first.keys()].some(k => k.startsWith("d|") && k !== "d|Outside");
@@ -12859,7 +12929,7 @@ function dryTable(st, rows) {
     }
     return { v: "", how: src.length ? "miss" : "", photos: src.map(x => x.r) };
   };
-  return { days: [...days].filter(Boolean).sort(), removed: Object.keys(data.days || {}).filter(off).sort(), aRooms: rooms, dRooms: anyD ? rooms.filter(x => x !== "Outside") : [], cell };
+  return { days: [...days].filter(Boolean).sort(), removed: Object.keys(data.days || {}).filter(off).sort(), aRooms: rooms, dRooms: anyD || added.length ? rooms.filter(x => x !== "Outside") : [], cell };
 }
 /* ---- reading the photos ---- */
 async function dryShrink(b64, mime) {
@@ -13048,14 +13118,24 @@ function dryDraw(force) {
     // add a day (none of the photos have it)
     const addDay = h("div", { class: "dry-add" }, h("input", { type: "date", id: "dryNewDay", class: "dry-date" }),
       h("button", { class: "btn small", type: "button", id: "dryAddDay", onclick: () => { const v = $("dryNewDay").value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return; st.data.days[v] = 1; drySave(st); dryDraw(true); } }, "+ Add a day"),
+      h("input", { type: "text", id: "dryNewRoom", class: "dry-newroom", placeholder: "Room name", maxlength: "40", "aria-label": "Room to add", onkeydown: e => { if (e.key === "Enter") { e.preventDefault(); $("dryAddRoom").click(); } } }),
+      h("button", { class: "btn small", type: "button", id: "dryAddRoom", onclick: () => { const v = $("dryNewRoom").value; if (v.trim()) dryAddRoom(st, v, T.aRooms); else $("dryNewRoom").focus(); } }, "+ Add a room"),
       T.removed.length ? h("span", { class: "dry-off", id: "dryOff" }, h("span", { class: "meta", text: "Taken off:" }),
         T.removed.map(x => h("button", { type: "button", class: "btn small ghost", "data-back": x, title: `Put ${dryMd(x)} back on the log, with its readings`,
           onclick: () => { delete st.data.days[x]; if (!dryTable(st, dryRows(st)).days.includes(x)) st.data.days[x] = 1; drySave(st); dryDraw(true); } }, `${dryMd(x)} · Put back`))) : null);
+    // rooms written on photos no numbers were read from, and not on the log: one click adds each
+    const onLog = new Set(T.aRooms.concat(rows.list.filter(r => r.kind && r.room).map(r => r.room)).map(dryRoomKey)), lost = new Map();
+    rows.list.forEach(r => { if (r.kind || r.skip || !r.room) return; const k = dryRoomKey(r.room); if (onLog.has(k)) return; if (!lost.has(k)) lost.set(k, []); lost.get(k).push(r); });
+    const lostEl = lost.size ? h("div", { class: "dry-add", id: "dryLost" }, h("span", { class: "dry-warn", text: "Not on the log (no numbers read off their photos):" }),
+      [...lost.values()].map(l => { const name = dryTitle(l[0].room); return h("span", { class: "dry-lost" },
+        h("button", { type: "button", class: "btn small ghost", "data-lost": name, title: "Add it, then type its numbers in", onclick: () => dryAddRoom(st, name, T.aRooms) }, `+ ${name}`),
+        h("button", { type: "button", class: "dry-ph", title: `See the photo${l.length > 1 ? "s" : ""}`, "aria-label": `See the photos of ${name}`, onclick: () => findView(l.map(r => r.f), 0) }, `📷 ${l.length}`)); })) : null;
     // the rooms: put together by themselves; rename one, or put it in another
     const groups = new Map();
     Object.entries(rows.raws).forEach(([rk, r]) => { const name = (st.data.rooms || {})[rk] || rows.auto[rk] || dryTitle(r.name); if (!groups.has(name)) groups.set(name, []); groups.get(name).push([rk, r]); });
     const noRoom = rows.list.filter(r => r.kind && !r.room && !r.fixedRoom).length;   // (the photos with no room written: a room of their own, to name)
     if (noRoom) { const name = (st.data.rooms || {})[""] || DRY_NOROOM; if (!groups.has(name)) groups.set(name, []); groups.get(name).push(["", { name: "No room written", n: noRoom }]); }
+    dryAdded(st).forEach(name => { if (!groups.has(name)) groups.set(name, []); });
     const gNames = [...groups.keys()];
     const roomsEl = jpFold("dryRooms", "dryRooms", `Rooms · ${gNames.length}`, h("small", { class: "meta", text: "as written on the photos, put together" }),
       gNames.length ? h("div", { class: "dry-groups" }, gNames.map(name => h("div", { class: "dry-g", "data-room": name },
@@ -13091,8 +13171,8 @@ function dryDraw(force) {
     const otherEl = noR.length ? jpFold("dryOther", "dryOther", `Other photos · ${noR.length}`, h("small", { class: "meta", text: "no readings found: set one as a reading if it is" }),
       h("div", { class: "dry-plist" }, noR.map(photoRow))) : null;
     body = h("div", { class: "jp-body dry-body" }, head, status,
-      days.length || T.removed.length || T.aRooms.length > 1 ? [table("a", "Ambient moisture", T.aRooms), table("d", "Dehumidifiers", T.dRooms), addDay]
-        : h("p", { class: "meta", id: "dryNone", text: st.going ? "The readings show here as the photos are read." : "No readings found on the photos yet." }),
+      days.length || T.removed.length || T.aRooms.length > 1 ? [table("a", "Ambient moisture", T.aRooms), table("d", "Dehumidifiers", T.dRooms), addDay, lostEl]
+        : [h("p", { class: "meta", id: "dryNone", text: st.going ? "The readings show here as the photos are read." : "No readings found on the photos yet." }), addDay, lostEl],
       h("p", { class: "meta dry-key" }, h("span", { class: "dry-calc-k", text: "Italic" }), " GPP: worked out from °F and RH (not on the photo) · ", h("span", { class: "dry-typed-k", text: "Blue" }), ": typed · ", h("span", { class: "dry-miss-k", text: "?" }), ": on a photo but not read · 📷 the photo"),
       dryPicsEl(st), roomsEl, photosEl, otherEl);
   }
@@ -35384,7 +35464,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 723;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 724;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
