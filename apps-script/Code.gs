@@ -14177,7 +14177,7 @@ const titanReportPath_ = loc => "/reporting/v2/tenant/{tenant}/report-category/"
    65 seconds, ServiceTitan's limit; from the day before the last read, the first time the last 90 days) onto the "Texts
    ST" tab of the private Sheet, and shows that client's: the same phone number, or the same ServiceTitan customer. The
    report's columns are found by name; when the message's own column isn't there, its columns' names are said, to fix. ---- */
-const TXT_REPORT = "VODA Hub texts", TXT_SHEET = "Texts ST", TXT_LOC = "TXT_REPORT", TXT_AT = "TXT_AT", TXT_DAY = "TXT_DAY", TXT_ERR = "TXT_ERR", TXT_FIRST_DAYS = 90;
+const TXT_REPORT = "VODA Hub texts", TXT_SHEET = "Texts ST", TXT_LOC = "TXT_REPORT", TXT_AT = "TXT_AT", TXT_DAY = "TXT_DAY", TXT_ERR = "TXT_ERR", TXT_FIRST_DAYS = 90, TXT_V = "2";
 const TXT_COLS = ["Key", "Phone", "Customer id", "Customer", "Sent at", "In or out", "By", "Text", "Status"];
 const TXT_NAMES = {
   text: ["messagebody", "messagetext", "smsbody", "smstext", "smsmessage", "smscontent", "messagecontent", "message", "body", "text", "content"],
@@ -14206,7 +14206,7 @@ function txtRead_(k) {
   // (no such report: looked for again after a minute too — it may have just been made)
   if (now - last < 65e3) return was || { ok: true, read: 0 };
   P.setProperty(TXT_AT, String(now));
-  const today = Utilities.formatDate(new Date(now), tz, "yyyy-MM-dd"), done = String(P.getProperty(TXT_DAY) || "");
+  const today = Utilities.formatDate(new Date(now), tz, "yyyy-MM-dd"), done = P.getProperty("TXT_VER") === TXT_V ? String(P.getProperty(TXT_DAY) || "") : "";   // (a new way of reading: the 90 days again)
   const from = /^\d{4}-\d{2}-\d{2}$/.test(done) ? tmAddDays_(done, -1) : tmAddDays_(today, -TXT_FIRST_DAYS);
   let loc = titanReportFind_(k, false, TXT_REPORT, TXT_LOC);
   if (loc.error) return bad(loc);
@@ -14233,17 +14233,19 @@ function txtRead_(k) {
       const cell = function (f) { if (col[f] == null) return ""; const v = Array.isArray(row) ? row[col[f]] : row && typeof row === "object" ? row[String(fields[col[f]].name || "")] : ""; return v == null ? "" : v; };
       const text = String(cell("text")).replace(/\r/g, "").trim().slice(0, 1600), raw = cell("at"), t = raw instanceof Date ? raw.getTime() : Date.parse(String(raw || ""));
       if (!text) return;
-      const inn = /^in|receiv|from customer/i.test(String(cell("dir"))), ph = txtPhone_(cell(inn ? "from" : "phone")) || txtPhone_(cell("phone")) || txtPhone_(cell("from"));
+      // (Sender: who it's from, "Employee"; "Customer": a reply, sent To VODA's own number, so it goes by the customer's name)
+      const role = String(cell("sender")).trim(), reply = /^(customer|client|contact)\b/i.test(role), inn = reply || /^in|receiv|from customer/i.test(String(cell("dir")));
+      const ph = reply ? txtPhone_(cell("from")) : txtPhone_(cell(inn ? "from" : "phone")) || txtPhone_(cell("phone")) || txtPhone_(cell("from"));
       const at = isFinite(t) && t > 0 ? new Date(t).toISOString() : "", cust = String(cell("cust")).replace(/\D/g, ""), name = String(cell("name")).replace(/\s+/g, " ").trim().slice(0, 80);
       if (!ph && !cust && !name) return;
       const who = function (v) { const x = String(v == null ? "" : v).trim(); return txtPhone_(x) && !/[a-z]/i.test(x) ? "" : x.slice(0, 60); };   // (Sender can be VODA's own number: not a name)
       const key = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, [ph || cust || name, at, inn ? "i" : "o", text].join("|"), Utilities.Charset.UTF_8));
-      out.push([key, ph, cust, name, at, inn ? "in" : "out", who(cell("by")) || who(cell("sender")), text, String(cell("st")).trim().slice(0, 30)]);
+      out.push([key, ph, cust, name, at, inn ? "in" : "out", inn ? "" : who(cell("by")) || (/^(system|auto)/i.test(role) ? "Automatic" : /^(employee|technician|user|office|company)$/i.test(role) ? "" : who(role)), text, String(cell("st")).trim().slice(0, 30)]);
     });
     more = !!d.hasMore;
   }
   if (out.length) withTabLock_(function () { pcUpsert_(TXT_SHEET, TXT_COLS, out); });
-  if (!more) P.setProperty(TXT_DAY, today);
+  if (!more) { P.setProperty(TXT_DAY, today); P.setProperty("TXT_VER", TXT_V); }
   P.deleteProperty(TXT_ERR);
   return { ok: true, read: out.length };
 }
