@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 369;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 370;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7201,7 +7201,7 @@ function finderInvoice_(req) {
   const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "";
   const id = String(req.id || "");
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "finv_" + sys + "_" + id;
+  const cache = CacheService.getScriptCache(), ck = "finv2_" + sys + "_" + id;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   if (!req.keepPre) PRE_ = {};   // (a job's page asked for its reads already: kept)
   const tz = Session.getScriptTimeZone(), out = sys === "hc" ? finderHcInvoice_(id, tz) : finderStInvoice_(id, tz);
@@ -7399,10 +7399,11 @@ function finderStProject_(cur, tz) {
     return { j: j, appts: appts, invs: invs, ts: ts.error ? [] : ts.list.filter(function (t) { return t && t.active !== false; }) };
   });
   // who was on each visit (when there are no timesheets)
-  const asg = {}, ids = Object.keys(apptOf);
+  const asg = {}, asgA = {}, ids = Object.keys(apptOf);   // (by job, and by appointment)
   if (ids.length) { const r = titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", ids, k);
-    if (!r.error) r.list.forEach(function (a) { const j = apptOf[String(a && a.appointmentId)], n = String((a && a.technicianName) || "").trim(); if (j && n) { const l = asg[j] || (asg[j] = []); if (l.indexOf(n) < 0) l.push(n); } }); }
-  const visits = per.map(function (x) {
+    if (!r.error) r.list.forEach(function (a) { const aid = String(a && a.appointmentId), j = apptOf[aid], n = String((a && a.technicianName) || "").trim(); if (j && n && a.active !== false) { const m = asgA[aid] || (asgA[aid] = []); if (m.indexOf(n) < 0) m.push(n); } if (j && n) { const l = asg[j] || (asg[j] = []); if (l.indexOf(n) < 0) l.push(n); } }); }
+  const visits = [];
+  per.forEach(function (x) {
     const j = x.j, id = String(j.id), live = x.appts.filter(function (a) { return !/cancel/i.test(String(a.status || "")); }), a0 = live[0] || x.appts[0] || {};
     const days = live.map(function (a) { return findDay_(a.start, tz); }).filter(function (d, i, all) { return d && all.indexOf(d) === i; });
     const first = function (f) { return x.ts.map(function (t) { return t[f]; }).filter(Boolean).sort()[0] || ""; };
@@ -7412,11 +7413,34 @@ function finderStProject_(cur, tz) {
     const inv = x.invs[0] || null, lines = [];
     x.invs.forEach(function (v) { Array.prototype.push.apply(lines, findStLines_(v, tz)); });
     const cents = x.invs.reduce(function (s, v) { return s + Math.round((Number(v.total) || 0) * 100); }, 0), due = x.invs.reduce(function (s, v) { return s + Math.max(0, Math.round((Number(v.balance) || 0) * 100)); }, 0);
-    return { sys: "st", job: id, num: String(j.jobNumber || id), inv: inv ? String(inv.id) : "", invNum: inv ? String(inv.referenceNumber || j.jobNumber || inv.id) : "",
+    const one = { sys: "st", job: id, num: String(j.jobNumber || id), inv: inv ? String(inv.id) : "", invNum: inv ? String(inv.referenceNumber || j.jobNumber || inv.id) : "",
       day: days[0] || findDay_(a0.start || j.createdOn, tz), days: days, st: String(j.jobStatus || ""), win: a0.start ? findTime_(a0.start, tz) + (a0.end ? " – " + findTime_(a0.end, tz) : "") : "",
       omw: findTime_(first("dispatchedOn"), tz), arr: findTime_(first("arrivedOn"), tz), done: findTime_(last, tz), on: findMins_(first("arrivedOn"), last),
-      techs: techs, cents: cents, due: due, lines: lines, cur: inv ? String(inv.id) === cur.id : id === cur.job };
-  }).sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : a.num < b.num ? -1 : 1; });
+      techs: techs, cents: cents, due: due, lines: lines, cur: inv ? String(inv.id) === cur.id : id === cur.job, aps: live.map(function (a) { return String(a.id); }) };
+    if (days.length < 2) { visits.push(one); return; }
+    // a job on the schedule on several days: a visit for each day, as the Calendar shows it, with that day's technicians
+    // and times; the invoice on the last one (where Operations counts it)
+    const at = days.slice().sort(), byDay = {}, dayOfA = {};
+    at.forEach(function (d) { byDay[d] = { ap: [], ts: [] }; });
+    live.forEach(function (a) { const d = findDay_(a.start, tz); if (byDay[d]) { byDay[d].ap.push(a); dayOfA[String(a.id)] = d; } });
+    x.ts.forEach(function (t) {   // its appointment's day, else the day it was worked, else the last
+      const w = t.arrivedOn || t.dispatchedOn || t.doneOn, d = dayOfA[String(t.appointmentId || "")] || (w ? findDay_(w, tz) : "");
+      byDay[byDay[d] ? d : at[at.length - 1]].ts.push(t);
+    });
+    at.forEach(function (d, i) {
+      const g = byDay[d], a1 = g.ap[0], end = i === at.length - 1, who = {}, names = [];
+      const f1 = function (f) { return g.ts.map(function (t) { return t[f]; }).filter(Boolean).sort()[0] || ""; }, l1 = g.ts.map(function (t) { return t.doneOn; }).filter(Boolean).sort().pop() || "";
+      g.ts.forEach(function (t) { const n = people[String(t.technicianId || "")] || ""; if (n) who[n] = (who[n] || 0) + findMins_(t.arrivedOn, t.doneOn); });
+      g.ap.forEach(function (a) { (asgA[String(a.id)] || []).forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); }); });
+      const sts = g.ap.map(function (a) { return String(a.status || ""); }), open = sts.filter(function (t) { return !/done|complete/i.test(t); })[0];
+      visits.push(Object.assign({}, one, { day: d, days: [d], part: i + 1, parts: at.length, aps: g.ap.map(function (a) { return String(a.id); }),
+        st: end ? one.st : open || "Completed", win: findTime_(a1.start, tz) + (a1.end ? " – " + findTime_(a1.end, tz) : ""),
+        omw: findTime_(f1("dispatchedOn"), tz), arr: findTime_(f1("arrivedOn"), tz), done: findTime_(l1, tz), on: findMins_(f1("arrivedOn"), l1),
+        techs: Object.keys(who).length ? Object.keys(who).map(function (n) { return [n, who[n]]; }) : names.map(function (n) { return [n, null]; }) },
+        end ? {} : { inv: "", cents: 0, due: 0, lines: [], cur: false }));
+    });
+  });
+  visits.sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : a.num < b.num ? -1 : 1; });
   return { visits: visits, cents: visits.reduce(function (s, v) { return s + v.cents; }, 0), due: visits.reduce(function (s, v) { return s + v.due; }, 0), n: visits.length };
 }
 function finderHcProject_(cur, tz) {
@@ -7719,7 +7743,7 @@ function calJob_(req) {
   // est: the estimate(s) to show (by id), when it isn't on the job (an estimate made at the address, sold, the job made from it)
   const estIds = sys === "st" && kind === "e" ? String(req.est || "").split(",").filter(function (x) { return /^\d{1,15}$/.test(x); }).slice(0, 5) : [];
   const loc = !!req.loc && estIds.length > 0;   // an estimate with no job at all (made at the address): the estimate by itself
-  const cache = CacheService.getScriptCache(), ck = "cjob6_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "");
+  const cache = CacheService.getScriptCache(), ck = "cjob7_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "");
   if (!req.fresh) { const c = pickCacheGet_(cache, ck); if (c && c.ok) return c; }   // (a big job's page is over 100 KB: zipped, in parts)
   const tz = Session.getScriptTimeZone();
   let out;
