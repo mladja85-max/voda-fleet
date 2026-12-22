@@ -13744,6 +13744,7 @@ const textsBtn = who => h("button", { type: "button", class: "jp-txt", title: "T
 function textsOpen(who) {
   const old = $("textsPop"); if (old && old.shut) old.shut();
   const digits = String(who.phone || "").replace(/[^\d+]/g, ""), key = digits.replace(/\D/g, "").slice(-10), st = who.sys === "st" && /^\d+$/.test(String(who.cust || "")) ? String(who.cust) : "";
+  const jobId = who.sys === "st" && /^\d{1,15}$/.test(String(who.job || "")) ? String(who.job) : "";
   const body = { phones: [digits], cust: st, name: who.name || "" }, isAdmin = !!(session && session.role === "admin");
   let o = textsOf[key] || null, busy = true, err = null;
   const back = document.activeElement, list = h("div", { class: "tx-list", id: "textsList", tabindex: "0", role: "log", "aria-label": "Texts" }), note = h("div", { class: "tx-note", id: "textsNote", "aria-live": "polite" }), head = h("small", { class: "meta", id: "textsN" });
@@ -13756,7 +13757,8 @@ function textsOpen(who) {
       h("p", { class: "meta tx-sub" }, titanPhone(who.phone) || who.phone, head),
       list, note,
       h("div", { class: "tx-acts" }, again,
-        st ? h("a", { class: "btn small", id: "textsSt", href: titanHref(`Customer/${st}`), target: titanTarget(), rel: "noopener noreferrer" }, "Open in ServiceTitan ↗") : null,
+        // (ServiceTitan's API doesn't give its chat; its Chat screen opens on this number and job: both sides, and where to answer)
+        st ? h("a", { class: "btn small", id: "textsSt", href: titanHref(jobId && key.length === 10 ? `ChatCenter/${key}?jobid=${jobId}` : `Customer/${st}`), target: titanTarget(), rel: "noopener noreferrer" }, jobId && key.length === 10 ? "Open the chat ↗" : "Open in ServiceTitan ↗") : null,
         h("a", { class: "btn small", id: "textsSms", href: `sms:${digits}`, title: "Opens this device's own texting app" }, "Text from this device"))));
   pop.shut = shut;
   const clock = d => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
@@ -13783,7 +13785,7 @@ function textsOpen(who) {
     note.replaceChildren(...(why === "st_no_report" ? steps("The texts aren't connected yet.") : why === "st_report_columns" ? steps(`The report "VODA Hub texts" is missing ${(err.missing || []).join(", ")}.`, err.cols)
       : why === "old_script" ? [h("span", { text: "The Google script needs its new version first: Deploy › Manage deployments › New version." })]
       : why ? [h("span", { class: "dry-warn", text: titanErr(err) })]
-      : rows.length && !rows.some(r => r[1] === "in") ? [h("span", { text: "Sent by VODA only. The client's replies aren't in ServiceTitan's report: see them in ServiceTitan." })] : []).filter(Boolean));
+      : rows.length && !rows.some(r => r[1] === "in") ? [h("span", { text: `Sent by VODA only. The client's replies aren't in ServiceTitan's report: ${jobId ? "see them, and answer, in the chat" : "see them in ServiceTitan"}.` })] : []).filter(Boolean));
     again.disabled = busy;
   };
   const load = async () => {
@@ -13813,7 +13815,7 @@ function calJobPreview(ev, word) {
     h("p", { class: "loading jp-pvnote", text: `Reading the ${word === "Estimate" ? "estimate" : "invoice"}, line items and activity…` }),
     h("section", { class: "jp-card" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), h("b", { class: "jp-pvname", text: ev[6] || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
-      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), callBtn({ sys: ev[0], phone: tel, cust: ev[3], name: ev[6] }), textsBtn({ sys: ev[0], phone: tel, cust: ev[3], name: ev[6] })) : null),
+      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), callBtn({ sys: ev[0], phone: tel, cust: ev[3], name: ev[6] }), textsBtn({ sys: ev[0], phone: tel, cust: ev[3], name: ev[6], job: ev[2] })) : null),
     techs.length ? h("section", { class: "jp-card" }, h("h3", { class: "jp-h", text: "Field tech" }), techs.map(n => h("div", { class: "jp-line", text: n }))) : null,
     ev[16] ? h("section", { class: "jp-card" }, h("h3", { class: "jp-h", text: "Summary" }), h("p", { class: "jp-line", text: ev[16] })) : null);
 }
@@ -13909,7 +13911,7 @@ function calJobDraw() {
     const cust = h("section", { class: "jp-card", id: "jpCust" }, h("div", { class: "jp-cust-h" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), ybEl ? ybEl.chip : null),
       (d.custId || ev[3]) && titanCan() ? h("a", { class: "jp-name", href: "#", id: "jpClient", title: "Open the client in the Hub", onclick: e => { e.preventDefault(); calJobClose(); calOpenClient(ev); }, text: d.client || ev[6] || "–" }) : h("b", { text: d.client || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
-      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), callBtn({ sys: d.sys || ev[0], phone: tel, cust: d.custId || ev[3], name: d.client || ev[6] }), textsBtn({ sys: d.sys || ev[0], phone: tel, cust: d.custId || ev[3], name: d.client || ev[6] })) : null,
+      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), callBtn({ sys: d.sys || ev[0], phone: tel, cust: d.custId || ev[3], name: d.client || ev[6] }), textsBtn({ sys: d.sys || ev[0], phone: tel, cust: d.custId || ev[3], name: d.client || ev[6], job: (z && z.sys === "st" && z.job) || d.job || ev[2] })) : null,
       d.email ? h("a", { class: "jp-line", href: `mailto:${d.email}`, text: d.email }) : null,
       ybEl ? ybEl.flag : null,
       ybEl ? ybEl.tests : null,
@@ -14108,7 +14110,7 @@ function calHoverOn(d, ev, el) {
         ev[20] || ev[11] ? h("a", { class: "ch-addr", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev[20] || ev[11])}`, target: "_blank", rel: "noopener noreferrer", title: "Open in Google Maps", text: ev[20] || ev[11] }) : null,
         ev[18] ? h("small", { text: titanPhone(ev[18]) || ev[18] }) : null,
         (f => f ? h("small", { class: `ch-yb ${f.cls}`, id: "calHovYb", text: `${f.cls === "ok" ? "✓" : "⚠"} ${f.text}${f.y ? ` · built ${f.y}` : ""}` }) : null)(calYb(ev))),
-        ev[18] ? h("span", { class: "ch-acts" }, textsBtn({ sys: ev[0], phone: ev[18], cust: ev[3], name: ev[6] }), callBtn({ sys: ev[0], phone: ev[18], cust: ev[3], name: ev[6] })) : null) : null,
+        ev[18] ? h("span", { class: "ch-acts" }, textsBtn({ sys: ev[0], phone: ev[18], cust: ev[3], name: ev[6], job: ev[2] }), callBtn({ sys: ev[0], phone: ev[18], cust: ev[3], name: ev[6] })) : null) : null,
       ev[19] ? row("d", h("span", { text: ev[19] })) : null,
       row("b", techs.length ? h("span", { class: "ch-techs" }, techs.map(t => h("span", null, h("i", { class: "cal-dot", style: `background:${(d.colors || {})[t] || CAL_BLUE}` }), t))) : h("span", { class: "meta", text: "No one assigned" })),
       ev[17] && ev[17].length ? row("a", h("span", { class: "ch-tags" }, ev[17].map(t => h("i", { text: t })))) : null,
@@ -35663,7 +35665,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 732;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 733;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
