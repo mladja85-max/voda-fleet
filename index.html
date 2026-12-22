@@ -742,7 +742,8 @@ textarea.report { width: 100%; min-height: 220px; font: inherit; font-size: .9re
 .dry-card { padding: 14px; }
 .dry-title { text-align: center; font-size: 16px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 10px; }
 .dry-scroll { overflow-x: auto; }
-.dry-tbl { border-collapse: collapse; min-width: 100%; font-size: 13px; }
+.dry-tbl { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 13px; }
+td.dry-none { background: #f3f5f8; }
 .dry-tbl th, .dry-tbl td { border: 1px solid #cfd4da; padding: 0; text-align: center; }
 .dry-tbl thead th { background: #f3f5f8; padding: 4px 6px; font-weight: 700; }
 .dry-tbl th.dry-day { white-space: nowrap; padding: 4px 10px; font-weight: 700; background: #f3f5f8; }
@@ -757,7 +758,8 @@ td.dry-miss { background: #fff4e5; }
 .dry-ph:hover { opacity: 1; }
 .dry-warn { color: #b06000; }
 .dry-key { font-size: 12px; } .dry-calc-k { font-style: italic; font-weight: 600; } .dry-typed-k { color: #1a56db; font-weight: 700; } .dry-miss-k { background: #fff4e5; padding: 0 5px; font-weight: 700; }
-.dry-add { display: flex; gap: 8px; align-items: center; }
+.dry-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .dry-off { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: 10px; }
+.dry-x { border: 0; background: none; cursor: pointer; font-size: 12px; line-height: 1; color: #80868b; padding: 5px 5px; margin-left: 4px; border-radius: 6px; font-weight: 400; } .dry-x:hover, .dry-x:focus-visible { background: #fce8e6; color: #c5221f; }
 .dry-groups { display: flex; flex-direction: column; gap: 10px; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
@@ -12616,7 +12618,9 @@ function dryParse(text, fileDay) {
   let x;
   while ((x = pre.exec(raw))) { const t = dryNum(x[1]), rh = dryNum(x[2]); if (t >= 32 && t <= 140 && rh >= 0 && rh <= 100) pairs.push({ t, rh, at: x.index }); }
   // (not the "Δ8 GPP" difference, often read as "A8 GPP")
-  const noDelta = raw.replace(/[Δ∆△]\s*\d{1,3}\s*G\s?P\s?P/gi, m => " ".repeat(m.length)).replace(/(^|[^A-Za-z])A\s?\d{1,2}\s*G\s?P\s?P/g, m => " ".repeat(m.length));
+  const noDelta = raw.replace(/[Δ∆△▲]\s*\d{1,3}\s*G\s?P\s?P/gi, m => " ".repeat(m.length)).replace(/(^|[^A-Za-z])A\s?\d{1,2}\s*G\s?P\s?P/g, m => " ".repeat(m.length));
+  // the screen's Δ (how much drier the Outlet is; 0 when it isn't): "Δ8 GPP", "A8 GPP", "ΔO GPP"; a "0 GPP" by itself
+  const dm = /(?:[Δ∆△▲]|(?:^|[^A-Za-z])A)\s*(\d{1,3}|[Oo])\s*G\s?P\s?P/.exec(raw), delta = dm ? (/o/i.test(dm[1]) ? 0 : Number(dm[1])) : /(?<![\w.,])[0O]\s*G\s?P\s?P/.test(raw) ? 0 : null;
   const gre = /(?<![\w.])(\d{1,3}(?:[.,]\d)?)\s*G\s?P\s?P/gi;
   while ((x = gre.exec(noDelta))) { const n = dryNum(x[1]); if (n != null && n >= 1 && n <= 200) gpps.push({ g: n, at: x.index }); }
   const dehu = /\b(inlet|outlet)\b/i.test(raw) || pairs.length >= 2 || (pairs.length && /\bdehu/i.test(raw));
@@ -12625,15 +12629,32 @@ function dryParse(text, fileDay) {
   if (dehu) {
     out.kind = "dehu";
     if (pairs.length >= 2) {
-      const [p, q] = pairs.slice(0, 2), inl = p.rh >= q.rh ? p : q, outl = inl === p ? q : p;
-      const gs = gpps.slice(0, 2).map(g => g.g).sort((a, b) => b - a);
-      let gi = gs.length === 2 ? gs[0] : null, go = gs.length === 2 ? gs[1] : null;
-      if (gs.length === 1) { const ci = dryGpp(inl.t, inl.rh), co = dryGpp(outl.t, outl.rh); if (Math.abs(gs[0] - ci) <= Math.abs(gs[0] - co)) gi = gs[0]; else go = gs[0]; }
-      out.a = side(inl, gi); out.d = side(outl, go);
+      const [p, q] = pairs.slice(0, 2), cp = dryGpp(p.t, p.rh), cq = dryGpp(q.t, q.rh);
+      // each GPP to the side it fits (its °F and RH), not by which is higher; a third number (a Δ read as a digit): left out
+      let gp = null, gq = null, best = Infinity;
+      if (gpps.length >= 2) gpps.slice(0, 4).forEach((g, i) => gpps.slice(0, 4).forEach((k, j) => { if (i === j) return; const e = (g.g - cp) ** 2 + (k.g - cq) ** 2 + (i > j ? 0.01 : 0); if (e < best) { best = e; gp = g.g; gq = k.g; } }));
+      else if (gpps.length === 1) { if (Math.abs(gpps[0].g - cp) <= Math.abs(gpps[0].g - cq)) gp = gpps[0].g; else gq = gpps[0].g; }
+      // which is the Inlet: the screen's own Δ says (Δ0 with two different GPPs: the Outlet is the wetter one, else the
+      // Inlet is); no Δ read: "Inlet" and "Outlet" each right above its numbers; else the wetter one, as nearly always
+      const wetP = gp != null && gq != null && gp !== gq ? gp > gq : p.rh !== q.rh ? p.rh > q.rh : null;
+      const lo = raw.toLowerCase(), il = lo.search(/\binlet\b/), ol = lo.search(/\boutlet\b/), both = il >= 0 && ol >= 0;
+      const own = both && Math.min(il, ol) < p.at && p.at < Math.max(il, ol) && Math.max(il, ol) < q.at;
+      const labP = both ? il < ol : null;
+      let inP;
+      if (delta === 0 && gp != null && gq != null && Math.abs(gp - gq) >= 2) inP = gp < gq;
+      else if (delta > 0 && wetP != null) inP = wetP;
+      else {
+        inP = own ? labP : wetP != null ? wetP : labP != null ? labP : true;
+        if (labP != null && wetP != null && labP !== wetP && (own || delta == null)) out.check.push("Inlet and Outlet: check which is which on the photo");
+      }
+      out.a = inP ? side(p, gp) : side(q, gq); out.d = inP ? side(q, gq) : side(p, gp);
+      // a number read wrong (34 for 37): its three don't fit together
+      if ([out.a, out.d].some(v => !v.calc && v.gpp != null && Math.abs(v.gpp - dryGpp(v.t, v.rh)) > Math.max(6, v.gpp * 0.09))) out.check.push("The RH, °F and GPP don't fit together: check them on the photo");
     } else if (pairs.length === 1) {
       const p = pairs[0], c = dryGpp(p.t, p.rh), gs = gpps.map(g => g.g).sort((a, b) => b - a);
       let isIn = null, gp = null;
-      if (gs.length >= 2) { isIn = Math.abs(c - gs[0]) <= Math.abs(c - gs[1]); gp = isIn ? gs[0] : gs[1]; }
+      const hiIn = delta !== 0;   // (Δ0: the Outlet is the wetter one)
+      if (gs.length >= 2) { const hi = Math.abs(c - gs[0]) <= Math.abs(c - gs[1]); isIn = hi === hiIn; gp = hi ? gs[0] : gs[1]; }
       else {
         const lo = raw.slice(0, p.at).toLowerCase(), ii = lo.lastIndexOf("inlet"), oi = lo.lastIndexOf("outlet");
         isIn = ii >= 0 || oi >= 0 ? ii > oi : null;
@@ -12641,12 +12662,13 @@ function dryParse(text, fileDay) {
       }
       if (isIn === false) out.d = side(p, gp); else out.a = side(p, gp);
       if (isIn === null) out.check.push("Only one reading read: check whether it's the Inlet or the Outlet");
-      if (gs.length >= 2) { if (isIn) out.d = { t: null, rh: null, gpp: gs[1], calc: false }; else out.a = { t: null, rh: null, gpp: gs[0], calc: false }; }
+      if (gs.length >= 2) { const g2 = gp === gs[0] ? gs[1] : gs[0]; if (isIn) out.d = { t: null, rh: null, gpp: g2, calc: false }; else out.a = { t: null, rh: null, gpp: g2, calc: false }; }
       out.check.push("Some numbers couldn't be read");
     } else {
       const gs = gpps.map(g => g.g).sort((a, b) => b - a);
       if (gs.length >= 1) out.a = { t: null, rh: null, gpp: gs[0], calc: false };
       if (gs.length >= 2) out.d = { t: null, rh: null, gpp: gs[1], calc: false };
+      if (gs.length >= 2 && delta === 0) [out.a, out.d] = [out.d, out.a];   // (Δ0: the Outlet is the wetter one)
       out.check.push(gs.length ? "Some numbers couldn't be read" : "The numbers couldn't be read");
     }
   } else if (meter) {
@@ -12801,11 +12823,14 @@ function dryRows(st) {
   list.forEach(r => { r.roomName = r.fixedRoom || (r.room ? named[dryRawKey(r.room)] || auto[dryRawKey(r.room)] || dryTitle(r.room) : named[""] || DRY_NOROOM); });
   return { list, raws, auto };
 }
-/** The table: { days, aRooms, dRooms, cell(day, room, t, field) → { v, how, photos } }. */
+/** A day taken off the log (days: { day: 1 added, 0 taken off }). */
+const dryDayOff = (st, day) => !!st.data.days && st.data.days[day] === 0;
+/** The table: { days, removed, aRooms, dRooms, cell(day, room, t, field) → { v, how, photos } }. */
 function dryTable(st, rows) {
   const data = st.data, cells = data.cells || {}, by = new Map(), first = new Map();
+  const off = day => dryDayOff(st, day);   // (a day taken off the log: its photos and typed numbers stay, to put back)
   rows.list.forEach(r => {
-    if (!r.kind || !r.day) return;
+    if (!r.kind || !r.day || off(r.day)) return;
     [["a", r.a], ["d", r.kind === "dehu" ? r.d : null]].forEach(([t, v]) => {
       if (!v || (v.t == null && v.rh == null && v.gpp == null)) return;   // no numbers: its photo isn't under a cell
       const k = `${r.day}|${r.roomName}|${t}`;
@@ -12814,12 +12839,16 @@ function dryTable(st, rows) {
       if (!first.has(`${t}|${r.roomName}`) || r.day < first.get(`${t}|${r.roomName}`)) first.set(`${t}|${r.roomName}`, r.day);
     });
   });
-  const days = new Set(Object.keys(data.days || {}));
+  const days = new Set(Object.keys(data.days || {}).filter(d => !off(d)));
   by.forEach((v, k) => days.add(k.split("|")[0]));
-  Object.keys(cells).forEach(k => { const [day, room, t] = k.split("|"); days.add(day); if (!first.has(`${t}|${room}`)) first.set(`${t}|${room}`, day); });
-  const rooms = t => [...first.entries()].filter(([k]) => k.startsWith(`${t}|`)).map(([k, day]) => [k.slice(2), day])
-    .sort((a, b) => (a[0] === "Outside") - (b[0] === "Outside") || String(a[1]).localeCompare(String(b[1])) || a[0].localeCompare(b[0])).map(x => x[0]);
-  const aRooms = rooms("a"); if (!aRooms.includes("Outside")) aRooms.push("Outside");
+  Object.keys(cells).forEach(k => { const [day, room, t] = k.split("|"); if (off(day)) return; days.add(day); if (!first.has(`${t}|${room}`)) first.set(`${t}|${room}`, day); });
+  // both tables have the same rooms in the same order (Outside last: empty under Dehumidifiers), so a room's two readings
+  // are one above the other; by the first day either was read
+  const at = new Map();
+  first.forEach((day, k) => { const room = k.slice(2); if (!at.has(room) || String(day) < String(at.get(room))) at.set(room, day); });
+  const rooms = [...at.entries()].sort((a, b) => (a[0] === "Outside") - (b[0] === "Outside") || String(a[1]).localeCompare(String(b[1])) || a[0].localeCompare(b[0])).map(x => x[0]);
+  if (!rooms.includes("Outside")) rooms.push("Outside");
+  const anyD = [...first.keys()].some(k => k.startsWith("d|") && k !== "d|Outside");
   const cell = (day, room, t, field) => {
     const ck = `${day}|${room}|${t}|${field}`, src = by.get(`${day}|${room}|${t}`) || [];
     const hit = src.find(x => x[field] != null);
@@ -12831,7 +12860,7 @@ function dryTable(st, rows) {
     }
     return { v: "", how: src.length ? "miss" : "", photos: src.map(x => x.r) };
   };
-  return { days: [...days].filter(Boolean).sort(), aRooms, dRooms: rooms("d").filter(x => x !== "Outside"), cell };
+  return { days: [...days].filter(Boolean).sort(), removed: Object.keys(data.days || {}).filter(off).sort(), aRooms: rooms, dRooms: anyD ? rooms.slice() : [], cell };
 }
 /* ---- reading the photos ---- */
 async function dryShrink(b64, mime) {
@@ -12970,7 +12999,7 @@ function dryDraw(force) {
   let body;
   if (!st.loaded) body = h("div", { class: "jp-body" }, h("p", { class: "loading", text: st.files.length ? "Reading what's saved…" : "Finding the job's photos…" }));
   else {
-    const rows = dryRows(st), T = dryTable(st, rows), used = rows.list.filter(r => r.kind), look = used.filter(r => r.check.length);
+    const rows = dryRows(st), T = dryTable(st, rows), used = rows.list.filter(r => r.kind), look = used.filter(r => r.check.length && !dryDayOff(st, r.day));
     const failN = Object.keys(st.fail).length, readN = Object.keys(st.reads).filter(k => st.files.some(f => jpFileKey(f) === k)).length;
     const days = T.days, rng = days.length ? `${dryMd(days[0])} – ${dryMd(days[days.length - 1])}` : "–";
     const head = h("div", { class: "dry-head" },
@@ -12997,11 +13026,17 @@ function dryDraw(force) {
       };
       return h("section", { class: "jp-card dry-card", id: `dry${t === "a" ? "Amb" : "Dehu"}` },
         h("h3", { class: "dry-title", text: title }),
-        h("div", { class: "dry-scroll" }, h("table", { class: "dry-tbl" },
+        // (the columns' widths set, the same in both tables; on a narrow screen they scroll sideways together)
+        h("div", { class: "dry-scroll", onscroll: e => { const x = e.target.scrollLeft; document.querySelectorAll("#dryPg .dry-scroll").forEach(o => { if (o !== e.target && Math.abs(o.scrollLeft - x) > 1) o.scrollLeft = x; }); } },
+          h("table", { class: "dry-tbl", style: `min-width:${108 + rooms.length * 222}px` },
+          h("colgroup", null, h("col", { style: "width:108px" }), rooms.flatMap(() => [h("col"), h("col"), h("col")])),
           h("thead", null, h("tr", null, h("th", { class: "dry-day", rowspan: "2", text: "Date" }), rooms.map(r => dryRoomHead(st, rows, r, "3"))),
             h("tr", null, rooms.flatMap(() => ["RH", "T", "GPP"].map((x, i) => h("th", { class: `dry-f dry-${["rh", "t", "gpp"][i]}`, text: x }))))),
-          h("tbody", null, days.map(day => h("tr", { "data-day": day }, h("th", { class: "dry-day", text: dryMd(day) }),
+          h("tbody", null, days.map(day => h("tr", { "data-day": day }, h("th", { class: "dry-day" }, h("span", { text: dryMd(day) }),
+            h("button", { type: "button", class: "dry-x", title: `Take ${dryMd(day)} off the log`, "aria-label": `Take ${dryMd(day)} off the log`,
+              onclick: () => { st.data.days[day] = 0; drySave(st); dryDraw(true); toast(`${dryMd(day)} is off the log. To undo: Put back, under the tables`); } }, "✕")),
             rooms.flatMap(room => ["rh", "t", "gpp"].map(field => {
+              if (t === "d" && room === "Outside") return h("td", { class: "dry-c dry-none", "data-room": room, title: "No dehumidifier outside" });
               const c = T.cell(day, room, t, field), ph = field === "gpp" ? c.photos : [];
               return h("td", { class: `dry-c dry-${field} ${c.how ? `dry-${c.how}` : ""}`, "data-room": room },
                 h("input", { class: "dry-in", inputmode: "decimal", value: c.v, placeholder: c.how === "miss" ? "?" : "", "aria-label": `${room} ${field.toUpperCase()} ${dryMd(day)}`,
@@ -13013,7 +13048,10 @@ function dryDraw(force) {
     };
     // add a day (none of the photos have it)
     const addDay = h("div", { class: "dry-add" }, h("input", { type: "date", id: "dryNewDay", class: "dry-date" }),
-      h("button", { class: "btn small", type: "button", id: "dryAddDay", onclick: () => { const v = $("dryNewDay").value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return; st.data.days[v] = 1; drySave(st); dryDraw(true); } }, "+ Add a day"));
+      h("button", { class: "btn small", type: "button", id: "dryAddDay", onclick: () => { const v = $("dryNewDay").value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return; st.data.days[v] = 1; drySave(st); dryDraw(true); } }, "+ Add a day"),
+      T.removed.length ? h("span", { class: "dry-off", id: "dryOff" }, h("span", { class: "meta", text: "Taken off:" }),
+        T.removed.map(x => h("button", { type: "button", class: "btn small ghost", "data-back": x, title: `Put ${dryMd(x)} back on the log, with its readings`,
+          onclick: () => { delete st.data.days[x]; if (!dryTable(st, dryRows(st)).days.includes(x)) st.data.days[x] = 1; drySave(st); dryDraw(true); } }, `${dryMd(x)} · Put back`))) : null);
     // the rooms: put together by themselves; rename one, or put it in another
     const groups = new Map();
     Object.entries(rows.raws).forEach(([rk, r]) => { const name = (st.data.rooms || {})[rk] || rows.auto[rk] || dryTitle(r.name); if (!groups.has(name)) groups.set(name, []); groups.get(name).push([rk, r]); });
@@ -13032,7 +13070,7 @@ function dryDraw(force) {
     const allRooms = [...new Set(rows.list.map(r => r.roomName).concat(T.aRooms, T.dRooms))].filter(x => x && x !== DRY_NOROOM);
     const setFix = (r, what, v) => { const fx = Object.assign({}, st.data.fix[r.key] || {}); if (v) fx[what] = v; else delete fx[what]; if (Object.keys(fx).length) st.data.fix[r.key] = fx; else delete st.data.fix[r.key]; drySave(st); dryDraw(true); };
     const vals = v => (v ? [v.t != null ? `${v.t}°F` : "?°F", v.rh != null ? `${v.rh}%` : "?%", v.gpp != null ? `${v.gpp}${v.calc ? "*" : ""} GPP` : "? GPP"].join(" ") : "");
-    const photoRow = r => h("div", { class: "dry-p" + (r.check.length ? " look" : ""), "data-key": r.key },
+    const photoRow = r => h("div", { class: "dry-p" + (r.check.length && !dryDayOff(st, r.day) ? " look" : ""), "data-key": r.key },
       h("button", { type: "button", class: "dry-thumb", title: "See the photo", onclick: () => findView(rows.list.map(x => x.f), rows.list.indexOf(r)) }, (() => { const t = findTile(r.f, [r.f]); return t.querySelector("img") || h("span", { text: "📷" }); })()),
       h("div", { class: "dry-pinfo" },
         h("div", { class: "dry-pctl" },
@@ -13043,7 +13081,7 @@ function dryDraw(force) {
             h("option", { value: "", text: r.fixedRoom ? `(as written: ${r.room ? dryTitle(r.room) : "none"})` : r.roomName, selected: !r.fixedRoom }),
             allRooms.filter(x => x !== r.roomName || r.fixedRoom).map(x => h("option", { value: x, text: x, selected: r.fixedRoom === x })), h("option", { value: "__new", text: "New room…" }))),
         r.kind ? h("small", { class: "dry-vals", text: r.kind === "dehu" ? `In ${vals(r.a) || "–"} · Out ${vals(r.d) || "–"}` : vals(r.a) }) : null,
-        r.check.length ? h("small", { class: "dry-warn", text: r.check.join(" · ") }) : null,
+        dryDayOff(st, r.day) ? h("small", { class: "meta", text: `${dryMd(r.day)} is taken off the log` }) : r.check.length ? h("small", { class: "dry-warn", text: r.check.join(" · ") }) : null,
         r.visitDay ? h("div", { class: "dry-dayfix" },
           h("button", { type: "button", class: "dry-dayb", text: `Keep ${dryMd(r.day)}`, title: "The photo's date is right (added to the wrong visit)", onclick: () => setFix(r, "day", r.day) }),
           h("button", { type: "button", class: "dry-dayb", text: `Use ${dryMd(r.visitDay)}`, title: "The visit's day is right (the date on the photo is wrong)", onclick: () => setFix(r, "day", r.visitDay) })) : null,
@@ -13054,7 +13092,7 @@ function dryDraw(force) {
     const otherEl = noR.length ? jpFold("dryOther", "dryOther", `Other photos · ${noR.length}`, h("small", { class: "meta", text: "no readings found: set one as a reading if it is" }),
       h("div", { class: "dry-plist" }, noR.map(photoRow))) : null;
     body = h("div", { class: "jp-body dry-body" }, head, status,
-      days.length || T.aRooms.length > 1 ? [table("a", "Ambient moisture", T.aRooms), table("d", "Dehumidifiers", T.dRooms), addDay]
+      days.length || T.removed.length || T.aRooms.length > 1 ? [table("a", "Ambient moisture", T.aRooms), table("d", "Dehumidifiers", T.dRooms), addDay]
         : h("p", { class: "meta", id: "dryNone", text: st.going ? "The readings show here as the photos are read." : "No readings found on the photos yet." }),
       h("p", { class: "meta dry-key" }, h("span", { class: "dry-calc-k", text: "Italic" }), " GPP: worked out from °F and RH (not on the photo) · ", h("span", { class: "dry-typed-k", text: "Blue" }), ": typed · ", h("span", { class: "dry-miss-k", text: "?" }), ": on a photo but not read · 📷 the photo"),
       dryPicsEl(st), roomsEl, photosEl, otherEl);
@@ -13110,7 +13148,7 @@ function dryPng(st, mime) {
       let xx = x0 + dayW;
       rooms.forEach(r => {
         const cw = roomW(r) / 3;
-        ["rh", "t", "gpp"].forEach((f, i) => { const c = T.cell(day, r, t, f); if (c.v !== "") { cx.font = font(400, 13, c.how === "calc"); cx.fillStyle = COL[f]; cx.fillText(c.v, xx + cw * i + cw / 2, ry + rowH / 2); } });
+        if (!(t === "d" && r === "Outside")) ["rh", "t", "gpp"].forEach((f, i) => { const c = T.cell(day, r, t, f); if (c.v !== "") { cx.font = font(400, 13, c.how === "calc"); cx.fillStyle = COL[f]; cx.fillText(c.v, xx + cw * i + cw / 2, ry + rowH / 2); } });
         xx += roomW(r);
       });
     });
@@ -35347,7 +35385,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 721;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 722;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
