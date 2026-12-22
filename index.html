@@ -3741,8 +3741,6 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-allfiles { justify-self: start; } .jp-estlink { margin-left: auto; font-size: 12px; font-weight: 400; } .jp-fdays { display: grid; gap: 14px; }
 .jp-toprow { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; } .jp-pays { align-content: start; }
 .jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; } .jp-txt { appearance: none; border: 0; background: none; padding: 0; margin: 0; color: #5f6368; display: grid; cursor: pointer; border-radius: 6px; } .jp-txt:hover { color: #1d4ed8; } .ch-acts .jp-txt .ce-ico { width: 16px; height: 16px; } .jp-txt:focus-visible { outline: 2px solid #1a56db; outline-offset: 2px; }
-.call-menu { position: fixed; z-index: 950; width: 264px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.22); padding: 6px; display: grid; gap: 2px; }
-.call-menu a { display: grid; gap: 1px; padding: 9px 11px; border-radius: 8px; text-decoration: none; color: var(--ink); } .call-menu a:hover, .call-menu a:focus-visible { background: var(--accent-soft); outline: none; } .call-menu b { font-size: 14px; font-weight: 600; } .call-menu small { font-size: 12px; color: var(--muted); }
 .tx-card { display: flex; flex-direction: column; width: min(480px, calc(100vw - 24px)); max-height: min(720px, 88vh); } .tx-sub { margin: 0 0 10px; }
 .tx-list { flex: 1 1 auto; min-height: 60px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface-2); border-radius: 10px; } .tx-list[hidden] { display: none; }
 .tx-day { align-self: center; font-size: 12px; color: var(--muted); margin: 4px 0; } .tx-none { margin: 0; text-align: center; }
@@ -7619,11 +7617,11 @@ function sortTrucks(list) {
   return list.slice().sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || String(a.unit).localeCompare(String(b.unit)));
 }
 let toastTimer = null;
-function toast(msg, ms) {
+function toast(msg) {
   const el = $("toast");
   el.textContent = msg; el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, ms || 3800);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 3800);
 }
 function setBanner(msg) { $("banner").textContent = msg || ""; }
 function saveDrafts() { store.set(K_DRAFTS, drafts); }
@@ -13729,42 +13727,13 @@ function calJobReopen() {
 }
 function calJobClose() { calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
-/* ---- Call a client (the phone icon, on a job's page and the Calendar's small window). On a phone or tablet: dials, as
-   always. On a computer, a ServiceTitan client: a small menu — Call through ServiceTitan (the client's page there, the
-   number copied: one click on the number calls it, recorded; nothing outside ServiceTitan can start its call), or Call
-   from this device. A client only in Housecall Pro: this device. ---- */
-const callSt = who => (who.sys === "st" && /^\d+$/.test(String(who.cust || "")) ? String(who.cust) : "");
+/* ---- Call a client (the phone icon, on a job's page and the Calendar's small window). On a computer, a ServiceTitan
+   client: straight to the client's page there (one click on the number calls it, recorded; nothing outside ServiceTitan
+   can start its call). On a phone or tablet, or a client only in Housecall Pro: dials from the device. ---- */
 function callBtn(who) {
-  const digits = String(who.phone || "").replace(/[^\d+]/g, ""), st = callSt(who), lab = `Call ${who.name || "the client"}`;
-  if (isTouch() || !st) return h("a", { class: "jp-call", href: `tel:${digits}`, title: "Call", "aria-label": lab }, calIco("p"));
-  return h("button", { type: "button", class: "jp-txt jp-call", title: "Call", "aria-label": lab, "aria-haspopup": "menu", onclick: e => { e.preventDefault(); e.stopPropagation(); callMenu(e.currentTarget, who, digits, st); } }, calIco("p"));
-}
-function callMenu(btn, who, digits, st) {
-  const old = $("callMenu"); if (old) { const same = old.btn === btn; old.shut(); if (same) return; }   // (the icon again: closed)
-  const num = titanPhone(who.phone) || who.phone;
-  const shut = back => { m.remove(); document.removeEventListener("keydown", key, true); document.removeEventListener("pointerdown", out, true); window.removeEventListener("scroll", gone, true); window.removeEventListener("resize", gone); if (back && btn.isConnected) btn.focus({ preventScroll: true }); };
-  const out = e => { if (!m.contains(e.target) && !btn.contains(e.target)) shut(); }, gone = () => shut();
-  const key = e => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); shut(true); return; }   // (only the menu, not the job under it)
-    if (e.key === "Tab") { shut(true); return; }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    e.preventDefault(); const l = [...m.querySelectorAll("a")], i = l.indexOf(document.activeElement); l[(i + (e.key === "ArrowDown" ? 1 : l.length - 1)) % l.length].focus();
-  };
-  const viaSt = () => {
-    const say = ok => toast(`In ServiceTitan, click ${num} and then Ok to call.${ok ? " The number is copied too" : ""}`, 9000);
-    try { navigator.clipboard.writeText(num).then(() => say(true), () => say(false)); } catch (e) { say(false); }
-    setTimeout(() => shut(), 0);   // (the link itself opens the client's page)
-  };
-  const m = h("div", { id: "callMenu", class: "call-menu", role: "menu", "aria-label": `Call ${who.name || num}` },
-    h("a", { role: "menuitem", id: "callSt", href: titanHref(`Customer/${st}`), target: titanTarget(), rel: "noopener noreferrer", onclick: viaSt }, h("b", { text: "Call through ServiceTitan ↗" }), h("small", { text: "Opens the client there: click the number, then Ok" })),
-    h("a", { role: "menuitem", id: "callDev", href: `tel:${digits}`, onclick: () => setTimeout(() => shut(), 0) }, h("b", { text: "Call from this device" }), h("small", { text: "Not recorded in ServiceTitan" })));
-  m.btn = btn; m.shut = shut;
-  document.body.appendChild(m);
-  const r = btn.getBoundingClientRect(), b = m.getBoundingClientRect();
-  m.style.left = `${Math.round(Math.max(8, Math.min(r.left - 8, innerWidth - b.width - 8)))}px`;
-  m.style.top = `${Math.round(r.bottom + 6 + b.height > innerHeight - 8 ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6)}px`;
-  document.addEventListener("keydown", key, true); document.addEventListener("pointerdown", out, true); window.addEventListener("scroll", gone, true); window.addEventListener("resize", gone);
-  $("callSt").focus({ preventScroll: true });
+  const st = who.sys === "st" && /^\d+$/.test(String(who.cust || "")) ? String(who.cust) : "", nm = who.name || "the client";
+  if (isTouch() || !st) return h("a", { class: "jp-call", href: `tel:${String(who.phone || "").replace(/[^\d+]/g, "")}`, title: "Call", "aria-label": `Call ${nm}` }, calIco("p"));
+  return h("a", { class: "jp-call", href: titanHref(`Customer/${st}`), target: titanTarget(), rel: "noopener noreferrer", title: "Call: opens the client in ServiceTitan", "aria-label": `Call ${nm}: opens the client in ServiceTitan` }, calIco("p"));
 }
 /* ---- A client's texts (the message icon by the phone number, on a job's page and the Calendar's small window): the ones
    ServiceTitan's report "VODA Hub texts" has, like a phone's thread, a day at a time, the newest at the bottom. What's
@@ -35694,7 +35663,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 731;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 732;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
