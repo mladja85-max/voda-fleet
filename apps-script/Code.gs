@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 371;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 372;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -14185,7 +14185,7 @@ const TXT_NAMES = {
   phone: ["tophonenumber", "tophone", "tonumber", "sentto", "recipientphone", "recipientphonenumber", "recipientnumber", "customerphone", "customerphonenumber", "phonenumber", "phone", "to", "recipient"],
   from: ["fromphonenumber", "fromphone", "fromnumber", "from"],
   cust: ["customerid", "customernumber"], name: ["customername", "customer"],
-  by: ["sentby", "sender", "sentbyuser", "username", "user", "employee", "employeename", "createdby", "author"],
+  by: ["sentbyname", "sentby", "sentbyuser", "username", "user", "employee", "employeename", "createdby", "author"], sender: ["sender", "sendername"],
   dir: ["direction", "messagedirection", "smsdirection"], st: ["status", "deliverystatus", "smsstatus", "messagestatus"] };
 const txtPhone_ = v => { const d = String(v == null ? "" : v).replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; };
 /** Which column is which: { text: 3, at: 0, … } by ServiceTitan's name or heading; the message: else any column that says message, text or body. */
@@ -14236,8 +14236,9 @@ function txtRead_(k) {
       const inn = /^in|receiv|from customer/i.test(String(cell("dir"))), ph = txtPhone_(cell(inn ? "from" : "phone")) || txtPhone_(cell("phone")) || txtPhone_(cell("from"));
       const at = isFinite(t) && t > 0 ? new Date(t).toISOString() : "", cust = String(cell("cust")).replace(/\D/g, ""), name = String(cell("name")).replace(/\s+/g, " ").trim().slice(0, 80);
       if (!ph && !cust && !name) return;
+      const who = function (v) { const x = String(v == null ? "" : v).trim(); return txtPhone_(x) && !/[a-z]/i.test(x) ? "" : x.slice(0, 60); };   // (Sender can be VODA's own number: not a name)
       const key = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, [ph || cust || name, at, inn ? "i" : "o", text].join("|"), Utilities.Charset.UTF_8));
-      out.push([key, ph, cust, name, at, inn ? "in" : "out", String(cell("by")).trim().slice(0, 60), text, String(cell("st")).trim().slice(0, 30)]);
+      out.push([key, ph, cust, name, at, inn ? "in" : "out", who(cell("by")) || who(cell("sender")), text, String(cell("st")).trim().slice(0, 30)]);
     });
     more = !!d.hasMore;
   }
