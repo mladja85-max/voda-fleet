@@ -3740,7 +3740,15 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-fhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; } .jp-fday { display: grid; gap: 6px; } .jp-fdh { font-size: 12px; border-bottom: 1px solid #f1f3f4; padding-bottom: 3px; }
 .jp-allfiles { justify-self: start; } .jp-estlink { margin-left: auto; font-size: 12px; font-weight: 400; } .jp-fdays { display: grid; gap: 14px; }
 .jp-toprow { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; } .jp-pays { align-content: start; }
-.jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; } .jp-fkinds.five { grid-template-columns: .8fr 1fr 1.25fr 1fr .85fr; }
+.jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; } .jp-txt { appearance: none; border: 0; background: none; padding: 0; margin: 0; color: #5f6368; display: grid; cursor: pointer; border-radius: 6px; } .jp-txt:hover { color: #1d4ed8; } .ch-acts .jp-txt .ce-ico { width: 16px; height: 16px; } .jp-txt:focus-visible { outline: 2px solid #1a56db; outline-offset: 2px; }
+.tx-card { display: flex; flex-direction: column; width: min(480px, calc(100vw - 24px)); max-height: min(720px, 88vh); } .tx-sub { margin: 0 0 10px; }
+.tx-list { flex: 1 1 auto; min-height: 60px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface-2); border-radius: 10px; } .tx-list[hidden] { display: none; }
+.tx-day { align-self: center; font-size: 12px; color: var(--muted); margin: 4px 0; } .tx-none { margin: 0; text-align: center; }
+.tx-m { max-width: 84%; display: grid; gap: 3px; } .tx-m.out { align-self: flex-end; justify-items: end; } .tx-m.in { align-self: flex-start; }
+.tx-m p { margin: 0; padding: 9px 13px; border-radius: 14px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; } .tx-m.out p { background: var(--accent); color: var(--accent-ink); } .tx-m.in p { background: var(--surface); border: 1px solid var(--line); } .tx-m small { font-size: 11px; color: var(--muted); }
+.tx-note { font-size: 13px; line-height: 1.45; color: var(--muted); margin: 10px 0 0; } .tx-note:empty { display: none; } .tx-note b { color: var(--ink); } .tx-note ol { margin: 6px 0 0; padding-left: 20px; } .tx-note li { margin: 3px 0; }
+.tx-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.jp-fkinds.five { grid-template-columns: .8fr 1fr 1.25fr 1fr .85fr; }
 .jp-eqnote { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; } .jp-rt { display: grid; gap: 4px; align-content: start; } .jp-rt > .ff-tile { width: 100%; aspect-ratio: 3 / 4; } .jp-rt > small { font-size: 11px; line-height: 1.35; } .jp-rt .ff-name { font-size: .78rem; font-weight: 700; } .jp-rgrid.jp-rgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .jp-fkinds .jp-act-tab { padding: 4px 2px; display: grid; justify-items: center; line-height: 1.25; } .jp-fkinds .jp-act-tab small { font-size: 11px; color: var(--muted); font-weight: 400; } .jp-act-tab:disabled { opacity: .45; cursor: default; }
 .jp-note-by { color: var(--ink); font-weight: 600; }   /* who wrote it, bold as on Activity */
@@ -8241,7 +8249,7 @@ function showSignIn(message, mode) {
 }
 
 function signOut(message) {
-  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); fmap.data = null; fmap.days = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
+  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.days = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
   lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
@@ -13719,6 +13727,71 @@ function calJobReopen() {
 }
 function calJobClose() { calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
+/* ---- A client's texts (the message icon by the phone number, on a job's page and the Calendar's small window): the ones
+   ServiceTitan's report "VODA Hub texts" has, like a phone's thread, a day at a time, the newest at the bottom. What's
+   kept shows at once, then the report is read again. Replies aren't in the report: Open in ServiceTitan. ---- */
+const TEXTS_API = 371;
+const textsOf = {};   // digits → the last answer, while the app is open
+const textsBtn = who => h("button", { type: "button", class: "jp-txt", title: "Texts", "aria-label": `Texts with ${who.name || "the client"}`, onclick: e => { e.preventDefault(); e.stopPropagation(); textsOpen(who); } }, calIco("m"));
+function textsOpen(who) {
+  const old = $("textsPop"); if (old && old.shut) old.shut();
+  const digits = String(who.phone || "").replace(/[^\d+]/g, ""), key = digits.replace(/\D/g, "").slice(-10), st = who.sys === "st" && /^\d+$/.test(String(who.cust || "")) ? String(who.cust) : "";
+  const body = { phones: [digits], cust: st, name: who.name || "" }, isAdmin = !!(session && session.role === "admin");
+  let o = textsOf[key] || null, busy = true, err = null;
+  const back = document.activeElement, list = h("div", { class: "tx-list", id: "textsList", tabindex: "0", role: "log", "aria-label": "Texts" }), note = h("div", { class: "tx-note", id: "textsNote", "aria-live": "polite" }), head = h("small", { class: "meta", id: "textsN" });
+  const shut = () => { pop.remove(); document.removeEventListener("keydown", esc, true); if (back && back.isConnected) back.focus({ preventScroll: true }); };
+  const esc = e => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); shut(); } };   // (only this window, not the job under it)
+  const again = h("button", { type: "button", class: "btn small", id: "textsAgain", onclick: () => load() }, "Read again");
+  const pop = h("div", { class: "cal-pop hub-ov", id: "textsPop", onclick: e => { if (e.target === pop) shut(); } },
+    h("div", { class: "cal-card tx-card", role: "dialog", "aria-modal": "true", "aria-label": `Texts with ${who.name || "the client"}` },
+      h("div", { class: "cal-ctop" }, h("b", { text: who.name || "Texts" }), h("button", { class: "btn small", type: "button", "aria-label": "Close", id: "textsX", onclick: shut }, "✕")),
+      h("p", { class: "meta tx-sub" }, titanPhone(who.phone) || who.phone, head),
+      list, note,
+      h("div", { class: "tx-acts" }, again,
+        st ? h("a", { class: "btn small", id: "textsSt", href: titanHref(`Customer/${st}`), target: titanTarget(), rel: "noopener noreferrer" }, "Open in ServiceTitan ↗") : null,
+        h("a", { class: "btn small", id: "textsSms", href: `sms:${digits}`, title: "Opens this device's own texting app" }, "Text from this device"))));
+  pop.shut = shut;
+  const clock = d => d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const steps = (lead, cols) => [h("b", { text: lead }), isAdmin ? h("ol", null,
+    h("li", { text: "ServiceTitan › Reports › Create Report. Type: All. Template: SMS Sent." }),
+    h("li", { text: "Tick the columns with the message, the customer, the phone number, the date sent and who sent it." }),
+    h("li", { text: "Name it VODA Hub texts, category Integrations, and save. Then Read again here, a minute later." })) : h("span", { text: " An admin sets it up." }),
+    cols && cols.length && isAdmin ? h("p", { class: "meta", id: "textsCols", text: `Its columns now: ${cols.join(", ")}` }) : null];
+  const draw = () => {
+    const rows = (o && o.list) || [], stay = list.scrollHeight - list.scrollTop - list.clientHeight > 60 && list.childElementCount > 1 ? list.scrollTop : -1;
+    let day = "";
+    list.replaceChildren(...rows.flatMap(r => {
+      const d = r[0] ? new Date(r[0]) : null, ok = d && !isNaN(d), k = ok ? d.toLocaleDateString("en-CA") : "?", out = [];
+      if (k !== day) { day = k; out.push(h("div", { class: "tx-day", text: ok ? d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) }) : "No date" })); }
+      out.push(h("div", { class: "tx-m " + (r[1] === "in" ? "in" : "out") }, h("p", { text: r[3] }), h("small", { text: [ok ? clock(d) : "", r[2], /fail|undeliver|error|reject/i.test(r[4]) ? "not delivered" : ""].filter(Boolean).join(" · ") })));
+      return out;
+    }));
+    if (!rows.length && !busy && !err) list.append(h("p", { class: "meta tx-none", text: "No texts to this number in ServiceTitan's report." }));
+    list.hidden = !list.childElementCount;
+    list.scrollTop = stay >= 0 ? stay : list.scrollHeight;
+    const say = busy ? (rows.length ? `${o.total} texts · updating…` : "Reading the texts…") : rows.length ? `${o.total} text${o.total === 1 ? "" : "s"}${o.total > rows.length ? ` · the newest ${rows.length}` : ""}` : "";
+    head.textContent = say ? ` · ${say}` : "";
+    const why = err && err.error;
+    note.replaceChildren(...(why === "st_no_report" ? steps("The texts aren't connected yet.") : why === "st_report_columns" ? steps(`The report "VODA Hub texts" is missing ${(err.missing || []).join(", ")}.`, err.cols)
+      : why === "old_script" ? [h("span", { text: "The Google script needs its new version first: Deploy › Manage deployments › New version." })]
+      : why ? [h("span", { class: "dry-warn", text: titanErr(err) })]
+      : rows.length && !rows.some(r => r[1] === "in") ? [h("span", { text: "Sent by VODA only. The client's replies aren't in ServiceTitan's report: see them in ServiceTitan." })] : []).filter(Boolean));
+    again.disabled = busy;
+  };
+  const load = async () => {
+    busy = true; err = null; draw();
+    if (apiLevel && apiLevel < TEXTS_API) { busy = false; err = { error: "old_script" }; draw(); return; }
+    try {
+      if (!o) { const q = await api("clientTexts", Object.assign({ quick: true }, body), 60000); o = textsOf[key] = q; if (pop.isConnected) draw(); }
+      const f = await api("clientTexts", body, 120000); o = textsOf[key] = f; err = f.err || null;
+    } catch (e) { err = e && e.error ? e : { error: "network" }; }
+    busy = false;
+    if (pop.isConnected) draw();
+  };
+  document.addEventListener("keydown", esc, true);
+  document.body.appendChild(pop);
+  load(); $("textsX").focus();
+}
 /** While a job's page is read: what the Calendar already knows of the visit, at once (its day and time, done or not,
  *  the client, address and phone, who's on it, its summary); the invoice, line items and the rest come in when read. */
 function calJobPreview(ev, word) {
@@ -13732,7 +13805,7 @@ function calJobPreview(ev, word) {
     h("p", { class: "loading jp-pvnote", text: `Reading the ${word === "Estimate" ? "estimate" : "invoice"}, line items and activity…` }),
     h("section", { class: "jp-card" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), h("b", { class: "jp-pvname", text: ev[6] || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
-      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), h("a", { href: `tel:${digits}`, title: "Call", "aria-label": "Call" }, calIco("p")), h("a", { href: `sms:${digits}`, title: "Text", "aria-label": "Text" }, calIco("m"))) : null),
+      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), h("a", { href: `tel:${digits}`, title: "Call", "aria-label": "Call" }, calIco("p")), textsBtn({ sys: ev[0], phone: tel, cust: ev[3], name: ev[6] })) : null),
     techs.length ? h("section", { class: "jp-card" }, h("h3", { class: "jp-h", text: "Field tech" }), techs.map(n => h("div", { class: "jp-line", text: n }))) : null,
     ev[16] ? h("section", { class: "jp-card" }, h("h3", { class: "jp-h", text: "Summary" }), h("p", { class: "jp-line", text: ev[16] })) : null);
 }
@@ -13828,7 +13901,7 @@ function calJobDraw() {
     const cust = h("section", { class: "jp-card", id: "jpCust" }, h("div", { class: "jp-cust-h" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), ybEl ? ybEl.chip : null),
       (d.custId || ev[3]) && titanCan() ? h("a", { class: "jp-name", href: "#", id: "jpClient", title: "Open the client in the Hub", onclick: e => { e.preventDefault(); calJobClose(); calOpenClient(ev); }, text: d.client || ev[6] || "–" }) : h("b", { text: d.client || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
-      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), h("a", { href: `tel:${digits}`, title: "Call", "aria-label": "Call" }, calIco("p")), h("a", { href: `sms:${digits}`, title: "Text", "aria-label": "Text" }, calIco("m"))) : null,
+      tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), h("a", { href: `tel:${digits}`, title: "Call", "aria-label": "Call" }, calIco("p")), textsBtn({ sys: d.sys || ev[0], phone: tel, cust: d.custId || ev[3], name: d.client || ev[6] })) : null,
       d.email ? h("a", { class: "jp-line", href: `mailto:${d.email}`, text: d.email }) : null,
       ybEl ? ybEl.flag : null,
       ybEl ? ybEl.tests : null,
@@ -14027,7 +14100,7 @@ function calHoverOn(d, ev, el) {
         ev[20] || ev[11] ? h("a", { class: "ch-addr", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev[20] || ev[11])}`, target: "_blank", rel: "noopener noreferrer", title: "Open in Google Maps", text: ev[20] || ev[11] }) : null,
         ev[18] ? h("small", { text: titanPhone(ev[18]) || ev[18] }) : null,
         (f => f ? h("small", { class: `ch-yb ${f.cls}`, id: "calHovYb", text: `${f.cls === "ok" ? "✓" : "⚠"} ${f.text}${f.y ? ` · built ${f.y}` : ""}` }) : null)(calYb(ev))),
-        ev[18] ? h("span", { class: "ch-acts" }, h("a", { href: `sms:${String(ev[18]).replace(/[^\d+]/g, "")}`, title: "Text", "aria-label": "Text the client" }, calIco("m")), h("a", { href: `tel:${String(ev[18]).replace(/[^\d+]/g, "")}`, title: "Call", "aria-label": "Call the client" }, calIco("p"))) : null) : null,
+        ev[18] ? h("span", { class: "ch-acts" }, textsBtn({ sys: ev[0], phone: ev[18], cust: ev[3], name: ev[6] }), h("a", { href: `tel:${String(ev[18]).replace(/[^\d+]/g, "")}`, title: "Call", "aria-label": "Call the client" }, calIco("p"))) : null) : null,
       ev[19] ? row("d", h("span", { text: ev[19] })) : null,
       row("b", techs.length ? h("span", { class: "ch-techs" }, techs.map(t => h("span", null, h("i", { class: "cal-dot", style: `background:${(d.colors || {})[t] || CAL_BLUE}` }), t))) : h("span", { class: "meta", text: "No one assigned" })),
       ev[17] && ev[17].length ? row("a", h("span", { class: "ch-tags" }, ev[17].map(t => h("i", { text: t })))) : null,
@@ -35582,7 +35655,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 729;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 730;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

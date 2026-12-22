@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 370;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 371;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -517,6 +517,9 @@ function doPost(e) {
       case "finderFile":     // ServiceTitan › Clients: one of ServiceTitan's files, to see in the app
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(finderFile_(req));
+      case "clientTexts":    // a client's texts (ServiceTitan's report "VODA Hub texts"): what's kept (quick), else read again first
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(clientTexts_(req));
       case "dryLog":         // a Restoration job's dry log: its review and the text already read off its photos
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(dryLog_(req));
@@ -14146,31 +14149,126 @@ function estWhoMap_() {
   return out;
 }
 /** Where the report is: { cat, catName, id } (kept once found; fresh: looked for again), or { error: "st_no_report" }. */
-function titanReportFind_(k, fresh) {
+function titanReportFind_(k, fresh, name, prop) {
+  name = name || EST_WHO_REPORT; prop = prop || EST_WHO_LOC;
   const P = PropertiesService.getScriptProperties();
-  if (!fresh) { try { const c = JSON.parse(P.getProperty(EST_WHO_LOC) || "null"); if (c && c.cat && c.id) return c; } catch (e) { /* looked for again */ } }
+  if (!fresh) { try { const c = JSON.parse(P.getProperty(prop) || "null"); if (c && c.cat && c.id) return c; } catch (e) { /* looked for again */ } }
   const cats = titanAll_("/reporting/v2/tenant/{tenant}/report-categories", { pageSize: 200 }, k, 3);
   if (cats.error) return Object.assign({}, cats, { area: "report" });
   const int = function (c) { return /integration/i.test(String(c.name || c.id)) ? 1 : 0; };
   const list = cats.list.filter(function (c) { return c && c.id != null; }).sort(function (a, b) { return int(b) - int(a); });   // Integrations first
-  const want = estKey_(EST_WHO_REPORT);
+  const want = estKey_(name);
   for (let i = 0; i < list.length && i < 40; i++) {
     const r = titanAll_("/reporting/v2/tenant/{tenant}/report-category/" + encodeURIComponent(String(list[i].id)) + "/reports", { pageSize: 200 }, k, 3);
     if (r.error) { if (r.error === "st_forbidden" || r.error === "st_not_found") continue; return Object.assign({}, r, { area: "report" }); }
     const hit = r.list.filter(function (x) { return x && x.id != null && estKey_(x.name) === want; })[0];
     if (hit) {
       const loc = { cat: String(list[i].id), catName: String(list[i].name || list[i].id).slice(0, 60), id: String(hit.id) };
-      P.setProperty(EST_WHO_LOC, JSON.stringify(loc));
+      P.setProperty(prop, JSON.stringify(loc));
       return loc;
     }
   }
-  P.deleteProperty(EST_WHO_LOC);
+  P.deleteProperty(prop);
   return { error: "st_no_report", area: "report" };
 }
 const titanReportPath_ = loc => "/reporting/v2/tenant/{tenant}/report-category/" + encodeURIComponent(loc.cat) + "/reports/" + encodeURIComponent(loc.id);
+/* ---- A client's texts. ServiceTitan's API has no texts; its report template "SMS Sent" does (the ones sent; no replies).
+   An Admin makes a report from it named "VODA Hub texts". Opening a client's texts reads the report (at most once every
+   65 seconds, ServiceTitan's limit; from the day before the last read, the first time the last 90 days) onto the "Texts
+   ST" tab of the private Sheet, and shows that client's: the same phone number, or the same ServiceTitan customer. The
+   report's columns are found by name; when the message's own column isn't there, its columns' names are said, to fix. ---- */
+const TXT_REPORT = "VODA Hub texts", TXT_SHEET = "Texts ST", TXT_LOC = "TXT_REPORT", TXT_AT = "TXT_AT", TXT_DAY = "TXT_DAY", TXT_ERR = "TXT_ERR", TXT_FIRST_DAYS = 90;
+const TXT_COLS = ["Key", "Phone", "Customer id", "Customer", "Sent at", "In or out", "By", "Text", "Status"];
+const TXT_NAMES = {
+  text: ["messagebody", "messagetext", "smsbody", "smstext", "smsmessage", "smscontent", "messagecontent", "message", "body", "text", "content"],
+  at: ["senton", "sentat", "datesent", "sentdate", "sentdatetime", "smssenton", "smsdate", "messagedate", "sentdateandtime", "datetime", "createdon", "creationdate", "date", "timestamp", "time"],
+  phone: ["tophonenumber", "tophone", "tonumber", "sentto", "recipientphone", "recipientphonenumber", "recipientnumber", "customerphone", "customerphonenumber", "phonenumber", "phone", "to", "recipient"],
+  from: ["fromphonenumber", "fromphone", "fromnumber", "from"],
+  cust: ["customerid", "customernumber"], name: ["customername", "customer"],
+  by: ["sentby", "sender", "sentbyuser", "username", "user", "employee", "employeename", "createdby", "author"],
+  dir: ["direction", "messagedirection", "smsdirection"], st: ["status", "deliverystatus", "smsstatus", "messagestatus"] };
+const txtPhone_ = v => { const d = String(v == null ? "" : v).replace(/\D/g, ""); return d.length >= 10 ? d.slice(-10) : ""; };
+/** Which column is which: { text: 3, at: 0, … } by ServiceTitan's name or heading; the message: else any column that says message, text or body. */
+function txtColumns_(fields) {
+  const ks = fields.map(function (f) { return [estKey_(f && f.name), estKey_(f && f.label)]; }), col = {}, used = {};
+  Object.keys(TXT_NAMES).forEach(function (f) {
+    for (let j = 0; j < TXT_NAMES[f].length && col[f] == null; j++) for (let i = 0; i < ks.length; i++) if (!used[i] && ks[i].indexOf(TXT_NAMES[f][j]) !== -1) { col[f] = i; used[i] = 1; break; }
+  });
+  if (col.text == null) for (let i = 0; i < ks.length; i++) if (!used[i] && ks[i].some(function (x) { return /message|body|content|text$/.test(x) && !/(id|type|count|date|on|by|status|number|template|segments?)$/.test(x); })) { col.text = i; break; }
+  return col;
+}
+/** The report read onto the tab: { ok, read } (read: 0 when it was read within 65 seconds), or the error (said again until it reads). */
+function txtRead_(k) {
+  const P = PropertiesService.getScriptProperties(), now = Date.now(), tz = Session.getScriptTimeZone();
+  const lastErr = function () { try { return JSON.parse(P.getProperty(TXT_ERR) || "null"); } catch (e) { return null; } };
+  const bad = function (x) { const o = { error: x.error, status: x.status || 0, why: x.why || "", area: "texts", missing: x.missing || [], cols: x.cols || [] }; P.setProperty(TXT_ERR, JSON.stringify(o)); return o; };
+  const was = lastErr(), last = Number(P.getProperty(TXT_AT)) || 0;
+  // (no such report: looked for again after a minute too — it may have just been made)
+  if (now - last < 65e3) return was || { ok: true, read: 0 };
+  P.setProperty(TXT_AT, String(now));
+  const today = Utilities.formatDate(new Date(now), tz, "yyyy-MM-dd"), done = String(P.getProperty(TXT_DAY) || "");
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(done) ? tmAddDays_(done, -1) : tmAddDays_(today, -TXT_FIRST_DAYS);
+  let loc = titanReportFind_(k, false, TXT_REPORT, TXT_LOC);
+  if (loc.error) return bad(loc);
+  let ask = titanReportAsk_(k, loc, from, today, true);
+  if (ask.error === "st_not_found") {
+    loc = titanReportFind_(k, true, TXT_REPORT, TXT_LOC);
+    if (loc.error) return bad(loc);
+    ask = titanReportAsk_(k, loc, from, today, true);
+  }
+  if (ask.error) return bad(ask);
+  const out = [];
+  let more = true, page = 1, col = null;
+  for (; more && page <= 4; page++) {   // (5,000 a page)
+    const r = titanPost_(titanReportPath_(loc) + "/data", { page: page, pageSize: 5000, includeTotal: true }, k, { parameters: ask.params });
+    if (r.error) { if (page === 1) return bad(r); break; }   // (the pages read are kept; the rest the next time)
+    const d = r.data || {}, fields = Array.isArray(d.fields) ? d.fields : [], rows = Array.isArray(d.data) ? d.data : [];
+    if (!col) {
+      col = txtColumns_(fields);
+      const heads = fields.map(function (f) { return String((f && (f.label || f.name)) || "").slice(0, 40); }).filter(Boolean).slice(0, 40);
+      const miss = [col.text == null ? "the message" : "", col.phone == null && col.cust == null && col.name == null ? "the customer or phone" : "", col.at == null ? "the date sent" : ""].filter(Boolean);
+      if (miss.length) return bad({ error: "st_report_columns", missing: miss, cols: heads });
+    }
+    rows.forEach(function (row) {
+      const cell = function (f) { if (col[f] == null) return ""; const v = Array.isArray(row) ? row[col[f]] : row && typeof row === "object" ? row[String(fields[col[f]].name || "")] : ""; return v == null ? "" : v; };
+      const text = String(cell("text")).replace(/\r/g, "").trim().slice(0, 1600), raw = cell("at"), t = raw instanceof Date ? raw.getTime() : Date.parse(String(raw || ""));
+      if (!text) return;
+      const inn = /^in|receiv|from customer/i.test(String(cell("dir"))), ph = txtPhone_(cell(inn ? "from" : "phone")) || txtPhone_(cell("phone")) || txtPhone_(cell("from"));
+      const at = isFinite(t) && t > 0 ? new Date(t).toISOString() : "", cust = String(cell("cust")).replace(/\D/g, ""), name = String(cell("name")).replace(/\s+/g, " ").trim().slice(0, 80);
+      if (!ph && !cust && !name) return;
+      const key = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, [ph || cust || name, at, inn ? "i" : "o", text].join("|"), Utilities.Charset.UTF_8));
+      out.push([key, ph, cust, name, at, inn ? "in" : "out", String(cell("by")).trim().slice(0, 60), text, String(cell("st")).trim().slice(0, 30)]);
+    });
+    more = !!d.hasMore;
+  }
+  if (out.length) withTabLock_(function () { pcUpsert_(TXT_SHEET, TXT_COLS, out); });
+  if (!more) P.setProperty(TXT_DAY, today);
+  P.deleteProperty(TXT_ERR);
+  return { ok: true, read: out.length };
+}
+/** A client's texts, oldest first: { ok, list: [[at, "in" | "out", by, text, status]], total, asOf, err? }. req: phones, cust
+ *  (ServiceTitan's customer id), name; quick: only what's kept. An error reading the report comes with what's kept. */
+function clientTexts_(req) {
+  const phones = (Array.isArray(req.phones) ? req.phones : []).map(txtPhone_).filter(Boolean).slice(0, 10), cust = /^\d{1,15}$/.test(String(req.cust || "")) ? String(req.cust) : "";
+  const nm = estKey_(String(req.name || "").slice(0, 80));
+  if (!phones.length && !cust && !nm) return { ok: false, error: "bad_request" };
+  let err = null;
+  if (req.quick !== true) {
+    const k = titanKeys_();
+    if (k.missing.length) err = { error: "st_no_keys", missing: k.missing };
+    else { let r; try { r = txtRead_(k); } catch (e) { r = { error: "st_unreachable", why: String(e && e.message || e).slice(0, 120) }; } if (r.error) err = r; }
+  }
+  const all = pcRows_(TXT_SHEET, TXT_COLS.length), iso = function (v) { return v instanceof Date ? v.toISOString() : String(v || ""); };
+  const mine = all.filter(function (r) {
+    const ph = txtPhone_(r[1]), c = String(r[2] || "");
+    return (ph && phones.indexOf(ph) !== -1) || (c && cust && c === cust) || (!ph && !c && nm && estKey_(r[3]) === nm);   // (by name only when the report has neither)
+  }).map(function (r) { return [iso(r[4]), String(r[5]) === "in" ? "in" : "out", String(r[6] || ""), String(r[7] || ""), String(r[8] || "")]; });
+  mine.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+  return { ok: true, list: mine.slice(-300), total: mine.length, kept: all.length, asOf: Number(PropertiesService.getScriptProperties().getProperty(TXT_AT)) || 0, err: err };
+}
 /** The report's questions as its data wants them, from its description: From, To, and Date Type = Creation Date.
  *  { params, fields (its columns' headings), asks (its questions' names) } or the error. */
-function titanReportAsk_(k, loc, from, to) {
+function titanReportAsk_(k, loc, from, to, any) {   // (any: a Date Type with no Creation Date takes its first)
   const r = titanGet_(titanReportPath_(loc), {}, k);
   if (r.error) return Object.assign({}, r, { area: "report" });
   const d = r.data || {}, ps = Array.isArray(d.parameters) ? d.parameters : [], params = [];
@@ -14185,6 +14283,7 @@ function titanReportAsk_(k, loc, from, to) {
       for (let i = 0; i < vals.length; i++) {
         const x = vals[i], cells = Array.isArray(x) ? x : x && typeof x === "object" ? [x.value != null ? x.value : x.id, x.name || x.label || ""] : [x];
         if (cells.some(function (c) { return /creat/i.test(String(c)); })) { params.push({ name: String(p.name), value: cells.length > 1 ? cells[vi] : cells[0] }); break; }
+        if (any && i === vals.length - 1) { const y = vals[0], c0 = Array.isArray(y) ? y : y && typeof y === "object" ? [y.value != null ? y.value : y.id, y.name || y.label || ""] : [y]; params.push({ name: String(p.name), value: c0.length > 1 ? c0[vi] : c0[0] }); }
       }
     }
   });
