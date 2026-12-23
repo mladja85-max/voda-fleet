@@ -3833,7 +3833,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-whorow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 14px; align-items: stretch; }
 .jp-bk-lines { display: grid; gap: 3px; margin-top: 6px; font-size: 12.5px; } .jp-bk-li span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jp-info { gap: 12px; } .jp-info-i { display: grid; gap: 4px; } .jp-info-i + .jp-info-i { border-top: 1px solid var(--line); padding-top: 10px; } .jp-booked { align-content: start; }   /* Field tech status, Booked beside it */ .jp-bk-how { margin: 6px 0 0; font-size: 12.5px; }
-.jp-plist { display: grid; gap: 8px; } .jp-pay { display: grid; gap: 1px; border-bottom: 1px solid #f1f3f4; padding-bottom: 6px; } .jp-prow { display: flex; justify-content: space-between; gap: 8px; }
+.jp-plist { display: grid; gap: 8px; } .jp-plist.jp-bad { max-height: 200px; overflow-y: auto; font-size: .86rem; padding-right: 4px; } .jp-pay { display: grid; gap: 1px; border-bottom: 1px solid #f1f3f4; padding-bottom: 6px; } .jp-prow { display: flex; justify-content: space-between; gap: 8px; }
 .jp-pays.paid { background: #e8f0fe; border: 1.5px solid #1a73e8; } .jp-pays.paid .jp-h, .jp-pays.paid .jp-pdue { color: #174ea6; } .jp-pays.paid .jp-pay { border-color: #c6dafc; }
 .jp-pays.later > p.meta, .jp-pays.later .jp-pdue { color: var(--muted, #5f6368); }
 .jp-pays.owed { background: #fce8e6; border: 1.5px solid #d93025; } .jp-pays.owed .jp-h, .jp-pays.owed .jp-pdue, .jp-pays.owed > p.meta { color: #a50e0e; } .jp-pays.owed .jp-pay { border-color: #f6c7c3; }
@@ -14410,9 +14410,14 @@ function calJobDraw() {
     const payCls = !z.inv ? "" : jpDueLater(z) ? " later" : z.due > 0 ? " owed" : z.cents ? " paid" : "";
     // a failed try ($0, "Failed" in its reference or note: a card declined…) folds away under the payments that went
     // through: "▸ 7 failed tries (card type verification error)"
+    // (a card's last 4 comes in ServiceTitan's check # field: said as the card's)
+    const payRef = p => (/visa|master|amex|american express|discover|credit|debit|\bcard\b/i.test(String(p[0] || "")) ? String(p[3] || "").replace(/^Check #(\d{4})$/, "card ending $1") : p[3]);
     const payRow = p => h("div", { class: "jp-pay" },
       h("div", { class: "jp-prow" }, h("b", { text: p[0] }), h("b", { class: "jp-pamt", text: money(p[1]) })),
-      h("small", { class: "meta", text: [p[2] ? lbDayText(p[2]) : "", p[3], p[4]].filter(Boolean).join(" · ") }));
+      h("small", { class: "meta", text: [p[2] ? lbDayText(p[2]) : "", payRef(p), p[4]].filter(Boolean).join(" · ") }));
+    // a failed one, short: the card, what was tried, why
+    const failRow = p => { const m = /failed payment:\s*(\$[\d,.]*\d)/i.exec(`${p[3] || ""} ${p[4] || ""}`), w = failWhy(p); return !w ? payRow(p) : h("div", { class: "jp-pay" },
+      h("div", { class: "jp-prow" }, h("span", { text: [p[0], payRef(p)].filter(Boolean).join(" · ") }), m ? h("span", { class: "jp-pamt", text: m[1] }) : null), h("small", { class: "meta", text: w })); };
     const failWhy = p => { const m = /fail(?:ed)? reason:\s*([^·\n]+)/i.exec(`${p[3] || ""} ${p[4] || ""}`); return m ? m[1].trim().replace(/\.$/, "") : ""; };
     const paysOk = pays.filter(p => !jpPayFailed(p)), paysBad = pays.filter(jpPayFailed);
     const whys = [...new Set(paysBad.map(failWhy).filter(Boolean))];
@@ -14421,7 +14426,7 @@ function calJobDraw() {
         h("div", { class: "jp-prow jp-pdue" }, h("span", { text: jpDueLater(z) ? `Left · ${jpLaterWord(z)}` : z.due > 0 ? "Still due" : "Paid in full" }), h("b", { class: jpDueNow(z) ? "jp-due" : "", text: z.due > 0 ? money(z.due) : "" })),
         paysBad.length ? h("details", { class: "jp-pfail", id: "jpPayFail" },
           h("summary", null, `${fmt(paysBad.length)} failed ${paysBad.length === 1 ? "try" : "tries"}`, whys.length === 1 ? h("span", { class: "meta", text: ` (${whys[0].toLowerCase()})` }) : null),
-          h("div", { class: "jp-plist" }, paysBad.map(payRow))) : null)
+          h("div", { class: "jp-plist jp-bad" }, paysBad.map(failRow))) : null)
       : h("p", { class: "meta", text: d.paysErr ? `They couldn't be read (${titanErr({ error: d.paysErr })}).` : !z.inv ? "No invoice yet." : jpDueLater(z) ? `Nothing due yet · ${money(z.due)} ${/cancel/i.test(String(z.st || "")) ? "on the invoice, job canceled" : "will be due once the job is done"}` : z.due > 0 ? `None yet · ${money(z.due)} due` : z.cents ? "Paid (how isn't listed)." : "None." }));
     // who booked it, when, and for how much (the amount quoted in the summary, or the line items put on before the first
     // appointment); the total now beside it
@@ -36703,7 +36708,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 754;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 755;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
