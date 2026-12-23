@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 374;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 375;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -11404,7 +11404,8 @@ function invSentPut_(rows) {
 function invSentMark_(req, user) {
   const key = String(req.key || "");
   if (!/^(hc|st):[A-Za-z0-9:_-]{1,80}$/.test(key)) return { ok: false, error: "bad_request" };
-  try { CacheService.getScriptCache().remove(UNSENT_CACHE); } catch (e) { /* read again anyway */ }
+  // (the kept list leaves out the ones marked by itself; one taken back may not be on it: the whole list again, soon)
+  if (req.undo) { const w = propKept_(UNSENT_KEPT); if (w) { w.redo = true; propKeep_(UNSENT_KEPT, w); } }
   if (!req.undo) { invSentPut_([[key, key.slice(0, 2), String(req.inv || "").slice(0, 30), String(req.job || "").slice(0, 80), "marked", user.name]]); return { ok: true, key: key }; }
   return withTabLock_(function () {
     const s = SpreadsheetApp.getActive().getSheetByName(INV_SENT_SHEET);
@@ -11414,7 +11415,29 @@ function invSentMark_(req, user) {
     return { ok: true, key: key, undone: false };
   });
 }
-const UNSENT_CACHE = "unsent_v1", UNSENT_PAGES = 20, UNSENT_JOBS = 80, UNSENT_ALT = 300;
+/* Something small kept until it's written again (Script properties, zipped, in parts: 9 KB a property at most). Google's
+   cache drops things early when more than 1,000 are in it, so what has to be there isn't kept there. */
+const PROP_PART = 8000, PROP_PARTS = 8;
+function propKeep_(name, o) {
+  try {
+    const P = PropertiesService.getScriptProperties(), id = String(Date.now()) + Math.random().toString(36).slice(2, 5);
+    const b64 = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(o), "application/json")).getBytes()), n = Math.ceil(b64.length / PROP_PART);
+    if (n > PROP_PARTS) { P.setProperty(name, ""); return false; }
+    for (let i = 0; i < n; i++) P.setProperty(name + "_" + i, id + "|" + b64.slice(i * PROP_PART, (i + 1) * PROP_PART));
+    P.setProperty(name, id + "|" + n);   // last; each part names its writing, so two at once are never mixed
+    return true;
+  } catch (e) { return false; }
+}
+function propKept_(name) {
+  try {
+    const P = PropertiesService.getScriptProperties(), h = String(P.getProperty(name) || "").split("|"), n = Number(h[1]) || 0;
+    if (!n) return null;
+    let b64 = "";
+    for (let i = 0; i < n; i++) { const v = String(P.getProperty(name + "_" + i) || ""), at = v.indexOf("|"); if (v.slice(0, at) !== h[0]) return null; b64 += v.slice(at + 1); }
+    return JSON.parse(Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(b64), "application/x-gzip")).getDataAsString());
+  } catch (e) { return null; }
+}
+const UNSENT_KEPT = "UNSENT_KEPT", UNSENT_KEPT_MS = 24 * 3600e3, UNSENT_DUE_MS = 75 * 60e3, UNSENT_QUICK = 60, UNSENT_PAGES = 20, UNSENT_JOBS = 80, UNSENT_ALT = 300;
 /** The Revenue tab's jobs (every day read), by job id and by job #: the latest visit of each. */
 function unsentJobs_() {
   const rows = revJobCol_(), byId = {}, byInv = {};
@@ -12020,12 +12043,17 @@ function unsentSt_(k) {
   if (names.error) return fail(names, "names");
   const done = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { completedOnOrAfter: titanUtc_(cut), pageSize: 200 }, k, UNSENT_ST_PAGES);
   if (done.error) return fail(done, "jobs");
-  const jobs = done.list.filter(function (j) { return j && j.id != null && /complete/i.test(String(j.jobStatus || "")) && j.invoiceId != null; });
-  const inv = titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", jobs.map(function (j) { return String(j.invoiceId); }), k);
-  if (inv.error) return fail(inv, "invoices");
-  const invBy = {};
-  inv.list.forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
-  const open = [], seen = [], kept = invSentKept_();
+  // the ones sent (kept as sent) aren't read again; the rest 50 at a time, side by side
+  const kept = invSentKept_(), invBy = {}, asks = [];
+  const jobs = done.list.filter(function (j) { return j && j.id != null && /complete/i.test(String(j.jobStatus || "")) && j.invoiceId != null && !kept[invSentSt_(j.invoiceId)]; });
+  const ids = jobs.map(function (j) { return String(j.invoiceId); }).filter(function (x, i, a) { return x !== "0" && a.indexOf(x) === i; });
+  for (let i = 0; i < ids.length; i += 50) asks.push({ sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: { pageSize: 200, page: 1, ids: ids.slice(i, i + 50).join(",") } });
+  const got = asks.length ? fetchMix_(asks, k) : [];
+  for (let i = 0; i < got.length; i++) {
+    if (got[i].error) return fail(got[i], "invoices");
+    (Array.isArray(got[i].data && got[i].data.data) ? got[i].data.data : []).forEach(function (x) { if (x && x.id != null) invBy[String(x.id)] = x; });
+  }
+  const open = [], seen = [];
   let unknown = 0;
   jobs.forEach(function (j) {
     const x = invBy[String(j.invoiceId)], due = Math.round((Number(x && x.balance) || 0) * 100);
@@ -12050,25 +12078,67 @@ function unsentSt_(k) {
   });
   return { items: items, unknown: unknown, more: !!done.more };
 }
+/* Three ways: as last checked (at once; the hourly run keeps it ready), Check now (force: the listed Housecall Pro ones
+   looked at again, and ServiceTitan's), and the whole list (full: every Housecall Pro invoice that owes: 20 seconds or
+   so; the hourly run, and the app by itself when it's due). due: the whole list is to be read again. */
 function unsentRead_(req) {
-  let cache = null;
-  try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
-  if (!req.force && cache) {
-    try {
-      const c = cache.get(UNSENT_CACHE);
-      if (c) { const o = JSON.parse(c), kept = invSentKept_(); o.items = o.items.filter(function (x) { return !x.key || !kept[x.key]; }); return Object.assign(o, { cached: true }); }
-    } catch (e) { /* read it again */ }
-  }
+  req = req || {};
+  const now = Date.now(), was = propKept_(UNSENT_KEPT), ok = !!was && now - (Number(was.fullAt) || 0) < UNSENT_KEPT_MS;
+  if (ok && !req.force && !req.full) return unsentOut_(was, now - was.fullAt > UNSENT_DUE_MS);
+  if (ok && req.full && !was.redo && now - was.fullAt < 5 * 60e3) return unsentOut_(was, false);   // another device just did
   // ServiceTitan's (from the switch on), next to Housecall Pro's; one failing doesn't hide the other
-  const k = titanKeys_();
-  let st = null;
+  const k = titanKeys_(), key = hcpKey_();
+  let st = null, hc = null;
   if (!k.missing.length) { try { st = unsentSt_(k); } catch (e) { st = { error: "st_unreachable", why: String(e && e.message || e).slice(0, 120), area: "invoices" }; } }
-  if (!hcpKey_()) {
-    if (!st || st.error) return st ? { ok: false, error: st.error, status: st.status || 0, why: st.why || "", area: st.area } : { ok: false, error: "no_key" };
-    const only = { ok: true, at: new Date().toISOString(), src: "st", more: st.more, items: st.items.slice(0, 500), stUnknown: st.unknown };
-    if (cache) { try { cache.put(UNSENT_CACHE, JSON.stringify(only), 21600); } catch (e) { /* read again next time */ } }
-    return only;
+  if (!key && (!st || st.error)) return st ? { ok: false, error: st.error, status: st.status || 0, why: st.why || "", area: st.area } : { ok: false, error: "no_key" };
+  const quick = ok && !req.full && (!key || !!was.hc);
+  if (key) {
+    hc = quick ? unsentHcAgain_(was.hc) : unsentHc_();
+    if (hc.error) return { ok: false, error: hc.error, status: hc.status || 0 };
   }
+  const out = { at: new Date().toISOString(), fullAt: quick ? was.fullAt : now, redo: quick && !!was.redo, hc: hc, st: st };
+  const late = quick ? propKept_(UNSENT_KEPT) : null;
+  if (!late || late.fullAt === was.fullAt) propKeep_(UNSENT_KEPT, out);   // (the whole list read meanwhile: that one stays)
+  return unsentOut_(out, quick && !!key && (out.redo || now - was.fullAt > 10 * 60e3));
+}
+/** The list as the app gets it: Housecall Pro's and ServiceTitan's, the ones sent (or marked sent) since left out. */
+function unsentOut_(w, due) {
+  const kept = invSentKept_(), hc = w.hc, st = w.st;
+  let items = hc ? hc.items : [], more = !!(hc && hc.more);
+  if (st && !st.error) {
+    // an old Housecall Pro job finished in ServiceTitan: its ServiceTitan invoice is the one (Housecall Pro's left out)
+    const stNums = {};
+    st.items.forEach(function (x) { stNums[String(x.inv).replace(/-\d+$/, "")] = true; });
+    items = items.filter(function (x) { return !stNums[String(x.inv || "").replace(/-\d+$/, "")]; }).concat(st.items);
+    if (st.more) more = true;
+  }
+  items = items.filter(function (x) { return !x.key || !kept[x.key]; });
+  items.sort(function (a, b) { return (a.day || "9") < (b.day || "9") ? -1 : (a.day || "9") > (b.day || "9") ? 1 : b.due - a.due; });
+  const out = { ok: true, at: w.at, src: hc ? hc.src : "st", more: more, items: items.slice(0, 500), due: !!(due || w.redo) };
+  if (st && st.error) out.stErr = { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "invoices" };
+  else if (st) { out.st = true; out.stUnknown = st.unknown; }
+  return out;
+}
+/** Housecall Pro's listed ones looked at again (their jobs' invoices): sent, paid or canceled since: off the list; the
+ *  rest with what's due now. One that couldn't be read stays as it was. */
+function unsentHcAgain_(was) {
+  const ids = was.items.map(function (x) { return String(x.id || ""); }).filter(function (x, i, a) { return /^[A-Za-z0-9_-]{4,80}$/.test(x) && !/^st-/.test(x) && a.indexOf(x) === i; }).slice(0, UNSENT_QUICK);
+  const got = {}, seen = [];
+  let bad = null, good = 0;
+  hcpGetAll_(ids.map(function (id) { return { path: "/jobs/" + encodeURIComponent(id) + "/invoices" }; })).forEach(function (r, i) { if (r && !r.error) { good++; got[ids[i]] = unsentList_(r.data); } else bad = r || bad; });
+  if (ids.length && !good && bad) return { error: bad.error, status: bad.status || 0 };
+  const items = [];
+  was.items.forEach(function (x) {
+    const i = (got[x.id] || []).filter(function (v) { return v && invSentHc_(v) === x.key; })[0];
+    if (!i) { items.push(x); return; }
+    if (i.sent_at) seen.push([x.key, "hc", String(i.invoice_number || ""), x.id, "seen", ""]);
+    else if (unsentOpen_(i)) items.push(Object.assign({}, x, { amt: Math.round(Number(i.amount) || 0), due: Math.round(Number(i.due_amount) || 0) }));
+  });
+  invSentPut_(seen);
+  return { items: items, src: was.src, more: was.more };
+}
+/** Housecall Pro's whole list: { items, src, more } or { error, status }. */
+function unsentHc_() {
   const tz = Session.getScriptTimeZone(), J = unsentJobs_(), since = (new Date().getFullYear() - 1) + "-01-01";
   let items = [], src = "invoices", more = false;
   // the invoices with something still due, page by page
@@ -12085,7 +12155,7 @@ function unsentRead_(req) {
     invSentPut_(seen);
     more = inv.more;
   }
-  if (failed && failed.error !== "hcp_http") return { ok: false, error: failed.error, status: failed.status || 0 };
+  if (failed && failed.error !== "hcp_http") return { error: failed.error, status: failed.status || 0 };
   if (!failed) {
     // each one's job: from the Revenue tab, else read from Housecall Pro (up to UNSENT_JOBS)
     const find = function (i) {
@@ -12116,19 +12186,7 @@ function unsentRead_(req) {
     });
     invSentPut_(seen);
   }
-  if (st && !st.error) {
-    // an old Housecall Pro job finished in ServiceTitan: its ServiceTitan invoice is the one (Housecall Pro's left out)
-    const stNums = {};
-    st.items.forEach(function (x) { stNums[String(x.inv).replace(/-\d+$/, "")] = true; });
-    items = items.filter(function (x) { return !stNums[String(x.inv || "").replace(/-\d+$/, "")]; }).concat(st.items);
-    if (st.more) more = true;
-  }
-  items.sort(function (a, b) { return (a.day || "9") < (b.day || "9") ? -1 : (a.day || "9") > (b.day || "9") ? 1 : b.due - a.due; });
-  const out = { ok: true, at: new Date().toISOString(), src: src, more: more, items: items.slice(0, 500) };
-  if (st && st.error) out.stErr = { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "invoices" };
-  else if (st) { out.st = true; out.stUnknown = st.unknown; }
-  if (cache) { try { cache.put(UNSENT_CACHE, JSON.stringify(out), 21600); } catch (e) { /* too big to keep: read again next time */ } }
-  return out;
+  return { items: items, src: src, more: more };
 }
 /** Clients' names and projects in Unpaid go only to those who see Operations (Marketing alone gets the amounts). */
 function revPrivate_(out, user) {
@@ -16560,7 +16618,7 @@ function priceScan(e) {
   if (!bk.skipped) P.setProperty(BK_ST_ERR, bk.ok ? "" : JSON.stringify({ error: bk.error || "error", status: bk.status || 0, area: bk.area || "jobs" }));
   out.stBooked = bk;
   // the hourly run (a trigger: e is its event): Operations' invoices not sent read again too, so the app finds them ready
-  if (e && e.triggerUid) { try { unsentRead_({ force: true }); } catch (err) { /* the app reads them itself then */ } }
+  if (e && e.triggerUid) { try { unsentRead_({ full: true }); } catch (err) { /* the app reads them itself then */ } }
   return out;
 }
 function priceScan_() {
