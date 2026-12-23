@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 382;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 384;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -447,6 +447,12 @@ function doPost(e) {
       case "kpiPut":
         if (!canSee_(user, KPI)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return kpiPut_(req, user); }));
+      case "kpiSync":     // the KPI being looked at: what's new in ServiceTitan (Estimates sent, Estimates to jobs, Collected balances)
+        if (!canSee_(user, KPI)) return json_({ ok: false, error: "not_allowed" });
+        return json_(kpiSync_());
+      case "kpiStNames":  // KPI › People: the names in ServiceTitan
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(kpiStNames_());
       case "kpiPeople":
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return kpiSetPeople_(req); }));
@@ -541,6 +547,18 @@ function doPost(e) {
       case "dryPicDel":      // a dry log picture off the job (to the Drive trash)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return dryPicDel_(req); }));
+      case "hubNotes":       // an estimate's or a job's page: the Hub's own notes and photos on it
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(hubNotes_(req, user));
+      case "hubNoteSave":    // one added or changed (its words, one photo at a time)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(hubNoteSave_(req, user));
+      case "hubNoteDel":     // one taken off (whoever wrote it, or an Admin)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return hubNoteDel_(req, user); }));
+      case "hubNoteFile":    // one of their photos or PDFs, to see
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(hubNoteFile_(req));
       case "finderZip":      // a job's photos & files: the ones picked, in a zip to download
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderZip_(req));
@@ -1592,7 +1610,8 @@ const HUB_FOLDER = "VODA Hub";
 // each folder: its Script Property (its id) → [its old name in My Drive, its name inside VODA Hub]
 const HUB_SUBS = { RCPT_FOLDER_ID: ["VODA Hub receipts", "Receipts"], CP_FOLDER_ID: ["VODA Hub - Contractor invoices", "Contractor invoices"], BACKUP_FOLDER_ID: ["VODA Prime backups", "Backups"],
   RB_FOLDER_ID: ["VODA Hub - Rebuild estimates", "Rebuild estimates"], DOC_FOLDER_ID: ["VODA Hub - Documentation", "Documentation"],
-  VEN_FOLDER_ID: ["VODA Hub - Vendor invoices", "Vendor invoices"], DRY_FOLDER_ID: ["VODA Hub - Dry logs", "Dry logs"] };
+  VEN_FOLDER_ID: ["VODA Hub - Vendor invoices", "Vendor invoices"], DRY_FOLDER_ID: ["VODA Hub - Dry logs", "Dry logs"],
+  HN_FOLDER_ID: ["VODA Hub - Notes", "Notes"] };
 function hubFolder_() {
   const P = PropertiesService.getScriptProperties(), id = P.getProperty("HUB_FOLDER_ID");
   if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* made again below */ } }
@@ -9837,6 +9856,144 @@ function dryPicDel_(req) {
   dryPicsSet_(k, p.row, list);
   return { ok: true, pics: list };
 }
+/* ---------- Notes & photos (VODA Hub's own) on an estimate's or a job's page ----------
+   Notes, with photos or PDFs, that anyone with the Calendar puts on an estimate or a job: the words on the "Hub notes"
+   tab of this private Sheet, the files in VODA Hub › Notes in this account's Drive (never shared). Nothing goes to
+   ServiceTitan or Housecall Pro. A note is kept under one key: the job's project (st:p…), the estimate (st:e…, hc:e…) or
+   the job (st:j…, hc:j…); a page asks for all of its keys, so an estimate's notes are on the job made from it too. Only
+   whoever wrote it (or an Admin) changes or deletes it; a deleted one's files go in Drive's trash (back from there for 30
+   days). The notes typed on Estimates (its calls and emails) come with them, to read. ---------- */
+const HN_SHEET = "Hub notes", HN_COLS = ["Id", "Page", "Where", "Client", "Text", "Files", "By", "By (login id)", "At", "Changed at"];
+const HN_KEY = /^(?:st:[pje]\d{1,15}|hc:[je][A-Za-z0-9_-]{1,80})$/, HN_ID = /^n[a-f0-9]{8,32}$/;
+const HN_TEXT = 5000, HN_FILE_MAX = 10 * 1024 * 1024, HN_FILES = 20, HN_KEYS = 200;
+/** Every note, with its row on the tab. files: [[Drive file id, name, type, bytes, the app's tag for it]]. */
+function hnRows_() {
+  const iso = function (v) { return v instanceof Date ? v.toISOString() : String(v || ""); };
+  return pcRows_(HN_SHEET, HN_COLS.length).map(function (r, i) {
+    let files = [];
+    try { files = JSON.parse(String(r[5] || "[]")); } catch (e) { files = []; }
+    return { row: i + 2, id: String(r[0] || ""), key: String(r[1] || ""), where: String(r[2] || "").trim(), client: String(r[3] || "").trim(), text: String(r[4] == null ? "" : r[4]).trim(),
+      files: Array.isArray(files) ? files.filter(function (f) { return Array.isArray(f) && f[0]; }) : [], by: String(r[6] || "").trim(), uid: String(r[7] || ""), at: iso(r[8]), ch: iso(r[9]) };
+  }).filter(function (x) { return x.id; });
+}
+/** Text for a cell: one that starts like a formula gets a space first (taken off when it's read), never run as one. */
+const hnCell_ = function (v) { const t = String(v == null ? "" : v); return /^[=+\-@']/.test(t) ? " " + t : t; };
+function hnWrite_(s, row, x) {
+  s.getRange(row, 1, 1, HN_COLS.length).setNumberFormat("@").setValues([[x.id, x.key, hnCell_(x.where), hnCell_(x.client), hnCell_(x.text), JSON.stringify(x.files), hnCell_(x.by), x.uid, x.at, x.ch]]);
+}
+/** May this person change or delete it: whoever wrote it, or an Admin. */
+const hnMine_ = function (x, user) { return !!user && (user.role === "admin" || (!!x.uid && x.uid === String(user.id || ""))); };
+/** A note as the app gets it. */
+function hnOut_(x, user) { return { id: x.id, key: x.key, where: x.where, text: x.text, files: x.files, by: x.by, at: x.at, ch: x.ch, mine: hnMine_(x, user) }; }
+/** The notes typed on the Estimates tab (and Office › Estimates) for these keys: [{ at, day, by, what, cb, text }]. */
+function hnEst_(keys) {
+  const ids = {}, out = [];
+  keys.forEach(function (k) { const m = /^(st:j|st:e|hc:e)(.+)$/.exec(k); if (m) ids[m[1] === "st:j" ? "st-" + m[2] : m[1] === "st:e" ? "st-e" + m[2] : m[2]] = true; });
+  if (!Object.keys(ids).length) return out;
+  const all = estCallsAll_();
+  Object.keys(ids).forEach(function (id) {
+    const left = [];
+    (all[id] || []).forEach(function (m) { if (m.r) left.push(m); else left.pop(); });   // (one taken back: off)
+    left.forEach(function (m) {
+      if (!m.n) return;
+      const what = EST_CALL_RESULTS[m.r] || PC_RESULTS[m.r] || "";
+      out.push({ at: m.at, day: m.d, by: m.w, what: (what + (m.s && EST_CALL_WHO[m.s] ? (m.r === "em" ? ": " : " ") + (m.s === "other" ? "someone else" : "the " + EST_CALL_WHO[m.s].toLowerCase()) : "")).trim(), cb: m.cb || "", text: m.n });
+    });
+  });
+  return out;
+}
+/** A page's notes, the newest first: { keys } → { ok, notes, est (typed on Estimates) }. */
+function hubNotes_(req, user) {
+  const keys = (Array.isArray(req.keys) ? req.keys : []).map(String).filter(function (k) { return HN_KEY.test(k); }).slice(0, HN_KEYS), want = {};
+  if (!keys.length) return { ok: false, error: "bad_request" };
+  keys.forEach(function (k) { want[k] = true; });
+  const notes = hnRows_().filter(function (x) { return want[x.key]; }).map(function (x) { return hnOut_(x, user); });
+  notes.sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; });
+  let est = [];
+  try { est = hnEst_(keys); } catch (e) { est = []; }
+  return { ok: true, notes: notes, est: est };
+}
+/** Adds a note, or changes one: { id (the app's own for a new one: sent twice, it's one note), key, where, client (a new
+ *  one), text, file: { name, data (base64), tag }, drop: [file ids taken off] } → { ok, note }. A note's photos come one
+ *  at a time, the first with its words; the same photo again (its answer got lost) isn't added twice. */
+function hubNoteSave_(req, user) {
+  const id = String(req.id || ""), key = String(req.key || ""), isNew = !!key;
+  if (!HN_ID.test(id) || (isNew && !HN_KEY.test(key))) return { ok: false, error: "bad_request" };
+  const text = req.text === undefined || req.text === null ? null : String(req.text).replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{4,}/g, "\n\n\n").trim().slice(0, HN_TEXT);
+  const drop = (Array.isArray(req.drop) ? req.drop : []).map(String), F = req.file && typeof req.file === "object" ? req.file : null, tag = F ? String(F.tag || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24) : "";
+  const find = function () { return hnRows_().filter(function (x) { return x.id === id; })[0] || null; };
+  const has = function (x) { return !!tag && x.files.some(function (f) { return String(f[4] || "") === tag; }); };
+  // looked at first, so a photo isn't put in Drive for nothing
+  const was = find();
+  if (!was && !isNew) return { ok: false, error: "gone" };
+  if (was && !hnMine_(was, user)) return { ok: false, error: "not_allowed" };
+  if (was && F && has(was)) return { ok: true, note: hnOut_(was, user) };
+  if (was && F && was.files.length >= HN_FILES) return { ok: false, error: "too_many" };
+  if (!was && !text && !F) return { ok: false, error: "empty" };
+  let file = null;
+  const where = docTxt_(isNew ? req.where : was.where, 80), client = docTxt_(isNew ? req.client : was.client, 120);
+  if (F) {
+    let bytes;
+    try { bytes = Utilities.base64Decode(String(F.data || "")); } catch (e) { return { ok: false, error: "bad_request" }; }
+    if (!bytes || !bytes.length) return { ok: false, error: "bad_request" };
+    if (bytes.length > HN_FILE_MAX) return { ok: false, error: "too_big" };
+    const type = rcptKind_(bytes);
+    if (!type) return { ok: false, error: "not_file" };
+    const clean = function (v, n) { return String(v || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n); };
+    const name = (clean(String(F.name || "").replace(/\.[A-Za-z0-9]{2,5}$/, ""), 80) || (type === "application/pdf" ? "File" : "Picture")) + (type === "application/pdf" ? ".pdf" : type === "image/png" ? ".png" : ".jpg");
+    // its name in Drive says whose it is: "2026-12-23 Estimate 7001 Quinn Made - Picture.jpg"
+    const full = [Utilities.formatDate(tmNow_(), Session.getScriptTimeZone(), "yyyy-MM-dd"), clean(where.replace(/#/g, ""), 60), clean(client, 60)].filter(Boolean).join(" ") + " - " + name;
+    file = [hubSub_("HN_FOLDER_ID").createFile(Utilities.newBlob(bytes, type, full)).getId(), name, type, bytes.length, tag];
+  }
+  const trash = function (fid) { try { DriveApp.getFileById(String(fid)).setTrashed(true); } catch (e) { /* gone already */ } };
+  let out = null;
+  try {
+    out = withTabLock_(function () {
+      const now = tmNow_().toISOString(), s = pcSheet_(HN_SHEET, HN_COLS), x = find();
+      if (!x) {
+        if (!isNew) return { ok: false, error: "gone" };
+        const n = { id: id, key: key, where: where, client: client, text: text || "", files: file ? [file] : [], by: docTxt_(user.name || user.id, 60), uid: String(user.id || ""), at: now, ch: "" };
+        const row = Math.max(2, s.getLastRow() + 1);
+        if (s.getMaxRows() < row) s.insertRowsAfter(s.getMaxRows(), 200);
+        hnWrite_(s, row, n);
+        return { ok: true, note: hnOut_(n, user) };
+      }
+      if (!hnMine_(x, user)) return { ok: false, error: "not_allowed" };
+      if (file && has(x)) return { ok: true, note: hnOut_(x, user), twice: true };
+      const off = x.files.filter(function (f) { return drop.indexOf(String(f[0])) !== -1; });
+      x.files = x.files.filter(function (f) { return drop.indexOf(String(f[0])) === -1; }).concat(file ? [file] : []);
+      // changed: other words, or a file taken off (its photos coming in one by one isn't a change)
+      const edit = text !== null && !isNew && text !== x.text;
+      if (edit) x.text = text;
+      if (!x.text && !x.files.length) return { ok: false, error: "empty" };
+      if (edit || off.length) x.ch = now;
+      hnWrite_(s, x.row, x);
+      off.forEach(function (f) { trash(f[0]); });
+      return { ok: true, note: hnOut_(x, user) };
+    });
+  } finally { if (file && (!out || !out.ok || out.twice)) trash(file[0]); }   // not kept on a note: not left in Drive
+  if (out.twice) delete out.twice;
+  return out;
+}
+/** Takes a note off, its files in Drive's trash: { id } → { ok, id } (one already gone: the same). */
+function hubNoteDel_(req, user) {
+  const id = String(req.id || ""), x = hnRows_().filter(function (y) { return y.id === id; })[0];
+  if (!x) return HN_ID.test(id) ? { ok: true, id: id } : { ok: false, error: "bad_request" };
+  if (!hnMine_(x, user)) return { ok: false, error: "not_allowed" };
+  SpreadsheetApp.getActive().getSheetByName(HN_SHEET).deleteRow(x.row);
+  x.files.forEach(function (f) { try { DriveApp.getFileById(String(f[0])).setTrashed(true); } catch (e) { /* gone already */ } });
+  return { ok: true, id: id };
+}
+/** One of a note's files, to see: { id (the note), f (the file) } → { ok, name, mime, data (base64) }. Only a note's own. */
+function hubNoteFile_(req) {
+  const x = hnRows_().filter(function (y) { return y.id === String(req.id || ""); })[0], f = x ? x.files.filter(function (y) { return String(y[0]) === String(req.f || ""); })[0] : null;
+  if (!f) return { ok: false, error: "not_found" };
+  try {
+    const d = DriveApp.getFileById(String(f[0]));
+    if (d.isTrashed()) return { ok: false, error: "file_gone" };
+    return { ok: true, name: String(f[1] || ""), mime: String(f[2] || ""), data: Utilities.base64Encode(d.getBlob().getBytes()) };
+  } catch (e) { return { ok: false, error: "file_gone" }; }
+}
 /* ---------- Client search index: everything searchable about a client, from both systems, in one private file in
    the app's Drive folder (gzip): names, companies, every address and location, phones, emails (and contacts' memos),
    job / project / invoice / estimate numbers, summaries and notes (claim numbers and tenants are written there). No
@@ -10323,8 +10480,10 @@ function titanPeople_(k, fresh) {
   const cache = CacheService.getScriptCache(), ck = "st_people_v2_" + k.tenant;   // (v2: by login name too)
   if (!fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const out = {};
+  let whole = true;
   ["technicians", "employees"].forEach(function (w) {
     const r = titanAll_("/settings/v2/tenant/{tenant}/" + w, { pageSize: 200, active: "Any" }, k, 5);
+    if (r.error && r.error !== "st_forbidden") whole = false;   // (busy, no answer: some names missing, not kept)
     if (!r.error) r.list.forEach(function (x) {
       if (!x || x.id == null || !x.name) return;
       out[String(x.id)] = String(x.name).slice(0, 60);
@@ -10332,7 +10491,7 @@ function titanPeople_(k, fresh) {
       if (x.loginName) out["l:" + String(x.loginName).toLowerCase()] = String(x.name).slice(0, 60);   // (a payment's "created by" is the login name)
     });
   });
-  try { cache.put(ck, JSON.stringify(out), TITAN_NAMES_S); } catch (e) { /* read each time */ }
+  if (whole) { try { cache.put(ck, JSON.stringify(out), TITAN_NAMES_S); } catch (e) { /* read each time */ } }
   return out;
 }
 /** Restoration's kind by its job type's name: "w" water, "m" mold, "f" fire and smoke, else "u" (not sorted). */
@@ -14416,6 +14575,7 @@ function estWhoTick() {
   const k = titanKeys_();
   if (k.missing.length) return;
   try { estWhoRead_(k, stFrom_(), false); } catch (e) { /* the next time */ }
+  try { kpiAuto_(k); } catch (e) { /* the next time */ }   // Office › KPI: what its people did in ServiceTitan
 }
 const EST_WHO_COLS = ["Estimate id", "Created by", "Sold by", "Lead generated by", "Email sent", "Viewed online", "Created on", "Email opened", "Emailed at", "Opened at", "Viewed at"];
 // (Emailed / Opened / Viewed at: when the Hub first saw it so — the report is read every 10 minutes in the day — or the
@@ -16124,9 +16284,12 @@ function ofEstDayMarks_(req, user) {
    the amount) with a count. One row per line on the "KPI log" tab (in this Google Sheet only). The people (Script
    Property KPI_PEOPLE): each one's name, the login that types for him, and whether he's left. Someone with the KPI tick
    sees and types only his own; Admins see and type everyone's. */
-const KPI = "kpi", KPI_SHEET = "KPI log", KPI_COLS = ["id", "person", "day", "kpi", "text", "count", "by", "at"];
+const KPI = "kpi", KPI_SHEET = "KPI log", KPI_COLS = ["id", "person", "day", "kpi", "text", "count", "by", "at", "from", "client", "address", "flag"];
+// from: "" typed, else what it is in ServiceTitan ("est:<its id> j<its job>"; at: when it happened there); flag: "who:<who made it>" an
+// estimate emailed, nobody's yet (no person: not counted; "|1" after it: made by someone on the KPI), "dup:<line>" a possible duplicate of that line (not counted),
+// "kept:<line>" the same project again, kept on purpose
 const KPI_KEYS = ["est", "rep", "inv", "e2j", "coll", "xact"];
-const KPI_TEXT = 300, KPI_MAX_N = 999, KPI_LINES_DAYS = 62;
+const KPI_TEXT = 300, KPI_MAX_N = 999, KPI_LINES_DAYS = 62, KPI_WAIT_DAYS = 14;
 const kpiColorOk_ = function (c) { return /^#[0-9a-f]{6}$/i.test(String(c || "")); };
 function kpiPeople_() {
   let p = [];
@@ -16134,6 +16297,7 @@ function kpiPeople_() {
   return Array.isArray(p) ? p.filter(function (x) { return x && x.name; }).map(function (x) {
     const o = { name: String(x.name), user: String(x.user || ""), off: !!x.off };
     if (kpiColorOk_(x.color)) o.color = String(x.color).toLowerCase();   // his color (the Excel's tab color, or picked)
+    if (x.st) o.st = String(x.st).slice(0, 60);   // his name in ServiceTitan, when picked by hand
     return o;
   }) : [];
 }
@@ -16142,7 +16306,10 @@ function kpiMine_(user, people) {
   if (user.role === "admin") return people.map(function (x) { return x.name; });
   return people.filter(function (x) { return x.user && x.user === user.id; }).map(function (x) { return x.name; });
 }
-function kpiLine_(r, tz) { return { id: String(r[0] || ""), p: String(r[1] || ""), d: pcDay_(r[2], tz), k: String(r[3] || ""), t: String(r[4] || ""), n: Number(r[5]) || 0 }; }
+function kpiLine_(r, tz) { return { id: String(r[0] || ""), p: String(r[1] || ""), d: pcDay_(r[2], tz), k: String(r[3] || ""), t: String(r[4] || "").trim(), n: Number(r[5]) || 0,
+  a: String(r[8] || ""), c: String(r[9] || "").trim(), ad: String(r[10] || "").trim(), f: String(r[11] || "") }; }
+/** A line as the app gets it: from ServiceTitan (a), a possible duplicate (f "dup") or kept as another one (f "kept"). */
+function kpiOut_(x) { const o = { id: x.id, p: x.p, d: x.d, k: x.k, t: x.t, n: x.n }, f = /^(dup|kept):/.exec(x.f); if (x.a) o.a = 1; if (f) o.f = f[1]; return o; }
 function kpiIsDay_(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")); }
 /** { from, to }: each person's numbers by day (the six counts); { lf, lt } (62 days at most): the lines too. */
 function kpiRead_(req, user) {
@@ -16151,14 +16318,29 @@ function kpiRead_(req, user) {
   if (!from || !to || to < from) return { ok: false, error: "bad_request" };
   const lf = kpiIsDay_(req.lf) ? String(req.lf) : "", lt = kpiIsDay_(req.lt) ? String(req.lt) : "";
   const withLines = !!(lf && lt && lt >= lf && lt <= tmAddDays_(lf, KPI_LINES_DAYS));
-  const tot = {}, lines = [];
+  const tot = {}, lines = [], byId = {}, dups = [], wait = [], today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), since = tmAddDays_(today, -KPI_WAIT_DAYS);
   pcRows_(KPI_SHEET, KPI_COLS.length).forEach(function (r) {
     const x = kpiLine_(r, tz), k = KPI_KEYS.indexOf(x.k);
-    if (!x.id || !x.d || k === -1 || mine.indexOf(x.p) === -1) return;
-    if (x.d >= from && x.d <= to) { const P = tot[x.p] || (tot[x.p] = {}), D = P[x.d] || (P[x.d] = [0, 0, 0, 0, 0, 0]); D[k] += x.n; }
-    if (withLines && x.d >= lf && x.d <= lt) lines.push(x);
+    if (!x.id || !x.d || k === -1) return;
+    byId[x.id] = x;
+    if (/^who:/.test(x.f)) {   // an estimate emailed, nobody's yet: the last 2 weeks', and the lines' days
+      if (x.d >= since || (withLines && x.d >= lf && x.d <= lt)) { const w = x.f.slice(4).split("|"); wait.push(Object.assign(kpiOut_(x), { made: w[0], at: String(r[7] || "") }, w[1] ? { ours: 1 } : {})); }
+      return;
+    }
+    if (mine.indexOf(x.p) === -1) return;
+    const dup = /^dup:/.test(x.f);
+    if (dup) dups.push(x);   // (a possible duplicate: on its day, not counted till someone keeps it)
+    if (x.d >= from && x.d <= to && !dup) { const P = tot[x.p] || (tot[x.p] = {}), D = P[x.d] || (P[x.d] = [0, 0, 0, 0, 0, 0]); D[k] += x.n; }
+    if (withLines && x.d >= lf && x.d <= lt) lines.push(kpiOut_(x));
   });
-  return { ok: true, admin: admin, today: Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"),
+  // (one like a line typed in the last days, or another of a job's already taken: said beside it)
+  if (wait.length) { const all = Object.keys(byId).map(function (id) { return byId[id]; }); wait.forEach(function (w) { const o = kpiLike_(all, byId[w.id]); if (o) w.of = kpiOf_(o, mine); }); }
+  const P0 = PropertiesService.getScriptProperties(), started = Number(P0.getProperty(KPI_AUTO_FROM)) || 0;
+  const kept = function (k) { try { return JSON.parse(P0.getProperty(k) || "null"); } catch (e) { return null; } }, bad = admin ? kept(KPI_AUTO_ERR) : null, miss = admin ? kept(KPI_AUTO_MISS) : null;
+  return { ok: true, admin: admin, today: today,
+    // filled from ServiceTitan: the boxes, when it was last read; the possible duplicates still to check, each with the line it's like
+    auto: P0.getProperty(KPI_AUTO_OFF) !== "1" ? { k: KPI_AUTO_K, from: started, at: Number(P0.getProperty(KPI_AUTO_AT)) || 0, errs: bad && bad.n >= KPI_BAD_N ? { t: bad.t, l: bad.l } : null, miss: miss } : null,
+    dups: dups.map(function (x) { const o = byId[x.f.slice(4)]; return Object.assign(kpiOut_(x), { of: o ? kpiOf_(o, mine) : null }); }), wait: wait,
     people: people.filter(function (x) { return mine.indexOf(x.name) !== -1; }).map(function (x) { return admin ? x : { name: x.name, off: x.off }; }),
     tot: tot, lines: withLines ? lines : null };
 }
@@ -16176,21 +16358,39 @@ function kpiPut_(req, user) {
     for (let j = 0; j < rows.length; j++) if (String(rows[j][0]) === id) { i = j; break; }
     if (i === -1) return { ok: false, error: "gone" };
     const x = kpiLine_(rows[i], tz);
+    if (/^who:/.test(x.f)) {   // an estimate emailed, nobody's yet: { take: person } his; { same } the one he already has: off; { remove } not the office's (Admins)
+      if (req.remove && user.role === "admin") { s.deleteRow(i + 2); return { ok: true, removed: id }; }
+      const who = String(req.take || ""), like = kpiLike_(kpiRows_(tz), x);
+      if (req.same && like && mine.indexOf(like.p) !== -1) { s.deleteRow(i + 2); return { ok: true, removed: id }; }
+      if (mine.indexOf(who) === -1) return { ok: false, error: "not_allowed" };
+      if (like && req.sure !== true) return { ok: false, error: "twice", of: kpiOf_(like, mine) };
+      Object.assign(x, { p: who, f: like ? "kept:" + like.id : "" });
+      s.getRange(i + 2, 2).setNumberFormat("@").setValue(who); s.getRange(i + 2, 7).setNumberFormat("@").setValue(String(req.by || "")); s.getRange(i + 2, 12).setNumberFormat("@").setValue(x.f);
+      return { ok: true, line: kpiOut_(x) };
+    }
+    if (req.take || req.same) return { ok: false, error: "taken", p: x.p };   // someone took it meanwhile
     if (mine.indexOf(x.p) === -1) return { ok: false, error: "not_allowed" };
     if (req.remove) { s.deleteRow(i + 2); return { ok: true, removed: id }; }
+    if (req.keep) {   // a possible duplicate that isn't one: counted from now on
+      if (/^dup:/.test(x.f)) { x.f = "kept:" + x.f.slice(4); s.getRange(i + 2, 12).setNumberFormat("@").setValue(x.f); }
+      return { ok: true, line: kpiOut_(x) };
+    }
     s.getRange(i + 2, 5, 1, 4).setNumberFormat("@").setValues([[text, String(n), req.by || "", at]]);
-    return { ok: true, line: { id: id, p: x.p, d: x.d, k: x.k, t: text, n: n } };
+    return { ok: true, line: kpiOut_(Object.assign(x, { t: text, n: n })) };
   }
   const p = String(req.person || ""), d = String(req.day || ""), k = String(req.kpi || "");
   if (mine.indexOf(p) === -1) return { ok: false, error: "not_allowed" };
   if (!kpiIsDay_(d) || d > today) return { ok: false, error: "bad_day" };
   if (KPI_KEYS.indexOf(k) === -1) return { ok: false, error: "bad_request" };
+  // the same project already in that box (from ServiceTitan, or typed): asked first (ask: an app that can), added when sure
+  const same = text && req.ask && KPI_AUTO_K.indexOf(k) !== -1 ? kpiFind_(kpiRows_(tz), kpiAbout_(text), k, d) : null;
+  if (same && req.sure !== true) return { ok: false, error: "twice", of: kpiOf_(same, mine) };
   const id = "k" + Utilities.getUuid().replace(/-/g, "").slice(0, 14);
-  const row = [id, p, d, k, text, String(n), req.by || "", at];
+  const row = [id, p, d, k, text, String(n), req.by || "", at, "", "", "", same ? "kept:" + same.id : ""];
   const first = Math.max(2, s.getLastRow() + 1);
   if (s.getMaxRows() < first) s.insertRowsAfter(s.getMaxRows(), 200);
   s.getRange(first, 1, 1, KPI_COLS.length).setNumberFormat("@").setValues([row]);
-  return { ok: true, line: { id: id, p: p, d: d, k: k, t: text, n: n } };
+  return { ok: true, line: Object.assign({ id: id, p: p, d: d, k: k, t: text, n: n }, same ? { f: "kept" } : {}) };
 }
 /** Admins: who's on the KPI (name, the login that types for him, left), in order. A name already used stays the same
  *  (his lines go by it). */
@@ -16207,9 +16407,16 @@ function kpiSetPeople_(req) {
     seen[name.toLowerCase()] = true;
     const o = { name: name, user: user, off: !!x.off };
     if (kpiColorOk_(x.color)) o.color = String(x.color).toLowerCase();
+    if (x.st) o.st = String(x.st).replace(/\s+/g, " ").trim().slice(0, 60);
     out.push(o);
   }
-  PropertiesService.getScriptProperties().setProperty("KPI_PEOPLE", JSON.stringify(out));
+  const P = PropertiesService.getScriptProperties();
+  if (req.auto === false) P.setProperty(KPI_AUTO_OFF, "1");   // filled from ServiceTitan: off
+  else if (req.auto === true && P.getProperty(KPI_AUTO_OFF) === "1") {   // on again: from now on (what happened meanwhile was typed)
+    P.deleteProperty(KPI_AUTO_OFF); P.deleteProperty(KPI_AUTO_ERR);
+    [KPI_AUTO_FROM, KPI_AUTO_AT].forEach(function (x) { P.setProperty(x, String(tmNow_().getTime())); });
+  }
+  P.setProperty("KPI_PEOPLE", JSON.stringify(out));
   return { ok: true, people: out };
 }
 /** Admins, from the KPI Excel: { months: [{ p, m: "yyyy-mm", lines: [{ d, k, t, n }] }] } (a few at a time). Each
@@ -16239,13 +16446,13 @@ function kpiImport_(req) {
       const cnt = isFinite(c) && c >= 0 && c <= KPI_MAX_N ? Math.round(c) : 1;
       const t = String((x && x.t) || "").replace(/\s+/g, " ").trim().slice(0, KPI_TEXT);
       if (!t && !cnt) return;
-      add.push(["k" + Utilities.getUuid().replace(/-/g, "").slice(0, 14), p, d, k, t, String(cnt), "Excel", at]);
+      add.push(["k" + Utilities.getUuid().replace(/-/g, "").slice(0, 14), p, d, k, t, String(cnt), "Excel", at, "", "", "", ""]);
       n++;
     });
   }
   if (n > 3000) return { ok: false, error: "too_many" };
   const s = pcSheet_(KPI_SHEET, KPI_COLS), old = pcRows_(KPI_SHEET, KPI_COLS.length);
-  const keep = old.filter(function (r) { const d = pcDay_(r[2], tz); return r[0] && !(d && drop[String(r[1]) + "|" + d.slice(0, 7)]); })
+  const keep = old.filter(function (r) { const d = pcDay_(r[2], tz); return r[0] && (r[8] || !(d && drop[String(r[1]) + "|" + d.slice(0, 7)])); })
     .map(function (r) { return r.map(function (v, k) { return k === 2 ? pcDay_(v, tz) : String(v === null || v === undefined ? "" : v); }); });
   const all = keep.concat(add);
   if (old.length) s.getRange(2, 1, old.length, KPI_COLS.length).clearContent();
@@ -16272,6 +16479,252 @@ function kpiImport_(req) {
   });
   PropertiesService.getScriptProperties().setProperty("KPI_PEOPLE", JSON.stringify(people));
   return { ok: true, saved: n, people: people };
+}
+
+/* ---- KPI filled from ServiceTitan, every 10 minutes in the day (with the estimates' report), or when someone looks at it:
+   - Estimates sent / Repair estimates sent: an estimate emailed to the client (the report "VODA Hub estimates").
+     ServiceTitan doesn't say who pressed Send (whoever made it may have gone home), so it's nobody's, listed on its day
+     as "Who sent it?", till one of them takes it (Mine). Options on one job sent together: one line.
+   - Estimates to jobs: a job booked from an estimate, under whoever booked it (once an estimate).
+   - Collected balances: a payment on a job that's done (a deposit before the work: no), under whoever recorded it.
+   Those two only for the people on the KPI, found by their name in ServiceTitan (technicians and everyone else: left
+   out). Invoices sent and Xactimates made are typed. Each thing once: the "KPI from ServiceTitan" tab keeps every one
+   that came, so a line taken off doesn't come back. From the moment it starts (KPI_AUTO_FROM); nothing from before.
+   The same project twice (KPI_SAME_DAYS either way, in the same box): typed, or taken, when it's already there: the app
+   asks first; come from ServiceTitan when it was typed: marked a possible duplicate, not counted till someone keeps it. ---- */
+const KPI_AUTO_TAB = "KPI from ServiceTitan", KPI_AUTO_COLS = ["Key", "Box", "Who (ServiceTitan)", "Person", "When", "Text", "Client", "Address", "Line", "Result"];
+const KPI_AUTO_K = ["est", "rep", "e2j", "coll"], KPI_SAME_DAYS = 30, KPI_BAD_N = 4, KPI_AUTO_FROM = "KPI_AUTO_FROM", KPI_AUTO_AT = "KPI_AUTO_AT", KPI_AUTO_RAN = "KPI_AUTO_RAN", KPI_AUTO_FULL = "KPI_AUTO_FULL", KPI_AUTO_ERR = "KPI_AUTO_ERR", KPI_AUTO_MISS = "KPI_AUTO_MISS", KPI_AUTO_OFF = "KPI_AUTO_OFF";
+const KPI_SMALL = { rebuild: 1, estimate: 1, estimates: 1, invoice: 1, remediation: 1, restoration: 1, reconstruction: 1, completed: 1, mold: 1, water: 1, damage: 1, fire: 1, cleaning: 1, project: 1, option: 1, job: 1, repair: 1, repairs: 1, the: 1, and: 1, of: 1, a: 1, llc: 1, inc: 1, co: 1, corp: 1, company: 1, mr: 1, mrs: 1, ms: 1, dr: 1 };
+/** What a line is about, to tell two of the same project: its words (has), its house numbers with their street
+ *  ("12 sample"), and the client's name (client: ServiceTitan's; else as typed: "… for Quinn Made 5 Made Dr"). */
+function kpiAbout_(text, client, address) {
+  const plain = fxPlain_(String(text || "").replace(/\$\s?[\d,]+(?:\.\d+)?/g, " ")), has = {}, addrs = {}, nums = {};
+  plain.split(" ").forEach(function (w) { if (w) has[w] = true; });
+  const where = function (s) {
+    const w = s.split(" ");
+    for (let i = 0; i < w.length; i++) {
+      if (!/^\d{1,6}[a-z]?$/.test(w[i]) || (/^\d{5}$/.test(w[i]) && /^(va|md|dc|wv|pa|de|nc)$/.test(w[i - 1] || ""))) continue;   // (a zip code: not a house)
+      let j = i + 1;
+      if (/^(n|s|e|w|ne|nw|se|sw|north|south|east|west)$/.test(w[j] || "") && w[j + 1]) j++;
+      if (w[j] && w[j].length > 1 && /[a-z]/.test(w[j])) { addrs[w[i] + " " + w[j]] = true; nums[w[i]] = true; }
+    }
+  };
+  where(plain); where(fxPlain_(address));
+  let name = fxPlain_(client).split(" ");
+  if (!client) {
+    const w = plain.split(" "), f = w.indexOf("for"), from = f === -1 ? 0 : f + 1;
+    let to = from; while (to < w.length && !/^\d/.test(w[to])) to++;
+    name = w.slice(from, to);
+    if (name.length > 7) name = [];   // (a sentence, not a name)
+  }
+  return { plain: plain, has: has, addrs: addrs, nums: nums, client: name.filter(function (x) { return x.length > 1 && !KPI_SMALL[x]; }) };
+}
+/** The same project: the same address when both have one (another address of the same client isn't, unless only the street
+ *  is written differently), else the same words or the client's name. */
+function kpiSame_(a, b) {
+  const named = function (c, x) { return c.length > 1 ? c.every(function (w) { return x.has[w] || x.client.indexOf(w) !== -1; }) : c.length === 1 && c[0].length > 4 && (!!x.has[c[0]] || x.client.indexOf(c[0]) !== -1); };
+  const who = function () { return named(a.client, b) || named(b.client, a); };
+  if (Object.keys(a.addrs).length && Object.keys(b.addrs).length) {
+    return Object.keys(a.addrs).some(function (k) { return b.addrs[k]; }) || (Object.keys(a.nums).some(function (n) { return b.nums[n]; }) && who());
+  }
+  return (!!a.plain && a.plain === b.plain) || who();
+}
+/** The newest line in the same box about the same project within KPI_SAME_DAYS (not one that's a possible duplicate itself), or null. */
+function kpiFind_(rows, about, k, day) {
+  const lo = tmAddDays_(day, -KPI_SAME_DAYS), hi = tmAddDays_(day, KPI_SAME_DAYS);
+  let best = null;
+  rows.forEach(function (x) {
+    if (x.k !== k || x.d < lo || x.d > hi || !x.t || /^dup:/.test(x.f)) return;
+    if (!x.about) x.about = kpiAbout_(x.t, x.c, x.ad);   // (worked out once, however many are compared)
+    if (!kpiSame_(about, x.about)) return;
+    if (!best || x.d >= best.d) best = x;
+  });
+  return best;
+}
+/** What an emailed estimate nobody took yet is like: another one of the same job already taken (its options, a new version
+ *  of it: one estimate), else a typed line about the same project. Or null. */
+function kpiLike_(rows, x) {
+  const j = /\sj\d+$/.exec(x.a);
+  const taken = j ? rows.filter(function (y) { return y.id !== x.id && y.k === x.k && y.a.slice(-j[0].length) === j[0] && !/^who:/.test(y.f); }).pop() : null;
+  return taken || kpiFind_(rows.filter(function (y) { return !y.a; }), kpiAbout_(x.t, x.c, x.ad), x.k, x.d);
+}
+function kpiRows_(tz) { return pcRows_(KPI_SHEET, KPI_COLS.length).map(function (r) { return kpiLine_(r, tz); }).filter(function (x) { return x.id && x.d; }); }
+/** That line as someone may see it: his own (an Admin: anyone's) in full, someone else's: whose and when. */
+function kpiOf_(x, mine) { const o = { id: x.id, p: x.p, d: x.d, a: x.a ? 1 : 0 }; if (/^who:/.test(x.f)) o.wait = 1; if (o.wait || mine.indexOf(x.p) !== -1) o.t = x.t; return o; }
+/** Each KPI person's name in ServiceTitan: the one picked (KPI › People), else found: his login's whole name there, or the
+ *  only one there with his first name. { of: { "their name, plain": person }, got: { person: their name }, miss: [person] }. */
+function kpiStWho_(people, ppl) {
+  const seen = {}, all = [], out = { of: {}, got: {}, miss: [] }, users = {};
+  Object.keys(ppl || {}).forEach(function (k) { const n = String(ppl[k] || ""), x = estNorm_(n); if (x && !seen[x]) { seen[x] = n; all.push(x); } });
+  readUsers_(usersSheet_()).forEach(function (x) { users[x.u.id] = x.u.name; });
+  people.forEach(function (p) {
+    let st = p.st && seen[estNorm_(p.st)] ? estNorm_(p.st) : "";
+    if (!st) {
+      const first = estNorm_(p.name).split(" ")[0], whole = estNorm_(users[p.user] || ""), c = all.filter(function (n) { return n.split(" ")[0] === first; });
+      st = c.filter(function (n) { return n === whole || n === estNorm_(p.name); })[0] || (c.length === 1 ? c[0] : "");
+    }
+    if (st) { out.of[st] = p.name; out.got[p.name] = seen[st]; } else out.miss.push(p.name);
+  });
+  return out;
+}
+/** Admins, for KPI › People: everyone's name in ServiceTitan, whose is found for each person, and whether it's on. */
+function kpiStNames_() {
+  const k = titanKeys_(), P = PropertiesService.getScriptProperties();
+  if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
+  const ppl = titanPeople_(k, false), w = kpiStWho_(kpiPeople_(), ppl), seen = {};
+  const names = Object.keys(ppl).map(function (x) { return String(ppl[x]); }).filter(function (n) { const x = estNorm_(n); if (!x || seen[x]) return false; seen[x] = true; return true; }).sort();
+  return { ok: true, names: names, got: w.got, on: P.getProperty(KPI_AUTO_OFF) !== "1" };
+}
+/** A line's words: the estimate's own name (as ServiceTitan has it), with the client and the address when it doesn't say them. */
+function kpiText_(name, client, addr) {
+  const n = String(name || "").replace(/\s+/g, " ").trim(), a = kpiAbout_(n), c = kpiAbout_(client, client), w = kpiAbout_("", "", addr);
+  const said = c.client.length > 0 && c.client.every(function (x) { return a.has[x]; }), at = Object.keys(w.addrs).some(function (x) { return a.addrs[x]; });
+  return [n, said ? "" : String(client || "").trim(), at ? "" : String(addr || "").trim()].filter(Boolean).join(" – ").slice(0, KPI_TEXT);
+}
+/** What came before, by its key (the tab's). */
+function kpiAutoSeen_() { const out = {}; pcRows_(KPI_AUTO_TAB, KPI_AUTO_COLS.length).forEach(function (r) { if (r[0]) out[String(r[0])] = true; }); return out; }
+/** Reads what's new there and puts it on the KPI: { ok, added, dup, errs: [[box, error]], miss: [people not found there] }. */
+function kpiAuto_(k) {
+  const P = PropertiesService.getScriptProperties(), now = tmNow_().getTime(), tz = Session.getScriptTimeZone();
+  if (P.getProperty(KPI_AUTO_OFF) === "1") return { ok: true, off: true, added: 0 };
+  const people = kpiPeople_().filter(function (p) { return !p.off; });
+  if (!people.length) return { ok: true, added: 0 };
+  P.setProperty(KPI_AUTO_RAN, String(now));
+  const from = Number(P.getProperty(KPI_AUTO_FROM)) || 0;
+  if (!from) { P.setProperty(KPI_AUTO_FROM, String(now)); P.setProperty(KPI_AUTO_AT, String(now)); return { ok: true, started: true, added: 0 }; }   // from now on
+  const last = Number(P.getProperty(KPI_AUTO_AT)) || from, HR = 3600e3, whole = now - (Number(P.getProperty(KPI_AUTO_FULL)) || 0) >= 3 * HR, iso = function (t) { return new Date(t).toISOString(); };
+  const ppl = titanPeople_(k, false), W = kpiStWho_(people, ppl), seen = kpiAutoSeen_(), errs = [], evs = [];
+  const person = function (name) { return W.of[estNorm_(name)] || ""; };
+  const login = function (v) { return v == null || v === "" ? "" : typeof v === "object" ? String(v.name || v.displayName || "") : ppl["u" + v] || ppl[String(v)] || ppl["l:" + String(v).toLowerCase()] || (/^\d+$/.test(String(v)) ? "" : String(v)); };
+  const batch = function (path, ids) { const r = titanBatch_(path, "ids", ids, k, /estimates$/.test(path) ? { active: "Any" } : null), by = {}; if (r.error) throw r; r.list.forEach(function (x) { if (x && x.id != null) by[String(x.id)] = x; }); return by; };
+  const part = function (box, fn) { try { fn(); } catch (e) { errs.push([box, String((e && (e.error || e.message)) || e).slice(0, 60)]); } };
+  const names = titanNames_(k, false), buOf = function (e) { return String((names.error ? {} : names.bu || {})[String(e.businessUnitId || "")] || e.businessUnitName || ""); };
+  part("est", function () { const w = JSON.parse(P.getProperty("EST_WHO_ERR") || "null"); if (w && w.error) throw w; });   // the estimates' report itself couldn't be read
+  // estimates emailed: the ones the report says are sent since it started (the time the Hub first saw it)
+  part("est", function () {
+    const M = estWhoMap_(), ids = Object.keys(M).filter(function (id) { const t = Date.parse(M[id].mailAt || ""); return M[id].mail && t >= Math.max(from, now - 72 * HR) && !seen["est:" + id]; });
+    if (!ids.length) return;
+    const E = batch("/sales/v2/tenant/{tenant}/estimates", ids), open = {};
+    ids.filter(function (id) { return E[id]; }).sort(function (a, b) { return Date.parse(M[a].mailAt) - Date.parse(M[b].mailAt); }).forEach(function (id) {
+      const e = E[id], t = Date.parse(M[id].mailAt), g = e.jobId ? "j" + e.jobId : "e" + id, was = open[g];
+      if (was && t - was.t <= 15 * 60e3) { was.keys.push("est:" + id); was.names.push(stText_(e.name)); return; }   // another option of the same job, sent with it
+      open[g] = { t: t, k: titanDept_(buOf(e)) === "p" ? "rep" : "est", keys: ["est:" + id], job: e.jobId ? String(e.jobId) : "", names: [stText_(e.name)], who: M[id].by, cust: e.customerId, loc: e.locationId };
+      evs.push(open[g]);
+    });
+  });
+  // jobs booked from an estimate, by one of them: the one ServiceTitan says it was made from, else one sold at the address
+  // (or on the job's project) that no other job came from yet; not an estimate visit. The new ones each time, the whole
+  // last day every 3 hours (an estimate marked sold after its job was made)
+  part("e2j", function () {
+    const JOBS = "/jpm/v2/tenant/{tenant}/jobs", ESTS = "/sales/v2/tenant/{tenant}/estimates";
+    const r = titanAll_(JOBS, { createdOnOrAfter: iso(Math.max(from, whole ? Math.min(now - 24 * HR, last - HR) : last - 20 * 60e3)), pageSize: 200 }, k, 5);
+    if (r.error) throw r;
+    const real = function (j) { return !!j && j.id != null && !/cancel/i.test(String(j.jobStatus || "")) && !/estimate/i.test(String((names.error ? {} : names.jt || {})[String(j.jobTypeId || "")] || "")); };
+    const mine = r.list.filter(function (j) { return real(j) && !seen["job:" + j.id] && person(login(j.createdById)); }).sort(function (a, b) { return Date.parse(a.createdOn) - Date.parse(b.createdOn); });
+    if (!mine.length) return;
+    const on = function (j) { return [j.createdFromEstimateId].concat(Array.isArray(j.estimateIds) ? j.estimateIds : []).filter(function (x) { return x != null && x !== "" && String(x) !== "0"; }).map(String); };
+    const ids = []; mine.forEach(function (j) { Array.prototype.push.apply(ids, on(j)); });
+    const E = ids.length ? batch(ESTS, ids) : {}, said = {};
+    mine.forEach(function (j) { const t = Date.parse(j.createdOn), l = on(j); said[j.id] = E[String(j.createdFromEstimateId || "")] || l.map(function (x) { return E[x]; }).filter(function (x) { return x && Date.parse(x.createdOn) < t - 60e3; })[0] || null; });   // (made before the job: it came with it)
+    // no estimate on it: the ones sold at its address
+    const locs = mine.filter(function (j) { return !said[j.id] && j.locationId != null && String(j.locationId) !== "0"; }).map(function (j) { return String(j.locationId); }).filter(function (x, i, a) { return a.indexOf(x) === i; }), sold = {};
+    if (locs.length) fetchMix_(locs.map(function (x) { return { sys: "st", path: ESTS, query: { locationId: x, soldAfter: iso(now - 120 * 24 * HR), pageSize: 50, active: "Any", page: 1 } }; }), k)
+      .forEach(function (a, i) { if (!a || a.error) throw a || { error: "st_unreachable" }; sold[locs[i]] = a.data && Array.isArray(a.data.data) ? a.data.data : []; });
+    const took = {}, since = {};
+    // an earlier job there since it was sold, not known to come from another one: that one came from it
+    const booked = function (e, j) {
+      const key = j.locationId + "|" + e.id;
+      if (!since[key]) { const l = titanAll_(JOBS, { locationId: j.locationId, createdOnOrAfter: iso(Date.parse(e.soldOn) - 10 * 60e3), pageSize: 50 }, k, 1); if (l.error) throw l; since[key] = l.list; }
+      return since[key].some(function (x) {
+        return real(x) && String(x.id) !== String(j.id) && String(x.id) !== String(e.jobId || "") && String(x.locationId) === String(j.locationId) && Date.parse(x.createdOn) < Date.parse(j.createdOn)
+          && !seen["job:" + x.id] && !took["job:" + x.id] && (!Number(x.createdFromEstimateId) || String(x.createdFromEstimateId) === String(e.id));
+      });
+    };
+    mine.forEach(function (j) {
+      const t = Date.parse(j.createdOn), pid = j.projectId != null && String(j.projectId) !== "0" ? String(j.projectId) : "", free = function (x) { return !seen["e2j:" + x.id] && !took["e2j:" + x.id]; };
+      let e = said[j.id];
+      if (e && !free(e)) return;   // another job of the same estimate
+      if (!e) e = (sold[String(j.locationId)] || []).filter(function (x) {
+        return x && x.id != null && x.active !== false && titanEstSt_(x) === "s" && free(x) && String(x.jobId || "") !== String(j.id) && Date.parse(x.createdOn) < t && Date.parse(x.soldOn) <= t + 24 * HR
+          && (String(x.locationId) === String(j.locationId) || (pid && String(x.projectId || "") === pid));
+      }).sort(function (a, b) { return Date.parse(b.soldOn) - Date.parse(a.soldOn); }).filter(function (x) { return !booked(x, j); })[0] || null;
+      if (!e) return;
+      took["e2j:" + e.id] = took["job:" + j.id] = true;
+      evs.push({ t: t, k: "e2j", keys: ["e2j:" + e.id, "job:" + j.id], names: [stText_(e.name)], who: login(j.createdById), cust: j.customerId != null ? j.customerId : e.customerId, loc: j.locationId != null ? j.locationId : e.locationId });
+    });
+  });
+  // payments recorded by one of them, on a job done by that day (looked at for a day: one done later that day counts too)
+  part("coll", function () {
+    const r = titanAll_("/accounting/v2/tenant/{tenant}/payments", { createdOnOrAfter: iso(Math.max(from, Math.min(now - 24 * HR, last - HR))), pageSize: 200 }, k, 5);
+    if (r.error) throw r;
+    const dayOf = function (v) { const t = Date.parse(v || ""); return isFinite(t) ? Utilities.formatDate(new Date(t), tz, "yyyy-MM-dd") : ""; };
+    const mine = r.list.filter(function (p) {
+      return p && p.id != null && p.active !== false && Number(p.total) > 0 && !seen["coll:" + p.id] && person(login(p.createdBy != null ? p.createdBy : p.createdById))
+        && !/refund|write.?off|bad debt|credit memo|discount|adjust/i.test(String(p.type || "")) && !/void|fail|declin|cancel/i.test(String(p.status || ""));
+    });
+    const on = function (p) { return (Array.isArray(p.appliedTo) ? p.appliedTo : []).concat(Array.isArray(p.splits) ? p.splits : []).map(function (x) { return x ? [String(x.appliedTo || x.invoiceId || ""), Number(x.appliedAmount != null ? x.appliedAmount : x.amount) || 0] : ["", 0]; }).filter(function (x) { return x[0] && x[1] > 0; }); };
+    const invs = []; mine.forEach(function (p) { on(p).forEach(function (x) { invs.push(x[0]); }); });
+    if (!invs.length) return;
+    const I = batch("/accounting/v2/tenant/{tenant}/invoices", invs), jobs = Object.keys(I).map(function (x) { return I[x].job && I[x].job.id != null ? String(I[x].job.id) : ""; }).filter(Boolean);
+    const J = jobs.length ? batch("/jpm/v2/tenant/{tenant}/jobs", jobs) : {};
+    mine.forEach(function (p) {
+      const day = dayOf(p.createdOn), done = on(p).filter(function (x) {
+        const i = I[x[0]], j = i && i.job && i.job.id != null ? J[String(i.job.id)] : null;
+        return !!i && (!(i.job && i.job.id != null) || (!!j && /complete/i.test(String(j.jobStatus || "")) && (!j.completedOn || dayOf(j.completedOn) <= day)));   // (an invoice with no job: a project's, an old balance)
+      });
+      if (!done.length) return;
+      const i = I[done[0][0]], cents = Math.round(done.reduce(function (s, x) { return s + x[1]; }, 0) * 100);
+      evs.push({ t: Date.parse(p.createdOn), k: "coll", keys: ["coll:" + p.id], names: [], who: login(p.createdBy != null ? p.createdBy : p.createdById), cents: cents,
+        client: stText_((p.customer && p.customer.name) || (i.customer && i.customer.name)).slice(0, 120), addr: stText_(fxAddr_(i.locationAddress || i.customerAddress)) });
+    });
+  });
+  // the estimates' and jobs' clients and addresses
+  part("names", function () {
+    const need = evs.filter(function (e) { return e.client === undefined; });
+    if (!need.length) return;
+    const C = batch("/crm/v2/tenant/{tenant}/customers", need.map(function (e) { return e.cust || ""; })), L = batch("/crm/v2/tenant/{tenant}/locations", need.map(function (e) { return e.loc || ""; }));
+    need.forEach(function (e) { const c = C[String(e.cust || "")], l = L[String(e.loc || "")]; e.client = c ? stText_(c.name).slice(0, 120) : ""; e.addr = l ? stText_(fxAddr_(l.address)) : ""; });
+  });
+  let added = 0, dup = 0;
+  const put = evs.filter(function (e) { return e.client !== undefined; });   // (their names couldn't be read: the next time)
+  if (put.length) withTabLock_(function () {
+    const had = kpiAutoSeen_(), typed = kpiRows_(tz).filter(function (x) { return !x.a; }), lines = [], tab = [];
+    put.sort(function (a, b) { return a.t - b.t; }).forEach(function (e) {
+      if (e.keys.some(function (x) { return had[x]; })) return;   // (another run meanwhile)
+      const day = Utilities.formatDate(new Date(e.t), tz, "yyyy-MM-dd"), sent = e.k === "est" || e.k === "rep", p = sent ? "" : person(e.who);
+      const nm = e.names.filter(Boolean)[0] || "", text = e.k === "coll" ? [e.client, e.addr, "$" + (e.cents / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",")].filter(Boolean).join(" – ").slice(0, KPI_TEXT)
+        : kpiText_(nm + (sent && e.keys.length > 1 ? " (" + e.keys.length + " options)" : ""), e.client, e.addr);
+      const same = sent ? null : kpiFind_(typed, kpiAbout_(text, e.client, e.addr), e.k, day), id = "k" + Utilities.getUuid().replace(/-/g, "").slice(0, 14);
+      lines.push([id, p, day, e.k, hnCell_(text), "1", "ServiceTitan", iso(e.t), e.keys[0] + (e.job ? " j" + e.job : ""), hnCell_(e.client), hnCell_(e.addr), sent ? "who:" + String(e.who || "").replace(/\|/g, " ").slice(0, 60) + (person(e.who) ? "|1" : "") : same ? "dup:" + same.id : ""]);
+      e.keys.forEach(function (x, i) { had[x] = true; tab.push([x, e.k, hnCell_(e.who), p, iso(e.t), hnCell_(text), hnCell_(e.client), hnCell_(e.addr), id, i ? "with it" : sent ? "who sent it?" : same ? "possible duplicate" : "added"]); });
+      if (same) dup++; else added++;
+    });
+    const write = function (name, cols, rows) {
+      if (!rows.length) return;
+      const s = pcSheet_(name, cols), first = Math.max(2, s.getLastRow() + 1);
+      if (s.getMaxRows() < first + rows.length - 1) s.insertRowsAfter(s.getMaxRows(), rows.length + 200);
+      s.getRange(first, 1, rows.length, cols.length).setNumberFormat("@").setValues(rows);
+    };
+    write(KPI_AUTO_TAB, KPI_AUTO_COLS, tab);   // (kept first: a line that couldn't be written isn't written twice)
+    write(KPI_SHEET, KPI_COLS, lines);
+  });
+  if (!errs.length) { P.setProperty(KPI_AUTO_AT, String(now)); P.deleteProperty(KPI_AUTO_ERR); if (whole) P.setProperty(KPI_AUTO_FULL, String(now)); }
+  else {   // (what couldn't be read is asked for again from the last time it could; said to Admins after KPI_BAD_N times in a row)
+    let bad = null; try { bad = JSON.parse(P.getProperty(KPI_AUTO_ERR) || "null"); } catch (e) { bad = null; }
+    P.setProperty(KPI_AUTO_ERR, JSON.stringify({ t: (bad && bad.t) || now, n: ((bad && bad.n) || 0) + 1, l: errs }));
+  }
+  if (W.miss.length) P.setProperty(KPI_AUTO_MISS, JSON.stringify(W.miss)); else P.deleteProperty(KPI_AUTO_MISS);   // (whose name isn't found there: said to Admins)
+  return { ok: true, added: added, dup: dup, errs: errs, miss: W.miss };
+}
+/** The KPI being looked at: what's new there now (every 2 minutes at most). */
+function kpiSync_() {
+  const P = PropertiesService.getScriptProperties(), ran = Number(P.getProperty(KPI_AUTO_RAN)) || 0;
+  if (P.getProperty(KPI_AUTO_OFF) === "1" || tmNow_().getTime() - ran < 2 * 60e3) return { ok: true, added: 0, dup: 0 };
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: true, added: 0, dup: 0 };
+  try { estWhoRead_(k, stFrom_(), false); } catch (e) { /* what's kept */ }
+  const r = kpiAuto_(k);
+  return { ok: true, added: r.added || 0, dup: r.dup || 0 };
 }
 
 /* ---- The rebuild calendar: every Repairs estimate approved in Housecall Pro (by the client or the office) goes on the
