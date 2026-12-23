@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 380;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 381;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7085,7 +7085,7 @@ function finderClient_(req) {
   const ok = function (v) { return /^[A-Za-z0-9_-]{1,80}$/.test(String(v || "")); };
   const hc = ok(req.hc) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
   if (!hc && !st) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "find4_" + hc + "_" + st;
+  const cache = CacheService.getScriptCache(), ck = "find5_" + hc + "_" + st;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), imported: 0 };
@@ -7236,6 +7236,8 @@ function finderStClient_(id, tz, hasHc, top) {
   const lr = titanAll_("/crm/v2/tenant/{tenant}/locations", { customerId: id, pageSize: 200, active: "Any" }, k, 2);
   if (!lr.error) lr.list.forEach(function (l) { if (l && l.id != null) street[String(l.id)] = String((l.address && l.address.street) || "").slice(0, 80); });
   all.forEach(function (j) { if (j.locationId != null) jobLoc[String(j.id)] = street[String(j.locationId)] || ""; });
+  const jst = {};   // each job's status in words (InProgress: In Progress), for its invoice's row
+  all.forEach(function (j) { jst[String(j.id)] = String(j.jobStatus || "").replace(/([a-z])([A-Z])/g, "$1 $2").slice(0, 30); });
   // invoices
   if (ir.error) out.warn = out.warn || ir.error;
   else ir.list.forEach(function (v) {
@@ -7243,7 +7245,7 @@ function finderStClient_(id, tz, hasHc, top) {
     if (imported(v)) { top.imported++; return; }
     const jid = v.job && v.job.id != null ? String(v.job.id) : "";
     out.inv.push(["st", String(v.id), String(v.referenceNumber || (v.job && v.job.number) || v.id), visit[jid] || stDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)),
-      "", stText_(v.summary).slice(0, 120), jid, (v.location && v.location.id != null && street[String(v.location.id)]) || (v.location && v.location.address && String(v.location.address.street || "").slice(0, 80)) || jobLoc[jid] || ""]);
+      jst[jid] || "", stText_(v.summary).slice(0, 120), jid, (v.location && v.location.id != null && street[String(v.location.id)]) || (v.location && v.location.address && String(v.location.address.street || "").slice(0, 80)) || jobLoc[jid] || ""]);
   });
   // estimates: on each of their jobs (the newest FIND_ST_JOBS)
   if (!jr.error) {
