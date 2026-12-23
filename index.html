@@ -17473,7 +17473,7 @@ noteSupplies(store.get(K_SUP));
    minutes ago and he isn't there), At the shop, Driving, Parked, Offline. OpenStreetMap (Leaflet), loaded when the tab
    opens; only the map's tiles come from OpenStreetMap, the trucks and jobs never leave the app. Read every 2 minutes
    while it's open. Admins and whoever has Trucks. ---------------- */
-const FMAP_API = 358, FMAP_EVERY = 120e3, FMAP_NEAR_M = 200, FMAP_GRACE = 15;
+const FMAP_API = 358, FMAP_EVERY = 120e3, FMAP_NEAR_M = 200, FMAP_GRACE = 15, FMAP_MISSED = 180;
 const FMAP_LEAFLET = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/";
 const fmap = { data: null, busy: false, err: "", f: "all", sel: "", follow: "", map: null, layer: null, fitted: false, timer: 0, lib: null, libErr: false };
 const FMAP_FOLLOW_EVERY = 60e3, FMAP_SWAP_API = 360, FMAP_CREW_API = 360, FMAP_DAY_API = 362;
@@ -17687,7 +17687,7 @@ function fmapDayVisits(x, d) {
   const back = lastLeft ? shopStops.find(sp => sp[0] >= lastLeft) : null;
   // each visit's name opens its job in ServiceTitan
   const nm = r => (r.a.job ? `<a href="${fmapEsc(titanJobUrl(r.a.job))}" target="_blank" rel="noopener noreferrer" title="Job #${fmapEsc(r.a.n || r.a.job)} in ServiceTitan">${fmapEsc(r.a.client || "a job")} ↗</a>` : fmapEsc(r.a.client || "a job"));
-  const row = r => `<li>${nm(r)} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `${fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
+  const row = r => `<li>${nm(r)} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `${r.a === x.ap || fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
   return `<div class="fmap-pv"><b>His visits today</b>`
     + (leftShop ? `<div class="fmap-pvx">Left the shop · ${fmapEsc(hm(leftShop[1]))}</div>` : "")
     + `<ol class="fmap-pvl">${vs.slice(0, 10).map(row).join("")}</ol>`
@@ -17752,13 +17752,18 @@ function fmapState0(t, d, nowMin) {
   // a visit he's already been to and left (today's stops) isn't one he's late for or heading to
   const leftAt = a => { const v = out.visits.find(r => r.a === a); return v && v.hit && v.hit[1] <= Date.now() ? v.hit[1] : 0; };
   const cur = mine.find(a => { const w = win(a); return w[0] <= nowMin && nowMin <= w[1] && !leftAt(a); }), next = mine.find(a => win(a)[0] > nowMin && !leftAt(a));
+  // its window over and he never got there: still the one he's late for (up to 3 hours after), unless ServiceTitan has it
+  // done or on hold, or he's been to a later one since
+  const been = a => { const v = out.visits.find(r => r.a === a); return !!(v && v.hit); };
+  const missed = cur ? null : mine.find(a => nowMin > win(a)[1] && nowMin <= win(a)[1] + FMAP_MISSED && !been(a) && !/done|complet|hold|cancel/i.test(a.st || "") && !mine.some(b => fmapMin(b.time) > fmapMin(a.time) && been(b))) || null;
   const done = mine.filter(leftAt).sort((p, q) => leftAt(q) - leftAt(p))[0] || null;   // (the last one he left)
   const hmL = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const leftTxt = done ? `left ${done.client || "the job"} at ${hmL(leftAt(done))}` : "";
   const dTo = a => (a && a.lat != null ? fmapM(pos.lat, pos.lng, a.lat, a.lng) : NaN);
   const atShop = !!(d && d.shop && fmapM(pos.lat, pos.lng, d.shop.lat, d.shop.lng) <= (d.shop.radius || 150));
-  if (cur && nowMin >= win(cur)[0] + FMAP_GRACE) { const m = dTo(cur);
-    return Object.assign(out, { k: "late", ap: cur, dist: m, head: `Late · not at ${cur.client || "the job"} yet`, sub: [`job ${when(cur)}`, fmapAway(t, cur, m), atShop ? "at the shop" : /driv/i.test(pos.drive || "") ? "driving" : `parked${since}`].filter(Boolean).join(" · ") }); }
+  const lateFor = cur && nowMin >= win(cur)[0] + FMAP_GRACE ? cur : missed;
+  if (lateFor) { const m = dTo(lateFor);
+    return Object.assign(out, { k: "late", ap: lateFor, dist: m, head: `Late · not at ${lateFor.client || "the job"} yet`, sub: [`job ${when(lateFor)}`, fmapAway(t, lateFor, m), atShop ? "at the shop" : /driv/i.test(pos.drive || "") ? "driving" : `parked${since}`].filter(Boolean).join(" · ") }); }
   if (atShop) return Object.assign(out, { k: "shop", ap: next, head: "At the shop", sub: next ? [`next: ${next.client || "a job"} at ${fmapT(next.time)}`, fmapEtaOf(t, next) ? fmapAway(t, next) : ""].filter(Boolean).join(" · ") : [leftTxt, mine.length ? "no more jobs today" : ""].filter(Boolean).join(" · ") });
   if (/driv/i.test(pos.drive || "")) { const a = cur || next;
     return Object.assign(out, { k: "drv", ap: a, dist: dTo(a), head: a ? `Driving to ${a.client || "the job"}` : "Driving", sub: [a ? [`job at ${fmapT(a.time)}`, fmapAway(t, a, dTo(a))].filter(Boolean).join(" · ") : "", leftTxt].filter(Boolean).join(" · ") }); }
@@ -35923,7 +35928,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 746;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 747;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
