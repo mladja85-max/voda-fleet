@@ -242,7 +242,7 @@ button { font: inherit; color: inherit; }
 @media (min-width: 1280px) {
   .layout { grid-template-columns: minmax(0, 1fr) 320px; }
   .aside.stick { position: sticky; top: calc(var(--top-h, 74px) + 12px); }   /* only when it fits in the window (stickFit): taller, it scrolls with the page */
-  .how-bottom { display: none; }
+  .panel.how-bottom { display: none; }   /* beside the trucks (Needs attention has it) */
 }
 @media (max-width: 1279px) { .aside { display: none; } }
 
@@ -295,7 +295,7 @@ button { font: inherit; color: inherit; }
 .metric { display: grid; gap: 4px; }
 .metric-line { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .metric-label { font-size: .74rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
-.metric-value { font-weight: 700; font-variant-numeric: tabular-nums; }
+.metric-value { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .metric.due .metric-value { color: var(--due); }
 .metric.soon .metric-value { color: var(--soon); }
 .metric.ok .metric-value { color: var(--ok); }
@@ -8139,7 +8139,7 @@ const openTasks = new Set();  // trucks whose checklist is expanded in the panel
 const unitKey = u => String(u || "").trim().toLowerCase().replace(/\s+/g, " ");
 
 const HOW = [
-  ["Truck oil", "oil interval minus miles driven since the last oil change. Yellow under 500 mi, red at 0."],
+  ["Truck engine oil", "oil interval minus miles driven since the last oil change. Yellow under 500 mi, red at 0."],
   ["CDS trucks", "the CDS runs off the van engine, so each TM hour since the oil change counts as 15 miles."],
   ["Legend GT and Apex 570", "the truckmount has its own engine. Its engine oil and filter is one of the TM services: Legend GT in the 100-hr service, Apex 570 every 200 hrs (Sapphire's manual)."],
   ["TM service", "from the 100 / 400 / 500 / 1000 / 2000-hr charts. Yellow within 20 hrs. A bigger service includes the smaller one's items."],
@@ -8252,7 +8252,7 @@ function showSignIn(message, mode) {
 }
 
 function signOut(message) {
-  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.days = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
+  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); cashForget(); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.days = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
   lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
@@ -8584,7 +8584,7 @@ function updateTile(id) {
   const { r, v } = e;
   const parts = [];
   if (r.empty) parts.push(h("p", { class: "no-reading", text: "Enter the readings to see what's due." }));
-  if (r.oil) parts.push(metric(t.tm === "cds" ? "Truck oil · CDS" : "Truck oil", oilText(r.oil), r.oil.status, r.oil.used / r.oil.interval));
+  if (r.oil) parts.push(metric("Truck engine oil", oilText(r.oil), r.oil.status, r.oil.used / r.oil.interval));
   if (r.service) parts.push(metric("TM service", shortService(r.service), r.service.status, 1 - r.service.left / 100));
   $("met-" + id).replaceChildren(...parts);
   tile.dataset.status = r.empty ? "none" : r.worst;
@@ -8779,7 +8779,7 @@ function updateDrawer(id) {
       ? `${fmt(o.driven)} mi driven + ${fmt(o.tmHrs)} TM hrs × ${fmt(o.factor)} = ${fmt(o.used)} of ${fmt(o.interval)} mi`
       : `${fmt(o.driven)} of ${fmt(o.interval)} mi driven since the change at ${fmt(t.milesAtOil)}`;
     out.push(h("div", { class: "drow " + o.status },
-      h("div", { class: "metric-line" }, h("span", { class: "metric-label", text: t.tm === "cds" ? "Truck oil (miles + TM hrs)" : "Truck oil" }), h("span", { class: "metric-value", text: oilText(o) })),
+      h("div", { class: "metric-line" }, h("span", { class: "metric-label", text: t.tm === "cds" ? "Truck engine oil (miles + TM hrs)" : "Truck engine oil" }), h("span", { class: "metric-value", text: oilText(o) })),
       meter(o.used / o.interval), h("p", { class: "drow-detail", text: detail })));
   }
   if (r.service) {
@@ -22620,45 +22620,90 @@ const REV_PER = { day: "Day", week: "Week", month: "Month", year: "Year", dates:
    a ServiceTitan payment's line is its job on Operations (its # opens the invoice in ServiceTitan). ---- */
 const CASH_API = 121;                                    // the Google script version with Money in
 const CASH_CMP_API = 122;                                // ... and with Money in next to Collected
-let cashDoc = null;                                      // { key: "from|to|jt", items: [[day paid, ¢, dep, job day, inv #, client, job id]], cmp, left, at, stAt, stFrom, t }
-const cashSt = { loading: "", syncing: false, err: "", stErr: "", left: 0, force: false };
+let cashDoc = null;                                      // { key: "from|to|jt", items: [[day paid, ¢, dep, job day, inv #, client, job id]], cmp, left, at, stAt, stFrom, stamp, got, t }
+const cashSt = { loading: {}, syncing: false, err: "", stErr: "", left: 0, force: false, stamp: "" };
+/* The last few periods' answers are kept on this device (up to a day), so Money in shows at once while it's read again;
+   signing out clears them. stamp: made new by the Google script when a payment read brings something new; an answer with
+   an older one is read again, and one with the same isn't (t: when it came; got: when it was last known right). */
+const K_CASH = "voda.cash", CASH_KEPT = 24 * 3600e3, CASH_KEEP = 6, CASH_KEEP_LEN = 700e3, DEVICE_ROOM = 4e6;
+let cashDocs = null;                                     // key → doc, the newest last
+function cashKept() {
+  if (!cashDocs) {
+    cashDocs = {};
+    for (const d of [].concat(store.get(K_CASH) || [])) if (d && d.key && Array.isArray(d.items) && Date.now() - d.got < CASH_KEPT) cashDocs[d.key] = Object.assign(d, { t: 0 });
+  }
+  return cashDocs;
+}
+function cashKeep(doc) {
+  const all = cashKept();
+  delete all[doc.key]; all[doc.key] = doc;
+  Object.keys(all).slice(0, -CASH_KEEP).forEach(k => { delete all[k]; });
+  cashStoreKept();
+}
+/** The newest ones that fit (a year's payments are long), with room left on the device for what matters more (changes
+ *  still to send). */
+function cashStoreKept() {
+  if (!session) return;
+  let room = DEVICE_ROOM;
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k !== K_CASH) room -= (localStorage.getItem(k) || "").length; } } catch (e) { return; }
+  const out = []; let n = 0;
+  for (const d of Object.values(cashKept()).reverse()) { const len = JSON.stringify(d).length; if (n + len > Math.min(CASH_KEEP_LEN, room)) continue; n += len; out.unshift(d); }
+  if (out.length) store.set(K_CASH, out); else store.del(K_CASH);
+}
+function cashForget() { store.del(K_CASH); cashDocs = {}; cashDoc = null; cashSt.stamp = ""; }
+/** The Google script's stamp, as told with an answer or a read (a later one is a bigger one). */
+const cashStampIs = s => { if (typeof s === "string" && s > cashSt.stamp) cashSt.stamp = s; };
+/** What's shown isn't from just now: being read again, or from when (offline, or it couldn't be read). */
+function cashAge(doc) {
+  if (!doc || Date.now() - doc.got < 300e3) return "";
+  return cashSt.loading[doc.key] ? " · updating…" : ` · as of ${revReadText(doc.got)}`;
+}
 const cashCan = () => canSee("revenue") && (!apiLevel || apiLevel >= CASH_API);
 /** The payments from..to, or null while they load (asked for here; read again after 3 minutes). jt: the last day of the
  *  jobs Collected counts (from..jt), to set Money in next to it; null: none (the period hasn't started for Collected). */
 function cashFor(from, to, jt) {
-  const key = `${from}|${to}|${jt || ""}`, fresh = cashDoc && cashDoc.key === key && Date.now() - cashDoc.t < 180000;
-  if (!fresh && cashSt.loading !== key && !offline && retryDue("cash")) cashLoad(from, to, jt);
-  return cashDoc && cashDoc.key === key ? cashDoc : null;
+  const key = `${from}|${to}|${jt || ""}`, doc = cashKept()[key] || null, fresh = doc && Date.now() - doc.t < 180000 && (doc.stamp == null || doc.stamp >= cashSt.stamp);
+  if (doc) cashDoc = doc;
+  if (!fresh && !cashSt.loading[key] && !offline && retryDue("cash")) cashLoad(from, to, jt);
+  return doc;
 }
 async function cashLoad(from, to, jt) {
   const key = `${from}|${to}|${jt || ""}`;
-  cashSt.loading = key;
+  cashSt.loading[key] = true;   // (two periods can load at once: the page's and a tile's)
   try {
     const out = await api("cashRead", Object.assign({ from, to }, jt ? { jf: from, jt } : {}));
     const cmp = out.cmp && typeof out.cmp === "object" && Array.isArray(out.cmp.diff) ? out.cmp : null;
-    cashDoc = { key, items: Array.isArray(out.items) ? out.items : [], dups: Array.isArray(out.dups) ? out.dups : [], cmp, left: Number(out.left) || 0, at: out.at || "", stAt: out.stAt || "", stFrom: out.stFrom || "", t: Date.now() };
+    cashDoc = { key, items: Array.isArray(out.items) ? out.items : [], dups: Array.isArray(out.dups) ? out.dups : [], cmp, left: Number(out.left) || 0, at: out.at || "", stAt: out.stAt || "", stFrom: out.stFrom || "", stamp: typeof out.stamp === "string" ? out.stamp : null, got: Date.now(), t: Date.now() };
+    cashStampIs(out.stamp); if (session) cashKeep(cashDoc);
     cashSt.left = cashDoc.left; cashSt.err = ""; retryOk("cash");
     if ((cashDoc.left || out.stDue) && !cashSt.syncing) cashSync(false);   // Housecall Pro's jobs to read, or ServiceTitan's payments due
   } catch (e) { cashSt.err = retryLater("cash", e, () => { if (view.tab === "revenue") renderRevenue(); else dashRedraw(); }) ? "" : revErrText(e); }
-  finally { if (cashSt.loading === key) cashSt.loading = ""; }
+  finally { delete cashSt.loading[key]; }
   if (view.tab === "revenue") renderRevenue(); else dashRedraw();
 }
 /** Reads payments from Housecall Pro in turns until every job is read (force: the jobs still owing, now: Read again). */
 async function cashSync(force) {
   if (cashSt.syncing || (!force && !retryDue("cashSync"))) return;
   cashSt.syncing = true; cashSt.err = ""; cashPaintStatus();
+  let last = null;
   try {
     for (let n = 0, first = !!force; n < 400; n++, first = false) {
       const out = await api("cashSync", { force: first }, 170000);
       cashSt.left = Number(out.left) || 0; cashPaintStatus();
       if (first || out.stErr) cashSt.stErr = out.stErr ? titanDayErr(Object.assign({ area: "payments" }, out.stErr)) : "";   // ServiceTitan's payments: why not (Housecall Pro's go on)
-      if (out.stRead && cashDoc) { cashDoc.t = 0; if (view.tab === "revenue") renderRevenue(); }   // ServiceTitan's read: shown now, while Housecall Pro's go on
+      last = out;
+      if (out.stRead && cashDoc) { const was = cashSt.stamp; cashStampIs(out.stamp); if (out.stamp == null) cashDoc.t = 0; if ((out.stamp == null || cashSt.stamp !== was) && view.tab === "revenue") renderRevenue(); }   // ServiceTitan's read, something new: shown now, while Housecall Pro's go on
       if (out.done || (!out.read && !first)) break;
     }
     retryOk("cashSync");
   } catch (e) { cashSt.err = retryLater("cashSync", e, () => { if (view.tab === "revenue") cashSync(false); }) ? "" : revErrText(e); }
   finally { cashSt.syncing = false; }
-  if (cashDoc) cashDoc.t = 0;   // read again with what came in
+  if (last && last.stamp != null) {
+    // something new: read again with it (an older stamp); nothing: what's shown is right as of now
+    cashStampIs(last.stamp);
+    for (const d of Object.values(cashKept())) if (d.stamp === cashSt.stamp) { d.got = Date.now(); if (d.t) d.t = d.got; if (last.at > d.at) d.at = last.at; if (last.stAt > d.stAt) d.stAt = last.stAt; }
+    cashStoreKept();
+  } else if (cashDoc) cashDoc.t = 0;
   if (view.tab === "revenue") renderRevenue();
 }
 const cashStatusText = () => (cashSt.syncing ? `Reading payments…${cashSt.left ? ` ${fmt(cashSt.left)} Housecall Pro job${cashSt.left === 1 ? "" : "s"} to go` : ""}` : "");
@@ -22808,7 +22853,7 @@ function cashEl(per, r, today, jt) {
   const to = r.to > today ? today : r.to, doc = cashFor(r.from, to, jt);
   const status = h("p", { class: "lb-sub rev-status" + (cashSt.syncing ? " busy" : ""), id: "cashStatus", role: "status" },
     h("span", { id: "cashSyncing", text: cashStatusText() }),
-    !cashSt.syncing && doc ? `Payments from Housecall Pro${doc.at ? ` · read ${revReadText(doc.at)}` : ""}${doc.stAt ? ` and ServiceTitan (from ${lbDayText(doc.stFrom)}) · read ${revReadText(doc.stAt)}` : ""} · each on the day it came in` : null,
+    !cashSt.syncing && doc ? `Payments from Housecall Pro${doc.at ? ` · read ${revReadText(doc.at)}` : ""}${doc.stAt ? ` and ServiceTitan (from ${lbDayText(doc.stFrom)}) · read ${revReadText(doc.stAt)}` : ""} · each on the day it came in${cashAge(doc)}` : null,
     cashSt.err ? h("span", { class: "dlg-err", text: ` ${cashSt.err}` }) : null,
     cashSt.stErr && isAdmin() ? h("span", { class: "dlg-err", id: "cashStErr", text: ` ServiceTitan's payments couldn't be read (shown as last read): ${cashSt.stErr}` }) : null);
   if (!doc) return [status, h("p", { class: "loading", id: "cashLoading", text: "Loading the payments…" })];
@@ -22873,7 +22918,7 @@ function cashArRow(r, today, jt, id, on, onGo) {
   return h("button", { class: "rev-ar-cash" + (on ? " on" : ""), id, type: "button", "aria-pressed": String(!!on),
       title: on ? "Back to Jobs" : "Money in, day by day: each payment on the day it came in", onclick: go, onkeydown: e => e.stopPropagation() },
     h("span", { class: "l" }, h("small", { text: `Money in · ${revSpanText(r.from, t.to)}` }),
-      h("em", { text: !t.doc ? "Loading…" : t.old ? `${lbMoney(Math.round(t.old / 100))} for jobs from before ${lbDayText(r.from)}` : "each payment on the day it came in" })),
+      h("em", { text: !t.doc ? "Loading…" : (t.old ? `${lbMoney(Math.round(t.old / 100))} for jobs from before ${lbDayText(r.from)}` : "each payment on the day it came in") + cashAge(t.doc) })),
     h("b", { text: t.doc ? lbMoney(Math.round(t.tot / 100)) : "…" }),
     h("span", { class: "go", text: on ? "Showing · tap for Jobs" : "›" }));
 }
@@ -22892,7 +22937,7 @@ function cashTileEl(r, today, jt) {
   const go = () => { revView.mode = "cash"; revSaveView(); renderRevenue(); scrollTo(0, 0); };
   return h("div", { class: "rev-cash-tile", id: "revCashTile", role: "button", tabindex: "0", title: "Money in, day by day", onclick: go, onkeydown: e => { if (e.key === "Enter") go(); } },
     h("small", { text: `Money in · ${revSpanText(r.from, to)}` }), h("b", { text: doc ? lbMoney(Math.round(tot / 100)) : "…" }),
-    h("span", { text: doc ? (old ? `${lbMoney(Math.round(old / 100))} for jobs from before ${lbDayText(r.from)}` : "each payment on the day it came in") : "Loading…" }), h("span", { class: "go", text: "›" }));
+    h("span", { text: doc ? (old ? `${lbMoney(Math.round(old / 100))} for jobs from before ${lbDayText(r.from)}` : "each payment on the day it came in") + cashAge(doc) : "Loading…" }), h("span", { class: "go", text: "›" }));
 }
 /* ---- Office › Total Services Revenue: each service's money, as in the TOTAL SERVICES REVENUE workbook (Carpet cleaning …
    Special discount), from each job's service lines in Housecall Pro, on the job's day. Which column a service name
@@ -35684,7 +35729,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 736;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 738;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
