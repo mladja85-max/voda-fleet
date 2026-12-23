@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 376;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 377;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -367,7 +367,7 @@ function doPost(e) {
         if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
         return json_(gpsStops_(req));
       case "gpsFind":      // Address history: which truck was at an address, when (every truck, every day One Step keeps)
-        if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
+        if (!canSee_(user, TRUCK_STOPS) && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(gpsFind_(req));
       case "gpsStopsSet":
         if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
@@ -497,7 +497,7 @@ function doPost(e) {
         if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return tsApprove_(req, user); }));
       case "hcpOnly":     // a client counted from Housecall Pro only before a day (their ServiceTitan copies left out): the list, or set/clear one (Admins)
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(hcpOnlySet_(req));
       case "titanTimeSkip":   // Timesheets: the people not counted (office staff, supervisors, a placeholder), the same for every Admin
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
@@ -505,11 +505,11 @@ function doPost(e) {
       case "titanDay":    // the ServiceTitan tab (Admins): a day's jobs, straight from ServiceTitan
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanDay_(req));
-      case "finderSearch":   // ServiceTitan › Clients (Admins): clients by name, phone or address, in both systems
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+      case "finderSearch":   // the client search (Admins, and whoever has the whole Calendar): clients by name, phone or address, in both systems
+        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderSearch_(req));
       case "finderClient":   // ServiceTitan › Clients: a client's invoices and estimates, in both systems
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderClient_(req));
       case "finderFiles":    // ServiceTitan › Clients: a client's photos, videos and files, in both systems
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
@@ -545,7 +545,7 @@ function doPost(e) {
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderPiece_(req));
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
       case "calActivity": // Calendar › a job's page › Activity: everything that happened on the job, who and when
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
@@ -563,7 +563,7 @@ function doPost(e) {
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(calSales_(req));
       case "techSaleSet": // Calendar › a job's page: an Admin approves a technician's sale (and its amount), or takes it back
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(techSaleSet_(req, user));
       case "yearBuilt":   // Calendar › a job's page: the year each address was built (as typed, one row per address)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
@@ -5748,12 +5748,16 @@ const TS_ACC = "timesheets";   // the ServiceTitan tab › Timesheets only (ever
 function canBdm_(user) { return !!user && (user.role === "admin" || parseAccess_(user.access).indexOf(BDM_ACC) !== -1); }
 const CAL_ACC = "calendar";
 function canCal_(user) { return !!user && (user.role === "admin" || parseAccess_(user.access).indexOf(CAL_ACC) !== -1); }
+/** The Calendar as an Admin has it (Calendar › Everything in Users): the client search and a client's page, approving
+ *  technicians' sales, a client counted from Housecall Pro only, and the trucks at an address. */
+const CAL_FULL = "calendar-full";
+function canCalFull_(user) { return !!user && (user.role === "admin" || (canCal_(user) && parseAccess_(user.access).indexOf(CAL_FULL) !== -1)); }
 function canSee_(user, section) { return !!user && (user.role === "admin" || parseAccess_(user.access).indexOf(section) !== -1); }
 /** Only "trucks", the leaderboard and checklists that exist. */
 function cleanAccess_(raw) {
   if (!Array.isArray(raw)) return null;
   const lists = supLists_(supSheets_().l).map(function (l) { return l.id; });
-  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || x === BDM_ACC || x === TS_ACC || x === RP_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
+  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || x === BDM_ACC || x === TS_ACC || x === CAL_FULL || x === RP_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
 }
 
 /* ---------------- leaderboard ---------------- */

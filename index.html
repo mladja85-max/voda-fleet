@@ -11431,7 +11431,7 @@ async function titanCalLoad(r, fresh, quiet) {
 /* ---------------- Address history (Trucks): paste an address, see which truck was there, which days and times ----------------
  * Every truck's GPS stops, back as far as One Step keeps them (3 years); the Google script reads them on a timer. */
 const GH_API = 264;                                        // the Google script with Address history
-const ghCan = () => !!session && (isAdmin() || (apiLevel >= STOPS_ACC_API && canSee("truck-stops"))) && (!apiLevel || apiLevel >= GH_API);
+const ghCan = () => !!session && (isAdmin() || (apiLevel >= STOPS_ACC_API && canSee("truck-stops")) || calFull()) && (!apiLevel || apiLevel >= GH_API);
 // how close each visit was (all three searched at once; nothing to pick): at the address, next door or across the street, the block
 const GH_BANDS = [[60, "At the address", "at"], [150, "Next door", "next"], [400, "Nearby", "near"]];
 const ghBand = m => (m < 0 || m <= 60 ? 0 : m <= 150 ? 1 : 2);
@@ -12432,7 +12432,7 @@ function calJobFiles(d, z, V, key) {
           h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length}${whole ? ` · ${[...new Set(fs.map(f => { const v = visitOf(f); return v ? `#${v.num || v.invNum}` : ""; }).filter(Boolean))].join(", ")}` : ""}` })),
           h("div", { class: "ff-grid" + (rOn ? " jp-rgrid" : "") + (pick.size ? " jp-picking" : "") }, fs.map(f => (rOn ? jpEqTile(f, order, pick, eqR(f)) : jpFileTile(f, order, pick))))))),
     ...(() => {   // the bottom: Download and All of their files side by side (no download: All of their files alone)
-      const allBtn = !titanCan() ? null : h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›");
+      const allBtn = !calFull() ? null : h("button", { class: "btn small jp-allfiles", type: "button", id: "jpAllFiles", onclick: () => { calJobClose(); calOpenClient(calJob.ev); titanF.kind = "files"; renderTitan(); } }, "All of their files ›");
       return list.length && all && all.ok && (!apiLevel || apiLevel >= ZIP_API) ? [jpFilesBar(list, pick, d, false, allBtn)] : [allBtn];
     })());
 }
@@ -13226,7 +13226,7 @@ function dryDraw(force) {
       h("p", { class: "meta" }, `${st.files.length} photo${st.files.length === 1 ? "" : "s"} on the job · ${readN} read · ${used.length} with readings${nCopy ? ` · ${nCopy} added twice (counted once)` : ""}`,
         look.length ? h("span", { class: "dry-warn", text: ` · ${look.length} to look at` }) : null,
         failN ? h("span", { class: "dry-warn", text: ` · ${failN} couldn't be read (Read again)` }) : null,
-        isAdmin() && readN ? h("button", { class: "btn small ghost dry-copytext", type: "button", id: "dryCopyText", title: "Every photo's text as Google's OCR read it (no photos): to send when the readings come out wrong",
+        calFull() && readN ? h("button", { class: "btn small ghost dry-copytext", type: "button", id: "dryCopyText", title: "Every photo's text as Google's OCR read it (no photos): to send when the readings come out wrong",
           onclick: () => { const t = st.files.map(f => { const k = jpFileKey(f), x = st.reads[k]; return x == null ? "" : `=== ${f[1] || k} (${f[5] || ""})\n${x}`; }).filter(Boolean).join("\n\n");
             (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast("The text read is copied: paste it in the chat"), () => downloadFile(`dry-log-text-${st.key || "job"}.txt`, t, "text/plain")); } }, "Copy text read") : null),
       st.err ? h("p", { class: "dlg-err", text: st.err }) : null);
@@ -13632,7 +13632,7 @@ function saleHand(l, z, add) {
 }
 function saleFlagEl(l, sd, z) {
   if (!l) return null;
-  const hand = saleByHand(l), addOk = isAdmin() && (!apiLevel || apiLevel >= SALE_ADD_API);
+  const hand = saleByHand(l), addOk = calFull() && (!apiLevel || apiLevel >= SALE_ADD_API);
   if (!l.flag && !hand) {   // nothing said about this line: an Admin can add it as a sale (not a discount or a special)
     if (!saleOpenLine(l) || !addOk) return null;
     return h("div", { class: "jp-sale", "data-item": l.id }, h("button", { type: "button", class: "jp-sale-f jp-sale-add", title: "Add this line as a technician's sale (then approve it as an Add-on or an Up sale)",
@@ -13655,7 +13655,7 @@ function saleFlagEl(l, sd, z) {
     : h("span", { class: `jp-sale-f ${cls}` }, ...words);
   if (l.flag !== "sale" && l.flag !== "check" && !hand) return h("div", { class: "jp-sale", "data-item": l.id }, tag);
   const k = l.kept, money = c => lbCash((c || 0) / 100);
-  if (!isAdmin()) return h("div", { class: "jp-sale", "data-item": l.id }, tag,
+  if (!calFull()) return h("div", { class: "jp-sale", "data-item": l.id }, tag,
     h("span", { class: "jp-sale-st meta", text: k && k.ok ? `Approved as ${k.type === "up" ? "an up sale" : "an add-on"}: ${money(k.cents)}${k.by ? ` · ${k.by}` : ""}` : "Not approved yet" }));
   const busy = calJob.saleSaving.has(`${z.job}|${l.id}`);
   const amt = h("input", { class: "jp-sale-amt", type: "number", min: "0", step: "0.01", inputmode: "decimal", "aria-label": "The sale's amount", value: ((k ? k.cents : l.cents) / 100).toFixed(2) });
@@ -13986,7 +13986,7 @@ function calJobDraw() {
     const ybOn = ybShowFor(d.bu || ev[15], [d.type, ev[7]], d.summary, ev[16], d.lines, d.options);   // (Cleaning: none, unless it speaks of insulation, abatement…)
     const ybEl = ybOn.on ? jpYearEl(addr, ybCommercial(d.type, ev[15], ev[7], ev[24]), [d.type, ev[15], ev[7], ev[24], ev[17], d.client || ev[6]], ybOn.note) : null;
     const cust = h("section", { class: "jp-card", id: "jpCust" }, h("div", { class: "jp-cust-h" }, h("h3", { class: "jp-h" }, calIco("u"), "Customer"), ybEl ? ybEl.chip : null),
-      (d.custId || ev[3]) && titanCan() ? h("a", { class: "jp-name", href: "#", id: "jpClient", title: "Open the client in the Hub", onclick: e => { e.preventDefault(); calJobClose(); calOpenClient(ev); }, text: d.client || ev[6] || "–" }) : h("b", { text: d.client || "–" }),
+      (d.custId || ev[3]) && calFull() ? h("a", { class: "jp-name", href: "#", id: "jpClient", title: "Open the client in the Hub", onclick: e => { e.preventDefault(); calJobClose(); calOpenClient(ev); }, text: d.client || ev[6] || "–" }) : h("b", { text: d.client || "–" }),
       addr ? h("a", { class: "jp-line", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`, target: "_blank", rel: "noopener noreferrer", text: addr }) : null,
       tel ? h("div", { class: "jp-line jp-tel" }, h("span", { text: titanPhone(tel) || tel }), callBtn({ sys: d.sys || ev[0], phone: tel, cust: d.custId || ev[3], name: d.client || ev[6] }), textsBtn({ sys: d.sys || ev[0], phone: tel, cust: d.custId || ev[3], name: d.client || ev[6], job: (z && z.sys === "st" && z.job) || d.job || ev[2] })) : null,
       d.email ? h("a", { class: "jp-line", href: `mailto:${d.email}`, text: d.email }) : null,
@@ -14161,6 +14161,10 @@ function calJobDraw() {
 /** A mouse over a visit (a computer): Housecall Pro's card beside it — its #, day and time, what it is, the amount, the
  *  client (where, their phone), notes, who's on it, its tags. Click: the full card. */
 let calHovT = 0, calHovOff = 0;
+/** The Calendar as an Admin has it: Admins, and whoever has Calendar › Everything (Settings › Users): the client search
+ *  (All clients ›) and a client's page, technicians' sales, the trucks at an address. */
+const CAL_FULL_API = 377;
+const calFull = () => titanCan() || (calCan() && userAccess().includes("calendar-full") && (!apiLevel || apiLevel >= CAL_FULL_API));
 const calCanHover = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 function calHoverOff(now) {
   clearTimeout(calHovT); clearTimeout(calHovOff);
@@ -14189,7 +14193,7 @@ function calHoverOn(d, ev, el) {
       what ? row("c", h("span", { text: what })) : null,
       ev[14] ? h("div", { class: "ch-row" }, h("span", { class: "ch-usd", text: "$" }), h("div", { class: "ch-v", text: lbCash(ev[14] / 100).replace(/^\$/, "") })) : null,
       !nj && (ev[6] || ev[11]) ? h("div", { class: "ch-row" }, calIco("u"), h("div", { class: "ch-v" },
-        ev[3] && titanCan() ? h("a", { class: "ch-link", href: "#", title: "Open the client in the Hub", text: ev[6] || "–", onclick: e => { e.preventDefault(); calHoverOff(true); calOpenClient(ev); } }) : h("span", { text: ev[6] || "–" }),
+        ev[3] && calFull() ? h("a", { class: "ch-link", href: "#", title: "Open the client in the Hub", text: ev[6] || "–", onclick: e => { e.preventDefault(); calHoverOff(true); calOpenClient(ev); } }) : h("span", { text: ev[6] || "–" }),
         ev[20] || ev[11] ? h("a", { class: "ch-addr", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev[20] || ev[11])}`, target: "_blank", rel: "noopener noreferrer", title: "Open in Google Maps", text: ev[20] || ev[11] }) : null,
         ev[18] ? h("small", { text: titanPhone(ev[18]) || ev[18] }) : null,
         (f => f ? h("small", { class: `ch-yb ${f.cls}`, id: "calHovYb", text: `${f.cls === "ok" ? "✓" : "⚠"} ${f.text}${f.y ? ` · built ${f.y}` : ""}` }) : null)(calYb(ev))),
@@ -14248,7 +14252,7 @@ async function jpHcpOnlySet(cust, until) {
 /** Count from Housecall Pro only before today (a client whose Housecall Pro history the import copied into ServiceTitan):
  *  set on the client's page (a client in both systems); a job page shows it only once it's on (with Undo). */
 function jpHcpOnlyEl(cust, onlyOn) {
-  if (!titanCan() || (apiLevel && apiLevel < HCP_ONLY_API)) return null;
+  if (!calFull() || (apiLevel && apiLevel < HCP_ONLY_API)) return null;
   if (!calJob.hcpOnly) { setTimeout(() => jpHcpOnlyLoad(), 0); return null; }
   const until = calJob.hcpOnly[String(cust)], busy = !!calJob.hcpOnlyBusy;
   if (onlyOn && !until) return null;
@@ -14273,11 +14277,11 @@ function calQMatch(q) {
 function calSearchEl(sq, n) {
   const input = h("input", { type: "search", id: "calQ", class: "cal-q", value: titanCal.q || "", placeholder: "Search name, address, phone, job #…", "aria-label": "Search the calendar", autocomplete: "off",
     oninput: e => { titanCal.q = e.target.value; clearTimeout(titanCal.qTimer); titanCal.qTimer = setTimeout(calQRedraw, 150); },   // (kept at once: a refresh in between draws what's typed)
-    onkeydown: e => { if (e.key === "Escape") { e.preventDefault(); titanCal.q = ""; calQRedraw(); } else if (e.key === "Enter" && e.target.value.trim() && titanCan()) calQAll(e.target.value); } });
+    onkeydown: e => { if (e.key === "Escape") { e.preventDefault(); titanCal.q = ""; calQRedraw(); } else if (e.key === "Enter" && e.target.value.trim() && calFull()) calQAll(e.target.value); } });
   return h("span", { class: "cal-qwrap" + (sq ? " on" : "") }, h("i", { class: "cal-qi", "aria-hidden": "true", text: "⌕" }), input,
     sq ? h("span", { class: "cal-qn", id: "calQN", text: n ? `${n} here` : "none here" }) : null,
     sq ? h("button", { class: "cal-qx", type: "button", id: "calQX", "aria-label": "Clear the search", onclick: () => { titanCal.q = ""; calQRedraw(); } }, "✕") : null,
-    sq && titanCan() ? h("button", { class: "linkish cal-qall", type: "button", id: "calQAll", title: "Search every client in Housecall Pro and ServiceTitan (ServiceTitan › Clients)", onclick: () => calQAll(sq) }, "All clients ›") : null);
+    sq && calFull() ? h("button", { class: "linkish cal-qall", type: "button", id: "calQAll", title: "Search every client in Housecall Pro and ServiceTitan (ServiceTitan › Clients)", onclick: () => calQAll(sq) }, "All clients ›") : null);
 }
 function calQRedraw() { clearTimeout(titanCal.qTimer); renderTitan(); }
 /** The Calendar drawn again (its own refresh, the app's, a search): the box being typed in keeps the cursor where it was. */
@@ -14330,7 +14334,7 @@ function calPop(d, ev) {
       ev[12] || ev[14] ? h("p", { class: "meta", text: [ev[12] ? `${ev[10] === "e" ? "Estimate" : ev[0] === "hc" ? "Invoice" : "Job"} #${ev[12]}` : "", ev[14] ? calMoney(ev[14]) : "", ev[10] === "p" ? "part of a project" : "", ev[15] || ""].filter(Boolean).join(" · ") }) : null,
       ev[25] === "h" ? h("p", null, h("span", { class: "ch-hold", id: "calPopHold", text: "On hold" })) : null,
       h("div", { class: "cal-cbtns" }, ev[10] !== "n" ? h("button", { class: "btn small primary", type: "button", id: "calOpenJob", onclick: () => { close(); calJobOpen(ev); } }, ev[10] === "e" ? "Open the estimate" : "Open the job") : null,
-        ev[3] && titanCan() ? h("button", { class: "btn small", type: "button", id: "calOpenClient", onclick: openClient }, "Open the client") : null, crm))));
+        ev[3] && calFull() ? h("button", { class: "btn small", type: "button", id: "calOpenClient", onclick: openClient }, "Open the client") : null, crm))));
 }
 /** A visit tapped: picked (Bulk actions on), else what it is. */
 function calTap(d, ev) {
@@ -14622,7 +14626,7 @@ function renderTitan() {
   const box = $("titanView");
   if (!box || !titanOn() || !session) return;
   box.setAttribute("aria-label", view.tab === "calendar" ? "Calendar" : "ServiceTitan (preview)");
-  if (view.tab === "calendar") return titanCal.find && (!apiLevel || apiLevel >= FIND_API) ? renderTitanFind(box, true) : calDraw(box);
+  if (view.tab === "calendar") return titanCal.find && calFull() && (!apiLevel || apiLevel >= FIND_API) ? renderTitanFind(box, true) : calDraw(box);
   if (titanSubOn() === "find") return renderTitanFind(box);
   if (titanSubOn() === "prod") return renderTitanProd(box);
   if (titanSubOn() === "est") return renderTitanEst(box);
@@ -17954,7 +17958,7 @@ const userAccess = () => (session && Array.isArray(session.access) ? session.acc
 const canSee = sec => isAdmin() || userAccess().includes(sec);
 const visLists = s => ((s && s.lists) || []).filter(l => canSee(l.id));
 // what someone may see that isn't a checklist (the rest are checklists)
-const NOT_LISTS = ["trucks", "office", "office-edit", "attendance", "revenue", "repairs", "marketing", "contractors", "estimates", "estimates-all", "payroll", "pricecheck", "kpi", "calendar", "bdm", "referral-partners"];
+const NOT_LISTS = ["trucks", "office", "office-edit", "attendance", "revenue", "repairs", "marketing", "contractors", "estimates", "estimates-all", "payroll", "pricecheck", "kpi", "calendar", "calendar-full", "bdm", "referral-partners"];
 function allowedTabs() {
   const out = [];
   if (fmapCan()) out.push("map");   // Warehouse › Map: whoever sees Trucks
@@ -19069,6 +19073,7 @@ function accessItems() {
     apiLevel >= CP_API ? [["contractors", "Contractor Payroll", "more"]] : [],
     apiLevel >= KPI_API ? [["kpi", "KPI", "more"]] : [],
     apiLevel >= CAL_ACC_API ? [["calendar", "Calendar", "more"]] : [],
+    apiLevel >= CAL_FULL_API ? [["calendar-full", "Calendar (everything)", "more"]] : [],
     apiLevel >= BDM_API ? [["bdm", "BDM (leads)", "more"]] : [],
     apiLevel >= TS_ACC_API ? [["timesheets", "Timesheets (ServiceTitan)", "more"]] : [],
     apiLevel >= RP_ACC_API ? [["referral-partners", "Referral Partners (to see)", "of"]] : []);
@@ -19103,6 +19108,7 @@ function accessSummary(u) {
     if (!a.includes(id)) return;
     if (id === "estimates" && a.includes("estimates-all")) return;
     if (id === "office" && a.includes("office-edit")) return;
+    if (id === "calendar" && a.includes("calendar-full")) return;
     out.push(id === "estimates" ? "Estimates (own)" : name);
   });
   if (a.includes("pricecheck")) out.push("Price changes");
@@ -19127,10 +19133,14 @@ function accessEditor(access, set, off, prefix) {
   const office = has("office") ? lvl("office", "Office", [["", "None"], ["office", "Today only"]].concat(has("office-edit") ? [["office-edit", "Any day"]] : []),
     a.includes("office-edit") ? "office-edit" : a.includes("office") ? "office" : "",
     v => set(order(without(["office", "office-edit"]).concat(v === "office-edit" ? ["office", "office-edit"] : v ? ["office"] : [])), v === "office-edit" ? "Office (any day)" : "Office", !!v)) : null;
+  // the Calendar: to see it, or everything an Admin can do on it
+  const cal = has("calendar-full") ? lvl("calendar", "Calendar", [["", "None"], ["calendar", "To see"], ["calendar-full", "Everything, as an Admin"]],
+    a.includes("calendar-full") ? "calendar-full" : a.includes("calendar") ? "calendar" : "",
+    v => set(order(without(["calendar", "calendar-full"]).concat(v === "calendar-full" ? ["calendar", "calendar-full"] : v ? ["calendar"] : [])), v === "calendar-full" ? "Calendar (everything)" : "Calendar", !!v)) : null;
   return [sec("Estimates and Office", [est, office].concat(items.filter(x => x[2] === "of" && x[0] !== "office" && x[0] !== "office-edit").map(sw))),   // (Referral Partners: a switch)
     sec("Leaderboard", items.filter(x => x[2] === "lb").map(sw)),
     sec("Warehouse", items.filter(x => x[2] === "wh").map(sw)),
-    sec("More", items.filter(x => x[2] === "more").map(sw))];
+    sec("More", [cal].concat(items.filter(x => x[2] === "more" && !(cal && /^calendar/.test(x[0]))).map(sw)))];
 }
 
 /* ---------- leaderboard ---------- */
@@ -35832,7 +35842,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 742;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 743;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
