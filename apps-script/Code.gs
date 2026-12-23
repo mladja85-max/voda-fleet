@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 378;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 379;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7231,7 +7231,7 @@ function finderInvoice_(req) {
   const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "";
   const id = String(req.id || "");
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "finv2_" + sys + "_" + id;
+  const cache = CacheService.getScriptCache(), ck = "finv3_" + sys + "_" + id;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   if (!req.keepPre) PRE_ = {};   // (a job's page asked for its reads already: kept)
   const tz = Session.getScriptTimeZone(), out = sys === "hc" ? finderHcInvoice_(id, tz) : finderStInvoice_(id, tz);
@@ -7428,18 +7428,32 @@ function finderStProject_(cur, tz) {
     const ts = titanAll_("/payroll/v2/tenant/{tenant}/jobs/" + id + "/timesheets", { pageSize: 100 }, k, 1);
     return { j: j, appts: appts, invs: invs, ts: ts.error ? [] : ts.list.filter(function (t) { return t && t.active !== false; }) };
   });
-  // who was on each visit (when there are no timesheets)
+  // who's assigned to each visit
   const asg = {}, asgA = {}, ids = Object.keys(apptOf);   // (by job, and by appointment)
   if (ids.length) { const r = titanBatch_("/dispatch/v2/tenant/{tenant}/appointment-assignments", "appointmentIds", ids, k);
     if (!r.error) r.list.forEach(function (a) { const aid = String(a && a.appointmentId), j = apptOf[aid], n = String((a && a.technicianName) || "").trim(); if (j && n && a.active !== false) { const m = asgA[aid] || (asgA[aid] = []); if (m.indexOf(n) < 0) m.push(n); } if (j && n) { const l = asg[j] || (asg[j] = []); if (l.indexOf(n) < 0) l.push(n); } }); }
+  // everyone on a visit, as the Calendar shows it: who's assigned, and whoever has time on it. [name, minutes (none yet:
+  // null), d done / w working / o on the way / a assigned]. (Only the ones with time were listed: on a job under way, a
+  // tech who hadn't started his wasn't there.)
+  const crew = function (ts, assigned) {
+    const by = {}, order = [], key = function (n) { return String(n).replace(/\s+/g, " ").trim().toLowerCase(); };
+    const at = function (n) { const q = key(n); if (!by[q]) { by[q] = [String(n), null, "a"]; order.push(q); } return by[q]; };
+    ts.slice().sort(function (a, b) { return String(a.dispatchedOn || a.arrivedOn || "").localeCompare(String(b.dispatchedOn || b.arrivedOn || "")); }).forEach(function (t) {
+      const n = people[String(t.technicianId || "")] || "";
+      if (!n) return;
+      const c = at(n);
+      c[1] = (c[1] || 0) + findMins_(t.arrivedOn, t.doneOn); c[2] = t.doneOn ? "d" : t.arrivedOn ? "w" : t.dispatchedOn ? "o" : c[2];
+    });
+    assigned.forEach(at);
+    return order.map(function (q) { return by[q]; });
+  };
   const visits = [];
   per.forEach(function (x) {
     const j = x.j, id = String(j.id), live = x.appts.filter(function (a) { return !/cancel/i.test(String(a.status || "")); }), a0 = live[0] || x.appts[0] || {};
     const days = live.map(function (a) { return findDay_(a.start, tz); }).filter(function (d, i, all) { return d && all.indexOf(d) === i; });
     const first = function (f) { return x.ts.map(function (t) { return t[f]; }).filter(Boolean).sort()[0] || ""; };
     const last = x.ts.map(function (t) { return t.doneOn; }).filter(Boolean).sort().pop() || "";
-    const on = {}; x.ts.forEach(function (t) { const n = people[String(t.technicianId || "")] || ""; if (n) on[n] = (on[n] || 0) + findMins_(t.arrivedOn, t.doneOn); });
-    const techs = Object.keys(on).length ? Object.keys(on).map(function (n) { return [n, on[n]]; }) : (asg[id] || []).map(function (n) { return [n, null]; });
+    const techs = crew(x.ts, live.length ? live.reduce(function (l, a) { return l.concat(asgA[String(a.id)] || []); }, []) : asg[id] || []);
     const inv = x.invs[0] || null, lines = [];
     x.invs.forEach(function (v) { Array.prototype.push.apply(lines, findStLines_(v, tz)); });
     const cents = x.invs.reduce(function (s, v) { return s + Math.round((Number(v.total) || 0) * 100); }, 0), due = x.invs.reduce(function (s, v) { return s + Math.max(0, Math.round((Number(v.balance) || 0) * 100)); }, 0);
@@ -7458,15 +7472,14 @@ function finderStProject_(cur, tz) {
       byDay[byDay[d] ? d : at[at.length - 1]].ts.push(t);
     });
     at.forEach(function (d, i) {
-      const g = byDay[d], a1 = g.ap[0], end = i === at.length - 1, who = {}, names = [];
+      const g = byDay[d], a1 = g.ap[0], end = i === at.length - 1, names = [];
       const f1 = function (f) { return g.ts.map(function (t) { return t[f]; }).filter(Boolean).sort()[0] || ""; }, l1 = g.ts.map(function (t) { return t.doneOn; }).filter(Boolean).sort().pop() || "";
-      g.ts.forEach(function (t) { const n = people[String(t.technicianId || "")] || ""; if (n) who[n] = (who[n] || 0) + findMins_(t.arrivedOn, t.doneOn); });
       g.ap.forEach(function (a) { (asgA[String(a.id)] || []).forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); }); });
       const sts = g.ap.map(function (a) { return String(a.status || ""); }), open = sts.filter(function (t) { return !/done|complete/i.test(t); })[0];
       visits.push(Object.assign({}, one, { day: d, days: [d], part: i + 1, parts: at.length, aps: g.ap.map(function (a) { return String(a.id); }),
         st: end ? one.st : open || "Completed", win: findTime_(a1.start, tz) + (a1.end ? " – " + findTime_(a1.end, tz) : ""),
         omw: findTime_(f1("dispatchedOn"), tz), arr: findTime_(f1("arrivedOn"), tz), done: findTime_(l1, tz), on: findMins_(f1("arrivedOn"), l1),
-        techs: Object.keys(who).length ? Object.keys(who).map(function (n) { return [n, who[n]]; }) : names.map(function (n) { return [n, null]; }) },
+        techs: crew(g.ts, names) },
         end ? {} : { inv: "", cents: 0, due: 0, lines: [], cur: false }));
     });
   });
@@ -7773,7 +7786,7 @@ function calJob_(req) {
   // est: the estimate(s) to show (by id), when it isn't on the job (an estimate made at the address, sold, the job made from it)
   const estIds = sys === "st" && kind === "e" ? String(req.est || "").split(",").filter(function (x) { return /^\d{1,15}$/.test(x); }).slice(0, 5) : [];
   const loc = !!req.loc && estIds.length > 0;   // an estimate with no job at all (made at the address): the estimate by itself
-  const cache = CacheService.getScriptCache(), ck = "cjob7_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "");
+  const cache = CacheService.getScriptCache(), ck = "cjob8_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "");
   if (!req.fresh) { const c = pickCacheGet_(cache, ck); if (c && c.ok) return c; }   // (a big job's page is over 100 KB: zipped, in parts)
   const tz = Session.getScriptTimeZone();
   let out;
