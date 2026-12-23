@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 375;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 376;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -541,6 +541,9 @@ function doPost(e) {
       case "finderZip":      // a job's photos & files: the ones picked, in a zip to download
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderZip_(req));
+      case "finderPiece":    // a big file (a video), a piece at a time
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(finderPiece_(req));
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
@@ -9349,6 +9352,52 @@ function finderZip_(req) {
   if (req.each) return { ok: true, n: blobs.length, files: blobs.map(function (b) { return [b.getName(), b.getContentType ? b.getContentType() : "", Utilities.base64Encode(b.getBytes())]; }), done: done, left: left, skipped: skipped };
   const zip = Utilities.zip(blobs, "files.zip");
   return { ok: true, n: blobs.length, data: Utilities.base64Encode(zip.getBytes()), done: done, left: left, skipped: skipped };
+}
+/** A file of any size, PIECE_MAX at a time (a phone's video is often over the 30 MB above, and Google reads 50 MB at once
+ *  at most): { sys, id, name, url, off } → { ok, off, size (the whole file's), mime, data (base64) }. The app asks for
+ *  the pieces and puts them together. ServiceTitan's link to the file is kept 4 minutes, for the next pieces. */
+const PIECE_MAX = 10 * 1024 * 1024;
+function finderPiece_(req) {
+  const off = Math.max(0, Math.floor(Number(req.off) || 0)), hc = req.sys === "hc", id = String(req.id || "");
+  if (hc ? !(/^https:\/\/[^\s]+$/.test(String(req.url || "")) && !/(^https:\/\/[^/]*google)/i.test(String(req.url))) : !/^\d{1,15}$/.test(id)) return { ok: false, error: "bad_request" };
+  let C = null;
+  try { C = CacheService.getScriptCache(); } catch (e) { C = null; }
+  const ck = "ffl_" + id;
+  for (let tries = 0; tries < 2; tries++) {
+    let url = hc ? String(req.url) : "", kept = false;
+    if (!hc) {
+      if (C && !tries) { url = C.get(ck) || ""; kept = !!url; }
+      if (!url) {
+        const f = finderFile_({ id: id, name: String(req.name || "") });
+        if (!f.ok) return f;
+        if (f.big) return { ok: false, error: "too_big" };
+        if (!f.url) {   // no link: its bytes, sent as they are
+          const all = Utilities.base64Decode(f.data);
+          return { ok: true, off: off, size: all.length, mime: f.mime, data: Utilities.base64Encode(all.slice(off, off + PIECE_MAX)) };
+        }
+        url = f.url;
+        if (C) { try { C.put(ck, url, 240); } catch (e) { /* asked for each piece */ } }
+      }
+    }
+    let r = null;
+    try { r = UrlFetchApp.fetch(url, { method: "get", muteHttpExceptions: true, followRedirects: true, headers: { Range: "bytes=" + off + "-" + (off + PIECE_MAX - 1) } }); }
+    catch (e) { return { ok: false, error: /exceed|too large|limit/i.test(String(e && e.message || e)) ? "too_big" : "st_unreachable" }; }
+    const code = r.getResponseCode();
+    if (kept && (code === 401 || code === 403 || code === 404)) { try { C.remove(ck); } catch (e) { /* asked again anyway */ } continue; }   // the link ran out: a new one
+    if (code !== 206 && code !== 200) return { ok: false, error: "st_unreachable", status: code };
+    const hd = (r.getAllHeaders ? r.getAllHeaders() : r.getHeaders()) || {}, cr = Object.keys(hd).filter(function (h) { return h.toLowerCase() === "content-range"; }).map(function (h) { return String(hd[h]); })[0] || "";
+    const b = r.getBlob();
+    let bytes = b.getBytes(), size = 0;
+    if (code === 206) {
+      const m = /bytes\s+(\d+)-\d+\/(\d+)/i.exec(cr);
+      if (!m || Number(m[1]) !== off) return { ok: false, error: "st_bad_answer" };
+      size = Number(m[2]);
+    } else { size = bytes.length; bytes = bytes.slice(off, off + PIECE_MAX); }   // (all of it came: the piece asked for)
+    let mime = String(b.getContentType() || "").split(";")[0];
+    if (!mime || /octet-stream/.test(mime)) { const ext = (/\.([a-z0-9]+)$/i.exec(String(req.name || "")) || ["", ""])[1].toLowerCase(); mime = fileKind_(String(req.name || ""), "") === "vid" ? (ext === "mov" ? "video/quicktime" : "video/" + (ext || "mp4")) : "application/octet-stream"; }
+    return { ok: true, off: off, size: size, mime: mime, data: Utilities.base64Encode(bytes) };
+  }
+  return { ok: false, error: "st_unreachable" };
 }
 /** The same, a few files at a time and all of them read at once (UrlFetchApp.fetchAll): ServiceTitan's file links side by
  *  side, then every file's bytes side by side (the app sends several of these together). Each file by itself, no zip;

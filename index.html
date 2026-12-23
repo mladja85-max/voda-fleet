@@ -7644,7 +7644,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -12468,14 +12468,51 @@ let jpDlChain = Promise.resolve();
 /** One file saved (one after another, a moment apart: the browser keeps them all). */
 function jpDlSave(name, mime, data) {
   const go = async () => {
-    let blob;
-    try { blob = await (await fetch(`data:${mime || "application/octet-stream"};base64,${data}`)).blob(); }
+    let blob = data instanceof Blob ? data : null;
+    if (!blob) try { blob = await (await fetch(`data:${mime || "application/octet-stream"};base64,${data}`)).blob(); }
     catch (e) { const b = atob(data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); blob = a; }
     downloadFile(name, blob, mime || "application/octet-stream");
     await new Promise(res => setTimeout(res, 120));
   };
   return (jpDlChain = jpDlChain.then(go, go));
 }
+/** One big file (a video), a piece at a time, 3 at once, then put together and saved. → "" (saved), "stop", or why not.
+ *  say(bytes so far, bytes in all): how far it is. */
+const PIECE_API = 376, PIECE_PAR = 3, PIECE_FILE_MAX = 1.5e9;
+async function jpPieces(f, say, stopped) {
+  const name = String(f[2] || "file").split("/").pop().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_") || "file";
+  const ask = async off => {
+    for (let t = 0; ; t++) {
+      if (stopped()) throw { error: "stop" };
+      try {
+        const r = await api("finderPiece", { sys: f[0], id: f[0] === "st" ? f[1] : "", name: f[2], url: f[0] === "hc" ? f[4] : "", off }, 200000);
+        const b = await (await fetch(`data:application/octet-stream;base64,${r.data || ""}`)).blob();
+        if (!b.size && r.size > off) throw { error: "read" };
+        return { b, size: Number(r.size) || 0, mime: r.mime || "" };
+      } catch (e) {
+        const c = (e && e.error) || "";
+        if (t >= 2 || ["stop", "too_big", "bad_request", "bad_code", "signed_out", "not_allowed", "st_no_keys", "st_forbidden", "st_not_found"].includes(c)) throw e;
+        await new Promise(res => setTimeout(res, 700 * (t + 1)));
+      }
+    }
+  };
+  try {
+    const first = await ask(0), size = first.size, step = first.b.size;
+    if (size > PIECE_FILE_MAX) return "too_big";
+    const parts = [first.b]; let got = step; say(got, size);
+    const offs = []; for (let o = step; o < size; o += step) offs.push(o);
+    await Promise.all(Array.from({ length: Math.min(PIECE_PAR, offs.length) }, async () => {
+      while (offs.length) { const o = offs.shift(); const x = await ask(o); parts[o / step] = x.b; got += x.b.size; say(got, size); }
+    }));
+    const whole = new Blob(parts, { type: first.mime || "application/octet-stream" });
+    if (whole.size !== size) return "read";
+    if (stopped()) return "stop";
+    await jpDlSave(name, whole.type, whole);
+    return "";
+  } catch (e) { return (e && e.error) || "read"; }
+}
+/** What couldn't be downloaded, at the end. */
+const jpDlMiss = dl => (!dl.skipped ? "" : ` · ${dl.skipped} couldn't be (${dl.big === dl.skipped ? "too big" : dl.big ? "too big or not read" : "not read"}: open ${dl.skipped === 1 ? "it" : "them"} in ServiceTitan)`);
 /** The job page's Download button(s) while it goes: its count (not the whole page drawn again for each file). */
 function jpDlButtons(dl) {
   if (!$("jobPg") || calJob.key !== dl.key) return;
@@ -12488,9 +12525,9 @@ function jpDlDraw() {
   if (!show.length) { if (box) box.remove(); return; }
   if (!box) { box = h("div", { id: "jpDlBox", class: "jp-dlbox", role: "status", "aria-live": "polite" }); document.body.append(box); }
   box.replaceChildren(...show.map(dl => {
-    const pct = dl.total ? Math.round(((dl.got + dl.skipped) / dl.total) * 100) : 0;
-    const word = dl.done ? (dl.err ? `Stopped · ${dl.got} of ${dl.total} downloaded${dl.err === "stop" ? "" : ` · ${dl.err}`}` : `✓ ${dl.got} downloaded${dl.skipped ? ` · ${dl.skipped} couldn't be (too big or not read: open them in ServiceTitan)` : ""}`)
-      : `${jpDlWord(dl)}${dl.skipped ? ` · ${dl.skipped} skipped` : ""}`;
+    const pct = dl.total ? Math.round(((dl.got + dl.skipped + (dl.part || 0)) / dl.total) * 100) : 0;
+    const word = dl.done ? (dl.err ? `Stopped · ${dl.got} of ${dl.total} downloaded${dl.err === "stop" ? "" : ` · ${dl.err}`}` : `${dl.got ? "✓ " : ""}${dl.got} downloaded${jpDlMiss(dl)}`)
+      : `${jpDlWord(dl)}${dl.now ? ` · ${dl.now}` : ""}${dl.skipped ? ` · ${dl.skipped} couldn't be` : ""}`;
     return h("div", { class: "jp-dl" + (dl.done ? " done" : "") },
       h("div", { class: "jp-dl-top" }, h("b", { text: dl.title }),
         dl.done ? null : h("button", { type: "button", class: "jp-dl-x", title: "Stop this download", "aria-label": "Stop this download", onclick: () => { dl.stop = true; dl.err = "stop"; jpDlDraw(); } }, "✕")),
@@ -12504,10 +12541,12 @@ async function jpFilesFast(files, d) {
   const key = calJob.key;
   if (!files.length || jpDlOf(key)) return;
   const num = (d && (d.jobNum || d.num)) || "";
-  const dl = { key, title: `${(d && d.client) || "Files"}${num ? ` · #${num}` : ""}`, total: files.length, got: 0, skipped: 0, stop: false, done: false, err: "", doneAt: 0 };
+  const dl = { key, title: `${(d && d.client) || "Files"}${num ? ` · #${num}` : ""}`, total: files.length, got: 0, skipped: 0, big: 0, part: 0, now: "", stop: false, done: false, err: "", doneAt: 0 };
   jpDls.push(dl);
   const queue = [];
-  const all = files.map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]);
+  // videos: one after another, each in pieces (any size); the rest: a few to an ask
+  const pieces = !apiLevel || apiLevel >= PIECE_API, vids = pieces ? files.filter(f => f[3] === "vid") : [];
+  const all = files.filter(f => !vids.includes(f)).map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]);
   for (let i = 0; i < all.length; i += DL_CHUNK) queue.push(all.slice(i, i + DL_CHUNK));
   jpDlDraw(); if ($("jobPg") && calJob.key === key) calJobDraw();
   let fails = 0;
@@ -12521,16 +12560,32 @@ async function jpFilesFast(files, d) {
         if (++fails > 4) { dl.stop = true; dl.err = titanErr(e || {}); break; }
         queue.push(part); continue;   // once more, later
       }
-      dl.skipped += (r.skipped || []).length;
+      for (const [i, why] of r.skipped || []) {
+        if (pieces && why === "too_big" && part[i]) { vids.push([part[i][0], part[i][1], part[i][2], "file", part[i][3]]); continue; }   // too big for this way: in pieces
+        dl.skipped++; if (why === "too_big") dl.big++;
+      }
       for (const [name, mime, data] of r.files || []) { if (dl.stop) break; await jpDlSave(name, mime, data); dl.got++; jpDlDraw(); jpDlButtons(dl); }
       const left = (r.left || []).map(i => part[i]).filter(Boolean);
       if (left.length) { if (r.n) queue.unshift(left); else dl.skipped += left.length; }
       jpDlDraw(); jpDlButtons(dl);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(DL_PAR, queue.length) }, worker));
+  const big = async () => {
+    while (vids.length && !dl.stop) {
+      const f = vids.shift(), mb = n => Math.max(1, Math.round(n / 1048576));
+      const why = await jpPieces(f, (got, size) => { dl.part = size ? Math.min(0.99, got / size) : 0; dl.now = size > 15e6 ? `${f[3] === "vid" ? "a video" : "a big file"}: ${mb(got)} of ${mb(size)} MB` : ""; jpDlDraw(); }, () => dl.stop);
+      dl.part = 0; dl.now = "";
+      if (why === "stop") break;
+      if (!why) dl.got++;
+      else if (["bad_code", "signed_out", "not_allowed", "st_no_keys"].includes(why)) { dl.stop = true; dl.err = titanErr({ error: why }); }
+      else { dl.skipped++; if (why === "too_big") dl.big++; }
+      jpDlDraw(); jpDlButtons(dl);
+    }
+  };
+  await Promise.all([big()].concat(Array.from({ length: Math.min(DL_PAR, queue.length) }, worker)));
+  await big();   // (ones found too big meanwhile)
   dl.done = true; dl.doneAt = Date.now();
-  if (!dl.err) toast(`${dl.got} file${dl.got === 1 ? "" : "s"} downloaded${dl.skipped ? ` · ${dl.skipped} couldn't be (too big or not read: open them in ServiceTitan)` : ""}`);
+  if (!dl.err) toast(`${dl.got} file${dl.got === 1 ? "" : "s"} downloaded${jpDlMiss(dl)}`);
   jpDlDraw(); setTimeout(jpDlDraw, 8200);
   if ($("jobPg") && calJob.key === key) calJobDraw();
 }
@@ -15218,7 +15273,11 @@ async function ffvDownload() {
   try {
     const had = f[0] === "dry" ? await findFileUrl(f) : f[0] === "st" ? titanF.fileUrl.get(`st_${f[1]}`) : null;
     if (had && had.url && /^blob:/.test(had.url)) { const a = h("a", { href: had.url, download: name }); document.body.append(a); a.click(); a.remove(); toast(`Downloaded: ${name}`); }
-    else if (!apiLevel || apiLevel >= ZIP_PAR_API) {
+    else if (f[3] === "vid" && f[0] !== "dry" && (!apiLevel || apiLevel >= PIECE_API)) {
+      const b = () => (ffv.dling === id && ffv.box ? ffv.box.querySelector(".ffv-dlt") : null);
+      const why = await jpPieces(f, (got, size) => { const el = b(), cur = ffv.list && ffv.list[ffv.i]; if (el && cur && `${cur[0]}:${cur[1]}` === id && size) el.textContent = `Downloading ${Math.min(99, Math.round(got / size * 100))}%`; }, () => false);
+      toast(why ? `It couldn't be downloaded here (${why === "too_big" ? "too big" : "not read"}): open it in ${FIND_SYS[f[0]] || "the CRM"}` : `Downloaded: ${name.split("/").pop()}`);
+    } else if (!apiLevel || apiLevel >= ZIP_PAR_API) {
       const r = await api("finderZip", { files: [[f[0], f[1], name, f[0] === "hc" ? f[4] : ""]], each: true, par: true }, 330000), x = (r.files || [])[0];
       if (x) { await jpDlSave(x[0], x[1], x[2]); toast(`Downloaded: ${x[0]}`); }
       else toast(`It couldn't be downloaded here (too big or not read): open it in ${FIND_SYS[f[0]] || "the CRM"}`);
@@ -35741,7 +35800,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 739;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 740;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
