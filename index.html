@@ -11966,6 +11966,20 @@ function jpEstWhoEl(EF) {
   return h("p", { class: "jp-efwho", id: "jpEstWho" }, h("b", { text: "On the estimate: " }), (EF.techs || []).length ? EF.techs.join(", ") : EF.how === "opp" ? "no visit (made at the address, in the office)" : "nobody assigned on its visit",
     sold.length ? h("span", { class: "meta", text: ` · sold: ${sold.map(e => `${e.name} ${lbCash((e.cents || 0) / 100)}${e.soldBy ? ` by ${e.soldBy}` : ""}${e.soldAt ? ` · ${lbDayText(e.soldAt)}` : ""}`).join("; ")}` }) : null);
 }
+/** An estimate's page opened by itself (from the Calendar, a client's list) whose project has other jobs: its page among
+ *  theirs, as the job's Estimate tab opens it: Estimate, then a tab for each visit, each opening the job on that visit
+ *  (they were tabs of the estimate, all showing the estimate). The job opened: the one with the most money. */
+function jpEstToJob(d, ev) {
+  const id = String(ev[2] || ""), V = (d.proj && Array.isArray(d.proj.visits) && d.proj.visits) || [];
+  if (!d.estJob || d.estOnly || !id || (calJob.back && calJob.back.job === id)) return;
+  const others = V.filter(x => x && x.sys === "st" && x.job && String(x.job) !== id && !/cancel/i.test(String(x.st || "")));
+  if (!others.length) return;
+  const main = others.reduce((b, x) => ((x.cents || 0) > (b.cents || 0) ? x : b), others[0]), own = V.find(x => String(x.job) === id) || {};
+  const EF = { job: id, num: String(d.jobNum || d.num || id), day: own.day || d.day || "", at: "", type: d.type || "", how: "project", techs: (own.techs || []).map(t => t[0]),
+    ests: (d.options || []).map(o => ({ id: o.id, name: o.name, st: o.st, cents: o.cents, soldBy: "", soldAt: o.sold || "", made: o.day || "" })) };
+  calJob.back = { job: id, key: `stj_${main.job}`, EF, V,
+    ev: ["st", "", String(main.job), d.custId || ev[3] || "", "", "", d.client || ev[6] || "", "", [], "", "j", ev[11] || "", String(main.num || "")] };
+}
 async function calJobOpen(ev, fresh) {
   calHoverOff(true);
   if (calJob.back && !(ev && ev[10] === "e" && String(ev[2] || "") === calJob.back.job) && !(ev && calJob.back.ev && ev[2] === calJob.back.ev[2])) calJob.back = null;   // (opened something else)
@@ -13920,13 +13934,16 @@ function calJobDraw() {
     setTimeout(() => calJobOpen(["hc", x.id, x.id, "", "", "", d.client || ev[6] || "", "", [], "", "j", "", x.num]), 0);
     return;
   }
+  if (est && ev[0] === "st" && d && d.ok) jpEstToJob(d, ev);
+  // an estimate sold, with jobs made from it: the job's page (its Estimate tab), not an estimate any more
+  const jobNow = est && calJob.back && calJob.back.job === String(ev[2] || "") && d && d.ok && (d.options || []).some(o => o.st === "s");
   const old = $("jobPg"), keep = old ? old.querySelector(".jp-body") : null, top = keep ? keep.scrollTop : 0;
   // an estimate's page: ServiceTitan's estimate itself (the sold one, else the first), not the job it's on
   const estOpt = est && ev[0] === "st" && d && d.ok && d.estJob ? ((d.options || []).filter(o => o.st === "s")[0] || (d.options || [])[0]) : null;
   // a client counted from Housecall Pro only, a ServiceTitan job of theirs before that day: Open in Housecall Pro (their job there)
   const hcOnly = !est && d && Array.isArray(d.hcpJobs) && d.hcpJobs.length ? d.hcpJobs[0] : null;
-  const crmUrl = hcOnly ? findHcUrl("jobs", hcOnly.id) : estOpt && estOpt.id ? titanHref(`estimate/${estOpt.id}`) : calCrmUrl(ev), crmName = ev[0] === "hc" || hcOnly ? "Housecall Pro" : "ServiceTitan";
-  const word = est ? "Estimate" : "Job", num = (d && d.ok && (est ? d.jobNum || d.num : d.jobNum || (ev[0] === "hc" ? String(d.num || "").split("-")[0] : d.num))) || ev[12] || "";
+  const crmUrl = hcOnly ? findHcUrl("jobs", hcOnly.id) : estOpt && estOpt.id && !(jobNow && !d.estOnly && calJob.back.EF.how !== "opp") ? titanHref(`estimate/${estOpt.id}`) : calCrmUrl(ev), crmName = ev[0] === "hc" || hcOnly ? "Housecall Pro" : "ServiceTitan";
+  const word = est && !jobNow ? "Estimate" : "Job", num = (d && d.ok && (est ? d.jobNum || d.num : d.jobNum || (ev[0] === "hc" ? String(d.num || "").split("-")[0] : d.num))) || ev[12] || "";
   const title = h("h2", { class: "jp-title" }, `${word.toUpperCase()} #${num}`, h("span", { class: "jp-dot", text: " • " }), `${word} for ${(d && d.client) || ev[6] || "–"}`);
   const bar = h("div", { class: "jp-top" }, h("button", { class: "btn small jp-back", type: "button", id: "jpBack", title: calJob.from && !calJob.fromAuto ? "Back to the ServiceTitan job" : "Back to the Calendar",
     onclick: () => { if (calJob.from && !calJob.fromAuto) { const e = calJob.from; calJob.from = null; calJobOpen(e); return; } if (history.state && history.state.ov) history.back(); else calJobClose(); } }, "‹ Back"), title,
@@ -14098,7 +14115,7 @@ function calJobDraw() {
       const amt = (w, c) => h("span", { class: "jp-vt" }, `${w} `, h("b", { text: money(c) })), one = z.cents || sub;
       // the project's total up to this visit's day: this visit and the ones before it (the visits are in order of day)
       const soFar = V.slice(0, vi + 1).reduce((t, x) => t + (x.cents || 0), 0);
-      const bkRight = est ? (bk && bk.cents != null ? money(bk.cents) : "")
+      const bkRight = est ? (bk && bk.cents != null ? (jobNow ? amt("Sold", bk.cents) : money(bk.cents)) : "")
         : V.length > 1 ? [amt("This visit", one), " · ", amt("Project total so far", soFar)]
         : one ? amt("This visit", one) : bk && bk.cents != null ? amt("Booked", bk.cents) : "";
       bookBox = !bookBox0 ? h("section", { class: "jp-card jp-booked jp-folds", id: "jpBooked" }, h("div", { class: "jp-sec", id: "jpVisitSum", "data-fold": "booked" }, h("div", { class: "jp-sec-sum jp-sec-flat" }, h("span", { class: "jp-sec-t", text: `Visit ${vi + 1} of ${V.length}` }), h("span", { class: "jp-sec-r" }, ...[].concat(bkRight)))))
@@ -35842,7 +35859,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 743;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 744;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
