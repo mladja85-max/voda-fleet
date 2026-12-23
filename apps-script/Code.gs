@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 381;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 382;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -6989,6 +6989,7 @@ function finderSearch_(req) {
   if (pack && status && status.ready) {
     fxGroups_(pack);
     const r = fxSearch_(pack, q0);
+    if (!deep) { try { fxNear_(pack, r, q0); } catch (e) { /* the ones found, without the names like it */ } }
     r.idx = status; r.deep = deep ? 2 : pack.notes ? 1 : 0; r.ms = Date.now() - t0;
     return r;
   }
@@ -10214,11 +10215,102 @@ function fxSearch_(idx, q) {
   // some clients have every word in their name: the rest (a word in an address or notes) are shown after them as weaker
   const anyFull = Object.keys(by).some(function (ck) { return by[ck].full; });
   const list = Object.keys(by).sort(function (a, b) { return (anyFull ? by[b].full - by[a].full : 0) || by[b].score - by[a].score; }).slice(0, 40).map(function (ck) {
-    const c = idx.r[ck] || [], p = ck.split(":"), ad = String(c[FX_I.addr] || "").split(" · ")[0];
-    return { sys: p[0], id: p[2], name: String(c[FX_I.name] || "(no name)").split(" · ")[0], person: String(c[FX_I.name] || "").split(" · ")[1] || "",
-      street: ad, city: "", state: "", phone: String(c[FX_I.ph] || "").split(" · ")[0], email: String(c[FX_I.em] || "").split(" · ")[0], why: by[ck].why, score: Math.round(by[ck].score * 10) / 10, weak: anyFull && !by[ck].full ? 1 : 0 };
+    return Object.assign(fxClient_(idx, ck), { why: by[ck].why, score: Math.round(by[ck].score * 10) / 10, weak: anyFull && !by[ck].full ? 1 : 0 });
   });
-  return { ok: true, q: q, list: list, errs: [], loose: [], fuzzy: variants.some(function (v) { return v.length > 1; }) };
+  // full: how many have every word in their name (none: the names like it are looked for: fxNear_)
+  return { ok: true, q: q, list: list, errs: [], loose: [], full: Object.keys(by).filter(function (ck) { return by[ck].full; }).length, fuzzy: variants.some(function (v) { return v.length > 1; }) };
+}
+function fxClient_(idx, ck) {
+  const c = idx.r[ck] || [], p = ck.split(":"), first = function (i) { return String(c[i] || "").split(" · ")[0]; };
+  return { sys: p[0], id: p[2], name: first(FX_I.name) || "(no name)", person: String(c[FX_I.name] || "").split(" · ")[1] || "", street: first(FX_I.addr), city: "", state: "", phone: first(FX_I.ph), email: first(FX_I.em) };
+}
+/* ---- A misspelled name: the closest ones ("Did you mean"). The search above forgives a word no client has; a
+   misspelling that's another client's right name ("Lindsay Oak" typed for Lindsey Oak, with a Lindsay Elm around) found
+   no one. So when nobody has every word in their name, each client's name (their contact person's and their places' too)
+   is compared with what was typed, word by word: the letters that differ, words that sound the same, the last word still
+   being typed, words run together, a word that's in their address instead; and, last, a last name only a few have with
+   another first name. With a few found by it, only the names that sound just like it, after them. Added to the list as
+   near: 1 (and weak: 1, for an app that doesn't know near). ---- */
+const FX_NEAR_N = 10, FX_NEAR_MIN = 0.7, FX_NEAR_SAME = 0.9, FX_NEAR_RARE = 8;
+/** Small letters, no accents, words apart ("José O'Made" → "jose o made"). */
+const fxPlain_ = v => { const s = String(v || ""); return (/[^\x00-\x7f]/.test(s) ? s.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
+/** How a word sounds, roughly, the same for Lindsay / Lindsey, Stephen / Steven, Meyer / Mayer, Gomez / Gomes. */
+function fxSound_(w) {
+  return w.replace(/^[kgp]n/, "n").replace(/^wr/, "r").replace(/^ch(?=r)/, "k").replace(/ph/g, "f").replace(/gh/g, "").replace(/ck/g, "k").replace(/c(?=[eiy])/g, "s").replace(/[cq]/g, "k")
+    .replace(/g(?=[eiy])/g, "j").replace(/z/g, "s").replace(/x/g, "ks").replace(/v/g, "f").replace(/h(?=[^aeiouy]|$)/g, "").replace(/[aeiouy]+/g, "a").replace(/(.)\1+/g, "$1");
+}
+/** How close a typed word is to a name's: 1 the same, 0 not it (over 4 letters in 10 differ). last: still being typed,
+ *  the start of it is enough. */
+function fxAlike_(t, w, last) {
+  if (t === w) return 1;
+  const a = t.length, b = w.length, m = Math.max(a, b);
+  let s = b > a && a > (last ? 1 : 2) && w.slice(0, a) === t ? (last ? 0.95 : 0.9) : 0;
+  if (a > 2 && b > 2 && Math.abs(a - b) <= m * 0.6 && (t[0] === w[0] || t[1] === w[1] || t[0] === w[1] || t[1] === w[0])) {
+    const most = Math.floor(m * 0.6), d = Math.abs(a - b) > m * 0.4 && !last ? 99 : fxLev_(t, w, most);
+    if (d <= most) {
+      s = Math.max(s, 1 - d / m);
+      // (short words: every vowel sounds alike here, so one letter only)
+      if (s < 0.93 && a > 3 && (d < 2 || m > 4) && fxSound_(t) === fxSound_(w)) s = Math.max(s, d < 2 || (d < 3 && m > 5) || (d < 4 && m > 7) ? 0.93 : 0.8);
+    }
+    if (last && a > 3 && b > a) { const cut = Math.floor(a * 0.4), e = fxLev_(t, w.slice(0, a), cut); if (e <= cut) s = Math.max(s, (1 - e / a) * 0.95); }
+  }
+  return s < 0.6 ? 0 : s;
+}
+function fxNear_(idx, r, q) {
+  if (/^\s*#?\d/.test(q) || /@/.test(q)) return;   // an address, a number, an email: not a name
+  const toks = fxPlain_(q).split(" ").filter(function (t) { return t.length > 1; }).slice(0, 6), letters = toks.filter(function (t) { return /^[a-z]+$/.test(t); });
+  if (letters.join("").length < 4) return;
+  const one = function (v) { return fxPlain_(v).replace(/ /g, ""); }, found = {}, on = {}, some = r.list.length > 0, same = r.full > 0;
+  r.list.forEach(function (x) { on[x.sys + ":c:" + x.id] = 1; if (same && !x.weak) found[one(x.name)] = 1; });
+  // found by name already: only the ones that sound just like it, and not after a whole list of them
+  if (same && (Object.keys(found).length > 3 || (toks.length < 2 && toks[0].length < 5))) return;
+  if (!idx.s) fxGroups_(idx);
+  const len = toks.join("").length, typed = toks.join(""), order = toks.map(function (t, i) { return i; }).sort(function (x, y) { return toks[y].length - toks[x].length; });
+  const memo = toks.map(function () { return Object.create(null); });
+  const alike = function (i, w) { const m = memo[i]; return m[w] !== undefined ? m[w] : (m[w] = /^[a-z]+$/.test(toks[i]) ? fxAlike_(toks[i], w, i === toks.length - 1) : toks[i] === w ? 1 : 0); };
+  const hits = [], part2 = [], who = Object.create(null);   // who: a word of theirs that is (or sounds like) a typed one → the names that have it
+  Object.keys(idx.r).forEach(function (ck) {
+    const c = idx.r[ck];
+    if (c[FX_I.kind] !== "c" || on[ck]) return;
+    let best = 0, by = "", few = null;
+    String(c[FX_I.name] || "").split(" · ").slice(0, 40).forEach(function (part, pi) {
+      const ws = fxPlain_(part).split(" ");
+      if (!ws[0]) return;
+      const used = {}, left = [], sure = [];
+      let sum = 0;
+      order.forEach(function (i) {
+        let b = 0, at = -1;
+        for (let k = 0; k < ws.length; k++) { if (used[k] || ws[k].length < 2) continue; const v = alike(i, ws[k]); if (v > b) { b = v; at = k; } }
+        if (at < 0) left.push(i); else { used[at] = 1; sum += b * toks[i].length; if (b >= 0.9) sure.push(ws[at]); }
+      });
+      // a word that isn't in the name: in their address, a phone, a number (a town typed after the name)?
+      let miss = 0;
+      if (sum) left.forEach(function (i) { if (toks[i].length > 2 && (idx.s[ck] || "").indexOf(toks[i]) > -1) sum += 0.9 * toks[i].length; else miss++; });
+      let sc = miss && (same || some || toks.length < 2) ? 0 : sum / len;
+      if (sc) sc -= 0.01 * Math.min(5, Math.max(0, ws.length - toks.length));
+      const w1 = ws.join("");   // the words run together, or apart ("vanoak" for Van Oak)
+      if (sc < 0.9 && typed.length > 5 && Math.abs(w1.length - typed.length) < 4 && (w1[0] === typed[0] || w1[1] === typed[1])) { const d = fxLev_(typed, w1, 3); if (d < 4) sc = Math.max(sc, (1 - d / Math.max(w1.length, typed.length)) * 0.98); }
+      if (pi > 1) sc *= 0.97;
+      if (sc > best) { best = sc; by = pi ? part : ""; }
+      if (!same && !some && toks.length > 1 && sure.length) {
+        const k = w1.slice(0, 60);
+        sure.forEach(function (w) { (who[w] = who[w] || Object.create(null))[k] = 1; });
+        if (!few || sure.length > few[1].length) few = [ck, sure, pi ? part : ""];
+      }
+    });
+    if (best >= (same ? FX_NEAR_SAME : FX_NEAR_MIN)) hits.push([ck, best, by]); else if (few) part2.push(few);
+  });
+  // two of the words theirs, or one (a last name) that only a few have: after the closer ones
+  part2.forEach(function (x) { const rare = x[1].some(function (w) { return w.length > 3 && Object.keys(who[w]).length <= FX_NEAR_RARE; }); if (x[1].length > 1 || rare) hits.push([x[0], x[1].length > 1 ? 0.72 : 0.71, x[2]]); });
+  hits.sort(function (x, y) { return y[1] - x[1]; });
+  const names = {}; let n = 0;
+  hits.forEach(function (x) {
+    if (x[1] < hits[0][1] - 0.12) return;   // (much further off than the closest one)
+    const c = fxClient_(idx, x[0]), k = one(c.name);
+    if (!names[k]) { if (n >= FX_NEAR_N) return; names[k] = 1; n++; }   // (the same client in both systems: one of them)
+    r.list.push(Object.assign(c, { why: x[2] && x[2] !== c.name ? [{ f: "name", t: x[2], ref: "" }] : [], score: Math.round(x[1] * 1000) / 1000, weak: 1, near: 1 }));
+  });
+  r.near = n;
 }
 /* ---------- ServiceTitan: a period's estimates (the ServiceTitan tab › Estimates, Admins) ----------
    Every estimate made in the period (by the day it was made): sold, open or dismissed (declined), what it comes to (its
