@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 382;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 383;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -541,6 +541,18 @@ function doPost(e) {
       case "dryPicDel":      // a dry log picture off the job (to the Drive trash)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return dryPicDel_(req); }));
+      case "hubNotes":       // an estimate's or a job's page: the Hub's own notes and photos on it
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(hubNotes_(req, user));
+      case "hubNoteSave":    // one added or changed (its words, one photo at a time)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(hubNoteSave_(req, user));
+      case "hubNoteDel":     // one taken off (whoever wrote it, or an Admin)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return hubNoteDel_(req, user); }));
+      case "hubNoteFile":    // one of their photos or PDFs, to see
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(hubNoteFile_(req));
       case "finderZip":      // a job's photos & files: the ones picked, in a zip to download
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderZip_(req));
@@ -1592,7 +1604,8 @@ const HUB_FOLDER = "VODA Hub";
 // each folder: its Script Property (its id) → [its old name in My Drive, its name inside VODA Hub]
 const HUB_SUBS = { RCPT_FOLDER_ID: ["VODA Hub receipts", "Receipts"], CP_FOLDER_ID: ["VODA Hub - Contractor invoices", "Contractor invoices"], BACKUP_FOLDER_ID: ["VODA Prime backups", "Backups"],
   RB_FOLDER_ID: ["VODA Hub - Rebuild estimates", "Rebuild estimates"], DOC_FOLDER_ID: ["VODA Hub - Documentation", "Documentation"],
-  VEN_FOLDER_ID: ["VODA Hub - Vendor invoices", "Vendor invoices"], DRY_FOLDER_ID: ["VODA Hub - Dry logs", "Dry logs"] };
+  VEN_FOLDER_ID: ["VODA Hub - Vendor invoices", "Vendor invoices"], DRY_FOLDER_ID: ["VODA Hub - Dry logs", "Dry logs"],
+  HN_FOLDER_ID: ["VODA Hub - Notes", "Notes"] };
 function hubFolder_() {
   const P = PropertiesService.getScriptProperties(), id = P.getProperty("HUB_FOLDER_ID");
   if (id) { try { const f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* made again below */ } }
@@ -9836,6 +9849,144 @@ function dryPicDel_(req) {
   const list = p.list.filter(function (x) { return String(x[0]) !== id; });
   dryPicsSet_(k, p.row, list);
   return { ok: true, pics: list };
+}
+/* ---------- Notes & photos (VODA Hub's own) on an estimate's or a job's page ----------
+   Notes, with photos or PDFs, that anyone with the Calendar puts on an estimate or a job: the words on the "Hub notes"
+   tab of this private Sheet, the files in VODA Hub › Notes in this account's Drive (never shared). Nothing goes to
+   ServiceTitan or Housecall Pro. A note is kept under one key: the job's project (st:p…), the estimate (st:e…, hc:e…) or
+   the job (st:j…, hc:j…); a page asks for all of its keys, so an estimate's notes are on the job made from it too. Only
+   whoever wrote it (or an Admin) changes or deletes it; a deleted one's files go in Drive's trash (back from there for 30
+   days). The notes typed on Estimates (its calls and emails) come with them, to read. ---------- */
+const HN_SHEET = "Hub notes", HN_COLS = ["Id", "Page", "Where", "Client", "Text", "Files", "By", "By (login id)", "At", "Changed at"];
+const HN_KEY = /^(?:st:[pje]\d{1,15}|hc:[je][A-Za-z0-9_-]{1,80})$/, HN_ID = /^n[a-f0-9]{8,32}$/;
+const HN_TEXT = 5000, HN_FILE_MAX = 10 * 1024 * 1024, HN_FILES = 20, HN_KEYS = 200;
+/** Every note, with its row on the tab. files: [[Drive file id, name, type, bytes, the app's tag for it]]. */
+function hnRows_() {
+  const iso = function (v) { return v instanceof Date ? v.toISOString() : String(v || ""); };
+  return pcRows_(HN_SHEET, HN_COLS.length).map(function (r, i) {
+    let files = [];
+    try { files = JSON.parse(String(r[5] || "[]")); } catch (e) { files = []; }
+    return { row: i + 2, id: String(r[0] || ""), key: String(r[1] || ""), where: String(r[2] || "").trim(), client: String(r[3] || "").trim(), text: String(r[4] == null ? "" : r[4]).trim(),
+      files: Array.isArray(files) ? files.filter(function (f) { return Array.isArray(f) && f[0]; }) : [], by: String(r[6] || "").trim(), uid: String(r[7] || ""), at: iso(r[8]), ch: iso(r[9]) };
+  }).filter(function (x) { return x.id; });
+}
+/** Text for a cell: one that starts like a formula gets a space first (taken off when it's read), never run as one. */
+const hnCell_ = function (v) { const t = String(v == null ? "" : v); return /^[=+\-@']/.test(t) ? " " + t : t; };
+function hnWrite_(s, row, x) {
+  s.getRange(row, 1, 1, HN_COLS.length).setNumberFormat("@").setValues([[x.id, x.key, hnCell_(x.where), hnCell_(x.client), hnCell_(x.text), JSON.stringify(x.files), hnCell_(x.by), x.uid, x.at, x.ch]]);
+}
+/** May this person change or delete it: whoever wrote it, or an Admin. */
+const hnMine_ = function (x, user) { return !!user && (user.role === "admin" || (!!x.uid && x.uid === String(user.id || ""))); };
+/** A note as the app gets it. */
+function hnOut_(x, user) { return { id: x.id, key: x.key, where: x.where, text: x.text, files: x.files, by: x.by, at: x.at, ch: x.ch, mine: hnMine_(x, user) }; }
+/** The notes typed on the Estimates tab (and Office › Estimates) for these keys: [{ at, day, by, what, cb, text }]. */
+function hnEst_(keys) {
+  const ids = {}, out = [];
+  keys.forEach(function (k) { const m = /^(st:j|st:e|hc:e)(.+)$/.exec(k); if (m) ids[m[1] === "st:j" ? "st-" + m[2] : m[1] === "st:e" ? "st-e" + m[2] : m[2]] = true; });
+  if (!Object.keys(ids).length) return out;
+  const all = estCallsAll_();
+  Object.keys(ids).forEach(function (id) {
+    const left = [];
+    (all[id] || []).forEach(function (m) { if (m.r) left.push(m); else left.pop(); });   // (one taken back: off)
+    left.forEach(function (m) {
+      if (!m.n) return;
+      const what = EST_CALL_RESULTS[m.r] || PC_RESULTS[m.r] || "";
+      out.push({ at: m.at, day: m.d, by: m.w, what: (what + (m.s && EST_CALL_WHO[m.s] ? (m.r === "em" ? ": " : " ") + (m.s === "other" ? "someone else" : "the " + EST_CALL_WHO[m.s].toLowerCase()) : "")).trim(), cb: m.cb || "", text: m.n });
+    });
+  });
+  return out;
+}
+/** A page's notes, the newest first: { keys } → { ok, notes, est (typed on Estimates) }. */
+function hubNotes_(req, user) {
+  const keys = (Array.isArray(req.keys) ? req.keys : []).map(String).filter(function (k) { return HN_KEY.test(k); }).slice(0, HN_KEYS), want = {};
+  if (!keys.length) return { ok: false, error: "bad_request" };
+  keys.forEach(function (k) { want[k] = true; });
+  const notes = hnRows_().filter(function (x) { return want[x.key]; }).map(function (x) { return hnOut_(x, user); });
+  notes.sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; });
+  let est = [];
+  try { est = hnEst_(keys); } catch (e) { est = []; }
+  return { ok: true, notes: notes, est: est };
+}
+/** Adds a note, or changes one: { id (the app's own for a new one: sent twice, it's one note), key, where, client (a new
+ *  one), text, file: { name, data (base64), tag }, drop: [file ids taken off] } → { ok, note }. A note's photos come one
+ *  at a time, the first with its words; the same photo again (its answer got lost) isn't added twice. */
+function hubNoteSave_(req, user) {
+  const id = String(req.id || ""), key = String(req.key || ""), isNew = !!key;
+  if (!HN_ID.test(id) || (isNew && !HN_KEY.test(key))) return { ok: false, error: "bad_request" };
+  const text = req.text === undefined || req.text === null ? null : String(req.text).replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{4,}/g, "\n\n\n").trim().slice(0, HN_TEXT);
+  const drop = (Array.isArray(req.drop) ? req.drop : []).map(String), F = req.file && typeof req.file === "object" ? req.file : null, tag = F ? String(F.tag || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24) : "";
+  const find = function () { return hnRows_().filter(function (x) { return x.id === id; })[0] || null; };
+  const has = function (x) { return !!tag && x.files.some(function (f) { return String(f[4] || "") === tag; }); };
+  // looked at first, so a photo isn't put in Drive for nothing
+  const was = find();
+  if (!was && !isNew) return { ok: false, error: "gone" };
+  if (was && !hnMine_(was, user)) return { ok: false, error: "not_allowed" };
+  if (was && F && has(was)) return { ok: true, note: hnOut_(was, user) };
+  if (was && F && was.files.length >= HN_FILES) return { ok: false, error: "too_many" };
+  if (!was && !text && !F) return { ok: false, error: "empty" };
+  let file = null;
+  const where = docTxt_(isNew ? req.where : was.where, 80), client = docTxt_(isNew ? req.client : was.client, 120);
+  if (F) {
+    let bytes;
+    try { bytes = Utilities.base64Decode(String(F.data || "")); } catch (e) { return { ok: false, error: "bad_request" }; }
+    if (!bytes || !bytes.length) return { ok: false, error: "bad_request" };
+    if (bytes.length > HN_FILE_MAX) return { ok: false, error: "too_big" };
+    const type = rcptKind_(bytes);
+    if (!type) return { ok: false, error: "not_file" };
+    const clean = function (v, n) { return String(v || "").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n); };
+    const name = (clean(String(F.name || "").replace(/\.[A-Za-z0-9]{2,5}$/, ""), 80) || (type === "application/pdf" ? "File" : "Picture")) + (type === "application/pdf" ? ".pdf" : type === "image/png" ? ".png" : ".jpg");
+    // its name in Drive says whose it is: "2026-12-23 Estimate 7001 Quinn Made - Picture.jpg"
+    const full = [Utilities.formatDate(tmNow_(), Session.getScriptTimeZone(), "yyyy-MM-dd"), clean(where.replace(/#/g, ""), 60), clean(client, 60)].filter(Boolean).join(" ") + " - " + name;
+    file = [hubSub_("HN_FOLDER_ID").createFile(Utilities.newBlob(bytes, type, full)).getId(), name, type, bytes.length, tag];
+  }
+  const trash = function (fid) { try { DriveApp.getFileById(String(fid)).setTrashed(true); } catch (e) { /* gone already */ } };
+  let out = null;
+  try {
+    out = withTabLock_(function () {
+      const now = tmNow_().toISOString(), s = pcSheet_(HN_SHEET, HN_COLS), x = find();
+      if (!x) {
+        if (!isNew) return { ok: false, error: "gone" };
+        const n = { id: id, key: key, where: where, client: client, text: text || "", files: file ? [file] : [], by: docTxt_(user.name || user.id, 60), uid: String(user.id || ""), at: now, ch: "" };
+        const row = Math.max(2, s.getLastRow() + 1);
+        if (s.getMaxRows() < row) s.insertRowsAfter(s.getMaxRows(), 200);
+        hnWrite_(s, row, n);
+        return { ok: true, note: hnOut_(n, user) };
+      }
+      if (!hnMine_(x, user)) return { ok: false, error: "not_allowed" };
+      if (file && has(x)) return { ok: true, note: hnOut_(x, user), twice: true };
+      const off = x.files.filter(function (f) { return drop.indexOf(String(f[0])) !== -1; });
+      x.files = x.files.filter(function (f) { return drop.indexOf(String(f[0])) === -1; }).concat(file ? [file] : []);
+      // changed: other words, or a file taken off (its photos coming in one by one isn't a change)
+      const edit = text !== null && !isNew && text !== x.text;
+      if (edit) x.text = text;
+      if (!x.text && !x.files.length) return { ok: false, error: "empty" };
+      if (edit || off.length) x.ch = now;
+      hnWrite_(s, x.row, x);
+      off.forEach(function (f) { trash(f[0]); });
+      return { ok: true, note: hnOut_(x, user) };
+    });
+  } finally { if (file && (!out || !out.ok || out.twice)) trash(file[0]); }   // not kept on a note: not left in Drive
+  if (out.twice) delete out.twice;
+  return out;
+}
+/** Takes a note off, its files in Drive's trash: { id } → { ok, id } (one already gone: the same). */
+function hubNoteDel_(req, user) {
+  const id = String(req.id || ""), x = hnRows_().filter(function (y) { return y.id === id; })[0];
+  if (!x) return HN_ID.test(id) ? { ok: true, id: id } : { ok: false, error: "bad_request" };
+  if (!hnMine_(x, user)) return { ok: false, error: "not_allowed" };
+  SpreadsheetApp.getActive().getSheetByName(HN_SHEET).deleteRow(x.row);
+  x.files.forEach(function (f) { try { DriveApp.getFileById(String(f[0])).setTrashed(true); } catch (e) { /* gone already */ } });
+  return { ok: true, id: id };
+}
+/** One of a note's files, to see: { id (the note), f (the file) } → { ok, name, mime, data (base64) }. Only a note's own. */
+function hubNoteFile_(req) {
+  const x = hnRows_().filter(function (y) { return y.id === String(req.id || ""); })[0], f = x ? x.files.filter(function (y) { return String(y[0]) === String(req.f || ""); })[0] : null;
+  if (!f) return { ok: false, error: "not_found" };
+  try {
+    const d = DriveApp.getFileById(String(f[0]));
+    if (d.isTrashed()) return { ok: false, error: "file_gone" };
+    return { ok: true, name: String(f[1] || ""), mime: String(f[2] || ""), data: Utilities.base64Encode(d.getBlob().getBytes()) };
+  } catch (e) { return { ok: false, error: "file_gone" }; }
 }
 /* ---------- Client search index: everything searchable about a client, from both systems, in one private file in
    the app's Drive folder (gzip): names, companies, every address and location, phones, emails (and contacts' memos),

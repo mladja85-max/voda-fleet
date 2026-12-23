@@ -3880,6 +3880,18 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
   #jpCust { order: 2; } #jpTechs { order: 3; } #jpSummary { order: 4; } #jpTags { order: 5; } #jpBooked, #jpSalesCard { order: 6; }
   #jpNotes { order: 8; } #jpFiles { order: 9; } #jpAct { order: 10; }
 }
+/* Notes & photos (the Hub's own) on an estimate's or a job's page */
+.hn-top { display: flex; align-items: center; gap: 10px; } .hn-new, .hn-list { display: grid; gap: 8px; } .hn.over { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.hn-ta { width: 100%; box-sizing: border-box; min-height: 58px; max-height: 360px; resize: vertical; font: inherit; font-size: 14px; line-height: 1.45; color: var(--ink); background: var(--surface); border: 1.5px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.hn-ta:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); } .hn-ta::placeholder { color: var(--muted); }
+.hn-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .hn-btns .btn, .hn-top .btn { margin: 0; } .hn-save { margin-left: auto !important; min-width: 76px; }
+.hn-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; } .hn-pics .hn-tile { width: 100%; } .hn-p { position: relative; } .hn-p.off .ff-tile { opacity: .35; }
+.hn-x { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border: 0; border-radius: 50%; background: rgba(0,0,0,.62); color: #fff; font-size: 13px; line-height: 1; cursor: pointer; display: grid; place-items: center; } .hn-x:hover { background: #d93025; } .hn-p.off .hn-x { background: #1d4ed8; }
+.hn-wait { cursor: default; color: var(--muted); width: 100%; }
+.hn-note { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; } .hn-m { display: flex; gap: 4px 12px; align-items: baseline; flex-wrap: wrap; } .hn-acts { margin-left: auto; display: flex; gap: 12px; } .hn-acts .linkish { font-size: 12.5px; font-weight: 500; }
+.hn-t { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; color: var(--ink); } .hn-t a { color: var(--accent); }
+.hn-pend { opacity: .75; } .hn-pend.bad { opacity: 1; } .hn-bad { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; } .hn-bad .dlg-err { font-size: 13px; }
+@media (max-width: 760px) { .hn-ta { font-size: 16px; } #jpHub { order: 8; } #jpHub.est { order: 3; } .hn-acts .linkish { padding: 4px 0; } }
 @media (max-width: 760px) { .jp-grid { grid-template-columns: 1fr; } .jp-top { padding: 10px 12px; } .jp-body { padding: 0 12px 24px; } .jp-tabs { margin: 0 -12px 12px; padding: 0 12px; }
   .jp-lrow { grid-template-columns: 1fr 1fr 1fr; } .jp-lname { grid-column: 1 / -1; } .jp-lnum { text-align: left; } }
 /* the Calendar, its hover card and the job page in dark mode (they were drawn in light colours) */
@@ -7671,7 +7683,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["fleetEta", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -8279,7 +8291,7 @@ function showSignIn(message, mode) {
 }
 
 function signOut(message) {
-  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); store.del(K_CALQ_R); calQClear(); cashForget(); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.full = false; fmap.days = {}; fmap.eta = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
+  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); store.del(K_CALQ_R); calQClear(); hnForget(); cashForget(); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.full = false; fmap.days = {}; fmap.eta = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
   lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
@@ -9739,8 +9751,8 @@ const RCPT_API = 59;                                    // the Google script tha
 const RCPT_ERR = { not_receipt: "That isn't a PDF or a photo.", photo: "This photo can't be opened here. Take a screenshot of it (or a new photo) and use that.",
   too_big: "That file is too big (over 10 MB)." };
 const rcptErrText = e => RCPT_ERR[e && e.error] || (e && e.error === "bad_request" && (Number(e.api) || 0) < RCPT_API ? "Reading receipts needs the newest Google script: paste the latest Code.gs, then Deploy › Manage deployments › New version." : errText(e, "Nothing"));
-/** A photo made smaller (Google reads it just as well and it sends fast); a PDF as it is: { name, data (base64) }. */
-async function rcptPrep(file) {
+/** A photo made smaller (Google reads it just as well and it sends fast), a JPEG; a PDF as it is. */
+async function rcptBlob(file) {
   const pdf = /pdf/i.test(file.type) || /\.pdf$/i.test(file.name);
   let blob = file;
   if (!pdf) {
@@ -9754,9 +9766,10 @@ async function rcptPrep(file) {
     } catch (e) { throw { error: "photo" }; }   // (an iPhone HEIC photo on a PC, say)
   }
   if (blob.size > 10 * 1024 * 1024) throw { error: "too_big" };
-  const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1] || ""); fr.onerror = () => rej({ error: "photo" }); fr.readAsDataURL(blob); });
-  return { name: file.name || "Receipt", data };
+  return blob;
 }
+const blobB64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1] || ""); fr.onerror = () => rej({ error: "photo" }); fr.readAsDataURL(blob); });
+async function rcptPrep(file) { const blob = await rcptBlob(file); return { name: file.name || "Receipt", data: await blobB64(blob) }; }
 /** Sends the receipt; Google reads it: { id, name, text, read, why, p (what the app found in it) }. */
 async function rcptRead(file) {
   const got = await api("receiptRead", await rcptPrep(file), 120000);
@@ -12032,7 +12045,7 @@ async function calJobOpen(ev, fresh) {
   if (loc && apiLevel && apiLevel < CAL_LOCEST_API) { toast("To open it here: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
   const sys = ev[0], kind = ev[10] === "e" ? "e" : "j", id = sys === "hc" ? ev[1] : loc ? String(ev[27]).split(",")[0] : ev[2];
   if (!id) return;
-  calQClear(); calRecentJob(ev);
+  calQClear(); calRecentJob(ev); hnStale();
   const est = loc ? String(ev[27]) : kind === "e" && /^[\d,]{1,90}$/.test(String(ev[13] || "")) ? String(ev[13]) : "";   // the estimate(s) by id (made at the address, not on the job)
   const key = `${sys}${kind}_${id}${est ? `_${est}` : ""}${loc ? "_l" : ""}`;
   if (ev[1] && calJob.ev && calJob.ev[2] === ev[2] && calJob.ev[1] !== ev[1]) delete calJob.vi[key];   // (another day of the same job: on that day)
@@ -13860,7 +13873,7 @@ function calJobReopen() {
   if (o.back && Array.isArray(o.back.ev)) { calJob.back = { job: o.back.job, key: o.back.key, ev: o.back.ev, EF: o.back.EF, V: o.back.V || [] }; calJob.vi[o.back.key] = o.back.vi || 0; }
   calJobOpen(o.ev);
 }
-function calJobClose() { calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
+function calJobClose() { calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); hnLeft(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 /* ---- Call a client (the phone icon, on a job's page and the Calendar's small window). On a computer, a ServiceTitan
    client: straight to the client's page there (one click on the number calls it, recorded; nothing outside ServiceTitan
@@ -13954,6 +13967,309 @@ function calJobPreview(ev, word) {
     techs.length ? h("section", { class: "jp-card" }, h("h3", { class: "jp-h", text: "Field tech" }), techs.map(n => h("div", { class: "jp-line", text: n }))) : null,
     ev[16] ? h("section", { class: "jp-card" }, h("h3", { class: "jp-h", text: "Summary" }), h("p", { class: "jp-line", text: ev[16] })) : null);
 }
+/* ---- Notes & photos (VODA Hub's own) on an estimate's and a job's page: notes, with pictures or PDFs, typed here and kept
+   only in the Hub (the "Hub notes" tab of the private Google Sheet, the files in its private Drive folder). A picture can
+   be picked, dropped or pasted (one copied in ServiceTitan's chat: Ctrl+V anywhere on the page). Each page has one box for
+   as long as the app is open: drawing the page again moves it there, never makes a new one, so what's being typed stays.
+   A note shows at once and is saved behind: its words with the first picture, then the other pictures one by one; what
+   couldn't be saved says so and can be tried again. ---- */
+const HN_API = 383, HN_MAX = 10, HN_LEN = 5000, K_HN_DRAFT = "voda.hnDraft";
+const hn = { pages: {}, on: "", key: "", inAt: 0, outAt: 0, later: false };
+const hnOn = () => !!session && (!apiLevel || apiLevel >= HN_API);
+/** Whose notes a page shows: main (a new one goes there: the job's project, else the estimate, else the job) and every key
+ *  of it (its estimates, its project, each job on it), so an estimate's notes are on the job made from it too; or null. */
+function hnKeys(d, ev, V, est, opt, EF, PD) {
+  const all = new Set(), num = v => (/^\d{1,15}$/.test(String(v == null ? "" : v)) && Number(v) ? String(v) : ""), hid = v => (/^[A-Za-z0-9_-]{1,80}$/.test(String(v || "")) ? String(v) : "");
+  const job = (sys, v) => { const x = sys === "hc" ? hid(v) : num(v); if (x) all.add(`${sys === "hc" ? "hc" : "st"}:j${x}`); };
+  let main = "";
+  if (d.sys === "hc") main = est ? hid(d.id || ev[1]) && `hc:e${d.id || ev[1]}` : hid(d.job || ev[1]) && `hc:j${d.job || ev[1]}`;
+  else {
+    const p = num(d.project), j = num(d.job) || num((V.find(x => x.job) || {}).job);
+    const es = [opt && opt.id].concat(est ? (d.options || []).map(o => o.id) : [], ((EF && EF.ests) || []).map(e => e.id), (EF && EF.est) || []).map(num).filter(Boolean);
+    es.forEach(x => all.add(`st:e${x}`));
+    [p, num(PD && PD.project)].filter(Boolean).forEach(x => all.add(`st:p${x}`));
+    job("st", d.job); if (EF) job("st", EF.job);
+    main = p ? `st:p${p}` : est && es.length ? `st:e${es[0]}` : j ? `st:j${j}` : "";
+  }
+  V.forEach(x => { if (x.job) job(x.sys || d.sys, x.job); });
+  if (!main) return null;
+  return { main, all: [...new Set([main, ...all])].slice(0, 200) };
+}
+/** That page's box: { main, keys, where, client, list (saved), est (typed on Estimates), pend (being saved), pics (in the
+ *  new note), edit, el… }. slim: a job's page (the box to type opens with a tap); an estimate's: always open. */
+function hnPage(K, where, client, slim) {
+  const N = hn.pages[K.main] || (hn.pages[K.main] = { main: K.main, keys: [], where: "", client: "", slim, open: false, list: null, est: [], at: 0, busy: false, err: "", note: "", pend: [], pics: [], edit: null, el: null, saving: false });
+  const more = K.all.filter(k => !N.keys.includes(k));
+  if (more.length) { N.keys = N.keys.concat(more); N.at = 0; }   // (more of it known now, like the estimate it came from: read with it)
+  N.where = where; N.client = client; N.slim = slim;
+  return N;
+}
+async function hnLoad(N) {
+  if (N.busy || !session) return;
+  N.busy = true; N.at = Date.now();
+  const keys = N.keys.slice();
+  try { const r = await api("hubNotes", { keys }, 60000); N.list = r.notes || []; N.est = r.est || []; N.err = ""; }
+  catch (e) { N.err = errText(e, "The notes"); }
+  N.busy = false;
+  if (N.keys.length > keys.length) return hnLoad(N);
+  hnPaint(N);
+}
+const hnHex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
+/** The new note's words are kept in this window (a reload brings them back); its pictures aren't. */
+function hnDraft(N) {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(K_HN_DRAFT) || "{}"), t = N.ta.value;
+    if (t.trim()) all[N.main] = t; else delete all[N.main];
+    sessionStorage.setItem(K_HN_DRAFT, JSON.stringify(all));
+  } catch (e) { /* only kept while the app is open */ }
+}
+const hnGrow = ta => { if (!ta.isConnected) return; ta.style.height = "auto"; if (ta.scrollHeight > 60) ta.style.height = `${Math.min(ta.scrollHeight + 4, 360)}px`; else ta.style.height = ""; };
+/** The page's box, made once. */
+function hnMake(N) {
+  let was = "";
+  try { was = JSON.parse(sessionStorage.getItem(K_HN_DRAFT) || "{}")[N.main] || ""; } catch (e) { was = ""; }
+  N.ta = h("textarea", { class: "hn-ta", id: "hnText", rows: "2", maxlength: String(HN_LEN), "data-nodirty": "", "aria-label": "Write a note", placeholder: isTouch() ? "Write a note" : "Write a note, or paste a picture here",
+    oninput: () => { hn.inAt = Date.now(); hnGrow(N.ta); hnDraft(N); if (N.note) { N.note = ""; hnPaint(N); } }, onfocus: () => { hn.inAt = Date.now(); },
+    // (Esc: out of the box, the page stays open)
+    onkeydown: e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); hnSave(N); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); N.ta.blur(); } } }, was);
+  N.fileIn = h("input", { type: "file", class: "drop-in", id: "hnFiles", accept: "image/*,application/pdf,.pdf", multiple: true, hidden: true, onchange: e => { const fs = [...(e.target.files || [])]; e.target.value = ""; hnTake(N, fs); } });
+  N.titleEl = h("h3", { class: "jp-h" });
+  N.openBtn = h("button", { class: "btn small", type: "button", id: "hnOpen", onclick: () => { N.open = true; hnPaint(N); N.ta.focus(); } }, "+ Add a note or photos");
+  N.picBox = h("div", { class: "hn-pics", id: "hnPics" });
+  N.noteEl = h("p", { class: "dlg-err", id: "hnErr", "aria-live": "polite" });
+  N.saveBtn = h("button", { class: "btn small primary hn-save", type: "button", id: "hnSave", title: isTouch() ? null : "Save (Ctrl+Enter)", onclick: () => hnSave(N) }, "Save");
+  N.newEl = h("div", { class: "hn-new" }, N.ta, N.picBox, N.noteEl,
+    h("div", { class: "hn-btns" }, h("button", { class: "btn small", type: "button", id: "hnAdd", onclick: () => N.fileIn.click() }, h("span", { "aria-hidden": "true", text: "📷 " }), "Add photos or files"), N.fileIn, N.saveBtn));
+  N.listEl = h("div", { class: "hn-list", id: "hnList" });
+  let depth = 0;
+  const over = on => N.el.classList.toggle("over", on);
+  N.el = h("section", { class: "jp-card hn", id: "jpHub", onpaste: e => hnPaste(e, N),
+      ondragenter: e => { if (dropHasFiles(e)) { e.preventDefault(); depth++; over(true); } }, ondragover: e => { if (dropHasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } },
+      ondragleave: () => { depth = Math.max(0, depth - 1); if (!depth) over(false); }, ondrop: e => { if (!dropHasFiles(e)) return; e.preventDefault(); e.stopPropagation(); depth = 0; over(false); hnTake(N, [...e.dataTransfer.files]); },
+      // drawn again meanwhile (the photos, the activity came in): now that nobody types here
+      onfocusout: () => setTimeout(hnLater, 0) },
+    h("div", { class: "jp-fhead" }, N.titleEl, h("span", { class: "hn-top" }, h("small", { class: "meta", title: "Kept in VODA Hub only: ServiceTitan and Housecall Pro don't show them", text: "Only in the Hub" }), N.openBtn)),
+    N.newEl, N.listEl);
+}
+/** The box for a page being drawn: the same one each time; read again when the page is opened again. */
+function hnEl(N) {
+  if (!N.el) hnMake(N);
+  hn.on = N.main; hn.key = calJob.key;
+  if (!N.at && !N.busy) setTimeout(() => hnLoad(N), 0);
+  hnPaint(N);
+  setTimeout(() => { hnGrow(N.ta); N.el.querySelectorAll("img:not([src])").forEach(im => { if (im._f) findThumb(im, im._f); }); }, 0);   // (a picture still coming when the page was closed)
+  return N.el;
+}
+/** Is a note being typed here right now? Then the page isn't drawn again under it (hnLater, once done): the keyboard, the
+ *  cursor and the words stay. A tap anywhere else (another visit, a tab): not typing any more. */
+function hnTyping() {
+  const a = document.activeElement;
+  return !!a && a.tagName === "TEXTAREA" && !!a.closest("#jobPg #jpHub") && hn.key === calJob.key && hn.inAt >= hn.outAt;
+}
+function hnLater() {
+  if (!hn.later || hnTyping()) return;
+  if (pressing()) { setTimeout(hnLater, 120); return; }   // (a tap on its way: drawn after it)
+  hn.later = false;
+  if ($("jobPg")) calJobDraw();
+}
+document.addEventListener("pointerdown", e => { if (!(e.target && e.target.closest && e.target.closest("#jpHub"))) hn.outAt = Date.now(); }, true);
+// a picture pasted anywhere on the page goes in its new note (not in another box, nor under a photo or a window on top)
+document.addEventListener("paste", e => {
+  const N = hn.pages[hn.on], t = e.target;
+  if (!N || !N.el || !N.el.isConnected || N.el.contains(t) || dlg.open || (ffv.box && ffv.box.isConnected) || document.querySelector("#jobPg ~ .hub-ov") || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || "")))) return;
+  hnPaste(e, N);
+});
+/** A paste with pictures and no words (a picture copied from a page, a screenshot, a file): into the note. Words: as always. */
+function hnPaste(e, N) {
+  const c = e.clipboardData;
+  if (!c) return;
+  const fs = [...(c.items || [])].filter(i => i.kind === "file").map(i => i.getAsFile()).filter(Boolean), t = String(c.getData("text/plain") || "").trim();
+  if (!fs.length || (t && !fs.some(f => f.name && t.includes(f.name)))) return;
+  e.preventDefault(); hnTake(N, fs);
+  if (N.el.getBoundingClientRect().bottom < 60 || N.el.getBoundingClientRect().top > innerHeight - 60) N.el.scrollIntoView({ block: "center" });
+}
+/** Pictures and PDFs into the new note, made smaller now, so Save is quick. */
+function hnTake(N, files) {
+  N.open = true; N.note = "";
+  let list = [...files].filter(Boolean);
+  if (N.pics.length + list.length > HN_MAX) { N.note = `${HN_MAX} at most in one note. Save it, then add the rest in another.`; list = list.slice(0, Math.max(0, HN_MAX - N.pics.length)); }
+  list.forEach(f => {
+    const pdf = /pdf/i.test(f.type) || /\.pdf$/i.test(f.name || ""), base = String(f.name || "").replace(/\.[A-Za-z0-9]{2,5}$/, "").trim();
+    const p = { tag: hnHex(8), kind: pdf ? "pdf" : "img", mime: pdf ? "application/pdf" : "image/jpeg", name: `${!base || /^(image|blob|unnamed)$/i.test(base) ? (pdf ? "File" : "Picture") : base.slice(0, 80)}.${pdf ? "pdf" : "jpg"}`, data: "", sent: false };
+    N.pics.push(p);
+    p.wait = rcptBlob(f).then(async b => { p.data = await blobB64(b); titanF.fileUrl.set(`note_${p.tag}`, { url: URL.createObjectURL(b.type === p.mime ? b : new Blob([b], { type: p.mime })), mime: p.mime }); })
+      .catch(e => { N.pics = N.pics.filter(x => x !== p); N.note = `${f.name && !/^image\.\w+$/i.test(f.name) ? `${f.name}: ` : ""}${rcptErrText(e)}`; })
+      .finally(() => hnPaint(N));
+  });
+  hnPaint(N);
+}
+/** A note's file as the viewer has one: ["note", file id, name, "img" | "pdf", "", day, whose, "", "", note id, may it be deleted]. */
+const hnFile = (x, f, mine) => ["note", String(f[0]), String(f[1] || "Picture.jpg"), /pdf/i.test(f[2] || "") ? "pdf" : "img", "", x.at ? calDayOf(x.at) : "", `${x.by || "Someone"}'s note`, "", "", x.id, mine ? 1 : 0];
+function hnTile(f, list) {
+  const had = titanF.fileUrl.get(`note_${f[1]}`);
+  return h("button", { type: "button", class: `ff-tile ff-${f[3]} hn-tile`, "data-id": f[1], title: f[2], "aria-label": `Open ${f[2]}`, onclick: () => findView(list, list.indexOf(f)) },
+    f[3] === "img" ? (() => { const im = h("img", { alt: f[2], decoding: "async" }); if (had && had.url) im.src = had.url; else findThumb(im, f); return im; })() : [h("span", { class: "ff-icon", text: "PDF" }), h("span", { class: "ff-name", text: f[2] })]);
+}
+const hnN = fs => (n => `${n} ${fs.some(f => /pdf/i.test(f.kind || f[2] || "")) ? "file" : "picture"}${n === 1 ? "" : "s"}`)(fs.length);
+/** A note's words, its web links to tap. */
+const hnWords = t => h("div", { class: "hn-t" }, String(t).split(/(https?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]])/).map((x, i) => (i % 2 ? h("a", { href: x, target: "_blank", rel: "noopener noreferrer", text: x }) : x)));
+/** Draws what changed in the box: never the box being typed in. */
+function hnPaint(N) {
+  if (!N.el) return;
+  const shut = N.slim && !N.open && !N.ta.value.trim() && !N.pics.length, wait = N.pics.some(p => !p.data);
+  const saved = (N.list || []).filter(x => !N.pend.some(p => p.id === x.id)), n = saved.length + N.est.length + N.pend.length;
+  N.titleEl.textContent = `Notes & photos${n ? ` · ${n}` : ""}`;
+  N.el.classList.toggle("est", !N.slim);
+  N.newEl.hidden = shut; N.openBtn.hidden = !shut;
+  N.noteEl.textContent = N.note;
+  N.saveBtn.disabled = N.saving; N.saveBtn.textContent = N.saving ? "One moment…" : "Save";
+  const ps = N.pics.map(p => p.tag + (p.data ? 1 : 0)).join();
+  if (N.picSig !== ps) {
+    N.picSig = ps;
+    const at = new Date().toISOString(), fs = N.pics.map(p => hnFile({ id: "", at, by: "This" }, [p.tag, p.name, p.mime], false));
+    N.picBox.replaceChildren(...N.pics.map((p, i) => h("div", { class: "hn-p" }, p.data ? hnTile(fs[i], fs) : h("div", { class: "ff-tile hn-wait", text: "…" }),
+      h("button", { type: "button", class: "hn-x", title: "Take it out", "aria-label": `Take out ${p.name}`, onclick: () => { N.pics = N.pics.filter(x => x !== p); hnPaint(N); } }, "✕"))));
+  }
+  N.picBox.hidden = !N.pics.length;
+  // the list: the newest first (what's being saved on top), then drawn again only when something in it changed
+  const E = N.edit, sig = JSON.stringify([saved.map(x => [x.id, x.ch, x.files.length, x.mine, x.text.length]), N.est.length, N.pend.map(p => [p.id, p.busy, p.err, p.pics.filter(f => f.sent).length]), E && [E.id, E.err, E.busy, [...E.drop]], N.err, !N.list && N.busy, N.where]);
+  if (N.listSig === sig) return;
+  N.listSig = sig;
+  const a = document.activeElement, keep = a && a.tagName === "TEXTAREA" && N.listEl.contains(a) ? [a, a.selectionStart, a.selectionEnd] : null;
+  const rows = saved.map(x => [x.at, "n", x]).concat(N.est.map(x => [x.at, "e", x])).sort((p, q) => String(q[0]).localeCompare(String(p[0])));
+  const files = saved.filter(x => !(E && E.id === x.id)).sort((p, q) => String(q.at).localeCompare(String(p.at))).flatMap(x => x.files.map(f => hnFile(x, f, x.mine)));   // (the viewer goes through all of them)
+  N.listEl.replaceChildren(...[
+    ...N.pend.map(p => hnPendEl(N, p)),
+    ...rows.map(([, k, x]) => (k === "e" ? hnEstEl(x) : E && E.id === x.id ? hnEditEl(N, x) : hnNoteEl(N, x, files))),
+    N.err ? h("p", { class: "dlg-err", id: "hnListErr" }, `${N.list ? "The newest notes" : "The notes"} couldn't be read. `, h("button", { class: "linkish", type: "button", id: "hnAgain", onclick: () => { N.err = ""; hnLoad(N); hnPaint(N); } }, "Try again")) : !N.list && N.busy ? h("p", { class: "meta loading", text: "Reading the notes…" }) : null].filter(Boolean));
+  N.listEl.hidden = !N.listEl.childNodes.length;
+  if (keep && keep[0].isConnected) { keep[0].focus({ preventScroll: true }); keep[0].setSelectionRange(keep[1], keep[2]); }
+}
+const hnMeta = (by, ...rest) => h("small", { class: "meta" }, h("b", { class: "jp-note-by", text: by || "Someone" }), [...rest].filter(Boolean).map(x => ` · ${x}`).join(""));
+function hnNoteEl(N, x, files) {
+  const mine = files.filter(f => f[9] === x.id);
+  return h("article", { class: "hn-note", "data-id": x.id },
+    h("div", { class: "hn-m" }, hnMeta(x.by, jpWhen(x.at), x.where && x.where !== N.where ? x.where : "", x.ch ? "changed" : ""),
+      x.mine ? h("span", { class: "hn-acts" }, h("button", { type: "button", class: "linkish", "data-act": "edit", onclick: () => hnEdit(N, x) }, "Change"), h("button", { type: "button", class: "linkish", "data-act": "del", onclick: () => hnDelete(N, x) }, "Delete")) : null),
+    x.text ? hnWords(x.text) : null,
+    mine.length ? h("div", { class: "hn-pics" }, mine.map(f => hnTile(f, files))) : null);
+}
+/** One typed on Estimates (a call, an email): to read here. */
+function hnEstEl(x) {
+  return h("article", { class: "hn-note hn-est" }, h("div", { class: "hn-m" }, hnMeta(x.by, jpWhen(x.at), x.what, "from Estimates")), hnWords(x.text), x.cb ? h("small", { class: "meta", text: `Call again ${lbDayText(x.cb)}` }) : null);
+}
+/** One being saved, or not saved yet (why, and Try again). */
+function hnPendEl(N, p) {
+  const fs = p.pics.map(f => hnFile(p, [f.tag, f.name, f.mime], false)), left = p.pics.filter(f => !f.sent).length;
+  return h("article", { class: "hn-note hn-pend" + (p.err ? " bad" : ""), "data-id": p.id },
+    h("div", { class: "hn-m" }, hnMeta(p.by, p.err ? "" : p.pics.length > 1 ? `saving, ${p.pics.length - left} of ${p.pics.length} ${p.pics.some(f => f.kind === "pdf") ? "files" : "pictures"}…` : "saving…")),
+    p.text ? hnWords(p.text) : null,
+    fs.length ? h("div", { class: "hn-pics" }, fs.map(f => hnTile(f, fs))) : null,
+    p.err ? h("div", { class: "hn-bad" }, h("p", { class: "dlg-err", text: p.note ? `The note is saved, but ${left === p.pics.length ? "its" : left} ${left === 1 ? "picture isn't" : "pictures aren't"}. ${p.err}` : `Not saved. ${p.err}` }),
+      h("span", { class: "hn-acts" }, h("button", { type: "button", class: "btn small primary", "data-act": "again", onclick: () => hnSend(N, p) }, "Try again"),
+        h("button", { type: "button", class: "btn small", "data-act": "back", onclick: () => hnBack(N, p) }, p.note ? "Leave them out" : "Back to the box"))) : null);
+}
+/** A note that couldn't be saved: its words and pictures back in the box (or, saved without some pictures: as it is). */
+function hnBack(N, p) {
+  N.pend = N.pend.filter(x => x !== p);
+  if (p.note) hnPut(N, p.note);
+  else { N.open = true; N.ta.value = [p.text, N.ta.value.trim()].filter(Boolean).join("\n"); N.pics = p.pics.concat(N.pics).slice(0, HN_MAX); hnDraft(N); hnGrow(N.ta); }
+  hnPaint(N);
+}
+/** A note as saved, in its place in the list. */
+function hnPut(N, note) { N.list = [note].concat((N.list || []).filter(x => x.id !== note.id)).sort((a, b) => String(b.at).localeCompare(String(a.at))); }
+async function hnSave(N) {
+  if (N.saving) return;
+  if (N.pics.some(p => !p.data)) {   // a picture still being made smaller: saved with it (one that can't be opened: said, not left out quietly)
+    N.saving = true; N.note = ""; hnPaint(N);
+    await Promise.all(N.pics.map(p => p.wait));
+    N.saving = false;
+    if (N.note) { hnPaint(N); return; }
+  }
+  const text = N.ta.value.trim();
+  if (!text && !N.pics.length) { N.note = "Write a note or add a picture first."; hnPaint(N); N.ta.focus(); return; }
+  const p = { id: `n${hnHex(7)}`, key: N.main, where: N.where, client: N.client, text, pics: N.pics, by: (session && session.name) || "", at: new Date().toISOString(), note: null, err: "", busy: false };
+  N.pend.unshift(p); N.pics = []; N.note = ""; N.ta.value = ""; N.open = false; hnDraft(N); hnGrow(N.ta);
+  hnSend(N, p);
+}
+async function hnSend(N, p) {
+  if (p.busy) return;
+  p.busy = true; p.err = ""; hnPaint(N);
+  try {
+    do {   // its words with the first picture, then the other pictures one by one
+      const f = p.pics.find(x => !x.sent) || null;
+      const r = await api("hubNoteSave", Object.assign({ id: p.id }, p.note ? {} : { key: p.key, where: p.where, client: p.client, text: p.text }, f ? { file: { name: f.name, data: f.data, tag: f.tag } } : {}), 180000);
+      p.note = r.note;
+      if (f) {   // shown from here, not read back
+        f.sent = true; f.data = "sent";
+        const row = (r.note.files || []).find(x => x[4] === f.tag), had = titanF.fileUrl.get(`note_${f.tag}`);
+        if (row && had) titanF.fileUrl.set(`note_${row[0]}`, had);
+        hnPaint(N);
+      }
+    } while (p.pics.some(x => !x.sent));
+    N.pend = N.pend.filter(x => x !== p); hnPut(N, p.note); toast("Note saved");
+  } catch (e) {
+    p.err = e && e.error === "offline" ? "You're offline." : e && e.error === "too_many" ? "A note can hold 20." : e && e.error === "gone" ? "The note was deleted meanwhile." : e && e.error === "not_allowed" ? "The Calendar isn't switched on for you." : rcptErrText(e);
+  }
+  p.busy = false; hnPaint(N);
+}
+/** Changing one: its words, and pictures taken off (more pictures: a new note). */
+function hnEdit(N, x) {
+  const ta = h("textarea", { class: "hn-ta", id: "hnEditText", rows: "3", maxlength: String(HN_LEN), "data-nodirty": "", "aria-label": "Change the note", oninput: () => { hn.inAt = Date.now(); hnGrow(ta); }, onfocus: () => { hn.inAt = Date.now(); },
+    onkeydown: e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); hnEditSave(N, x); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); N.edit = null; hnPaint(N); } } }, x.text);
+  N.edit = { id: x.id, ta, drop: new Set(), err: "", busy: false };
+  hnPaint(N); hnGrow(ta); ta.focus();
+}
+function hnEditEl(N, x) {
+  const E = N.edit, fs = x.files.map(f => hnFile(x, f, false));
+  return h("article", { class: "hn-note hn-edit", "data-id": x.id }, h("div", { class: "hn-m" }, hnMeta(x.by, jpWhen(x.at))), E.ta,
+    fs.length ? h("div", { class: "hn-pics" }, fs.map(f => h("div", { class: "hn-p" + (E.drop.has(f[1]) ? " off" : "") }, hnTile(f, fs),
+      h("button", { type: "button", class: "hn-x", title: E.drop.has(f[1]) ? "Keep it" : "Take it off", "aria-label": `${E.drop.has(f[1]) ? "Keep" : "Take off"} ${f[2]}`, onclick: () => { if (!E.drop.delete(f[1])) E.drop.add(f[1]); hnPaint(N); } }, E.drop.has(f[1]) ? "↺" : "✕")))) : null,
+    E.err ? h("p", { class: "dlg-err", text: E.err }) : null,
+    h("div", { class: "hn-btns" }, h("button", { class: "btn small", type: "button", "data-act": "cancel", disabled: E.busy, onclick: () => { N.edit = null; hnPaint(N); } }, "Cancel"),
+      h("button", { class: "btn small primary hn-save", type: "button", "data-act": "save", disabled: E.busy, onclick: () => hnEditSave(N, x) }, E.busy ? "Saving…" : "Save")));
+}
+async function hnEditSave(N, x) {
+  const E = N.edit, text = E.ta.value.trim();
+  if (E.busy) return;
+  if (!text && x.files.length <= E.drop.size) { E.err = "There's nothing left in it: Cancel, then Delete."; hnPaint(N); return; }
+  if (text === x.text && !E.drop.size) { N.edit = null; hnPaint(N); return; }
+  E.busy = true; E.err = ""; hnPaint(N);
+  try { const r = await api("hubNoteSave", { id: x.id, text, drop: [...E.drop] }, 60000); hnPut(N, r.note); if (N.edit === E) N.edit = null; }
+  catch (e) { E.busy = false; E.err = `Not saved. ${e && e.error === "gone" ? "It was deleted meanwhile." : errText(e, "The change")}`; }
+  hnPaint(N);
+}
+async function hnDelete(N, x) {
+  if (!confirm(`Delete this note${x.files.length ? ` and its ${hnN(x.files)}` : ""}?`)) return false;
+  N.list = (N.list || []).filter(y => y.id !== x.id); hnPaint(N);
+  try { await api("hubNoteDel", { id: x.id }, 60000); toast("Note deleted"); return true; }
+  catch (e) { hnPut(N, x); hnPaint(N); toast(`Not deleted. ${errText(e, "The note")}`); return false; }
+}
+/** From the viewer: one picture off its note (the note's only thing: the note). */
+async function hnFileDel(f) {
+  const N = Object.values(hn.pages).find(y => (y.list || []).some(x => x.id === f[9])), x = N && N.list.find(y => y.id === f[9]);
+  if (!x) return;
+  if (!x.text && x.files.length === 1) { if (await hnDelete(N, x)) findViewClose(); return; }
+  if (!confirm(`Delete this ${f[3] === "pdf" ? "file" : "picture"} from the note?`)) return;
+  try { const r = await api("hubNoteSave", { id: x.id, drop: [f[1]] }, 60000); hnPut(N, r.note); hnPaint(N); findViewClose(); toast(f[3] === "pdf" ? "File deleted" : "Picture deleted"); }
+  catch (e) { toast(`Not deleted. ${errText(e, "The picture")}`); }
+}
+/** Something here isn't saved yet (typed, a picture waiting, one on its way): the app doesn't reload itself now. */
+const hnDirty = () => Object.values(hn.pages).some(N => N.pend.length || N.pics.length || N.edit || (N.ta && N.ta.value.trim()));
+window.addEventListener("beforeunload", e => { if (Object.values(hn.pages).some(N => N.pend.length || N.pics.length || N.edit)) { e.preventDefault(); e.returnValue = ""; } });
+/** The page closed with a note typed: said (it's kept there); opened again: its notes are read again. */
+function hnLeft() {
+  const N = hn.pages[hn.on];
+  hn.on = ""; hn.later = false;
+  if (N && N.ta && (N.ta.value.trim() || N.pics.length)) toast("Your note isn't saved yet. Open this page again to finish it.");
+}
+const hnStale = () => { Object.values(hn.pages).forEach(N => { N.at = 0; }); };
+/** Signed out: nothing of them stays. */
+function hnForget() {
+  hn.pages = {}; hn.on = ""; hn.later = false;
+  [...titanF.fileUrl.keys()].filter(k => k.startsWith("note_")).forEach(k => { const x = titanF.fileUrl.get(k); if (x && /^blob:/.test(x.url || "")) URL.revokeObjectURL(x.url); titanF.fileUrl.delete(k); });
+  try { sessionStorage.removeItem(K_HN_DRAFT); } catch (e) { /* none */ }
+}
 /* The last job pages opened are kept on this device (signing out clears them): one opened again shows at once, then is
    read again (a page is kept 5 minutes by the script, so that's quick). */
 const K_CALJOB_D = "voda.calJobData", CALJOB_KEEP_N = 15;
@@ -13968,6 +14284,7 @@ function calJobKeep(key) {
 function calJobDraw() {
   const ev = calJob.ev, key = calJob.key;
   if (!ev || calJob.shut) return;   // closed: a read finishing now (the job, its files, activity…) leaves it closed
+  if (hnTyping()) { hn.later = true; return; }   // a note being typed on it: drawn once that's done
   const d = calJob.data[key], err = calJob.err[key], busy = calJob.busy === key, money = c => lbCash((c || 0) / 100);
   const est = calAsEst(ev, d);   // (an estimate built inside a ServiceTitan job: shown as the estimate)
   // a client counted from Housecall Pro only, a ServiceTitan job of theirs before that day (the import's copy): her
@@ -14205,9 +14522,12 @@ function calJobDraw() {
     // the Activity (its Office/Tech Notes: every visit's notes and the private notes): the notes card only without it
     const actEl = EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || ""), d.notes, est,
       shownV(V).map(([x, , n]) => ({ sys: x.sys || d.sys, job: String(x.job || ""), n, num: x.num || x.invNum || "" })));
+    // the Hub's own notes and photos: on an estimate under its steps, on a job before its Activity
+    const hk = hnOn() ? hnKeys(d, ev, V, est, estOpt, EF, PD) : null;
+    const hub = hk ? hnEl(hnPage(hk, `${word} #${(!est && V.length > 1 && z && (z.num || z.invNum)) || num || "–"}`, d.client || ev[6] || "", !est)) : null;
     body = h("div", { class: "jp-body" }, tabs, efCard,
-      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps,
-        EO ? null : bookCard, ...[].concat(work), prod, EO || actEl ? null : notes,
+      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps, est ? hub : null,
+        EO ? null : bookCard, ...[].concat(work), prod, est ? null : hub, EO || actEl ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
         actEl)));
   }
@@ -15015,7 +15335,8 @@ const TITAN_TIPS = {
 const FIND_API = 236;   // (237: the full search, built in the background)   // the Google script version that finds clients
 const titanF = { q: "", busy: "", err: "", res: null, sel: null, data: {}, kind: "inv", inv: null, invData: {} };
 const FIND_INV_API = 238, FIND_FAST_API = 239;   // the Google script version that reads one invoice's line items
-const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan", dry: "VODA Hub" };
+const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan", dry: "VODA Hub", note: "VODA Hub" };
+const findOwn = f => f[0] === "dry" || f[0] === "note";   // kept in VODA Hub (a dry log picture, a note's picture): not the CRM's
 const findSysEl = sys => h("span", { class: `find-sys ${sys}`, title: FIND_SYS[sys], text: sys === "hc" ? "HCP" : "ST" });
 /** The same client in both: the same name (letters only) at the same street number, or the same name with no street. */
 const findKey = c => `${String(c.name || "").toLowerCase().replace(/[^a-z]/g, "")}|${(String(c.street || "").match(/^\d+/) || [""])[0]}`;
@@ -15321,6 +15642,17 @@ function findFileUrl(f) {
     findFileReads.set(k, p);
     return p;
   }
+  if (f[0] === "note") {   // a note's picture or PDF, kept in VODA Hub
+    const k = `note_${f[1]}`, had = titanF.fileUrl.get(k);
+    if (had) return Promise.resolve(had);
+    if (findFileReads.has(k)) return findFileReads.get(k);
+    const p = api("hubNoteFile", { id: f[9], f: f[1] }, 120000).then(r => {
+      const b = atob(r.data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
+      const out = { url: URL.createObjectURL(new Blob([a], { type: r.mime })), mime: r.mime }; titanF.fileUrl.set(k, out); return out;
+    }).catch(e => ({ error: e && e.error === "file_gone" ? "It isn't in the Hub's Drive folder any more." : titanDayErr(e) })).finally(() => findFileReads.delete(k));
+    findFileReads.set(k, p);
+    return p;
+  }
   const doc = f[3] === "pdf" || f[3] === "file" || /\.pdf$/i.test(String(f[2] || ""));   // a document: its bytes, to show here (its link downloads it)
   const k = `st_${f[1]}`;
   const had = titanF.fileUrl.get(k);
@@ -15576,9 +15908,10 @@ async function ffvDownload() {
   ffv.dling = id; ffvDlState(true);
   const name = String(f[2] || "file");
   try {
-    const had = f[0] === "dry" ? await findFileUrl(f) : f[0] === "st" ? titanF.fileUrl.get(`st_${f[1]}`) : null;
+    const had = findOwn(f) ? await findFileUrl(f) : f[0] === "st" ? titanF.fileUrl.get(`st_${f[1]}`) : null;
     if (had && had.url && /^blob:/.test(had.url)) { const a = h("a", { href: had.url, download: name }); document.body.append(a); a.click(); a.remove(); toast(`Downloaded: ${name}`); }
-    else if (f[3] === "vid" && f[0] !== "dry" && (!apiLevel || apiLevel >= PIECE_API)) {
+    else if (findOwn(f)) toast((had && had.error) || "It couldn't be downloaded.");
+    else if (f[3] === "vid" && (!apiLevel || apiLevel >= PIECE_API)) {
       const b = () => (ffv.dling === id && ffv.box ? ffv.box.querySelector(".ffv-dlt") : null);
       const why = await jpPieces(f, (got, size) => { const el = b(), cur = ffv.list && ffv.list[ffv.i]; if (el && cur && `${cur[0]}:${cur[1]}` === id && size) el.textContent = `Downloading ${Math.min(99, Math.round(got / size * 100))}%`; }, () => false);
       toast(why ? `It couldn't be downloaded here (${why === "too_big" ? "too big" : "not read"}): open it in ${FIND_SYS[f[0]] || "the CRM"}` : `Downloaded: ${name.split("/").pop()}`);
@@ -15613,7 +15946,7 @@ function findViewOpen() {
         h("button", { class: "ffv-b ffv-fs", type: "button", hidden: true, title: "Full screen (F, or a double click on the video)", onclick: () => ffvFull() }, "⛶ Full screen"),
         h("button", { class: "ffv-b ffv-dl", type: "button", title: "Download this one (D)", onclick: () => ffvDownload() }, h("span", { class: "ffv-ico", "aria-hidden": "true", text: "⬇" }), h("span", { class: "ffv-dlt", text: "Download" })),
         h("a", { class: "ffv-b ffv-crm", rel: "noopener noreferrer" }),
-        h("button", { class: "ffv-b ffv-del", type: "button", hidden: true, title: "Delete this dry log picture (VODA Hub's only)", onclick: () => { const f = ffv.list && ffv.list[ffv.i]; if (f && f[0] === "dry") dryPicDelete(f[9], f[1]); } }, "🗑 Delete"),
+        h("button", { class: "ffv-b ffv-del", type: "button", hidden: true, title: "Delete it (VODA Hub's only)", onclick: () => { const f = ffv.list && ffv.list[ffv.i]; if (f && f[0] === "dry") dryPicDelete(f[9], f[1]); else if (f && f[0] === "note") hnFileDel(f); } }, "🗑 Delete"),
         h("button", { class: "ffv-x", type: "button", "aria-label": "Close", title: "Close (Esc)", onclick: findViewClose }, "✕"))),
     h("button", { class: "ffv-nav prev", type: "button", "aria-label": "Earlier", onclick: () => findViewStep(-1) }, "‹"),
     h("div", { class: "ffv-body" }),
@@ -15634,8 +15967,8 @@ function findViewShow() {
   const crm = q(".ffv-crm");
   crm.href = f[0] === "hc" ? `${HCP_WEB}${f[6].startsWith("estimate") ? "estimates" : "jobs"}/${encodeURIComponent(f[7] || "")}` : titanJobUrl(f[7] || "");
   crm.target = f[0] === "hc" ? "_blank" : titanTarget(); crm.replaceChildren(h("span", null, h("span", { class: "ffv-opn", text: "Open in " }), `${FIND_SYS[f[0]]} ↗`)); crm.title = `Open it in ${FIND_SYS[f[0]]}`;
-  crm.hidden = f[0] === "dry";   // (a dry log picture: kept here, nowhere to open it)
-  q(".ffv-del").hidden = f[0] !== "dry";   // (VODA Hub's own: deleted here)
+  crm.hidden = findOwn(f);   // (kept here, nowhere to open it)
+  q(".ffv-del").hidden = !(f[0] === "dry" || (f[0] === "note" && f[10]));   // (VODA Hub's own: deleted here; a note's by whoever wrote it, or an Admin)
   ffvDlState(ffv.dling === `${f[0]}:${f[1]}`);   // (Download: any of them, this one only)
   q(".ffv-nav.prev").disabled = i <= 0; q(".ffv-nav.next").disabled = i >= list.length - 1;
   const body = q(".ffv-body"), wait = h("p", { class: "loading", text: "Opening…" });
@@ -36220,14 +36553,14 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 751;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 752;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
 /** Nothing typed, open or on its way to the sheet that a reload would lose. */
 function updSafe() {
   const a = document.activeElement, typing = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
-  return !dlg.open && !typing && !sending && !jpDls.some(x => !x.done) && !lbSaving && !ofSaving && !Object.keys(lbPending).length && !Object.keys(ofPending).length;
+  return !dlg.open && !typing && !sending && !hnDirty() && !jpDls.some(x => !x.done) && !lbSaving && !ofSaving && !Object.keys(lbPending).length && !Object.keys(ofPending).length;
 }
 /** Once a day: is a newer version published? (Another window of the app that already asked today has said.) */
 async function updCheck() {
