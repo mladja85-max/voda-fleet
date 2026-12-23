@@ -3539,7 +3539,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-pop .leaflet-popup-content { margin: 12px 14px; } .fmc { font-size: 12.5px; line-height: 1.35; }
 .fmc-h { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; } .fmc-h b { font-size: 13.5px; }
 .fmc-st { color: #fff; border-radius: 4px; padding: 1px 7px; font-size: 11.5px; font-weight: 700; white-space: nowrap; flex: none; }
-.fmc-what { font-weight: 600; margin-top: 4px; } .fmc-sub { color: #475569; }
+.fmc-what { font-weight: 600; margin-top: 4px; } .fmc-sub { color: #475569; } .fmc-after { color: #b91c1c; font-weight: 600; }
 .fmc-g { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e5e7eb; }
 .fmc-g small { display: block; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #64748b; margin-bottom: 1px; }
 .fmap-lbl { background: rgba(255,255,255,.92); border: 1px solid #cbd5e1; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.15); padding: 1px 6px; font: 600 11px/16px Roboto, Arial, sans-serif; color: #1e293b; }
@@ -7647,7 +7647,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["fleetEta", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -8255,7 +8255,7 @@ function showSignIn(message, mode) {
 }
 
 function signOut(message) {
-  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); cashForget(); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.days = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
+  session = null; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); cashForget(); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.days = {}; fmap.eta = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
   lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
@@ -17600,8 +17600,45 @@ function fmapCard(x, d, c) {
     + `<div class="fmc-g">${cell("Location", `${x.place ? `<b>${e(x.place)}</b><br>` : ""}${e(String(where || "").replace(/, USA$/, "")) || (pos.lat != null ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : "")}`)}`
     + `${cell(past ? "Last stop" : still ? "Here since" : "Last report", e(dt(past ? (lastStop ? new Date(lastStop[0]).toISOString() : "") : still ? pos.since : pos.at)))}`
     + `${cell(x.ap && !past && fmapMin(x.ap.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "Next job" : "Job", job)}${cell("Arrived / left", al)}`
+    + `${past ? "" : cell("To his next stop", fmapEtaCell(x))}`
     + `${cell(past ? "Techs that day" : "Techs today", e(crew))}</div>`
     + `${fmapDayVisits(x, d)}</div>`;
+}
+/* ---- how far a truck is from its next stop, driving (Google's directions, through the script: no traffic in it): asked
+   for behind the map after each read, only for the trucks that moved; until it's in, the straight line as before. ---- */
+const ETA_API = 380, ETA_OLD = 15 * 60e3;
+fmap.eta = {}; fmap.etaBusy = false; fmap.etaNo = 0;   // "truck|visit" → { min, m, at (the spot it's from), t }
+const fmapEtaK = (t, a) => `${t.id}|${a.id}`;
+const fmapEtaOf = (t, a) => { const e = a && fmap.eta[fmapEtaK(t, a)]; return e && Date.now() - e.t < ETA_OLD ? e : null; };
+const fmapDur = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
+/** "24 min drive (14 mi)", or "11 mi away" (the straight line, till Google's is in). */
+const fmapAway = (t, a, dist) => { const e = fmapEtaOf(t, a); return e ? `${fmapDur(e.min)} drive (${fmapMi(e.m)})` : isFinite(dist) ? `${fmapMi(dist)} away` : ""; };
+function fmapEtaAsk(list) {
+  const d = fmap.data;
+  if (!d || d.past || fmap.day || fmap.etaBusy || !apiLevel || apiLevel < ETA_API || Date.now() < fmap.etaNo || !navigator.onLine) return;
+  const legs = list.map(x => { const a = x.next; if (!a || a.lat == null || !x.pos || x.k === "off") return null;
+    const k = fmapEtaK(x.t, a), had = fmap.eta[k], at = [x.pos.lat, x.pos.lng], far = had ? fmapM(at[0], at[1], had.at[0], had.at[1]) : Infinity;
+    // (moved 300 m since, or 10 minutes gone by)
+    return far < 300 && Date.now() - had.t < 10 * 60e3 ? null : { k, a: at, b: [a.lat, a.lng] }; }).filter(Boolean).slice(0, 20);
+  if (!legs.length) return;
+  fmap.etaBusy = true;
+  api("fleetEta", { legs }, 60000).then(r => {
+    const got = (r && r.eta) || {}; let n = 0;
+    legs.forEach(l => { const v = got[l.k]; if (Array.isArray(v)) { fmap.eta[l.k] = { min: Number(v[0]) || 0, m: Number(v[1]) || 0, at: l.a, t: Date.now() }; n++; } });
+    fmap.etaNo = r && r.off ? Date.now() + 30 * 60e3 : n < legs.length ? Date.now() + 5 * 60e3 : 0;   // (Google gave none: not asked again for a while)
+    fmap.etaBusy = false; if (n && !fmap.day) renderFmap();
+  }).catch(() => { fmap.etaBusy = false; fmap.etaNo = Date.now() + 5 * 60e3; });
+}
+/** The window's "To his next stop": which one, how long and how far by road, about when he'd be there, and when that's
+ *  after the job's window. */
+function fmapEtaCell(x) {
+  const a = x.next, e = a && fmapEtaOf(x.t, a), esc = fmapEsc;
+  if (!a) return "";
+  const who = x.ap === a ? "" : `${esc(a.client || "a job")}${a.time ? ` · ${esc(fmapT(a.time))}` : ""}<br>`;
+  if (!e) return x.ap === a && !who ? "" : `${who}${isFinite(x.nextM) ? `${esc(fmapMi(x.nextM))} straight` : ""}`;
+  const now = new Date(), there = now.getHours() * 60 + now.getMinutes() + e.min, hm = `${String(Math.floor(there / 60) % 24).padStart(2, "0")}:${String(there % 60).padStart(2, "0")}`;
+  const end = isFinite(fmapMin(a.end)) ? fmapMin(a.end) : fmapMin(a.time), going = x.k === "drv" || /driv/i.test((x.pos && x.pos.drive) || "");
+  return `${who}<b>${esc(fmapDur(e.min))}</b> · ${esc(fmapMi(e.m))}<br>there about ${esc(fmapT(hm))}${going ? "" : " if he leaves now"}${there > end ? `<br><span class="fmc-after">after the ${esc(fmapT(a.time))}${a.end ? "–" + esc(fmapT(a.end)) : ""} window</span>` : ""}`;
 }
 const FMAP_MAX_Z = 21, FMAP_PILE_PX = 28;
 /** The trucks shown, in piles: those whose pins would overlap at this zoom (within 28 px of each other); sig: the piles
@@ -17678,6 +17715,13 @@ const FMAP_KP = { late: ["Missed a visit", "#E24B4A"], on: ["Visited all", "#1D9
 const fmapK = k => ((fmap.data && fmap.data.past ? FMAP_KP : FMAP_K)[k] || FMAP_K[k] || ["", "#64748b"]);
 function fmapState(t, d, nowMin) {
   if (d && d.past) return fmapStateDay(t, d);
+  const out = fmapState0(t, d, nowMin);
+  // his next stop: the visit he's late for or heading to; on a job (or with none under way): the next one not made yet
+  const left = a => { const v = (out.visits || []).find(r => r.a === a); return !!(v && v.hit && v.hit[1] <= Date.now()); };
+  const nx = out.k === "off" ? null : out.k !== "on" && out.ap ? out.ap : (out.mine || []).find(a => a !== out.ap && fmapMin(a.time) >= (out.ap ? fmapMin(out.ap.time) : nowMin) && !left(a)) || null;
+  return Object.assign(out, { next: nx, nextM: nx && nx.lat != null && out.pos ? fmapM(out.pos.lat, out.pos.lng, nx.lat, nx.lng) : NaN });
+}
+function fmapState0(t, d, nowMin) {
   const lv = ((d && d.live) || []).find(x => String(x[0]) === String(t.id)), g = t.gps || {};
   const pos = lv ? { lat: lv[1], lng: lv[2], drive: lv[3], since: lv[4], at: lv[5], online: lv[6] }
     : g.lat != null && g.lng != null ? { lat: g.lat, lng: g.lng, drive: g.status, since: g.since, at: g.at, online: g.offline ? 0 : 1 } : null;
@@ -17714,12 +17758,12 @@ function fmapState(t, d, nowMin) {
   const dTo = a => (a && a.lat != null ? fmapM(pos.lat, pos.lng, a.lat, a.lng) : NaN);
   const atShop = !!(d && d.shop && fmapM(pos.lat, pos.lng, d.shop.lat, d.shop.lng) <= (d.shop.radius || 150));
   if (cur && nowMin >= win(cur)[0] + FMAP_GRACE) { const m = dTo(cur);
-    return Object.assign(out, { k: "late", ap: cur, dist: m, head: `Late · not at ${cur.client || "the job"} yet`, sub: [`job ${when(cur)}`, isFinite(m) ? `${fmapMi(m)} away` : "", atShop ? "at the shop" : /driv/i.test(pos.drive || "") ? "driving" : `parked${since}`].filter(Boolean).join(" · ") }); }
-  if (atShop) return Object.assign(out, { k: "shop", ap: next, head: "At the shop", sub: next ? `next: ${next.client || "a job"} at ${fmapT(next.time)}` : [leftTxt, mine.length ? "no more jobs today" : ""].filter(Boolean).join(" · ") });
+    return Object.assign(out, { k: "late", ap: cur, dist: m, head: `Late · not at ${cur.client || "the job"} yet`, sub: [`job ${when(cur)}`, fmapAway(t, cur, m), atShop ? "at the shop" : /driv/i.test(pos.drive || "") ? "driving" : `parked${since}`].filter(Boolean).join(" · ") }); }
+  if (atShop) return Object.assign(out, { k: "shop", ap: next, head: "At the shop", sub: next ? [`next: ${next.client || "a job"} at ${fmapT(next.time)}`, fmapEtaOf(t, next) ? fmapAway(t, next) : ""].filter(Boolean).join(" · ") : [leftTxt, mine.length ? "no more jobs today" : ""].filter(Boolean).join(" · ") });
   if (/driv/i.test(pos.drive || "")) { const a = cur || next;
-    return Object.assign(out, { k: "drv", ap: a, dist: dTo(a), head: a ? `Driving to ${a.client || "the job"}` : "Driving", sub: [a ? `job at ${fmapT(a.time)}${isFinite(dTo(a)) ? ` · ${fmapMi(dTo(a))} away` : ""}` : "", leftTxt].filter(Boolean).join(" · ") }); }
+    return Object.assign(out, { k: "drv", ap: a, dist: dTo(a), head: a ? `Driving to ${a.client || "the job"}` : "Driving", sub: [a ? [`job at ${fmapT(a.time)}`, fmapAway(t, a, dTo(a))].filter(Boolean).join(" · ") : "", leftTxt].filter(Boolean).join(" · ") }); }
   const a = cur || next;
-  return Object.assign(out, { k: "park", ap: a, dist: dTo(a), head: `Parked${out.place ? ` · at ${out.place}` : (t.gps && t.gps.address) ? ` · ${String(t.gps.address).split(",")[0]}` : ""}`, sub: [since.replace(/^ · /, ""), a ? `next: ${a.client || "a job"} at ${fmapT(a.time)}` : "", a ? "" : leftTxt].filter(Boolean).join(" · ") });
+  return Object.assign(out, { k: "park", ap: a, dist: dTo(a), head: `Parked${out.place ? ` · at ${out.place}` : (t.gps && t.gps.address) ? ` · ${String(t.gps.address).split(",")[0]}` : ""}`, sub: [since.replace(/^ · /, ""), a ? `next: ${a.client || "a job"} at ${fmapT(a.time)}` : "", a && fmapEtaOf(t, a) ? fmapAway(t, a) : "", a ? "" : leftTxt].filter(Boolean).join(" · ") });
 }
 const fmapSw = id => { const d = fmap.data; return d && d.swap ? d.swap[String(id)] : null; };
 const fmapPs = sw => (sw ? (Array.isArray(sw.ps) ? sw.ps : sw.p ? [sw.p] : []) : []);
@@ -17819,6 +17863,7 @@ function renderFmap() {
   const note = $("fmapNote"), notes = [d && d.liveErr ? "One Step GPS didn't answer just now: spots from its last sync." : "", ...((d && d.note) || [])].filter(Boolean);
   note.hidden = !notes.length; note.textContent = notes.join(" ");
   fmapDraw(list);
+  if (!past) setTimeout(() => fmapEtaAsk(list), 0);
 }
 /** "Techs ▾": every tech that day (on the schedule, a truck's driver, picked for a truck) with the truck he's in; one
  *  picked: that truck followed. */
@@ -28236,7 +28281,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   srvRead: "Total Services Revenue", srvSync: "Total Services Revenue: reading Housecall Pro", srvMapPut: "Total Services Revenue: save the columns",
   cpmRead: "Clients Per Month", marketing: "Marketing", mktPut: "Marketing: a save", rpRead: "Referral Partners",
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
-  supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops",
+  supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops", fleetEta: "Map, miles to next stop",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
   changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", finderSearch: "Clients: a search", finderClient: "Clients: a client", finderInvoice: "Clients: an invoice", finderFiles: "Clients: photos and files", finderFile: "Clients: a file", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
@@ -35878,7 +35923,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 745;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 746;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

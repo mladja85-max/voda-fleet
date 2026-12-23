@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 379;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 380;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -360,6 +360,9 @@ function doPost(e) {
       case "fleetMap":     // Warehouse › Map: every truck's spot now and today's visits (who, where, when): admins and whoever has Trucks
         if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
         return json_(fleetMap_(req));
+      case "fleetEta":     // Warehouse › Map: how far each truck is from its next stop, driving (Google's directions)
+        if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
+        return json_(fleetEta_(req));
       case "fleetSwap":    // Warehouse › Map: who's in a truck today (a tech sent in another truck); for today only
         if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return fleetSwap_(req, user); }));
@@ -4012,6 +4015,42 @@ function fleetMap_(req) {
   try { const t = JSON.stringify(out); if (t.length < 95000) cache.put(ck, t, past ? 21600 : FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
   out.tp = tp;
   return fleetPeople_(out, fleetSwaps_(day));
+}
+/** { legs: [{ k, a: [lat, lng], b: [lat, lng] }] } → { ok, eta: { k: [minutes, meters] } }: driving from a to b by Google
+ *  Maps' directions (the script's own, no key, no charge: a daily number of them). No traffic in it. A place to a place
+ *  is kept an hour, spots rounded to about 100 m close by and 500 m further out, so a truck on the road isn't looked up
+ *  at every read, and every device shares it. Google saying no (too many today): nothing for half an hour, the map as
+ *  it is without it. */
+const ETA_MAX = 20, ETA_OFF = "feta_off";
+function fleetEta_(req) {
+  const legs = (Array.isArray(req.legs) ? req.legs : []).slice(0, ETA_MAX).map(function (l) {
+    const p = function (v) { v = Array.isArray(v) ? v.map(Number) : []; return v.length === 2 && isFinite(v[0]) && isFinite(v[1]) && Math.abs(v[0]) <= 90 && Math.abs(v[1]) <= 180 && v[0] && v[1] ? v : null; };
+    return l && p(l.a) && p(l.b) ? { k: String(l.k || "").slice(0, 80), a: p(l.a), b: p(l.b) } : null;
+  }).filter(Boolean);
+  const C = CacheService.getScriptCache(), eta = {}, out = { ok: true, eta: eta };
+  legs.forEach(function (l) {
+    l.m = fmapM_(l.a[0], l.a[1], l.b[0], l.b[1]);
+    const st = l.m < 5000 ? 1000 : 200, r = function (v, n) { return Math.round(v * n) / n; };
+    l.ck = "feta1_" + [r(l.a[0], st), r(l.a[1], st), r(l.b[0], 1000), r(l.b[1], 1000)].join(",");
+  });
+  const got = legs.length ? C.getAll(legs.map(function (l) { return l.ck; }).concat([ETA_OFF])) || {} : {};
+  let off = !!got[ETA_OFF];
+  legs.forEach(function (l) {
+    if (l.m < 150) { eta[l.k] = [0, Math.round(l.m)]; return; }
+    let v = got[l.ck];
+    if (!v && !off) {
+      try {
+        let f = Maps.newDirectionFinder().setOrigin(l.a[0], l.a[1]).setDestination(l.b[0], l.b[1]);
+        if (Maps.DirectionFinder && Maps.DirectionFinder.Mode && typeof f.setMode === "function") f = f.setMode(Maps.DirectionFinder.Mode.DRIVING);
+        const d = f.getDirections(), g = d && d.routes && d.routes[0] && d.routes[0].legs && d.routes[0].legs[0];
+        const sec = g && g.duration ? Number(g.duration.value) : NaN, m = g && g.distance ? Number(g.distance.value) : NaN;
+        if (isFinite(sec) && isFinite(m)) { v = Math.max(1, Math.round(sec / 60)) + "|" + Math.round(m); got[l.ck] = v; try { C.put(l.ck, v, 3600); } catch (e) { /* looked up again */ } }
+      } catch (e) { off = true; try { C.put(ETA_OFF, "1", 1800); } catch (e2) { /* tried again */ } }
+    }
+    if (v) { const p = String(v).split("|"); eta[l.k] = [Number(p[0]), Number(p[1])]; }
+  });
+  if (off) out.off = true;
+  return out;
 }
 /** Who's in each truck that day: the usual drivers, the day's swaps put in (a tech picked for a truck is in it and not in
  *  his usual one). Adds swap, person { truck: "A, B" } and crew { truck: [names] } (the app works it out the same way). */
