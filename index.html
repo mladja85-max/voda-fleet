@@ -3379,12 +3379,15 @@ body.ffv-open { overflow: hidden; overscroll-behavior: none; }
 .ffv-body img.ffv-wait { position: absolute; opacity: 0; width: 1px; height: 1px; }
 a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-select: text; }   /* drag across a link: selects its text */
 .ffv-body { overflow: hidden; } .ffv-body img, .ffv-body video { touch-action: none; transform-origin: center center; user-select: none; -webkit-user-drag: none; } .ffv-body img { cursor: zoom-in; }
-.ffv-body video.ffv-zoomed { cursor: grab; }
+.ffv-body video { cursor: pointer; } .ffv-body video.ffv-zoomed { cursor: grab; }
+/* paused: a big ▶ on it (a click anywhere on the video plays it) */
+.ffv-big { display: none; position: absolute; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 50%; background: rgba(0,0,0,.5); color: #fff; font-size: 2.1rem; line-height: 84px; text-align: center; text-indent: 6px; pointer-events: none; z-index: 1; }
+@media not all and (pointer: coarse) { .ffv-paused .ffv-big { display: block; } .ffv-idle .ffv-vctl { opacity: 0; } .ffv-idle .ffv-body video { cursor: none; } .ffv-vctl { transition: opacity .2s; } }
 /* a video fills the viewer from the start (not a small box until it's loaded), whole, on black */
 .ffv-body video { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; background: #000; border-radius: 6px; }
 .ffv:fullscreen { background: #000; } .ffv:fullscreen .ffv-body { padding: 0 0 8px; } .ffv:fullscreen .ffv-nav { opacity: .5; }
 .ffv-vctl { position: absolute; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 10px; align-items: center; background: rgba(0,0,0,.6); border-radius: 12px; padding: 6px 10px; color: #fff; z-index: 2; }
-.ffv-vctl[hidden] { display: none; } .ffv-vctl button { border: 0; background: none; color: #fff; font-size: 1.1rem; width: 32px; cursor: pointer; } .ffv-vctl input { flex: 1; accent-color: #fff; } .ffv-vctl span { font-size: .78rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ffv-vctl[hidden] { display: none; } .ffv-vctl button { border: 0; background: none; color: #fff; font-size: 1.1rem; width: 32px; cursor: pointer; } .ffv-vctl input { flex: 1; min-width: 0; accent-color: #fff; } .ffv-vctl input.ffv-vol { flex: 0 0 74px; } .ffv-vctl .ffv-sp { font-size: .82rem; font-weight: 700; width: 40px; } @media (max-width: 560px) { .ffv-vctl .ffv-vol { display: none; } } .ffv-vctl span { font-size: .78rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 560px) { .ffv-body { padding-left: 8px; padding-right: 8px; } .ffv-body iframe { width: calc(100vw - 16px); } }
 .ffv-body img.ffv-zoomed { cursor: grab; } .ffv-body img.ffv-zoomed:active { cursor: grabbing; }
 .ffv-zoom { display: inline-flex; gap: 4px; margin-left: auto; } .ffv-zoom[hidden] { display: none; } .ffv-zoom:not([hidden]) + .ffv-crm { margin-left: 0; } .ffv-pct { min-width: 56px; }
@@ -15147,8 +15150,9 @@ function ffvApply() {
   im.style.transform = z.s === 1 ? "" : `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
   im.classList.toggle("ffv-zoomed", z.s > 1);
   if (im.tagName === "VIDEO") {   // zoomed, its own controls would be zoomed too (off the screen): a slim bar of ours at the bottom
-    im.controls = z.s === 1;
-    const ctl = ffv.box && ffv.box.querySelector(".ffv-vctl"); if (ctl) ctl.hidden = z.s === 1;
+    const own = !ffvPhone() || z.s > 1;   // (a phone: the phone's own, till it's zoomed; with a mouse: ours, so a click on the video is play / pause)
+    im.controls = !own;
+    const ctl = ffv.box && ffv.box.querySelector(".ffv-vctl"); if (ctl) ctl.hidden = !own;
   }
   const pct = ffv.box && ffv.box.querySelector(".ffv-pct");
   if (pct) pct.textContent = `${Math.round(z.s * 100)}%`;
@@ -15183,15 +15187,30 @@ function ffvZoomOn(im) {   // the photo shown: zoom on it
   ffvApply();
 }
 function ffvPlay(v) { try { if (v.paused) v.play(); else v.pause(); } catch (e) { /* not ready */ } }
-/** A zoomed video's controls: play / pause, where it is (drag to go there), the time. */
+const ffvPhone = () => matchMedia("(pointer: coarse)").matches;
+/** With a mouse: the bar and the pointer go away while it plays and nothing moves; a move brings them back. */
+let ffvIdleT = 0;
+function ffvAwake() {
+  const b = ffv.box, v = b && b.querySelector(".ffv-body video");
+  if (!b) return;
+  b.classList.remove("ffv-idle"); clearTimeout(ffvIdleT);
+  if (v && !v.paused) ffvIdleT = setTimeout(() => { if (ffv.box === b && v.isConnected && !v.paused && !b.querySelector(".ffv-vctl:hover")) b.classList.add("ffv-idle"); }, 2500);
+}
+/** A video's controls: play / pause, where it is (drag to go there), the time, how fast, the sound. */
 function ffvVideoCtl(v) {
   const t = s => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
   const play = h("button", { type: "button", "aria-label": "Play or pause", onclick: () => ffvPlay(v) }, "❚❚");
   const seek = h("input", { type: "range", min: "0", max: "1000", value: "0", "aria-label": "Where in the video", oninput: e => { if (v.duration) v.currentTime = v.duration * e.target.value / 1000; } });
   const time = h("span", { text: "0:00" });
+  const speeds = [1, 1.5, 2, 0.5];
+  const speed = h("button", { type: "button", class: "ffv-sp", title: "How fast", "aria-label": "How fast", onclick: () => { v.playbackRate = speeds[(speeds.indexOf(v.playbackRate) + 1) % speeds.length]; speed.textContent = `${v.playbackRate}×`; } }, "1×");
+  const mute = h("button", { type: "button", class: "ffv-mu", title: "Sound on or off (M)", "aria-label": "Sound on or off", onclick: () => { v.muted = !v.muted; if (!v.muted && !v.volume) v.volume = 1; } }, "🔊");
+  const vol = h("input", { type: "range", class: "ffv-vol", min: "0", max: "100", value: "100", "aria-label": "Volume", oninput: e => { v.volume = e.target.value / 100; v.muted = !v.volume; } });
+  v.addEventListener("volumechange", () => { mute.textContent = v.muted || !v.volume ? "🔇" : "🔊"; vol.value = String(v.muted ? 0 : Math.round(v.volume * 100)); });
+  ["play", "pause"].forEach(ev => v.addEventListener(ev, () => { if (ffv.box) ffv.box.classList.toggle("ffv-paused", v.paused); ffvAwake(); }));
   const upd = () => { play.textContent = v.paused ? "▶" : "❚❚"; if (v.duration) { seek.value = String(Math.round(v.currentTime / v.duration * 1000)); time.textContent = `${t(v.currentTime)} / ${t(v.duration)}`; } };
   ["timeupdate", "play", "pause", "loadedmetadata"].forEach(ev => v.addEventListener(ev, upd));
-  return h("div", { class: "ffv-vctl", hidden: true }, play, seek, time);
+  return h("div", { class: "ffv-vctl", hidden: true }, play, seek, time, speed, mute, vol);
 }
 // a phone: two fingers zoom, one moves a zoomed photo; not zoomed, a swipe goes to the next
 function ffvTouchStart(e) {
@@ -15235,7 +15254,11 @@ function findView(list, i) {
 function findViewStep(d) { if (ffv.list && ffv.list[ffv.i + d]) findView(ffv.list, ffv.i + d); }
 function findViewKeys(e) {
   if (!ffv.box || !ffv.box.isConnected) { document.removeEventListener("keydown", findViewKeys); return; }
+  const vid = ffv.img && ffv.img.tagName === "VIDEO" && ffv.img.isConnected ? ffv.img : null, on = e.target && e.target.closest ? e.target.closest("button, a, input") : null;
+  if (on && on.type === "range" && /^Arrow|^Home$|^End$/.test(e.key)) return;   // (the place in the video, or the volume)
   if (e.key === "Escape") findViewClose();
+  else if (vid && !vid.controls && (e.key === "k" || e.key === "K" || (e.key === " " && (!on || on.type === "range")))) { e.preventDefault(); ffvPlay(vid); }
+  else if (vid && (e.key === "m" || e.key === "M")) { e.preventDefault(); vid.muted = !vid.muted; }
   else if (ffv.img && (e.key === "+" || e.key === "=")) ffvZoomBy(1.25);
   else if (ffv.img && (e.key === "-" || e.key === "_")) ffvZoomBy(0.8);
   else if (ffv.img && e.key === "0") ffvZoom(1);
@@ -15246,6 +15269,7 @@ function findViewKeys(e) {
 /** What's playing or still coming stopped (a video, a photo half read): the next one isn't kept waiting behind it. */
 function findViewStop() {
   if (!ffv.box) return;
+  clearTimeout(ffvIdleT); ffv.box.classList.remove("ffv-idle", "ffv-paused");
   ffv.box.querySelectorAll(".ffv-body video").forEach(v => { try { v.pause(); v.removeAttribute("src"); v.load(); } catch (e) { /* gone */ } });
   ffv.box.querySelectorAll(".ffv-body img, .ffv-body iframe").forEach(x => x.removeAttribute("src"));
 }
@@ -15296,7 +15320,7 @@ function findViewClose() {
 function findViewOpen() {
   const old = $("ffViewer"); if (old) old.remove();
   document.removeEventListener("keydown", findViewKeys);
-  const box = h("div", { class: "ffv", id: "ffViewer", role: "dialog", onclick: e => { if (e.target === box) findViewClose(); },
+  const box = h("div", { class: "ffv", id: "ffViewer", role: "dialog", onmousemove: ffvAwake, onclick: e => { if (e.target === box) findViewClose(); },
       ontouchstart: ffvTouchStart, ontouchmove: ffvTouchMove, ontouchend: ffvTouchEnd },
     h("div", { class: "ffv-bar" },
       h("div", { class: "ffv-title" }, h("span", { class: "ffv-count" }), h("div", { class: "ffv-txt" }, h("span", { class: "ffv-name" }), h("small", { class: "ffv-where" }))),
@@ -15350,9 +15374,11 @@ function findViewShow() {
       const v = h("video", { src: r.url, controls: true, autoplay: true, playsinline: true, onerror: cant });
       // full screen: the viewer's (the video fills the screen, its controls stay); the video's own button would lose them
       v.setAttribute("controlslist", "nofullscreen");
+      // a click: play or pause (zoomed: as it's let go, unless it was dragged: ffvZoomOn)
+      if (!ffvPhone()) v.addEventListener("click", e => { e.preventDefault(); if (ffv.z.s <= 1) ffvPlay(v); });
       v.addEventListener("dblclick", e => { e.preventDefault(); ffvFull(); });
       const fs = box.querySelector(".ffv-fs"); if (fs) fs.hidden = false;
-      body.replaceChildren(v, ffvVideoCtl(v));
+      body.replaceChildren(v, h("span", { class: "ffv-big", "aria-hidden": "true" }, "▶"), ffvVideoCtl(v));
       ffvZoomOn(v);
       return;
     }
@@ -35800,7 +35826,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 740;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 741;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
