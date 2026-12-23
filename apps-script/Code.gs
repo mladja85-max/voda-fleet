@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 377;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 378;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7046,7 +7046,7 @@ function finderClient_(req) {
   const ok = function (v) { return /^[A-Za-z0-9_-]{1,80}$/.test(String(v || "")); };
   const hc = ok(req.hc) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
   if (!hc && !st) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "find3_" + hc + "_" + st;
+  const cache = CacheService.getScriptCache(), ck = "find4_" + hc + "_" + st;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), imported: 0 };
@@ -7056,7 +7056,7 @@ function finderClient_(req) {
     { sys: "hc", path: "/jobs", query: { customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" } },
     { sys: "hc", path: "/estimates", query: { customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" } });
   if (st) w.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + st, query: {} }, { sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + st + "/contacts", query: { pageSize: 50, page: 1 } },
-    { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: findStInvQ_(st, !!hc, 1) }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1 } });
+    { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: findStInvQ_(st, !!hc, 1) }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1, sort: "-CreatedOn" } });
   fetchMix_(w);
   if (hc) out.hc = finderHcClient_(hc, tz);
   if (st) out.st = finderStClient_(st, tz, !!hc, out);
@@ -7154,20 +7154,42 @@ function finderStClient_(id, tz, hasHc, top) {
   const names = titanNames_(k, false), bu = names.error ? {} : names.bu;
   const imported = function (x) { return hasHc && /imported default/i.test(String(bu[String(x.businessUnitId || (x.businessUnit && x.businessUnit.id) || "")] || (x.businessUnit && x.businessUnit.name) || x.businessUnitName || "")); };
   // their jobs first: a job's first visit (the day it was set with a technician) is the day its invoice and estimates show
-  const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { customerId: id, pageSize: 100 }, k, 2);
+  // (the newest: a client with hundreds of jobs, a property manager, had only the oldest 200 read, so a new job's
+  // invoice showed the invoice's own date and its estimate wasn't there)
+  const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { customerId: id, pageSize: 100, sort: "-CreatedOn" }, k, 2);
   if (jr.error) out.warn = jr.error;
   const all = jr.error ? [] : jr.list.filter(function (j) { return j && j.id != null && (j.customerId == null || String(j.customerId) === id); });
-  const jobs = all.slice().sort(function (x, y) { return String(y.createdOn || "").localeCompare(String(x.createdOn || "")); }).slice(0, FIND_ST_JOBS);
+  // and the job of any invoice listed that isn't among them, by its id
+  const iq = findStInvQ_(id, hasHc); delete iq.page;
+  const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", iq, k, hasHc ? 5 : 10);
+  if (!ir.error) {
+    const have = {}, miss = []; all.forEach(function (j) { have[String(j.id)] = true; });
+    ir.list.slice().sort(function (x, y) { return String((y && y.invoiceDate) || "").localeCompare(String((x && x.invoiceDate) || "")); }).forEach(function (v) {
+      const j = v && v.job && v.job.id != null ? String(v.job.id) : "";
+      if (j && !have[j] && !imported(v) && miss.length < 500) { have[j] = true; miss.push(j); }
+    });
+    const asks = [];
+    for (let i = 0; i < miss.length; i += 50) asks.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { pageSize: 50, page: 1, ids: miss.slice(i, i + 50).join(",") } });
+    if (asks.length) fetchMix_(asks, k).forEach(function (r) { if (r && !r.error) ((r.data && r.data.data) || []).forEach(function (j) { if (j && j.id != null) all.push(j); }); });
+  }
+  // (ServiceTitan's own before the copies of Housecall Pro's history, which aren't shown)
+  const jobs = all.slice().sort(function (x, y) { return (imported(x) ? 1 : 0) - (imported(y) ? 1 : 0) || String(y.createdOn || "").localeCompare(String(x.createdOn || "")); }).slice(0, FIND_ST_JOBS);
   const first = all.map(function (j) { return String(j.firstAppointmentId || ""); }).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; });
   const pre = jobs.map(function (j) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: j.id, pageSize: 50, active: "Any", page: 1 } }; });
   for (let i = 0; i < first.length; i += 50) pre.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { pageSize: 200, ids: first.slice(i, i + 50).join(","), page: 1 } });
   fetchMix_(pre, k);   // the estimates and the first visits, asked for together
-  const visit = {};
+  const visit = {}, off = [];
   if (first.length) {
     const ap = titanBatch_("/jpm/v2/tenant/{tenant}/appointments", "ids", first, k);
     if (!ap.error) {
       const jobOf = {}; all.forEach(function (j) { if (j.firstAppointmentId) jobOf[String(j.firstAppointmentId)] = String(j.id); });
-      ap.list.forEach(function (a) { const j = a && (a.jobId != null ? String(a.jobId) : jobOf[String(a.id)]), d = a && findDay_(a.start, tz); if (j && d) visit[j] = d; });
+      ap.list.forEach(function (a) { const j = a && (a.jobId != null ? String(a.jobId) : jobOf[String(a.id)]), d = a && findDay_(a.start, tz); if (j && d) { visit[j] = d; if (/cancel/i.test(String(a.status || ""))) off.push(j); } });
+      // a first visit canceled: the first one that wasn't (as the job's page)
+      const use = off.slice(0, 50);
+      if (use.length) fetchMix_(use.map(function (j) { return { sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { jobId: j, pageSize: 50, page: 1 } }; }), k).forEach(function (r, i) {
+        const ds = ((r && !r.error && r.data && r.data.data) || []).filter(function (a) { return a && String(a.jobId) === use[i] && !/cancel/i.test(String(a.status || "")); }).map(function (a) { return findDay_(a.start, tz); }).filter(Boolean).sort();
+        if (ds.length) visit[use[i]] = ds[0];
+      });
     }
   }
   // each place's street (a client with many properties: the app can show one address's jobs)
@@ -7176,8 +7198,6 @@ function finderStClient_(id, tz, hasHc, top) {
   if (!lr.error) lr.list.forEach(function (l) { if (l && l.id != null) street[String(l.id)] = String((l.address && l.address.street) || "").slice(0, 80); });
   all.forEach(function (j) { if (j.locationId != null) jobLoc[String(j.id)] = street[String(j.locationId)] || ""; });
   // invoices
-  const iq = findStInvQ_(id, hasHc); delete iq.page;
-  const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", iq, k, hasHc ? 5 : 10);
   if (ir.error) out.warn = out.warn || ir.error;
   else ir.list.forEach(function (v) {
     if (!v || v.id == null || (v.customer && v.customer.id != null && String(v.customer.id) !== id)) return;
