@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 373;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 374;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -10657,7 +10657,11 @@ function cashSync_(req) {
   let st;
   try { st = cashSyncSt_(!!req.force); } catch (e) { st = { ok: false, error: "st_unreachable", why: String(e && e.message || e).slice(0, 120), area: "payments" }; }
   const stErr = st && !st.ok && st.error !== "st_no_keys" ? { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "payments" } : null;
-  const withSt = function (r) { if (stErr) r.stErr = stErr; if (st && st.ok) r.stRead = st.read || 0; return r; };
+  const withSt = function (r) { if (stErr) r.stErr = stErr; if (st && st.ok) r.stRead = st.read || 0;
+    // what's kept is still right when the stamp is the one it came with; when each was last read
+    const P = PropertiesService.getScriptProperties(), iso = function (k) { const t = Number(P.getProperty(k)) || 0; return t ? new Date(t).toISOString() : ""; };
+    r.stamp = cashStamp_(); r.at = iso(CASH_HCP_AT); r.stAt = iso(CASH_ST_AT);
+    return r; };
   if (!hcpKey_()) return st && st.ok ? withSt({ ok: true, read: 0, failed: 0, left: 0, done: true }) : { ok: false, error: "no_key" };
   const tz = Session.getScriptTimeZone(), start = Date.now(), s = cashSheet_(true), have = cashRows_(s), jobs = cashJobs_();
   const todo = cashToRead_(jobs, have, start, !!req.force);
@@ -10805,13 +10809,20 @@ function cashSyncSt_(force) {
       if (row[0]) was.push(row);
       if (row[0] && !fresh[row[0]] && row[1] >= from) keep.push(row);   // (paid before the day payments count from: off)
     });
-    const all = keep.concat(lines).sort(function (a, b) { return String(a[1]) < String(b[1]) ? 1 : String(a[1]) > String(b[1]) ? -1 : String(a[0]) < String(b[0]) ? 1 : -1; });
+    // (a payment on two invoices: its lines by invoice, always the same way; they changed places each time, which looked
+    // like something new and threw Money in's kept answers away)
+    const all = keep.concat(lines).sort(function (a, b) {
+      for (const x of [[b[1], a[1]], [b[0], a[0]], [a[3], b[3]], [a[4], b[4]], [a[2], b[2]]]) { const p = String(x[0]), q = String(x[1]); if (p !== q) return p < q ? -1 : 1; }
+      return 0;
+    });
     const same = JSON.stringify(all.map(function (r) { return r.map(String); })) === JSON.stringify(was);   // nothing new: Money in's kept answers stay
-    const n0 = Math.max(0, s.getLastRow() - 1);
-    if (n0) s.getRange(2, 1, n0, W).clearContent();
-    if (all.length) {
-      if (s.getMaxRows() < all.length + 1) s.insertRowsAfter(s.getMaxRows(), all.length + 51 - s.getMaxRows());
-      s.getRange(2, 1, all.length, W).setNumberFormat("@").setValues(all);
+    if (!same) {   // (nothing new: the tab isn't written again)
+      const n0 = Math.max(0, s.getLastRow() - 1);
+      if (n0) s.getRange(2, 1, n0, W).clearContent();
+      if (all.length) {
+        if (s.getMaxRows() < all.length + 1) s.insertRowsAfter(s.getMaxRows(), all.length + 51 - s.getMaxRows());
+        s.getRange(2, 1, all.length, W).setNumberFormat("@").setValues(all);
+      }
     }
     P.setProperty(CASH_ST_AT, String(now));
     P.setProperty(CASH_ST_VER, CASH_ST_V);
@@ -10824,17 +10835,20 @@ function cashSyncSt_(force) {
  *  job id], oldest first; left: jobs still to read; at: when the newest was read. */
 /* Money in's answers are kept (30 minutes) so Operations and the Dashboard, which ask every few minutes on every device,
    don't read the whole Payments tab (tens of thousands of lines) and the Revenue tab's jobs each time. They're named by
-   what they're made from: the two tabs (cash_stamp, made new whenever Money in or Operations writes them) and this
-   morning's read (a job still owing is to be read again after 2 AM). */
-function cashStamp_() { try { return CacheService.getScriptCache().get("cash_stamp") || "0"; } catch (e) { return "0"; } }
-function cashTouch_() { try { CacheService.getScriptCache().put("cash_stamp", String(Date.now()) + Math.random().toString(36).slice(2, 6), 21600); } catch (e) { /* kept ones end in 30 minutes */ } }
+   what they're made from: the payments (the stamp, made new whenever a read of them finds something new) and this
+   morning's read (a job still owing is to be read again after 2 AM). The app gets the stamp with each answer and each
+   read of the payments: the same one: what it shows is still right, and it doesn't ask again. */
+const CASH_STAMP = "CASH_STAMP";
+function cashStamp_() { try { return PropertiesService.getScriptProperties().getProperty(CASH_STAMP) || "0"; } catch (e) { return "0"; } }
+function cashTouch_() { try { PropertiesService.getScriptProperties().setProperty(CASH_STAMP, String(Date.now()) + Math.random().toString(36).slice(2, 6)); } catch (e) { /* kept ones end in 30 minutes */ } }
 const CASH_HCP_AT = "CASH_HCP_AT";   // when Housecall Pro's payments were last read (Money in's "read at")
 function cashRead_(req) {
   const ok = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ""));
   const from = String(req.from || ""), to = String(req.to || "");
   if (!ok(from) || !ok(to) || to < from) return { ok: false, error: "bad_request" };
+  const stamp = cashStamp_();   // (before it's worked out: a payment read meanwhile makes a newer one)
   const C = CacheService.getScriptCache(), ck = "cashr4_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
-    [cashStamp_(), hcpAmAt_(), from, to, String(req.jf || ""), String(req.jt || "")].join("|"))).slice(0, 22);
+    [stamp, hcpAmAt_(), from, to, String(req.jf || ""), String(req.jt || "")].join("|"))).slice(0, 22);
   // (a year's answer is often over the cache's 100 KB a key: zipped, in parts)
   const out = pickCacheGet_(C, ck) || (function () { const o = cashReadNow_(req, from, to); pickCachePut_(C, o, ck, 1800); return o; })();
   // when each was read, and whether ServiceTitan's are due a read: as they are now (a kept answer can be 30 minutes old)
@@ -10842,6 +10856,7 @@ function cashRead_(req) {
   if (hAt && (!out.at || Date.parse(out.at) < hAt)) out.at = new Date(hAt).toISOString();
   out.stAt = stAt ? new Date(stAt).toISOString() : "";
   out.stDue = !titanKeys_().missing.length && Date.now() - stAt > CASH_ST_EVERY_S * 1000;
+  out.stamp = stamp;
   return out;
 }
 function cashReadNow_(req, from, to) {
