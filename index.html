@@ -11428,8 +11428,9 @@ const CAL_SVG = {
   g: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' };
 const calIco = k => { const x = h("span", { class: "ce-ico", "aria-hidden": "true" }); x.innerHTML = `<svg viewBox="0 0 24 24" fill="${k === "n" ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${CAL_SVG[k]}</svg>`; return x; };
 const calHr = hh => `${hh % 12 || 12}${hh % 24 < 12 ? "am" : "pm"}`;
-const CAL_VIEWS = [["day", "Day"], ["week", "Week"], ["mf", "Monday–Friday"], ["month", "Month"]];
+const CAL_VIEWS = [["day", "Day"], ["week", "Week"], ["month", "Month"]];
 const titanCal = Object.assign({ view: "week", breaks: false, dept: "" }, store.get(K_TITAN_CAL) || {}, { by: "emp", day: "", data: {}, busy: "", err: "", who: new Set(), whoOpen: false, ns: "", bulk: false, pick: new Set(), plan: new Map(), pre: "" });
+if (!CAL_VIEWS.some(v => v[0] === titanCal.view)) titanCal.view = "week";   // (kept on a view that's gone, Monday–Friday: Week)
 /* The calendar shows at once: the last weeks read are kept on this device (the newest CAL_KEEP_N; signing out clears
    them) and drawn straight away, marked "stored", while they're read again; the next week is read ahead. */
 const K_TITAN_CAL_D = "voda.titanCalData", CAL_KEEP_N = 4;
@@ -11441,7 +11442,7 @@ function calKeep() {
   for (const [k, d] of Object.entries(prev)) if (Object.keys(keep).length < CAL_KEEP_N && !keep[k] && d && d.ok) keep[k] = d;
   store.set(K_TITAN_CAL_D, keep);
 }
-/** The week after r (Week and Monday–Friday): read quietly, so the › arrow shows it at once. */
+/** The week after r (Week): read quietly, so the › arrow shows it at once. */
 async function calReadAhead(r) {
   if (titanCal.view === "day" || titanCal.view === "month" || titanCal.pre || titanCal.busy) return;
   const day = lbAddDays(r.from, 7), from = day, to = lbAddDays(day, 6), key = `${from}_${to}`, have = titanCal.data[key];
@@ -11467,7 +11468,7 @@ function calRange() {
     return { from, to, key: `${from}_${to}`, month: first };
   }
   const d = new Date(`${titanCal.day}T12:00:00`), from = lbAddDays(titanCal.day, -d.getDay());   // Sunday to Saturday
-  return { from, to: lbAddDays(from, 6), key: `${from}_${lbAddDays(from, 6)}`, mf: titanCal.view === "mf" };
+  return { from, to: lbAddDays(from, 6), key: `${from}_${lbAddDays(from, 6)}` };
 }
 async function titanCalLoad(r, fresh, quiet) {
   titanCal.busy = r.key; titanCal.err = ""; renderTitan();
@@ -15030,7 +15031,7 @@ const CAL_GRPS = [["t", "Technicians"], ["a", "Assistants"], ["s", "Supervisors"
 function calProdRev(all, r) {
   const out = {}, inDays = ev => { const x = calDayOf(ev[4]);
     if (r.month ? x.slice(0, 7) !== r.month.slice(0, 7) : x < r.from || x > r.to) return false;
-    return !r.mf || ![0, 6].includes(new Date(`${x}T12:00:00`).getDay()); };
+    return true; };
   for (const ev of all) {
     if (ev[10] === "n" || calIsEst(ev) || ev[25] === "h" || ev[9] !== "c" || !inDays(ev)) continue;
     const ts = calTechs(ev), c = Number(ev[14]) || 0;
@@ -15084,7 +15085,7 @@ function calLabel(r) {
   const D = x => new Date(`${x}T12:00:00`), M = (x, f) => D(x).toLocaleDateString("en-US", { month: f }), dd = x => x.slice(8);
   if (r.month) return D(r.month).toLocaleDateString("en-US", { month: "long", year: "numeric" });
   if (r.from === r.to) return D(r.from).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-  const a = r.mf ? lbAddDays(r.from, 1) : r.from, b = r.mf ? lbAddDays(r.to, -1) : r.to;
+  const a = r.from, b = r.to;
   return a.slice(0, 7) === b.slice(0, 7) ? `${M(a, "long")} ${dd(a)}-${dd(b)}, ${b.slice(0, 4)}` : `${M(a, "short")} ${dd(a)} - ${M(b, "short")} ${dd(b)}, ${b.slice(0, 4)}`;
 }
 function renderTitanCal(box) {
@@ -15099,7 +15100,7 @@ function renderTitanCal(box) {
     titanCal.day = v === "day" ? lbAddDays(base, n) : v === "month" ? `${lbAddDays(`${base.slice(0, 7)}-15`, n * 30).slice(0, 7)}-01` : lbAddDays(base, n * 7);
     titanCal.err = ""; renderTitan();
   };
-  const days = []; for (let x = r.from; x <= r.to; x = lbAddDays(x, 1)) if (!r.mf || ![0, 6].includes(new Date(`${x}T12:00:00`).getDay())) days.push(x);
+  const days = []; for (let x = r.from; x <= r.to; x = lbAddDays(x, 1)) days.push(x);
   // Cleaning / Restoration: only that department's technicians (their Unit in Employees) and their visits; a visit no
   // one with a known unit is on: by its business unit
   const dept = titanCal.dept, unitOf = t => (d && d.unit && d.unit[t]) || "";
@@ -36812,7 +36813,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 758;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 759;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
