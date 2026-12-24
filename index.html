@@ -3779,7 +3779,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; } .jp-tbl th { text-align: left; font-weight: 500; color: #5f6368; font-size: 11.5px; padding: 6px 8px; border-bottom: 1px solid #e3e5e8; }
 .jp-tbl td { padding: 8px; border-bottom: 1px solid #f1f3f4; } .jp-tbl .n { text-align: right; } .jp-tbl .cal-dot { width: 8px; height: 8px; margin-right: 8px; }
 .jp-ttbl :is(th, td) { padding-left: 4px; padding-right: 4px; vertical-align: top; } .jp-ttbl small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; } .jp-ttbl .jp-tt, .jp-ttbl .n { white-space: nowrap; } .jp-ttbl .cal-dot { margin-right: 6px; }
-.jp-ttbl small.jp-tt-w { color: var(--soon); font-weight: 700; } .jp-ttbl small.jp-tt-st.w { color: var(--ok); font-weight: 600; } .jp-ttbl small.jp-tt-st.o, .jp-tt-eta { color: var(--accent); font-weight: 600; } .jp-ttbl small.jp-tt-st.l { color: var(--due); font-weight: 700; } .jp-tt-no { color: var(--muted); font-size: 11.5px; }
+.jp-ttbl small.jp-tt-w { color: var(--soon); font-weight: 700; } .jp-ttbl small.jp-tt-st.w { color: var(--ok); font-weight: 600; } .jp-ttbl small.jp-tt-st.o, .jp-tt-eta { color: var(--accent); font-weight: 600; } .jp-ttbl small.jp-tt-st.l { color: var(--due); font-weight: 700; } .jp-tt-tot td { font-weight: 700; border-bottom: 0; } .jp-tt-no { color: var(--muted); font-size: 11.5px; }
 .jp-inum { color: #1d4ed8; text-decoration: none; }
 .jp-lines { display: grid; gap: 10px; } .jp-li { border: 1px solid #e3e5e8; border-radius: 4px; padding: 10px 12px; display: grid; gap: 8px; } .jp-li.zero { background: #fafafa; }
 .jp-lrow { display: grid; grid-template-columns: minmax(0, 1fr) 64px 96px 100px; gap: 10px; align-items: end; } .jp-lname { font-weight: 500; overflow-wrap: anywhere; }
@@ -12110,10 +12110,16 @@ function jpTechsEl(z, addr) {
     // today: also as the Map has it now (his truck gone from the job: left, at once, not only once its GPS is 15 minutes old)
     const x = ids && states.find(y => ids.has(String(y.t.id)) && (y.visits || []).some(v => mine.has(v.a.id))), v = x && x.visits.find(q => mine.has(q.a.id)), on = !!x && x.k === "on" && x.ap && mine.has(x.ap.id);
     const hit = v && v.hit;
-    if (!hits.length && !hit) return on ? { in: 0, out: now, there: true } : null;
+    if (!hits.length && !hit) return on ? { in: 0, out: now, there: true, mins: () => 0 } : null;
     const ins = hits.map(q => q[1]).concat(hit ? [hit[0]] : []), outs = hits.map(q => q[2]).concat(hit ? [hit[1]] : []).map(q => Math.min(q, now)), out = Math.max(...outs);
     const gone = !!x && !on && x.k !== "off" && !!x.pos && ((hit && hit[1] <= now) || (v.a.lat != null && fmapM(x.pos.lat, x.pos.lng, v.a.lat, v.a.lng) > 500));
-    return { in: Math.min(...ins), out, there: isToday && !gone && (on || now - out < JP_TT_OFF || (!!gps && !!gps.at && gps.at - out < JP_TT_OFF)) };
+    const there = isToday && !gone && (on || now - out < JP_TT_OFF || (!!gps && !!gps.at && gps.at - out < JP_TT_OFF));
+    // the minutes his truck was there: its stops added up (one gone for supplies and back: not the time between); still there: to now
+    const minsTo = end => { let sum = 0, cur = null;
+      const iv = ins.map((a, i) => [a, there && outs[i] === out ? now : outs[i]]).map(([a, z2]) => [a, end ? Math.min(z2, end) : z2]).filter(([a, z2]) => z2 > a).sort((p, q) => p[0] - q[0]);
+      for (const [a, z2] of iv) { if (!cur || a > cur[1]) { if (cur) sum += cur[1] - cur[0]; cur = [a, z2]; } else cur[1] = Math.max(cur[1], z2); }
+      return Math.round((sum + (cur ? cur[1] - cur[0] : 0)) / 60e3); };
+    return { in: Math.min(...ins), out, there, mins: minsTo };
   };
   const eta = n => {   // on the way: about when he'll be there (Google's drive from where his truck is; else the straight line)
     const ids = own.get(n), x = ids && states.find(y => ids.has(String(y.t.id)) && y.pos && y.k !== "off" && ((y.next && mine.has(y.next.id)) || (y.k === "late" && y.ap && mine.has(y.ap.id))));
@@ -12124,11 +12130,16 @@ function jpTechsEl(z, addr) {
   const cell = (big, sub, warn, tip) => h("td", { class: "jp-tt" }, big, sub ? h("small", { class: warn ? "jp-tt-w" : "", title: tip || "His truck's GPS at the address", text: sub }) : null);
   const none = () => h("span", { class: "meta", text: "–" }), not = tip => h("span", { class: "jp-tt-no", title: tip, text: "Not tapped" });
   if (isToday && calLateCan() && !off && !over && now - calLate.at > CAL_LATE_EVERY) setTimeout(calLateLoad, 0);
-  return box(h("table", { class: "jp-tbl jp-ttbl" }, h("thead", null, h("tr", null, h("th", { text: "Name" }), h("th", { text: "Arrived" }), h("th", { text: "Left" }), h("th", { class: "n", title: "Arrive to Done", text: "On job" }))),
+  const crew = { n: 0, min: 0, on: false };   // everyone's time added up
+  return box(h("table", { class: "jp-tbl jp-ttbl" }, h("thead", null, h("tr", null, h("th", { text: "Name" }), h("th", { text: "Arrived" }), h("th", { text: "Left" }), h("th", { class: "n", title: "How long each was on the job: Arrive to Done, or his truck's time at the address when the taps can't be right", text: "On job" }))),
     h("tbody", null, z.techs.map(t => {
       const [n, mins, k, arr, dn, open] = t, s = off ? null : stay(n), going = k === "o" && isToday && !over && !off, e = !arr && !s && (going || (k === "a" && began && isToday && !over && !off)) ? eta(n) : null, on = !!open && isToday && !over && !off;
       const word = e && e.late ? "Late" : jpTechWord(z, t), sIn = s ? (s.in ? `truck ${T(s.in)}` : "truck there now") : "", gone = s && !s.there, sOut = gone ? `truck ${T(s.out)}` : "";
-      const total = (mins || 0) + (on ? Math.max(0, Math.round((now - open) / 60e3)) : 0);
+      // his time: Arrive to Done as tapped; a tap missing, or 15+ minutes off his truck's time there: his truck's time
+      const tapped = (mins || 0) + (on ? Math.max(0, Math.round((now - open) / 60e3)) : 0), trk = s && s.in ? s.mins(dn && s.there ? dn : 0) : 0;
+      const byTruck = trk > 0 && (!tapped || !arr || Math.abs(s.in - arr) >= JP_TT_OFF || (gone && Math.abs((dn || (on ? now : 0)) - s.out) >= JP_TT_OFF));
+      const total = byTruck ? trk : tapped, still = !!total && !dn && isToday && !over && !off && (on || (!!s && s.there));
+      if (total) { crew.n++; crew.min += total; crew.on = crew.on || still; }
       return h("tr", { "data-tech": n }, h("td", null, dot(n), n, h("small", { class: "jp-tt-st " + (word === "Working" ? "w" : word === "On the way" ? "o" : word === "Late" ? "l" : ""), text: word })),
         arr ? cell(T(arr), sIn, s && !!s.in && Math.abs(s.in - arr) >= JP_TT_OFF, "His truck's GPS: when it got to the address")
           : e && !e.at ? cell(h("span", { class: "jp-tt-no", title: "His truck isn't at the address (its GPS)", text: "Not there yet" }))
@@ -12136,8 +12147,9 @@ function jpTechsEl(z, addr) {
           : cell(began && !off && !going ? not("No Arrive tapped in ServiceTitan: he may still be there") : s ? not("No Arrive tapped in ServiceTitan") : none(), sIn, !!s, "His truck's GPS: when it got to the address"),
         dn ? cell(T(dn), sOut, gone && Math.abs(dn - s.out) >= JP_TT_OFF, "His truck's GPS: when it left the address")
           : cell(arr && (over || z.day < today) ? not("No Done tapped in ServiceTitan") : none(), sOut, true, "His truck's GPS: when it left the address"),
-        h("td", { class: "n" }, total ? findVisitTime(total) : none(), on && total ? h("small", { text: "so far" }) : null));
-    }))));
+        h("td", { class: "n", title: byTruck ? `His truck's time at the address. Tapped: ${tapped ? findVisitTime(tapped) : arr && dn ? "Arrive and Done at the same time" : "not both"}` : total ? "Arrive to Done, as tapped" : null }, total ? h("b", { text: findVisitTime(total) }) : none(),
+          byTruck || still ? h("small", { text: [byTruck ? "by truck" : "", still ? "so far" : ""].filter(Boolean).join(", ") }) : null));
+    })), crew.n > 1 ? h("tfoot", null, h("tr", { class: "jp-tt-tot", id: "jpTechsTot" }, h("td", { colspan: "3", text: "Total" }), h("td", { class: "n" }, h("b", { text: findVisitTime(crew.min) }), crew.on ? h("small", { text: "so far" }) : null))) : null));
 }
 /** The box and the trucks' under it alone, drawn again: each minute, and when where the trucks are came in. */
 function jpTechsDraw() {
@@ -37099,7 +37111,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 767;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 768;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
