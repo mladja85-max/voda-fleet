@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 389;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 390;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -508,6 +508,9 @@ function doPost(e) {
       case "titanTime":   // the ServiceTitan tab › Timesheets (Admins, and whoever has Timesheets ticked): a period's job and non-job timesheets
         if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
         { const tr = titanTime_(req); if (tr && tr.ok) { tr.skip = tsSkip_(); tr.everyone = tsEveryone_(); try { tr.appr = tsApprovals_(tr.from, tr.to); } catch (e) { tr.appr = null; } } return json_(tr); }
+      case "titanTimeTrucks":   // Timesheets: when each truck was at each job's address (to put right taps that can't be)
+        if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
+        return json_(titanTimeTrucks_(req));
       case "tsApprove":   // Timesheets: a person's day approved (or not), with who and when (Admins, and whoever has Timesheets ticked)
         if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return tsApprove_(req, user); }));
@@ -10676,6 +10679,75 @@ function titanTime_(req) {
   return out;
 }
 
+/** Timesheets: { from, to (92 days at most), list: [[day, job id]] } → { ok, stays: { "day|job": { truck: [[from, to]] } }
+ *  (minutes after the day's midnight; within 150 m of the job's address, or at its house number and street), usual:
+ *  { truck: its driver }, swap: { day: { truck: [names] } } }. From Address history, the last hours straight from One Step. */
+const TS_TRUCK_DAYS = 92, TS_TRUCK_M = 150;
+function titanTimeTrucks_(req) {
+  const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), isDay = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")); };
+  const from = String(req.from || ""), to = String(req.to || "") > today ? today : String(req.to || "");
+  if (!isDay(from) || !isDay(to) || from > to || tmAddDays_(from, TS_TRUCK_DAYS) < to || !Array.isArray(req.list)) return { ok: false, error: "bad_request" };
+  const list = req.list.filter(function (x) { return Array.isArray(x) && isDay(x[0]) && x[0] >= from && x[0] <= to && /^\d{1,15}$/.test(String(x[1])); }).slice(0, 4000);
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
+  const usual = {}, swap = {}, prefs = stopPrefs_(), all = fleetSwapAll_();
+  readTrucks_().forEach(function (x) { const t = x.truck, p = String(prefs.person[t.id] !== undefined ? prefs.person[t.id] : t.driver || "").trim(); if (p) usual[String(t.id)] = p; });
+  // where each job is
+  const jr = titanBatch_("/jpm/v2/tenant/{tenant}/jobs", "ids", list.map(function (x) { return String(x[1]); }), k);
+  if (jr.error) return { ok: false, error: jr.error, area: "jobs" };
+  const locOf = {};
+  jr.list.forEach(function (j) { if (j && j.id != null) locOf[String(j.id)] = String(j.locationId || ""); });
+  const lr = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", Object.keys(locOf).map(function (id) { return locOf[id]; }), k);
+  if (lr.error) return { ok: false, error: lr.error, area: "locations" };
+  const spot = {}, num = function (v) { const n = v === "" || v === null || v === undefined ? NaN : Number(v); return isFinite(n) && n !== 0 ? n : NaN; };
+  lr.list.forEach(function (l) {
+    const a = (l && l.address) || {};
+    spot[String(l && l.id)] = { lat: num(a.latitude), lng: num(a.longitude), key: stopExactKey_([a.street, a.city, [a.state, a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")) };
+  });
+  // each day's jobs, and the days' midnights
+  const days = [], starts = [], byDay = {};
+  for (let d = from; d <= to; d = tmAddDays_(d, 1)) { days.push(d); starts.push(new Date(hcpDayStart_(d)).getTime()); }
+  starts.push(new Date(hcpDayStart_(tmAddDays_(to, 1))).getTime());
+  list.forEach(function (x) {
+    const s = spot[locOf[String(x[1])]]; if (!s) return;
+    const l = byDay[x[0]] || (byDay[x[0]] = []);
+    if (!l.some(function (q) { return q.job === String(x[1]); })) l.push({ job: String(x[1]), s: s });
+  });
+  const stays = {}, now = tmNow_().getTime(), keyOf = {};
+  const look = function (x) {   // [truck, device, from, to, lat, lng, address]
+    const f = Number(x[2]), t = Number(x[3]);
+    if (!(t > starts[0]) || !(f < starts[starts.length - 1]) || !(t > f)) return;
+    const lat = x[4] === "" ? NaN : Number(x[4]), lng = x[5] === "" ? NaN : Number(x[5]), addr = String(x[6] || "");
+    let i = Math.min(days.length - 1, Math.max(0, Math.floor((f - starts[0]) / 864e5)));
+    while (i > 0 && f < starts[i]) i--;
+    while (i < days.length - 1 && f >= starts[i + 1]) i++;
+    for (; i < days.length && starts[i] < t; i++) (byDay[days[i]] || []).forEach(function (j) {
+      let hit = isFinite(lat) && isFinite(j.s.lat) && isFinite(j.s.lng) && Math.abs(lat - j.s.lat) < 0.01 && gpsDistM_(lat, lng, j.s.lat, j.s.lng) <= TS_TRUCK_M;
+      if (!hit && addr && j.s.key) {
+        const a = (keyOf[addr] !== undefined ? keyOf[addr] : (keyOf[addr] = stopExactKey_(addr))).split("|"), b = j.s.key.split("|");
+        hit = a.length === 3 && a[0] === b[0] && a[1] === b[1] && (!a[2] || !b[2] || a[2] === b[2]);
+      }
+      if (!hit) return;
+      const m0 = Math.round((Math.max(f, starts[i]) - starts[i]) / 60000), m1 = Math.round((Math.min(t, starts[i + 1]) - starts[i]) / 60000), key = days[i] + "|" + j.job, o = stays[key] || (stays[key] = {});
+      (o[String(x[0])] || (o[String(x[0])] = [])).push([m0, m1]);
+    });
+  };
+  const sh = ghSheet_(false);
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, GH_COLS.length).getValues().forEach(look);
+  if (to >= tmAddDays_(today, -2)) { try { ghLive_().forEach(look); } catch (e) { /* the history alone */ } }
+  if (to >= today) try {   // parked there now: One Step sends that stop only once it's over
+    const truckOf = {}; ghDevices_().forEach(function (d) { truckOf[d.device] = d.truck; });
+    gpsDevices_(gpsFetch_().json).forEach(function (d) { const i = d.info, f = i && i.since ? new Date(i.since).getTime() : NaN;
+      if (truckOf[d.id] && i.lat !== null && i.lng !== null && /park|idl/i.test(String(i.drive || "")) && f < now) look([truckOf[d.id], d.id, f, now, i.lat, i.lng, ""]); });
+  } catch (e) { /* without it */ }
+  Object.keys(stays).forEach(function (key) { Object.keys(stays[key]).forEach(function (t) {   // overlapping ones joined
+    const l = stays[key][t].sort(function (a, b) { return a[0] - b[0]; }), out = [];
+    l.forEach(function (x) { const p = out[out.length - 1]; if (p && x[0] <= p[1] + 1) p[1] = Math.max(p[1], x[1]); else out.push(x); });
+    stays[key][t] = out;
+  }); });
+  days.forEach(function (d) { const by = all[d]; if (!by || typeof by !== "object") return; Object.keys(by).forEach(function (t) { (swap[d] || (swap[d] = {}))[t] = fleetCrew_(by[t]); }); });
+  return { ok: true, stays: stays, usual: usual, swap: swap };
+}
 /** Timesheets: the people an Admin took off (not counted anywhere on the page): their names, as ServiceTitan writes them. */
 function tsSkip_() {
   try { const v = JSON.parse(PropertiesService.getScriptProperties().getProperty("TS_SKIP") || "[]"); return Array.isArray(v) ? v.map(String) : []; } catch (e) { return []; }
