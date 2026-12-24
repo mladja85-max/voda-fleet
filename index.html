@@ -3768,6 +3768,8 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .jp-step.owed { color: #ee675c; } :root:not([data-theme="light"]) .jp-step.owed .jp-sico { background: #d93025; color: #fff; } :root:not([data-theme="light"]) .jp-step.owed small { color: #f28b82; } }
 .jp-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; } .jp-tbl th { text-align: left; font-weight: 500; color: #5f6368; font-size: 11.5px; padding: 6px 8px; border-bottom: 1px solid #e3e5e8; }
 .jp-tbl td { padding: 8px; border-bottom: 1px solid #f1f3f4; } .jp-tbl .n { text-align: right; } .jp-tbl .cal-dot { width: 8px; height: 8px; margin-right: 8px; }
+.jp-ttbl :is(th, td) { padding-left: 4px; padding-right: 4px; vertical-align: top; } .jp-ttbl small { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; } .jp-ttbl .jp-tt, .jp-ttbl .n { white-space: nowrap; } .jp-ttbl .cal-dot { margin-right: 6px; }
+.jp-ttbl small.jp-tt-w { color: var(--soon); font-weight: 700; } .jp-ttbl small.jp-tt-st.w { color: var(--ok); font-weight: 600; } .jp-ttbl small.jp-tt-st.o, .jp-tt-eta { color: var(--accent); font-weight: 600; } .jp-tt-no { color: var(--muted); font-size: 11.5px; }
 .jp-inum { color: #1d4ed8; text-decoration: none; }
 .jp-lines { display: grid; gap: 10px; } .jp-li { border: 1px solid #e3e5e8; border-radius: 4px; padding: 10px 12px; display: grid; gap: 8px; } .jp-li.zero { background: #fafafa; }
 .jp-lrow { display: grid; grid-template-columns: minmax(0, 1fr) 64px 96px 100px; gap: 10px; align-items: end; } .jp-lname { font-weight: 500; overflow-wrap: anywhere; }
@@ -12030,6 +12032,82 @@ function jpTechWord(z, t) {
   if (t[2] === "w" && /complete|done/i.test(String(z.st || ""))) return "Done";
   return w[t[2]] || (z.done ? "Done" : z.arr ? "Working" : z.omw ? "On the way" : "Assigned");
 }
+/* ---- Assigned tech/s: each one's Arrived and Left (his own Arrive and Done taps), his truck's times at the address under
+   them (its GPS; orange when 15+ minutes off), on the way: about when he'll be there, and his time on the job, counting
+   while he's on it. The box is drawn again each minute by itself (the rest of the page isn't). ---- */
+const JP_TT_OFF = 15 * 60e3;
+let jpTechsNow = null;   // { z, addr }: the box on screen
+/** The one of a visit's techs a truck's name is ("Alex", "Alex M.", "Alex Made"), or "": nobody's, or it can't be told
+ *  (two with that first name). known: every technician's name seen, so "Alex" isn't taken for an Alexis. */
+function jpTechNamed(label, techs, known) {
+  const nm = v => String(v || "").toLowerCase().replace(/\./g, " ").replace(/\s+/g, " ").trim(), l = nm(label);
+  if (l.length < 2) return "";
+  const all = [...new Set([...techs, ...known])], full = all.find(n => nm(n) === l);
+  if (full) return techs.includes(full) ? full : "";
+  const w = l.split(" "), near = (a, b) => a === b || (Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a)));
+  const lastOk = n => { if (w.length < 2) return true; const x = nm(n).split(" ").pop(), y = w[w.length - 1]; return x === y || ((x.length === 1 || y.length === 1) && x[0] === y[0]); };
+  let hit = all.filter(n => nm(n).split(" ")[0] === w[0] && lastOk(n));
+  if (!hit.length) hit = all.filter(n => near(nm(n).split(" ")[0], w[0]) && lastOk(n));
+  return hit.length === 1 && techs.includes(hit[0]) ? hit[0] : "";
+}
+/** The trucks of a visit's techs: Map name → Set of truck ids (today: who's in which truck, as the Map has it; else each truck's driver). */
+function jpTechTrucks(z) {
+  const techs = z.techs.map(t => t[0]), known = Object.values(titanCal.data || {}).flatMap(d => Object.keys((d && d.colors) || {})), out = new Map();
+  const live = calLate.d && calLate.d.day === z.day ? calLate.d.person || {} : null;
+  for (const id of new Set([...trucks.map(t => String(t.id)), ...Object.keys(live || {})])) {
+    const t = trucks.find(x => String(x.id) === id), who = live ? String(live[id] || "").split(",") : [t && t.driver];
+    for (const n of who) { const hit = jpTechNamed(n, techs, known); if (hit) { if (!out.has(hit)) out.set(hit, new Set()); out.get(hit).add(id); } }
+  }
+  return out;
+}
+function jpTechsEl(z, addr) {
+  jpTechsNow = { z, addr };
+  const box = (...kids) => h("section", { class: "jp-card", id: "jpTechs" }, h("h3", { class: "jp-h", text: "Assigned tech/s" }), ...kids);
+  if (!z.techs || !z.techs.length) return box(h("p", { class: "meta", text: "No one assigned." }));
+  const colors = (titanCal.data[calRange().key] && titanCal.data[calRange().key].colors) || {};
+  const dot = n => h("i", { class: "cal-dot", style: `background:${colors[n] || CAL_BLUE}` });
+  if (!z.techs.some(t => t.length > 3)) return box(h("table", { class: "jp-tbl" }, h("thead", null, h("tr", null, h("th", { text: "Employee name" }), h("th", { text: "Status" }), h("th", { class: "n", text: "Total time on job" }))),   // (Housecall Pro, or an older Google script)
+    h("tbody", null, z.techs.map(t => h("tr", null, h("td", null, dot(t[0]), t[0]), h("td", { text: jpTechWord(z, t) }), h("td", { class: "n", text: t[1] ? findVisitTime(t[1]) : "–" }))))));
+  const now = Date.now(), today = lbToday(), isToday = z.day === today, off = /cancel|hold/i.test(String(z.st || "")), over = /complete|done/i.test(String(z.st || ""));
+  const T = ms => fmtTime(new Date(ms)), start = /^(\d+):(\d+) (AM|PM)/.exec(z.win || ""), d0 = new Date();
+  const began = z.day < today || (isToday && (!!z.arr || (!!start && d0.getHours() * 60 + d0.getMinutes() >= (Number(start[1]) % 12 + (start[3] === "PM" ? 12 : 0)) * 60 + Number(start[2]))));
+  const own = jpTechTrucks(z), gps = jpGps[String(addr || "").replace(/\s+/g, " ").trim().toLowerCase()], mine = new Set((z.aps || []).map(a => `st-${z.job}a${a}`));
+  const states = isToday && z.aps ? calLateStates() : [];
+  const stay = n => {   // his truck at the address (or next door) that day: { in, out, there (still) }
+    const ids = own.get(n), hits = !ids || !gps || !gps.res || !gps.res.ok ? [] : (gps.res.hits || []).filter(x => ids.has(String(x[0])) && ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day);
+    if (!hits.length) return null;
+    const out = Math.max(...hits.map(x => x[2])), st = states.find(x => ids.has(String(x.t.id)) && x.k === "on" && x.ap && mine.has(x.ap.id));
+    return { in: Math.min(...hits.map(x => x[1])), out, there: isToday && (!!st || gps.at - out < JP_TT_OFF) };
+  };
+  const eta = n => {   // on the way: about when he'll be there (Google's drive from where his truck is; else the straight line)
+    const ids = own.get(n), x = ids && states.find(y => ids.has(String(y.t.id)) && y.pos && y.k !== "off" && ((y.next && mine.has(y.next.id)) || (y.k === "late" && y.ap && mine.has(y.ap.id))));
+    if (!x) return null;
+    const a = x.next && mine.has(x.next.id) ? x.next : x.ap, e = fmapEtaOf(x.t, a), min = fmapDriveMin(x.t, a, a === x.next ? x.nextM : x.dist);
+    return isFinite(min) ? { at: Math.max(now, (e ? e.t : now) + min * 60e3), going: x.k === "drv" || /driv/i.test(x.pos.drive || "") } : null;
+  };
+  const cell = (big, sub, warn, tip) => h("td", { class: "jp-tt" }, big, sub ? h("small", { class: warn ? "jp-tt-w" : "", title: tip || "His truck's GPS at the address", text: sub }) : null);
+  const none = () => h("span", { class: "meta", text: "–" }), not = tip => h("span", { class: "jp-tt-no", title: tip, text: "Not tapped" });
+  if (isToday && calLateCan() && !off && !over && now - calLate.at > CAL_LATE_EVERY) setTimeout(calLateLoad, 0);
+  return box(h("table", { class: "jp-tbl jp-ttbl" }, h("thead", null, h("tr", null, h("th", { text: "Name" }), h("th", { text: "Arrived" }), h("th", { text: "Left" }), h("th", { class: "n", title: "Arrive to Done", text: "On job" }))),
+    h("tbody", null, z.techs.map(t => {
+      const [n, mins, k, arr, dn, open] = t, s = off ? null : stay(n), going = k === "o" && isToday && !over && !off, e = going && !s ? eta(n) : null, on = !!open && isToday && !over && !off;
+      const word = jpTechWord(z, t), sIn = s ? `truck ${T(s.in)}` : "", gone = s && !s.there, sOut = gone ? `truck ${T(s.out)}` : "";
+      const total = (mins || 0) + (on ? Math.max(0, Math.round((now - open) / 60e3)) : 0);
+      return h("tr", { "data-tech": n }, h("td", null, dot(n), n, h("small", { class: "jp-tt-st " + (word === "Working" ? "w" : word === "On the way" ? "o" : ""), text: word })),
+        arr ? cell(T(arr), sIn, s && Math.abs(s.in - arr) >= JP_TT_OFF, "His truck's GPS: when it got to the address")
+          : e ? cell(h("span", { class: "jp-tt-eta", text: T(e.at) }), e.going ? "expected" : "if he leaves now", false, e.going ? "About when he'll be there: the drive from where his truck is now" : "His truck isn't moving: the drive from where it is now")
+          : cell(began && !off && !going ? not("No Arrive tapped in ServiceTitan: he may still be there") : s ? not("No Arrive tapped in ServiceTitan") : none(), sIn, !!s, "His truck's GPS: when it got to the address"),
+        dn ? cell(T(dn), sOut, gone && Math.abs(dn - s.out) >= JP_TT_OFF, "His truck's GPS: when it left the address")
+          : cell(arr && (over || z.day < today) ? not("No Done tapped in ServiceTitan") : none(), sOut, true, "His truck's GPS: when it left the address"),
+        h("td", { class: "n" }, total ? findVisitTime(total) : none(), on && total ? h("small", { text: "so far" }) : null));
+    }))));
+}
+/** The box alone, drawn again: each minute, and when where the trucks are came in. */
+function jpTechsDraw() {
+  const el = $("jpTechs"), o = jpTechsNow;
+  if (el && o && $("jobPg") && !document.hidden) el.replaceWith(jpTechsEl(o.z, o.addr));
+}
+setInterval(() => { if (jpTechsNow && jpTechsNow.z.day === lbToday()) jpTechsDraw(); }, 60e3);
 /** The project's other jobs (not canceled) of an estimate built inside a ServiceTitan job. */
 const estOthers = (d, id) => ((d && d.proj && Array.isArray(d.proj.visits) && d.proj.visits) || []).filter(x => x && x.sys === "st" && x.job && String(x.job) !== id && !/cancel/i.test(String(x.st || "")));
 /** The job an estimate was built inside, once it's sold and its project has other jobs: a job like them (ServiceTitan: 3
@@ -14472,11 +14550,7 @@ function calJobDraw() {
           (bk.lines || []).length && est ? h("div", { class: "jp-bk-lines" }, bk.lines.map(l => h("div", { class: "jp-prow jp-bk-li" }, h("span", { text: calItemShort(l[0]) }), h("span", { class: "jp-pamt", text: money(l[1]) })))) : null)
         : h("p", { class: "meta jp-bk-how", text: bk.how === "imported" ? `Imported from Housecall Pro for ${money(bk.cents)}${bk.firstAt ? ` · first in ServiceTitan ${lbDayText(calDayOf(bk.firstAt))}` : ""}` : bk.how === "summary" ? `Quoted in the summary: “${bk.quote}”` : bk.how === "items" ? `The ${bk.n === 1 ? "line item" : `${bk.n} line items`} on the invoice before the visit` : "No amount when booked: no sold estimate, none quoted in the summary, no line items before the visit." }),
       bk.cents != null && !est && nowC ? h("div", { class: "jp-prow jp-pdue" }, h("span", { text: "Total now" }), h("b", { id: "jpBookedNow", text: `${money(nowC)}${nowC !== bk.cents ? ` · ${nowC > bk.cents ? "+" : "−"}${money(Math.abs(nowC - bk.cents))}` : ""}` })) : null);
-    const who = h("section", { class: "jp-card", id: "jpTechs" }, h("h3", { class: "jp-h", text: "Assigned tech/s" }),
-      z.techs && z.techs.length ? h("table", { class: "jp-tbl" }, h("thead", null, h("tr", null, h("th", { text: "Employee name" }), h("th", { text: "Status" }), h("th", { class: "n", text: "Total time on job" }))),
-        h("tbody", null, z.techs.map(t => h("tr", null, h("td", null, h("i", { class: "cal-dot", style: `background:${(titanCal.data[calRange().key] && titanCal.data[calRange().key].colors || {})[t[0]] || CAL_BLUE}` }), t[0]),
-          h("td", { text: jpTechWord(z, t) }), h("td", { class: "n", text: t[1] ? findVisitTime(t[1]) : "–" })))))
-        : h("p", { class: "meta", text: "No one assigned." }));
+    const who = jpTechsEl(z, addr);
     // the line items (Housecall Pro's way: the name, qty, unit price, amount; the description under it)
     const linesEl = (ls, flag) => ls.length ? h("div", { class: "jp-lines" }, ls.map((l, i) => h("div", { class: "jp-li" + (l.c ? "" : " zero") + (i >= JP_FOLD ? " jp-more" : "") },
       h("div", { class: "jp-lrow" }, h("div", { class: "jp-lname" }, l.code ? h("span", { class: "inv-code", text: `${l.code} ` }) : null, l.name, l.n > 1 ? h("span", { class: "meta", text: ` × ${l.n}` }) : null),
@@ -18417,6 +18491,7 @@ function calLateMap() {
 const calLateSig = () => [...calLateMap()].map(([id, l]) => `${id}:${l.map(y => y.k + y.why).join("+")}`).sort().join("|") + (calLate.d ? "" : "-") + calLate.err;
 /** Told again: the button alone, or (Late picked) the whole Calendar; not while something is typed in the search. */
 function calLateDraw() {
+  if ($("jpTechs")) jpTechsDraw();   // (a job's page open: when a tech on the way will be there)
   if (view.tab !== "calendar" || !$("calLate")) return;
   const sig = calLateSig(); if (sig === calLate.sig) return;
   if (titanCal.late) { if (document.activeElement !== $("calQ")) renderTitan(); return; }
@@ -36887,7 +36962,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 761;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 762;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
