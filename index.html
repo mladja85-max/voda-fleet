@@ -7691,7 +7691,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -18216,6 +18216,7 @@ function fmapCard(x, d, c, sheet) {
   const near = g.address && g.lat != null && pos.lat != null && fmapM(pos.lat, pos.lng, g.lat, g.lng) <= FMAP_NEAR_M;
   const lastStop = (x.stops || ((d && d.stops) || {})[x.t.id] || []).slice(-1)[0];
   const where = near ? g.address : lastStop && pos.lat != null && fmapM(pos.lat, pos.lng, lastStop[2], lastStop[3]) <= FMAP_NEAR_M ? lastStop[4] : "";
+  const spot = String(where || fmapAddrOf(x) || "").replace(/, USA$/, "");
   const cell = (k, v) => (v ? `<div><small>${k}</small>${v}</div>` : "");
   const crew = (d && d.crew && d.crew[x.t.id] && d.crew[x.t.id].length ? d.crew[x.t.id] : [x.person || x.t.driver]).filter(Boolean).join(", ");
   const job = x.ap ? `${e(x.ap.client || "a job")}${x.ap.time ? ` · ${e(fmapT(x.ap.time))}${x.ap.end ? "–" + e(fmapT(x.ap.end)) : ""}` : ""}${x.ap.addr ? `<br>${e(x.ap.addr)}` : ""}${x.ap.job ? `<br><a href="${e(titanJobUrl(x.ap.job))}" target="_blank" rel="noopener noreferrer">Job #${e(x.ap.n || x.ap.job)} ↗</a>` : ""}` : "";
@@ -18223,7 +18224,7 @@ function fmapCard(x, d, c, sheet) {
   const hist = fmapHistBtn(x.t), visits = fmapDayVisits(x, d);   // (History: at the window's foot; on the phone's sheet at its top, no scrolling to it)
   return `<div class="fmc">${sheet ? hist : `<div class="fmc-h"><b>${e(fmapName(x))}</b><span class="fmc-st" style="background:${c}">${e(badge)}</span></div>`}`
     + `<div class="fmc-what" style="color:${c}">${e(x.head)}</div>${x.sub ? `<div class="fmc-sub">${e(x.sub)}</div>` : ""}`
-    + `<div class="fmc-g">${cell("Location", `${x.place ? `<b>${e(x.place)}</b><br>` : ""}${e(String(where || "").replace(/, USA$/, "")) || (pos.lat != null ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : "")}`)}`
+    + `<div class="fmc-g">${cell("Location", `${x.place ? `<b>${e(x.place)}</b><br>` : ""}${e(spot) || (pos.lat == null ? "" : fmapAddrWait(x) ? `<span class="meta">Finding the address…</span>` : `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`)}`)}`
     + `${cell(past ? "Last stop" : still ? "Here since" : "Last report", e(dt(past ? (lastStop ? new Date(lastStop[0]).toISOString() : "") : still ? pos.since : pos.at)))}`
     + `${cell(x.ap && !past && fmapMin(x.ap.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "Next job" : "Job", job)}${cell("Arrived / left", al)}`
     + `${past ? "" : cell("To his next stop", fmapEtaCell(x))}`
@@ -18278,6 +18279,26 @@ function fmapEtaCell(x) {
   const now = new Date(), there = now.getHours() * 60 + now.getMinutes() + e.min, hm = `${String(Math.floor(there / 60) % 24).padStart(2, "0")}:${String(there % 60).padStart(2, "0")}`;
   const end = isFinite(fmapMin(a.end)) ? fmapMin(a.end) : fmapMin(a.time), going = x.k === "drv" || /driv/i.test((x.pos && x.pos.drive) || "");
   return `${who}<b>${esc(fmapDur(e.min))}</b> · ${esc(fmapMi(e.m))}<br>there about ${esc(fmapT(hm))}${going ? "" : " if he leaves now"}${there > end ? `<br><span class="fmc-after">after the ${esc(fmapT(a.time))}${a.end ? "–" + esc(fmapT(a.end)) : ""} window</span>` : ""}`;
+}
+/* ---- the street address where a truck is, when One Step sends none (one driving, just parked): Google's lookup, through
+   the script, only for the truck whose window is open; asked again once it has moved 60 m. No answer: the coordinates. ---- */
+const ADDR_API = 385, ADDR_MOVED_M = 60, ADDR_KEEP_M = 400;
+fmap.addr = {}; fmap.addrBusy = ""; fmap.addrNo = 0;   // truck → { a (the address), at (the spot it's of), t }
+const fmapAddrFar = x => { const o = fmap.addr[x.t.id]; return o && x.pos && x.pos.lat != null ? fmapM(x.pos.lat, x.pos.lng, o.at[0], o.at[1]) : Infinity; };
+/** The last one found, till the one of where it is now is in (it stays up to 400 m on). */
+const fmapAddrOf = x => (fmapAddrFar(x) <= ADDR_KEEP_M ? fmap.addr[x.t.id].a : "");
+const fmapAddrCan = () => !!apiLevel && apiLevel >= ADDR_API && navigator.onLine && Date.now() >= fmap.addrNo;
+/** Its window says it's being looked up (the open one's; not when this spot had none). */
+const fmapAddrWait = x => fmap.sel === String(x.t.id) && fmapAddrCan() && fmapAddrFar(x) > ADDR_MOVED_M;
+function fmapAddrAsk(list) {
+  const x = fmap.sel ? list.find(y => String(y.t.id) === fmap.sel) : null;
+  if (!x || !x.pos || x.pos.lat == null || fmap.addrBusy || !fmapAddrCan() || fmapAddrFar(x) <= ADDR_MOVED_M) return;
+  const g = x.t.gps || {}, at = [x.pos.lat, x.pos.lng], id = x.t.id;
+  if (g.address && g.lat != null && fmapM(at[0], at[1], g.lat, g.lng) <= FMAP_NEAR_M) return;   // (One Step's is of this spot)
+  fmap.addrBusy = String(id);
+  api("fleetAddr", { at }, 30000).then(r => { if (r && r.off) fmap.addrNo = Date.now() + 5 * 60e3; else fmap.addr[id] = { a: String((r && r.a) || ""), at }; })
+    .catch(() => { fmap.addrNo = Date.now() + 60e3; })
+    .then(() => { fmap.addrBusy = ""; if (view.tab === "map") renderFmap(); });
 }
 const FMAP_MAX_Z = 21, FMAP_PILE_PX = 28;
 /** The trucks shown, in piles: those whose pins would overlap at this zoom (within 28 px of each other); sig: the piles
@@ -18509,6 +18530,7 @@ function renderFmap() {
   note.hidden = !notes.length; note.textContent = notes.join(" ");
   fmapSheet(list);
   fmapDraw(list);
+  setTimeout(() => fmapAddrAsk(list), 0);
   if (!past) setTimeout(() => fmapEtaAsk(list), 0);
 }
 /** "Techs ▾": every tech that day (on the schedule, a truck's driver, picked for a truck) with the truck he's in; one
@@ -28927,7 +28949,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   srvRead: "Total Services Revenue", srvSync: "Total Services Revenue: reading Housecall Pro", srvMapPut: "Total Services Revenue: save the columns",
   cpmRead: "Clients Per Month", marketing: "Marketing", mktPut: "Marketing: a save", rpRead: "Referral Partners",
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
-  supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops", fleetEta: "Map, miles to next stop",
+  supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops", fleetEta: "Map, miles to next stop", fleetAddr: "Map, a truck's address",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
   changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", finderSearch: "Clients: a search", finderClient: "Clients: a client", finderInvoice: "Clients: an invoice", finderFiles: "Clients: photos and files", finderFile: "Clients: a file", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
@@ -36708,7 +36730,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 755;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 756;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
