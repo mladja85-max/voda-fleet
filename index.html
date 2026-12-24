@@ -772,6 +772,9 @@ td.dry-miss { background: #fff4e5; }
 .dry-g { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .dry-gname { font-weight: 700; border: 1px solid #cfd4da; border-radius: 6px; padding: 5px 8px; min-width: 190px; font: inherit; }
 .jp-gps-nd { margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--surface-2, #f1f3f4); color: var(--muted, #5f6368); }
+.jp-gps > details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; } .jp-gps > details > summary::-webkit-details-marker { display: none; }
+.jp-gps > details > summary::after { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 4px 0 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); } .jp-gps > details[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; } .jp-gps > details[open] > summary { margin-bottom: 8px; }
+.jp-gps > details > summary .jp-h { font-size: 16px; font-weight: 700; color: var(--accent); border-left: 4px solid currentColor; padding-left: 8px; line-height: 1.3; }
 .jp-gps-l { display: grid; } .jp-gps-day { display: grid; gap: 6px; padding: 8px 0; } .jp-gps-day + .jp-gps-day { border-top: 1px solid var(--line); }
 .jp-gps-dh { font-weight: 700; font-size: 13px; } .jp-gps-r { display: grid; gap: 1px; font-size: 13px; padding-left: 10px; border-left: 2px solid #e3e8f0; } .jp-gps-t { color: var(--muted); }
 .jp-gps-w { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; } .jp-gps-all { margin-top: 8px; justify-self: start; }
@@ -11505,6 +11508,7 @@ function ghOpen() {
 function ghClose() { const x = $("addrPg"); if (x) x.remove(); }
 /* ---- a job page: the trucks at the job's address (their GPS, as Address history): which truck, which day, from when to
    when, how long — at the address only (next door / nearby: in Address history ›) ---- */
+let jpGpsOpen = "";   // the job page whose trucks box is opened
 const jpGps = {};   // the address (lower case) → { busy, res, err, at }
 const GPS_LIVE_API = 348, JP_GPS_STALE = 5 * 60e3;   // today's stops read from One Step there and then (the history is hours behind)
 /** The stops at an address, and the trucks parked there now that One Step hasn't sent as a stop yet (it does once it's
@@ -11536,7 +11540,10 @@ function jpGpsEl(addr) {
   // at the address or next door (a truck parked a house or two along: still the job); the block: in Address history
   const hits = o.res && o.res.ok ? jpGpsHits(o).filter(x => ghBand(x[3]) <= 1).sort((p, q) => q[1] - p[1]) : [], N = 6;
   const all = () => { gh.q = addr; ghOpen(); ghSearch(); };
-  return h("section", { class: "jp-card jp-gps", id: "jpGps" }, h("h3", { class: "jp-h", text: "Trucks at the address" }),
+  // folded each time a job is opened; opened, it stays so while the page is drawn again
+  const pg = calJob.key;
+  return h("section", { class: "jp-card jp-gps", id: "jpGps" }, h("details", { id: "jpGpsFold", open: jpGpsOpen === pg, ontoggle: e => { if (e.target.isConnected) jpGpsOpen = e.target.open ? pg : jpGpsOpen === pg ? "" : jpGpsOpen; } },
+    h("summary", null, h("h3", { class: "jp-h", text: "Trucks at this address previously" })),
     o.busy && !o.res ? h("p", { class: "loading", text: "Reading the trucks' GPS…" })
       : o.err ? h("p", { class: "meta", text: o.err })
       : !hits.length ? h("p", { class: "meta", id: "jpGpsNone", text: "No truck stopped at this address (GPS)." })
@@ -11550,7 +11557,7 @@ function jpGpsEl(addr) {
                 h("div", { class: "jp-gps-w" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), h("span", { text: ghName(t) }),
                   t && t.plate && t.driver ? h("span", { class: "meta", text: ` · ${t.driver}` }) : null, h("span", { class: "meta", text: ` · ${ghDur(x[2] - x[1])}` }),
                   ghBand(x[3]) === 1 ? h("span", { class: "jp-gps-nd", title: `About ${x[3]} m from the address${x[4] ? ` (${x[4]})` : ""}`, text: "next door" }) : null)); }))); })()),
-    o.res && o.res.ok ? h("button", { class: "linkish jp-gps-all", type: "button", id: "jpGpsAll", onclick: all }, hits.length > N ? `All ${hits.length} visits, next door and nearby ›` : "Address history ›") : null);
+    o.res && o.res.ok ? h("button", { class: "linkish jp-gps-all", type: "button", id: "jpGpsAll", onclick: all }, hits.length > N ? `All ${hits.length} visits, next door and nearby ›` : "Address history ›") : null));
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("addrPg") && !document.querySelector("#addrPg ~ .hub-ov")) ghClose(); });
 async function ghSearch() {
@@ -12077,6 +12084,7 @@ function jpTechTrucks(z) {
 }
 function jpTechsEl(z, addr) {
   jpTechsNow = { z, addr };
+  if (!calLate.d && fmap.data && !fmap.data.past && fmap.data.day === lbToday() && Date.now() - Date.parse(fmap.data.at || "") < 10 * 60e3) calLate.d = fmap.data;   // (the Map's, just read: shown till it's read again)
   const box = (...kids) => h("section", { class: "jp-card", id: "jpTechs" }, h("h3", { class: "jp-h", text: "Assigned tech/s" }), ...kids);
   if (!z.techs || !z.techs.length) return box(h("p", { class: "meta", text: "No one assigned." }));
   const colors = (titanCal.data[calRange().key] && titanCal.data[calRange().key].colors) || {};
@@ -12158,7 +12166,7 @@ function jpEstToJob(d, ev) {
     ev: ["st", "", String(main.job), d.custId || ev[3] || "", "", "", d.client || ev[6] || "", "", [], "", "j", ev[11] || "", String(main.num || "")] };
 }
 async function calJobOpen(ev, fresh) {
-  calHoverOff(true);
+  calHoverOff(true); if (!$("jobPg")) jpGpsOpen = "";
   if (calJob.back && !(ev && ev[10] === "e" && String(ev[2] || "") === calJob.back.job) && !(ev && calJob.back.ev && ev[2] === calJob.back.ev[2])) calJob.back = null;   // (opened something else)
   if (!ev || ev[10] === "n") return;
   if (apiLevel && apiLevel < CAL_JOB_API) { toast("To open jobs here: paste the latest Code.gs, then Deploy > Manage deployments > New version."); return; }
@@ -36988,7 +36996,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 763;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 764;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
