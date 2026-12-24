@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 386;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 387;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7506,17 +7506,22 @@ function finderStProject_(cur, tz) {
     if (!r.error) r.list.forEach(function (a) { const aid = String(a && a.appointmentId), j = apptOf[aid], n = String((a && a.technicianName) || "").trim(); if (j && n && a.active !== false) { const m = asgA[aid] || (asgA[aid] = []); if (m.indexOf(n) < 0) m.push(n); } if (j && n) { const l = asg[j] || (asg[j] = []); if (l.indexOf(n) < 0) l.push(n); } }); }
   // everyone on a visit, as the Calendar shows it: who's assigned, and whoever has time on it. [name, minutes (none yet:
   // null), d done / w working / o on the way / a assigned]. (Only the ones with time were listed: on a job under way, a
-  // tech who hadn't started his wasn't there.)
+  // tech who hadn't started his wasn't there.) Then his own times (ms, 0: not tapped): first Arrive, last Done (0 while
+  // he's still on it), and since when he's on it now. One canceled without a Done: not a time of his.
   const crew = function (ts, assigned) {
     const by = {}, order = [], key = function (n) { return String(n).replace(/\s+/g, " ").trim().toLowerCase(); };
-    const at = function (n) { const q = key(n); if (!by[q]) { by[q] = [String(n), null, "a"]; order.push(q); } return by[q]; };
+    const at = function (n) { const q = key(n); if (!by[q]) { by[q] = [String(n), null, "a", 0, 0, 0]; order.push(q); } return by[q]; };
     ts.slice().sort(function (a, b) { return String(a.dispatchedOn || a.arrivedOn || "").localeCompare(String(b.dispatchedOn || b.arrivedOn || "")); }).forEach(function (t) {
       const n = people[String(t.technicianId || "")] || "";
-      if (!n) return;
-      const c = at(n);
+      if (!n || (t.canceledOn && !t.doneOn)) return;
+      const c = at(n), a = Date.parse(t.arrivedOn || "") || 0, z = Date.parse(t.doneOn || "") || 0;
+      if (a && (!c[3] || a < c[3])) c[3] = a;
+      if (z > c[4]) c[4] = z;
+      if (a && !z) c[5] = a;
       c[1] = (c[1] || 0) + findMins_(t.arrivedOn, t.doneOn); c[2] = t.doneOn ? "d" : t.arrivedOn ? "w" : t.dispatchedOn ? "o" : c[2];
     });
     assigned.forEach(at);
+    order.forEach(function (q) { if (by[q][5]) by[q][4] = 0; });
     return order.map(function (q) { return by[q]; });
   };
   const visits = [];
