@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 388;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 389;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -499,11 +499,11 @@ function doPost(e) {
       case "titanEst":    // the ServiceTitan tab › Estimates (Admins): a period's estimates
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(titanEst_(req));
-      case "titanCalls":  // the ServiceTitan tab › Calls (Admins): a period's calls
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
-        { const cr = titanCalls_(req); if (cr && cr.ok) cr.office = callOffice_(); return json_(cr); }
-      case "titanCallsOffice":   // Calls: the office people shown first, in their order, the same for every Admin
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+      case "titanCalls":  // the ServiceTitan tab › Calls (Admins, and whoever has the whole ServiceTitan tab): a period's calls
+        if (!canTitanFull_(user)) return json_({ ok: false, error: "not_allowed" });
+        { const cr = titanCalls_(req); if (cr && cr.ok) { cr.office = callOffice_(); cr.everyone = tsEveryone_(); } return json_(cr); }
+      case "titanCallsOffice":   // Calls: the office people shown first, in their order, the same for every one
+        if (!canTitanFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(callOfficeSet_(req));
       case "titanTime":   // the ServiceTitan tab › Timesheets (Admins, and whoever has Timesheets ticked): a period's job and non-job timesheets
         if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
@@ -514,8 +514,8 @@ function doPost(e) {
       case "hcpOnly":     // a client counted from Housecall Pro only before a day (their ServiceTitan copies left out): the list, or set/clear one (Admins)
         if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(hcpOnlySet_(req));
-      case "titanTimeSkip":   // Timesheets: the people not counted (office staff, supervisors, a placeholder), the same for every Admin
-        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+      case "titanTimeSkip":   // Timesheets: the people not counted (office staff, supervisors, a placeholder), the same for every one
+        if (!canTitanFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(tsSkipSet_(req));
       case "titanDay":    // the ServiceTitan tab (Admins): a day's jobs, straight from ServiceTitan
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
@@ -5817,6 +5817,9 @@ function accessText_(arr) { return arr && arr.length ? arr.join(",") : "-"; }
 /** The Calendar (its own tab in the app): Admins, and whoever has Calendar ticked in Users. Read only, the same calendar. */
 const BDM_ACC = "bdm";
 const TS_ACC = "timesheets";   // the ServiceTitan tab › Timesheets only (every department), for someone who isn't an Admin
+/** The whole ServiceTitan tab as an Admin has it (Users › ServiceTitan › Everything): Timesheets, who's counted, Calls. */
+const TITAN_FULL = "titan-full";
+function canTitanFull_(user) { return canSee_(user, TITAN_FULL) && canSee_(user, TS_ACC); }
 function canBdm_(user) { return !!user && (user.role === "admin" || parseAccess_(user.access).indexOf(BDM_ACC) !== -1); }
 const CAL_ACC = "calendar";
 function canCal_(user) { return !!user && (user.role === "admin" || parseAccess_(user.access).indexOf(CAL_ACC) !== -1); }
@@ -5829,7 +5832,7 @@ function canSee_(user, section) { return !!user && (user.role === "admin" || par
 function cleanAccess_(raw) {
   if (!Array.isArray(raw)) return null;
   const lists = supLists_(supSheets_().l).map(function (l) { return l.id; });
-  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || x === BDM_ACC || x === TS_ACC || x === CAL_FULL || x === RP_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
+  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || x === BDM_ACC || x === TS_ACC || x === TITAN_FULL || x === CAL_FULL || x === RP_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
 }
 
 /* ---------------- leaderboard ---------------- */

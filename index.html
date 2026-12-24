@@ -10948,8 +10948,10 @@ function openHcpTest() {
 const TITAN_DAY_API = 177;                               // the Google script version that reads a day from ServiceTitan
 const titanCan = () => !!session && isAdmin() && (!apiLevel || apiLevel >= TITAN_DAY_API);
 // someone who isn't an Admin with Timesheets ticked: the ServiceTitan tab with only its Timesheets (every department)
-const TS_ACC_API = 316;
+const TS_ACC_API = 316, TITAN_FULL_API = 389;
 const tsCan = () => titanCan() || (!!session && userAccess().includes("timesheets") && (!apiLevel || apiLevel >= TS_ACC_API));   // (the script's version not known yet: shown, read once it is)
+/** The whole ServiceTitan tab as an Admin has it (Users › ServiceTitan › Everything): Timesheets, who's counted, Calls. */
+const titanFull = () => titanCan() || (tsCan() && userAccess().includes("titan-full") && (!apiLevel || apiLevel >= TITAN_FULL_API));
 /** The Calendar: its own tab at the top. Admins, and whoever has Calendar ticked in Users (the same calendar, read only). */
 /* ---------------- BDM (business development): ServiceTitan's leads (Follow Up › Leads) in some days ----------------
    By type: each kind of lead (its tags: Plumber, Roofer, Condominium…): how many, follow-ups (notes), converted (won),
@@ -15308,7 +15310,7 @@ function renderTitanCal(box) {
 }
 /** The ServiceTitan tab's own tabs: Revenue & jobs, Estimates (then Timesheets and Calls, still to come). */
 function titanSubOn() {
-  if (!titanCan()) return "time";   // (Timesheets ticked, not an Admin: Timesheets only)
+  if (!titanFull()) return "time";   // (Timesheets ticked, not an Admin: Timesheets only)
   // Revenue & jobs, Production, Estimates and Clients: gone (a client: found and opened on the Calendar itself)
   const can = { time: !apiLevel || apiLevel >= TITAN_TIME_API, calls: !apiLevel || apiLevel >= TITAN_CALLS_API };
   return can[titanSt.sub] ? titanSt.sub : "time";
@@ -15323,7 +15325,7 @@ function titanSubEl() {
     if (bb.right > rb.right) row.scrollLeft += (bb.right - rb.right) / UIZ + 4; else if (bb.left < rb.left) row.scrollLeft -= (rb.left - bb.left) / UIZ + 4;
   });
   const findOk = !apiLevel || apiLevel >= FIND_API;
-  if (!titanCan()) return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
+  if (!titanFull()) return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
     h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "time", "aria-selected": "true" }, "Timesheets"));
   return h("div", { class: "seg titan-sub", role: "tablist", "aria-label": "ServiceTitan", id: "titanSub" },
     on === "find" ? h("button", { class: "seg-btn", type: "button", role: "tab", "data-k": "find", "aria-selected": "true", title: "From the Calendar" }, "Clients") : null,
@@ -17057,7 +17059,7 @@ function renderTitanTime(box) {
     GRPS.map(([k, t]) => h("button", { type: "button", class: "rps-chip" + (k === grp ? " on" : ""), "data-k": k, "aria-pressed": String(k === grp), onclick: () => { titanT.grp = k; titanT.who = ""; go(); } },
       k !== "all" ? h("i", { class: "rev-dot " + k }) : null, t))) : null;
   const warnEl = (id, w, what, fix) => (w ? h("p", { class: "dlg-err titan-warn", id, text: w === "st_forbidden" ? `${what} couldn't be read: ${fix}` : `${what} couldn't be read: ${titanErr({ error: w })}` }) : null);
-  const canSkip = isAdmin() && (!apiLevel || apiLevel >= TS_SKIP_API);   // (Who's counted: Admins, the same for every one)
+  const canSkip = titanFull() && (!apiLevel || apiLevel >= TS_SKIP_API);   // (Who's counted: Admins, the same for every one)
   const pick = titanT.pick;   // the checklist open: the names ticked (counted)
   const whoPanel = !pick ? null : h("div", { class: "ts-who", id: "titanTWho" },
     h("p", { class: "meta", text: "Everyone in the company. Untick whoever shouldn't count (office staff, supervisors, a placeholder): off Timesheets. Saved for every Admin." }),
@@ -17185,7 +17187,7 @@ function titanCRange() {
   return Object.assign(r, { per, off, end: r.to > today ? today : r.to });
 }
 async function titanCallsLoad(from, to, fresh) {
-  if (!titanCan() || !apiLevel || titanC.busy) return;
+  if (!titanFull() || !apiLevel || titanC.busy) return;
   const key = `${from}_${to}`;
   titanC.busy = key; titanC.err = "";
   renderTitan();
@@ -17213,7 +17215,10 @@ function titanCOffice(d, all) {
   const l = titanC.office || (d.office && d.office.length ? d.office : store.get(K_CALL_OFFICE) || []);
   if (l.length) return l;
   const n = {}; for (const c of all) if (c[3] === "i" && c[6] && !/voice agent/i.test(c[6])) n[c[6]] = (n[c[6]] || 0) + 1;
-  return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, CALL_OFFICE_N).map(x => x[0]);
+  const top = Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, CALL_OFFICE_N).map(x => x[0]);
+  // (a quiet day has fewer than five: the last five seen, on a longer period, instead)
+  if (top.length >= CALL_OFFICE_N) { store.set(K_CALL_OFFICE + "Top", top); return top; }
+  const seen = store.get(K_CALL_OFFICE + "Top"); return Array.isArray(seen) && seen.length ? seen : top;
 }
 async function titanCOfficeSave(names) {
   titanC.saving = true; titanC.pickErr = ""; renderTitan();
@@ -17275,13 +17280,13 @@ function renderTitanCalls(box) {
   const pickRow = (cls, attr, v, on, set) => ({ class: cls + (v === on ? " sel" : ""), [attr]: v, role: "button", tabindex: "0",
     onclick: () => { titanC.who = ""; titanC.src = ""; set(v === on ? "" : v); titanC.open = v !== on; titanC.kind = "all"; go(); if (v !== on) { const el = $("titanCList"); if (el) el.scrollIntoView({ block: "nearest" }); } }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } });
   const last = g => (g === "No one" ? 2 : /voice agent/i.test(g) ? 1 : 0);
-  const pick = titanC.pick, canPick = isAdmin();
+  const pick = titanC.pick, canPick = titanFull();
   const offRow = h("section", { class: "titan-off", id: "titanCOffice" },
     h("div", { class: "titan-off-h" }, h("h3", { class: "dash-k", text: "Office" }), h("small", { class: "meta", text: "tap one for their calls" }),
       canPick ? h("button", { class: "btn small", type: "button", id: "titanCPickBtn", "aria-expanded": String(!!pick), onclick: () => { titanC.pick = pick ? null : office.slice(); titanC.pickErr = ""; renderTitan(); } }, "Choose who") : null),
     pick ? h("div", { class: "dash-card ts-who", id: "titanCPick" },
       h("p", { class: "meta", text: "Tap the names in the order you want them. Tap again to take one off." }),
-      h("div", { class: "rps-chips" }, [...new Set([...pick, ...office, ...all.map(c => c[6]).filter(Boolean)])].sort((a, b) => a.localeCompare(b)).map(n => { const at = pick.indexOf(n);
+      h("div", { class: "rps-chips" }, [...new Set([...pick, ...office, ...Object.values(titanC.data).flatMap(x => (x && x.calls) || []).map(c => c[6]).filter(Boolean), ...(d.everyone || [])])].sort((a, b) => a.localeCompare(b)).map(n => { const at = pick.indexOf(n);
         return h("button", { type: "button", class: "rps-chip" + (at >= 0 ? " on" : ""), "data-n": n, "aria-pressed": String(at >= 0), onclick: () => { if (at >= 0) pick.splice(at, 1); else if (pick.length < 10) pick.push(n); renderTitan(); } }, at >= 0 ? `${at + 1}. ${n}` : n); })),
       h("div", { class: "ts-who-acts" }, h("button", { class: "btn small primary", type: "button", id: "titanCPickSave", disabled: !!titanC.saving || !pick.length, onclick: () => titanCOfficeSave(pick.slice()) }, titanC.saving ? "Saving…" : "Save"),
         h("button", { class: "btn small", type: "button", onclick: () => { titanC.pick = []; renderTitan(); } }, "Clear"),
@@ -19021,7 +19026,7 @@ const userAccess = () => (session && Array.isArray(session.access) ? session.acc
 const canSee = sec => isAdmin() || userAccess().includes(sec);
 const visLists = s => ((s && s.lists) || []).filter(l => canSee(l.id));
 // what someone may see that isn't a checklist (the rest are checklists)
-const NOT_LISTS = ["trucks", "office", "office-edit", "attendance", "revenue", "repairs", "marketing", "contractors", "estimates", "estimates-all", "payroll", "pricecheck", "kpi", "calendar", "calendar-full", "bdm", "referral-partners"];
+const NOT_LISTS = ["trucks", "office", "office-edit", "attendance", "revenue", "repairs", "marketing", "contractors", "estimates", "estimates-all", "payroll", "pricecheck", "kpi", "calendar", "calendar-full", "bdm", "referral-partners", "timesheets", "titan-full"];
 function allowedTabs() {
   const out = [];
   if (fmapCan()) out.push("map");   // Warehouse › Map: whoever sees Trucks
@@ -20140,6 +20145,7 @@ function accessItems() {
     apiLevel >= CAL_FULL_API ? [["calendar-full", "Calendar (everything)", "more"]] : [],
     apiLevel >= BDM_API ? [["bdm", "BDM (leads)", "more"]] : [],
     apiLevel >= TS_ACC_API ? [["timesheets", "Timesheets (ServiceTitan)", "more"]] : [],
+    apiLevel >= TITAN_FULL_API ? [["titan-full", "ServiceTitan (everything)", "more"]] : [],
     apiLevel >= RP_ACC_API ? [["referral-partners", "Referral Partners (to see)", "of"]] : []);
 }
 /* Jobs: a Job sets someone's role and what he sees in one go (after a yes); his ticks can still be changed one by one.
@@ -20173,6 +20179,7 @@ function accessSummary(u) {
     if (id === "estimates" && a.includes("estimates-all")) return;
     if (id === "office" && a.includes("office-edit")) return;
     if (id === "calendar" && a.includes("calendar-full")) return;
+    if (id === "timesheets" && a.includes("titan-full")) return;
     out.push(id === "estimates" ? "Estimates (own)" : name);
   });
   if (a.includes("pricecheck")) out.push("Price changes");
@@ -20201,10 +20208,14 @@ function accessEditor(access, set, off, prefix) {
   const cal = has("calendar-full") ? lvl("calendar", "Calendar", [["", "None"], ["calendar", "To see"], ["calendar-full", "Everything, as an Admin"]],
     a.includes("calendar-full") ? "calendar-full" : a.includes("calendar") ? "calendar" : "",
     v => set(order(without(["calendar", "calendar-full"]).concat(v === "calendar-full" ? ["calendar", "calendar-full"] : v ? ["calendar"] : [])), v === "calendar-full" ? "Calendar (everything)" : "Calendar", !!v)) : null;
+  // the ServiceTitan tab: its Timesheets, or all of it (Calls too)
+  const st = has("titan-full") ? lvl("titan", "ServiceTitan", [["", "None"], ["timesheets", "Timesheets only"], ["titan-full", "Everything (Timesheets and Calls)"]],
+    a.includes("titan-full") ? "titan-full" : a.includes("timesheets") ? "timesheets" : "",
+    v => set(order(without(["timesheets", "titan-full"]).concat(v === "titan-full" ? ["timesheets", "titan-full"] : v ? ["timesheets"] : [])), v === "titan-full" ? "ServiceTitan (everything)" : v ? "Timesheets (ServiceTitan)" : "ServiceTitan", !!v)) : null;
   return [sec("Estimates and Office", [est, office].concat(items.filter(x => x[2] === "of" && x[0] !== "office" && x[0] !== "office-edit").map(sw))),   // (Referral Partners: a switch)
     sec("Leaderboard", items.filter(x => x[2] === "lb").map(sw)),
     sec("Warehouse", items.filter(x => x[2] === "wh").map(sw)),
-    sec("More", [cal].concat(items.filter(x => x[2] === "more" && !(cal && /^calendar/.test(x[0]))).map(sw)))];
+    sec("More", [cal, st].concat(items.filter(x => x[2] === "more" && !(cal && /^calendar/.test(x[0])) && !(st && /^(timesheets|titan-full)$/.test(x[0]))).map(sw)))];
 }
 
 /* ---------- leaderboard ---------- */
@@ -37045,7 +37056,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 765;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 766;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
