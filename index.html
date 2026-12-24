@@ -3293,6 +3293,7 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .ts-who-i.quiet span { color: var(--muted); }
 .ts-who-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .titan-stv { display: block; font-size: .72rem; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.titan-ctile { cursor: pointer; } .titan-ctile:hover { border-color: var(--accent); } .titan-ctile.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .titan-tile .dash-k { display: flex; align-items: center; }
 .titan-sub-l { margin: -4px 0 0; color: var(--muted); font-size: .9rem; } .titan-sub-l b { color: var(--ink); }
 .titan-states { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 6px; }
@@ -17162,7 +17163,7 @@ const TITAN_CALLS_API = 183;                              // the Google script v
 const K_TITAN_CALLS = "voda.titanCalls";
 const TITAN_C_PER = { day: "Day", week: "Week", month: "Month", dates: "Dates" };
 const TITAN_C_TYPE = { b: "Booked", u: "Unbooked", a: "Abandoned", n: "Not a lead", x: "Excused", "": "Not classified" };
-const TITAN_C_KINDS = [["all", "All"], ["i", "Inbound"], ["o", "Outbound"], ["b", "Booked"], ["u", "Unbooked"], ["a", "Abandoned"], ["n", "Not a lead"]];
+const TITAN_C_KINDS = [["all", "All"], ["i", "Inbound"], ["o", "Outbound"], ["a", "Abandoned"], ["l", "Lead calls"], ["b", "Booked"], ["u", "Unbooked"], ["n", "Not a lead"]];
 const titanC = Object.assign({ per: "day", off: 0, from: "", to: "", who: "", src: "", kind: "all" }, store.get(K_TITAN_CALLS) || {}, { data: {}, busy: "", err: "", more: 0 });
 const titanCSave = () => store.set(K_TITAN_CALLS, { per: titanC.per, off: titanC.off, from: titanC.from, to: titanC.to, who: titanC.who, src: titanC.src, kind: titanC.kind });
 /** A phone number as (703) 555-0101 when it's a US one. */
@@ -17229,14 +17230,18 @@ function renderTitanCalls(box) {
     : [h("p", { class: "loading", text: "Reading ServiceTitan's calls…" })]));
   const all = d.calls || [], tot = titanCSum(all), leads = tot.b + tot.u;
   const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
-  const tile = (id, name, big, line, sub) => h("div", { class: "dash-card titan-tile", id },
+  // each box opens its calls right under the boxes (everyone's: the number on it); again: closed
+  const openKind = titanC.open && TITAN_C_KINDS.some(([k]) => k === titanC.kind) ? titanC.kind : "";
+  const tile = (id, kd, name, big, line, sub) => h("div", { class: "dash-card titan-tile titan-ctile" + (openKind === kd ? " on" : ""), id, role: "button", tabindex: "0", "aria-pressed": String(openKind === kd), title: openKind === kd ? "Close the list" : "See these calls",
+      onclick: () => { const shut = openKind === kd; titanC.open = !shut; titanC.kind = shut ? "all" : kd; titanC.who = ""; titanC.src = ""; go(); const el = $(id); if (el) el.focus({ preventScroll: true }); },
+      onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: name }), sub ? h("small", { class: "meta", text: sub }) : null),
     h("div", { class: "dash-big" }, h("b", { class: "titan-big", text: big })), h("p", { class: "titan-sub-l", text: line }));
   const tiles = h("div", { class: "titan-tiles", id: "titanCTiles" },
-    tile("titanCIn", "Inbound calls", fmt(tot.i), `${fmt(tot.i - all.filter(c => c[3] === "i" && c[4] === "a").length)} taken · ${fmt(all.filter(c => c[3] === "i" && c[4] === "a").length)} abandoned`, `${fmt(tot.n)} calls in all`),
-    tile("titanCBook", "Booking rate", pct(tot.b, leads), `${fmt(tot.b)} booked of ${fmt(leads)} lead call${leads === 1 ? "" : "s"}`, "booked ÷ (booked + unbooked)"),
-    (o => tile("titanCOut", "Outbound calls", fmt(tot.o), `Talk time ${titanDur(o.secs / 60)}${o.b ? ` · ${fmt(o.b)} booked` : ""}`, o.talked ? `avg call ${titanLen(o.secs / o.talked)}` : ""))(titanCSum(all.filter(c => c[3] === "o"))),
-    tile("titanCAb", "Abandoned", fmt(tot.a), `${pct(tot.a, tot.i)} of inbound calls`, "no one took it in ServiceTitan"));
+    tile("titanCIn", "i", "Inbound calls", fmt(tot.i), `${fmt(tot.i - all.filter(c => c[3] === "i" && c[4] === "a").length)} taken · ${fmt(all.filter(c => c[3] === "i" && c[4] === "a").length)} abandoned`, `${fmt(tot.n)} calls in all`),
+    (o => tile("titanCOut", "o", "Outbound calls", fmt(tot.o), `Talk time ${titanDur(o.secs / 60)}${o.b ? ` · ${fmt(o.b)} booked` : ""}`, o.talked ? `avg call ${titanLen(o.secs / o.talked)}` : ""))(titanCSum(all.filter(c => c[3] === "o"))),
+    tile("titanCAb", "a", "Abandoned", fmt(tot.a), `${pct(tot.a, tot.i)} of inbound calls`, "no one took it in ServiceTitan"),
+    tile("titanCBook", "l", "Booking rate", pct(tot.b, leads), `${fmt(tot.b)} booked of ${fmt(leads)} lead call${leads === 1 ? "" : "s"}`, "booked ÷ (booked + unbooked)"));
   // who took them; where they came from (each tappable: the list below shows only theirs)
   const group = (k, none, list = all) => { const m = new Map(); for (const c of list) { const g = c[k] || none; if (!m.has(g)) m.set(g, []); m.get(g).push(c); } return [...m.entries()].map(([g, l]) => [g, titanCSum(l)]); };
   const who = titanC.who && all.some(c => (c[6] || "No one") === titanC.who) ? titanC.who : "";
@@ -17264,7 +17269,7 @@ function renderTitanCalls(box) {
         h("td", { class: "n" }, h("b", { text: pct(o.b, o.b + o.u) })), h("td", { class: "n", text: fmt(o.a) })))))) : h("p", { class: "meta", text: "No inbound calls here." }));
   // the calls: the person and campaign picked, by kind; newest first
   const base = all.filter(c => (!who || (c[6] || "No one") === who) && (!src || (c[3] === "i" && (c[7] || "No campaign") === src)));
-  const kindOf = (c, k) => k === "all" || (k === "i" || k === "o" ? c[3] === k : c[4] === k);
+  const kindOf = (c, k) => k === "all" || (k === "i" || k === "o" ? c[3] === k : k === "l" ? c[4] === "b" || c[4] === "u" : c[4] === k);
   const kind = TITAN_C_KINDS.some(([k]) => k === titanC.kind) ? titanC.kind : "all";
   const list = base.filter(c => kindOf(c, kind)).sort((a, b) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : b[2] - a[2]));
   const LIM = 200 + 200 * (titanC.more || 0);
@@ -17274,8 +17279,9 @@ function renderTitanCalls(box) {
   const stCls = { b: "s", u: "o", a: "d", n: "x", x: "x", "": "x" };
   const multi = r.from !== r.end;
   const listCard = h("section", { class: "dash-card titan-card", id: "titanCList" },
-    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", id: "titanCListTitle", text: ["Calls", who, src].filter(Boolean).join(" · ") }),
-      h("small", { class: "meta", text: `${fmt(list.length)} call${list.length === 1 ? "" : "s"} · newest first` })),
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", id: "titanCListTitle", text: [openKind && kind !== "all" ? TITAN_C_KINDS.find(([k]) => k === kind)[1].replace(/^(Inbound|Outbound|Abandoned|Booked|Unbooked)$/, "$1 calls") : "Calls", who, src].filter(Boolean).join(" · ") }),
+      h("small", { class: "meta", text: `${fmt(list.length)} call${list.length === 1 ? "" : "s"} · newest first` }),
+      openKind ? h("button", { class: "btn small", type: "button", id: "titanCShut", onclick: () => { titanC.open = false; titanC.kind = "all"; go(); } }, "Close") : null),
     chips,
     list.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanCTable" },
       h("thead", null, h("tr", null, h("th", { text: "When" }), h("th", { text: "Client" }), h("th", { class: "ph-no", text: "Person" }), h("th", { class: "ph-no", text: "Campaign" }),
@@ -17295,7 +17301,7 @@ function renderTitanCalls(box) {
   box.replaceChildren(...[...head,
     titanC.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanC.err} Showing what was read ${fmtTime(new Date(d.at))}.` })) : null,
     d.more ? h("p", { class: "dlg-err", id: "titanCMoreWarn", text: "So many calls that not every one could be read at once: pick fewer days." }) : null,
-    tiles, h("div", { class: "titan-two titan-c2" }, whoCard, srcCard), listCard, how].filter(Boolean));
+    tiles, openKind ? listCard : null, h("div", { class: "titan-two titan-c2" }, whoCard, srcCard), openKind ? null : listCard, how].filter(Boolean));
 }
 /* ---------- ServiceTitan: check the connection (Admins) ----------
    The Google script reads ServiceTitan (read only) through VODA Hub, the app made in ServiceTitan's Developer Portal,
@@ -36996,7 +37002,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 764;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 765;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
