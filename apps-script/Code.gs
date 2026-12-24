@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 384;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 385;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -363,6 +363,9 @@ function doPost(e) {
       case "fleetEta":     // Warehouse › Map: how far each truck is from its next stop, driving (Google's directions)
         if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
         return json_(fleetEta_(req));
+      case "fleetAddr":    // Warehouse › Map: the street address where a truck is
+        if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
+        return json_(fleetAddr_(req));
       case "fleetSwap":    // Warehouse › Map: who's in a truck today (a tech sent in another truck); for today only
         if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return fleetSwap_(req, user); }));
@@ -4070,6 +4073,14 @@ function fleetEta_(req) {
   });
   if (off) out.off = true;
   return out;
+}
+/** { at: [lat, lng] } → { ok, a: the street address there ("" : none) }, Google's lookup (kept 6 hours); { off } when
+ *  Google didn't answer. */
+function fleetAddr_(req) {
+  const v = (Array.isArray(req.at) ? req.at : []).map(Number);
+  if (v.length !== 2 || !isFinite(v[0]) || !isFinite(v[1]) || Math.abs(v[0]) > 90 || Math.abs(v[1]) > 180 || !v[0] || !v[1]) return { ok: false, error: "bad_request" };
+  const g = stopGeo_(v[0], v[1], { geo: 1 });
+  return g ? { ok: true, a: String(g.a || "").replace(/^[A-Z0-9]{4,8}\+[A-Z0-9]{2,3},?\s*/, "") } : { ok: true, a: "", off: true };   // (no "J8M7+3Q" codes)
 }
 /** Who's in each truck that day: the usual drivers, the day's swaps put in (a tech picked for a truck is in it and not in
  *  his usual one). Adds swap, person { truck: "A, B" } and crew { truck: [names] } (the app works it out the same way). */
