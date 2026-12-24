@@ -7712,7 +7712,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -12618,9 +12618,11 @@ function calJobFiles(d, z, V, key) {
   nK.r = every.filter(f => eqMap.has(jpFileKey(f))).length;
   const fKind = ["all", "p", "v", "d"].concat(eq ? ["r"] : []).includes(calJob.fkind) ? calJob.fkind : "all", rOn = fKind === "r";
   if (eq) eq.now = every.filter(f => kindOf(f) === "p" && eq.asked.has(jpFileKey(f)));   // (photos only)
-  if (rOn && eq.loaded && !eq.going && !eq.err && eqTodo.length) setTimeout(() => { if (dryLive(eq)) dryReadAll(eq); }, 0);   // (the ones not read yet)
+  // the ones not read yet: at once when Readings is open; else by themselves a moment after the page opens (each photo is
+  // read once, then kept). On a phone only when Readings is tapped: the photos are read through it, on its data
+  if (eq && eq.loaded && !eq.going && !eq.err && eqTodo.length && (rOn || !matchMedia("(max-width: 760px)").matches)) setTimeout(() => { if (dryLive(eq) && !document.hidden) dryReadAll(eq); }, rOn ? 0 : 1500);
   const list = fKind === "all" ? every : rOn ? every.filter(f => eqMap.has(jpFileKey(f))) : every.filter(f => kindOf(f) === fKind);
-  const cnt = kk => (kk !== "r" ? String(nK[kk]) : !eq.loaded ? "…" : `${nK.r}${eqTodo.length ? "+" : ""}`);
+  const cnt = kk => (kk !== "r" ? String(nK[kk]) : jpEqCount(eq));
   const kinds = every.length ? h("div", { class: "jp-fkinds" + (eq ? " five" : ""), role: "tablist", id: "jpFileKinds" }, [["all", "All"], ["p", "Photos"], ...(eq ? [["r", "Readings"]] : []), ["v", "Videos"], ["d", "Docs"]].map(([kk, label]) =>
     h("button", { type: "button", role: "tab", class: "jp-act-tab", "data-k": kk, "aria-selected": String(fKind === kk), disabled: kk !== "all" && kk !== "r" && !nK[kk], title: kk === "r" ? "Only the dehumidifiers' screens and the outside readings" : null,
       onclick: () => { calJob.fkind = kk; calJobDraw(); } }, h("span", { text: label }), h("small", { text: cnt(kk) })))) : null;
@@ -13076,6 +13078,13 @@ function dryParse(text, fileDay) {
       slots.forEach(([s2, f], si) => { if ((sd < 0 || sd === s2) && (!r.k || r.k === f) && val(r, f) != null) tryIt(ri + 1, put.concat(si)); });
     };
     tryIt(0, []);
+    // a 4-photo collage with every number labeled (RH, GPP, then RH, GPP) and both rows about as warm: the first two are the
+    // room's air, the last two the dehumidifier's (drier). Looked at again by a person when a row's three don't fit
+    const lab4 = pair && cut < 0 && R.length === 4 && R[0].k && R[1].k && R[0].k !== R[1].k && R[2].k && R[3].k && R[2].k !== R[3].k ? [R.slice(0, 2), R.slice(2)].map(two => { const p = two.find(r => r.k === "rh"), q = two.find(r => r.k === "gpp"); return { t: p.t != null ? p.t : q.t, rh: val(p, "rh"), gpp: val(q, "gpp"), calc: false }; }) : null;
+    if (lab4 && lab4.every(x => x.t != null && x.rh != null && x.gpp != null) && lab4[0].rh > lab4[1].rh && lab4[0].gpp > lab4[1].gpp) {
+      if (lab4.some(x => Math.abs(dryGpp(x.t, x.rh) - x.gpp) > 4)) out.check.push("The RH, °F and GPP don't fit together: check them on the photo");
+      best = { sc: 1, all: [lab4] };
+    }
     // the most numbers placed; two ways to place them (can't tell): only what all of them agree on
     const T = best.all[0].map((x, i) => { const y = Object.assign({}, x);
       for (const f of ["rh", "gpp", "t"]) if (best.all.some(o => o[i][f] !== x[f])) y[f] = null;
@@ -13305,8 +13314,17 @@ async function dryShrink(b64, mime) {
   } finally { if (url) URL.revokeObjectURL(url); if (img && img.close) img.close(); }
 }
 /** Is it still wanted: the dry log open, or (st.tab) the job page's Readings on that job; and what draws it. */
-const dryLive = st => (st.tab ? !dry && !!$("jobPg") && calJob.key === st.page && calJob.fkind === "r" : dry === st);
-const dryShow = st => { if (st.tab) { if ($("jobPg") && calJob.key === st.page) calJobDraw(); } else dryDraw(); };
+const dryLive = st => (st.tab ? !dry && !!$("jobPg") && calJob.key === st.page : dry === st);
+const dryShow = st => { if (!st.tab) { dryDraw(); return; } if (!$("jobPg") || calJob.key !== st.page) return;
+  if (calJob.fkind === "r") { calJobDraw(); return; }
+  const c = document.querySelector('#jpFileKinds [data-k="r"] small'); if (c) c.textContent = jpEqCount(st);   // (read by itself behind the page: only its count changes)
+};
+/** The Readings tab's count, of the photos on the page: "3" (all looked at), "1…" (being looked at), "0+" (not yet). */
+function jpEqCount(st) {
+  if (!st.loaded) return "…";
+  const m = jpEqMap(st), n = st.now.filter(f => m.has(jpFileKey(f))).length;
+  return `${n}${st.going ? "…" : st.now.some(f => st.reads[jpFileKey(f)] == null && !st.fail[jpFileKey(f)]) ? "+" : ""}`;
+}
 async function dryReadPart(st, part) {
   const keyOf = jpFileKey, mark = (f, why) => { st.fail[keyOf(f)] = why; };
   let r;
@@ -13754,6 +13772,7 @@ function jpInsurance(notes) {
     if (!f.carrier && (m = /\b(?:[Ii]nsurance(?: [Cc]ompany| [Cc]arrier)?|[Cc]arrier|[Ii]nsurer)\s*(?:is|:|-|was)\s*([A-Z][\w&'-]*(?:[ \t]+(?:of|&|[A-Z][\w&'-]*)){0,4})/.exec(t))) f.carrier = val(m[1]);
     if (!f.carrier) { const c = INS_CARRIERS.find(c => new RegExp(`\\b${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(t)); if (c) f.carrier = c; }
     if (!f.claim && (m = /\bclaim\s*(?:number|no\.?|num|#)\s*(?:is|:|-)?\s*#?\s*([A-Z0-9][A-Z0-9-]*(?:\s[0-9][0-9-]*)?)/i.exec(t))) f.claim = val(m[1]);
+    if (!f.claim && (m = /\bclaim\s*[:-]?\s*((?=[A-Z0-9-]*\d{5})[A-Z0-9][A-Z0-9-]{5,24})\b/i.exec(t))) f.claim = val(m[1]);   // ("Claim 0123456789", with no #)
     if (!f.policy && (m = /\bpolicy\s*(?:number|no\.?|num|#)\s*(?:is|:|-)?\s*#?\s*([A-Z0-9][A-Z0-9-]*(?:\s[0-9][0-9-]*)?)/i.exec(t))) f.policy = val(m[1]);
     if (!f.adjuster && (m = /\b(?:[Dd]esk |[Ff]ield |[Ii]ndependent )?(?:[Aa]djuster|[Aa]djustor|[Cc]laims? [Rr]ep(?:resentative)?)(?:'s name)?\s*(?:is|:|-|name is)?\s*([A-Z][a-z]+(?:[ \t][A-Z]\.)?[ \t][A-Z][a-z'-]+)/.exec(t))) f.adjuster = val(m[1]);
     if (!f.title && (m = /\b(Claims? Representative|Desk Adjuster|Field Adjuster|Independent Adjuster|Adjuster|Claims? Specialist|Claims? Examiner)(?![a-z])/.exec(t))) f.title = m[1];
@@ -13953,6 +13972,10 @@ function calActEl(sys, job, notes, est, visits) {
   if (!job || (apiLevel && apiLevel < ACT_API)) return null;
   const k = `${sys}|${job}`, a = calJob.act[k], err = calJob.actErr[k], busy = calJob.actBusy.has(k);
   if (!a && !err && !busy) setTimeout(() => calActLoad(sys, job), 0);
+  // read more than 2 minutes ago, and the page opened again since: shown, and read again behind it (a note just added)
+  calJob.actNow = calJob.actNow || new Set();
+  for (const k2 of [k, ...(visits || []).filter(v => v.job).map(v => `${v.sys}|${v.job}`)]) { const o = calJob.act[k2]; if (!o || !o.ok || calJob.actNow.has(k2) || calJob.actBusy.has(k2)) continue; calJob.actNow.add(k2);
+    if (Date.now() - Date.parse(o.at || "") > 120e3) { const [s2, j2] = k2.split("|"); setTimeout(() => calActLoad(s2, j2, true), 0); } }
   // Invoice sent: only an invoice actually sent (made, its line items, changed, "not sent yet": under Events)
   const isSent = x => x[3] === "i" && /\b(sent|opened|emailed)\b/i.test(x[2]) && !/\bnot (?:sent|emailed)\b/i.test(x[2]);
   // an estimate (a job made only to dispatch the estimate): ServiceTitan's automatic invoice ($0, not sent) isn't one —
@@ -13972,7 +13995,9 @@ function calActEl(sys, job, notes, est, visits) {
   list0.filter(x => x[3] === "n").forEach(x => putN(x[0], x[1], x[2], vOf(job)));
   vs.filter(v => v.job !== String(job)).forEach(v => { const o = calJob.act[`${v.sys}|${v.job}`]; ((o && o.ok && o.list) || []).filter(x => x[3] === "n").forEach(x => putN(x[0], x[1], x[2], v)); });
   (notes || []).forEach(n => { const t = calNoteAt(n[1]); putN(t ? t.toISOString() : "", n[0], n[2], null); });
-  const list = list0.filter(x => x[3] !== "n").concat(notesAll).sort((p, q) => (p[0] < q[0] ? 1 : p[0] > q[0] ? -1 : 0)), kinds = new Set(list.map(x => x[3]));
+  // (Housecall Pro's notes come with no date: before the rest, the newest first, this visit's before the others')
+  const nd = x => (x[3] === "n" && !x[0] ? 1 : 0);
+  const list = list0.filter(x => x[3] !== "n").concat(notesAll).sort((p, q) => nd(q) - nd(p) || (p[0] < q[0] ? 1 : p[0] > q[0] ? -1 : 0)), kinds = new Set(list.map(x => x[3]));
   const notesBusy = vs.some(v => calJob.actBusy.has(`${v.sys}|${v.job}`));
   // a tab's count: the things, not their events (an invoice sent twice: 1; an estimate made and changed: 1)
   const thingOf = x => (x[3] === "i" ? (/#\s?([\w-]+)/.exec(x[2]) || [])[1] || x[2]
@@ -13997,7 +14022,7 @@ function calActEl(sys, job, notes, est, visits) {
       : on === "ins" ? jpInsEl(ins)
       : h("ol", { class: "jp-act-list", id: "jpActList" }, shown.map(x => h("li", { class: `jp-act-i k-${x[3]}` },
           h("span", { class: "jp-act-av", "aria-hidden": "true", text: x[1] ? x[1].split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase() : "·" }),
-          x[3] === "n" ? h("div", { class: "jp-act-note" }, h("div", { class: "jp-act-nh" }, h("b", { text: x[1] || "Office" }), h("small", { class: "meta", text: ` · ${x[0] ? when(x[0]) : "no date"}` }),
+          x[3] === "n" ? h("div", { class: "jp-act-note" }, h("div", { class: "jp-act-nh" }, h("b", { text: x[1] || (x[0] ? "Office" : "Note") }), h("small", { class: "meta", title: x[0] ? null : "Housecall Pro sends only the note's words, not who wrote it or when", text: x[0] ? ` · ${when(x[0])}` : " · Housecall Pro doesn't say who or when" }),
               x[4] && vs.length > 1 ? h("span", { class: "jp-act-vis", text: `Visit ${x[4].n} · #${x[4].num || "–"}` }) : null),
             h("div", { class: "jp-act-ntext", text: x[2] }))
           : h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }))))),
@@ -14026,7 +14051,7 @@ function calJobReopen() {
   if (o.back && Array.isArray(o.back.ev)) { calJob.back = { job: o.back.job, key: o.back.key, ev: o.back.ev, EF: o.back.EF, V: o.back.V || [] }; calJob.vi[o.back.key] = o.back.vi || 0; }
   calJobOpen(o.ev);
 }
-function calJobClose() { calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); hnLeft(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
+function calJobClose() { calJob.actNow = null; calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); hnLeft(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 /* ---- Call a client (the phone icon, on a job's page and the Calendar's small window). On a computer, a ServiceTitan
    client: straight to the client's page there (one click on the number calls it, recorded; nothing outside ServiceTitan
@@ -14887,7 +14912,7 @@ async function calQFind(q) {
     if (!calQs.res) calQs.err = bad && bad.error === "bad_request" ? "Type a little more." : bad ? titanDayErr(bad) : "The clients couldn't be searched just now.";
   }
   calQs.deep = !!(res && res.ok && res.deep === 1);
-  calQPaint(); calQOne(n);
+  calQPaint(); calQOne(n); calQHereAhead(q);
   if (!calQs.deep) return;
   await new Promise(r => setTimeout(r, FIND_DEEP_MS));
   if (n !== calQs.seq) return;
@@ -14896,8 +14921,10 @@ async function calQFind(q) {
   if (n !== calQs.seq) return;
   calQs.deep = false;
   if (d && d.ok) { calQs.res = findMerge(res, d); findSeenPut(q, calQs.res); }
-  calQPaint(); calQOne(n);
+  calQPaint(); calQOne(n); calQHereAhead(q);
 }
+/** An address typed: the first 3 clients found at it, their jobs there read ahead (a tap then shows them at once). */
+function calQHereAhead(q) { if (findStreetKey(q)) calQGroups().filter(g => !g.near && !g.weak).slice(0, 3).forEach(g => findHere(g, q)); }
 /** The clients found; typed on since, only the ones that still fit (the new search's take their place when it's in). */
 function calQGroups(q) {
   const l = calQs.res ? findGroups(calQs.res.list || []) : [];
@@ -14976,21 +15003,23 @@ function calQParts(q) {
   if (any) out.push(...sec(calQs.busy && (show.length || like.length) ? "Clients · searching…" : "Clients", show.map(g => client(g, q)).concat(like.length ? [h("p", { class: "cal-qm cal-qlike", id: "calQLike" }, strong.length ? "Spelled another way:" : [`No client named “${q}”. `, h("b", { text: "Did you mean:" })]), ...like.map(g => client(g, q))] : []), !show.length && !like.length ? h("p", { class: "cal-qm" + (calQs.busy || calQs.deep ? " loading" : ""), id: "calQWait", text: calQs.err || (calQs.busy ? "Searching…" : calQs.deep ? "Looking in notes, tenants and claim numbers…" : q.replace(/[^A-Za-z0-9]/g, "").length < 2 ? "Type at least 2 letters or numbers." : "No clients found. Try only the last name, a phone number or the street.") })
     : found.length > show.length + like.length ? h("button", { type: "button", class: "cal-qall", id: "calQAll", onclick: () => calQAll(q) }, strong.length || !like.length ? `All ${found.length} clients ›` : `See all ${found.length} ›`) : null));
   if (errs.length) out.push(h("p", { class: "cal-qm", text: errs.join(" ") }));
-  const cd = one ? titanF.data[calQs.cd] : null, sides = cd ? ["hc", "st"].filter(x => cd[x]) : [];
+  const cd = one ? findWith(one, q) : null, sides = cd ? ["hc", "st"].filter(x => cd[x]) : [];
   // a job's or estimate's number typed: those; an address (a property manager's): that address's; else the newest
   const aKey = findStreetKey(q), nq = q.replace(/^#/, "").trim().toLowerCase(), byNum = /\d{3}/.test(nq);
-  const pick = l => { const s2 = l.slice().sort((x, y) => String(y[3] || "").localeCompare(x[3] || "")), n = byNum ? s2.filter(r => String(r[2] || "").toLowerCase().includes(nq)) : [], at = aKey ? s2.filter(r => findStreetKey(r[9]) === aKey) : []; return n.length ? n : at.length ? at : s2; };
+  const waitAt = !!one && !!aKey && findHereBusy(one, q), isAt = l => !!aKey && l.some(r => findSameHouse(q, r[9]));   // (that address being read: not other addresses' jobs meanwhile)
+  const pick = l => { const s2 = l.slice().sort((x, y) => String(y[3] || "").localeCompare(x[3] || "")), n = byNum ? s2.filter(r => String(r[2] || "").toLowerCase().includes(nq)) : [], at = aKey ? s2.filter(r => findSameHouse(q, r[9])) : []; return at.length ? at : waitAt ? [] : n.length && !aKey ? n : s2; };
   const inv0 = sides.flatMap(x => cd[x].inv || []), est0 = sides.flatMap(x => cd[x].est || []).filter(r => r[5] !== "x"), inv = pick(inv0), ests = pick(est0);
   const here = calQHere(q).filter(ev => !(one && ev[10] !== "e" && inv.slice(0, 3).some(r => r[0] === ev[0] && String(r[0] === "hc" ? r[1] : r[8]) === String(ev[0] === "hc" ? ev[1] : ev[2]))));
   out.push(...sec("On this calendar", here.slice(0, 5).map(visit), here.length > 5 ? h("p", { class: "cal-qm", text: `${here.length - 5} more: type a little more` }) : null));
   if (one) {
-    if (!cd && calQs.cdBusy === calQs.cd) out.push(h("p", { class: "cal-qm loading", id: "calQJobs", text: "Reading their jobs and estimates…" }));
+    if (waitAt && !isAt(inv0)) out.push(h("p", { class: "cal-qm loading", id: "calQAt", text: `Reading the jobs at ${q}…` }));
+    else if (!cd && calQs.cdBusy === calQs.cd) out.push(h("p", { class: "cal-qm loading", id: "calQJobs", text: "Reading their jobs and estimates…" }));
     const all = (n, shown, t, kind) => (n > Math.min(3, shown) ? h("button", { type: "button", class: "cal-qall", onclick: () => calQGo(() => { calQClient(one, q); titanF.kind = kind; renderTitan(); }) }, `All ${n} ${t} ›`) : null);
     const cash = c => (c ? lbCash(c / 100) : "");
-    out.push(...sec("Jobs", inv.slice(0, 3).map(r => { const ev = findJobEv(r, one); return row("j", `Job #${r[2] || "–"}`, r[6] ? h("span", { class: `jp-pill ${findVisitCls(r[6])}`, text: findVisitWord(r[6]).replace(/^✓ /, "") }) : null, [r[7], day(r[3]), cash(r[4]), r[5] > 0 && !findNotYet(r) ? `owes ${cash(r[5])}` : ""], [r[0]],
-      () => { if (!ev) { calQClient(one, q); return; } calJobOpen(ev); calRecentJob(ev, { addr: String(r[9] || ""), day: String(r[3] || "") }); }, `i${r[0]}${r[1]}`); }), all(inv0.length, inv.length, "jobs", "inv")));
+    out.push(...sec(isAt(inv0) ? "Jobs at this address" : "Jobs", inv.slice(0, 3).map(r => { const ev = findJobEv(r, one); return row("j", `Job #${r[2] || "–"}`, r[6] ? h("span", { class: `jp-pill ${findVisitCls(r[6])}`, text: findVisitWord(r[6]).replace(/^✓ /, "") }) : null, [r[7], day(r[3]), cash(r[4]), r[5] > 0 && !findNotYet(r) ? `owes ${cash(r[5])}` : ""], [r[0]],
+      () => { if (!ev) { calQClient(one, q); return; } calJobOpen(ev); calRecentJob(ev, { addr: String(r[9] || ""), day: String(r[3] || "") }); }, `i${r[0]}${r[1]}`); }), all(isAt(inv0) && inv.length > 3 ? inv.length : waitAt ? 0 : inv0.length, inv.length, isAt(inv0) && inv.length > 3 ? "jobs at this address" : "jobs", "inv")));
     out.push(...sec("Estimates", ests.slice(0, 3).map(r => row("e", `Estimate${r[2] ? ` #${r[2]}` : ""}`, h("span", { class: `jp-pill ${{ s: "ok", d: "d" }[r[5]] || ""}`, text: (FIND_EST[r[5]] || FIND_EST.o)[0] }), [r[6], day(r[3]), cash(r[4])], [r[0]],
-      () => { const ev = calQEstEv(r, one); calJobOpen(ev); calRecentJob(ev, { day: String(r[3] || "") }); }, `e${r[0]}${r[1]}`)), all(est0.length, ests.length, "estimates", "est")));
+      () => { const ev = calQEstEv(r, one); calJobOpen(ev); calRecentJob(ev, { day: String(r[3] || "") }); }, `e${r[0]}${r[1]}`)), all(isAt(est0) ? ests.length : waitAt ? 0 : est0.length, ests.length, "estimates", "est")));
   }
   if (!out.length) out.push(h("p", { class: "cal-qm", text: "Nothing on this calendar for it. Try other days, or part of the name." }));
   return out;
@@ -15587,11 +15616,45 @@ function findStopAhead(kind, x) { const a = findAhead.get(kind + findAheadKey(ki
 /** The read already under way for it, if any. */
 const findAheadRead = (kind, x) => { const a = findAhead.get(kind + findAheadKey(kind, x)); return a && a.p ? a.p : null; };
 /** An address's house number and first word ("4533 pinecrest"): a client with many properties found by one of them. */
-const findStreetKey = a => { const m = /^\s*(\d+[A-Za-z]?)\s+([A-Za-z0-9]+)/.exec(String(a || "")); return m ? `${m[1]} ${m[2]}`.toLowerCase() : ""; };
+const FIND_DIR = { n: "n", s: "s", e: "e", w: "w", ne: "ne", nw: "nw", se: "se", sw: "sw", north: "n", south: "s", east: "e", west: "w", northeast: "ne", northwest: "nw", southeast: "se", southwest: "sw" };
+const FIND_SUFFIX = /^(st|street|rd|road|ave|avenue|dr|drive|ln|lane|ct|court|pl|place|blvd|boulevard|way|cir|circle|ter|terrace|pkwy|parkway|hwy|highway|sq|square|trl|trail)$/;
+const findHouse = a => { const t = String(a || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" "); if (!/^\s*\d+[a-z]?[,.]?\s+\S/i.test(String(a || "")) || !/^\d+[a-z]?$/.test(t[0] || "") || !t[1]) return null;
+  const dir = FIND_DIR[t[1]] && t[2] && !FIND_SUFFIX.test(t[2]) ? FIND_DIR[t[1]] : "", name = dir ? t[2] : t[1]; return name.length < 2 || !/[a-z]/.test(name) ? null : { n: t[0], dir, name, end: !t[dir ? 3 : 2] }; };
+const findStreetKey = a => { const x = findHouse(a); return x ? [x.n, x.dir, x.name].filter(Boolean).join(" ") : ""; };
+/** The same house: an address typed (its last word may be half typed; its N/S/E/W left out) and one on file. */
+const findSameHouse = (q, a) => { const x = findHouse(q), y = findHouse(a); return !!x && !!y && x.n === y.n && (y.name === x.name || (x.end && x.name.length >= 3 && y.name.startsWith(x.name))) && (!x.dir || !y.dir || x.dir === y.dir); };
+/** Found by an address: ServiceTitan's jobs there alone, read ahead as the results come in (a property manager's whole
+ *  history takes much longer), shown on their page till all of it is in. */
+const HERE_API = 391;
+Object.assign(titanF, { here: {} });
+const findHereKey = (g, q) => `${findAheadKey("c", g)}|${findStreetKey(q)}${(findHouse(q) || {}).end ? "…" : ""}`;
+const findHereOf = (g, q) => { const d = findStreetKey(q) ? titanF.here[findHereKey(g, q)] : null; return d && d.ok && d.st && (d.st.inv.length || d.st.est.length || (d.st.old || []).length) ? d : null; };
+const findHereBusy = (g, q) => { const d = findStreetKey(q) ? titanF.here[findHereKey(g, q)] : null; return !!(d && d.p); };
+/** A client's invoices and estimates with everything at the address typed: their whole history has only the newest 1,000
+ *  invoices and doesn't know every address of a client with hundreds, so that address's own read is put in it. An old
+ *  copy of a Housecall Pro job only when Housecall Pro's own isn't listed (nothing counted twice). */
+function findWith(g, q) {
+  const full = titanF.data[findAheadKey("c", g)], here = findHereOf(g, q);
+  if (!here) return full || null;
+  const f = full || { ok: true, at: here.at, part: true, st: { contact: null, inv: [], est: [], warn: here.st.warn } }, fst = f.st && !f.st.error ? f.st : { inv: [], est: [], warn: (f.st && f.st.error) || "" };
+  const put = (l, add) => { const by = new Map(add.map(r => [String(r[1]), r])); return add.concat((l || []).filter(r => !by.has(String(r[1])))); };
+  const nums = new Set(((f.hc && f.hc.inv) || []).map(r => String(r[2]))), old = (here.st.old || []).filter(r => !nums.has(String(r[2]))).map(r => (f.hc && f.hc.inv ? Object.assign(r.slice(), { 5: 0 }) : r));
+  return Object.assign({}, f, { st: Object.assign({}, fst, { inv: put(fst.inv, here.st.inv.concat(old)), est: put(fst.est, here.st.est) }) });
+}
+function findHere(g, q) {
+  if (!g || !g.st || !findStreetKey(q) || !apiLevel || apiLevel < HERE_API) return;
+  const k = findHereKey(g, q), had = titanF.here[k];
+  if (had && (had.p || Date.now() - had.t < CALQ_FRESH)) return;
+  titanF.here[k] = { p: true };
+  api("finderHere", { st: g.st.id, hc: g.hc ? 1 : 0, q }, 60000).then(d => { titanF.here[k] = Object.assign(d || {}, { t: Date.now() }); }).catch(() => { delete titanF.here[k]; })
+    .then(() => { if (titanF.sel && findAheadKey("c", titanF.sel) === findAheadKey("c", g)) renderTitan(); else if (calQs.open) calQPaint(); });
+}
 async function findOpen(g, fresh) {
   const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`;
   if (!fresh) { titanF.allAddr = false; calRecentClient(g); }   // found by an address: that address's jobs first
   titanF.sel = g; titanF.err = "";
+  if (fresh) delete titanF.here[findHereKey(g, titanF.res ? titanF.res.q : titanF.addrQ)];
+  findHere(g, titanF.res ? titanF.res.q : titanF.addrQ);
   if (titanF.data[key] && !fresh) { renderTitan(); return; }
   titanF.busy = key;
   renderTitan();
@@ -15671,7 +15734,7 @@ function findListEl(res) {
   return h("section", { class: "dash-card titan-card", id: "findList" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: near.length && !strong.length ? "No client by that name" : `${fmt(count)} client${count === 1 ? "" : "s"}` }), h("small", { class: "meta", text: `for “${res.q}” · tap one` })),
     errs.length ? h("p", { class: "dlg-err", text: errs.join(" ") }) : null, ixLine,
-    titanF.deepBusy ? h("p", { class: "meta find-deep loading", id: "findDeep", text: "Also looking in notes, tenants and claim numbers…" }) : null,
+    titanF.deepBusy && !(res.list || []).some(x => x.here) ? h("p", { class: "meta find-deep loading", id: "findDeep", text: "Also looking in notes, tenants and claim numbers…" }) : null,
     groups.length ? h("div", { class: "find-rows" }, strong.map(row),
       near.length ? h("p", { class: "meta find-also", id: "findLike", text: strong.length ? "Spelled another way" : "Did you mean" }) : null, near.map(row),
       (strong.length || near.length) && weak.length ? h("p", { class: "meta find-also", id: "findAlso", text: `Also in an address or notes · ${weak.length}` }) : null,
@@ -15680,7 +15743,7 @@ function findListEl(res) {
       : titanF.deepBusy ? null : h("p", { class: "meta", id: "findNone", text: "No clients found. Try only the last name, a phone number or the street address." }));
 }
 function findClientEl(g) {
-  const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`, d = titanF.data[key], busy = titanF.busy === key;
+  const key = `${g.hc ? g.hc.id : ""}_${g.st ? g.st.id : ""}`, aq = titanF.res ? titanF.res.q : titanF.addrQ, d = findWith(g, aq), part = d && d.part, busy = titanF.busy === key;   // (part: only that address's, the rest on its way)
   const c0 = (d && ((d.hc && d.hc.contact) || (d.st && d.st.contact))) || g.hc || g.st;
   const contact = [d && d.hc && d.hc.contact, d && d.st && d.st.contact, g.hc, g.st].filter(Boolean);
   const pick = k => contact.map(x => x[k]).find(Boolean) || "";
@@ -15695,6 +15758,9 @@ function findClientEl(g) {
         g.hc && g.st ? jpHcpOnlyEl(g.st.id) : null),   // (in both systems: the import may have copied their history)
       h("div", { class: "find-opens" }, ...opens.filter(Boolean),
         h("button", { class: "btn small", type: "button", id: "findAgain", disabled: busy, onclick: () => findOpen(g, true) }, busy ? "Reading…" : "Read again"))));
+  // an address typed that their history doesn't know, being read by itself: waited for, not hundreds of other jobs shown
+  const waitAddr = d && !titanF.allAddr && findHereBusy(g, aq) && !["hc", "st"].some(x => d[x] && (d[x].inv || []).concat(d[x].est || []).some(r => findSameHouse(aq, r[9])));
+  if (waitAddr) return h("div", { class: "find-wrap" }, headCard, h("div", { class: "panel titan-wait", id: "findWaitAddr" }, h("p", { class: "loading", text: `Reading the jobs at ${aq}…` }), h("button", { class: "btn small", type: "button", onclick: () => { titanF.allAddr = true; renderTitan(); } }, "Show all their jobs")));
   if (!d) return h("div", { class: "find-wrap" }, headCard, h("div", { class: "panel titan-wait" }, h("p", { class: "loading", text: "Reading their invoices and estimates…" })));
   const sides = ["hc", "st"].filter(x => d[x]);
   const warn = sides.map(x => (d[x].error ? `${FIND_SYS[x]} couldn't be read: ${titanErr({ error: d[x].error })}` : d[x].warn ? `${FIND_SYS[x]}: some of it couldn't be read.` : "")).filter(Boolean);
@@ -15704,12 +15770,13 @@ function findClientEl(g) {
   const est0 = sides.flatMap(x => d[x].est || []).sort((a, b) => (b[3] || "").localeCompare(a[3] || ""));
   // found by an address (a property manager with many properties): only that address's invoices and estimates, unless
   // All addresses is picked
-  const aKey = findStreetKey(titanF.res ? titanF.res.q : titanF.addrQ), atAddr = r => !!aKey && findStreetKey(r[9]) === aKey;
+  const aKey = findStreetKey(aq), atAddr = r => !!aKey && findSameHouse(aq, r[9]);
   const live = r => r[5] !== "x";   // (canceled or deleted estimates: listed, not counted)
   const addrN = aKey ? allInv0.filter(atAddr).length + est0.filter(r => atAddr(r) && live(r)).length : 0;
   const streets = new Set(allInv0.concat(est0).map(r => findStreetKey(r[9])).filter(Boolean));
-  const byAddr = addrN > 0 && streets.size > 1 && !titanF.allAddr;
-  const addrName = byAddr || (addrN > 0 && streets.size > 1) ? (allInv0.concat(est0).find(atAddr) || [])[9] || (titanF.res ? titanF.res.q : titanF.addrQ) : "";
+  const more = addrN > 0 && (streets.size > 1 || allInv0.length + est0.filter(live).length > addrN);   // (they have others: at other addresses, or with none said)
+  const byAddr = more && !titanF.allAddr;
+  const addrName = more ? (allInv0.concat(est0).find(atAddr) || [])[9] || (titanF.res ? titanF.res.q : titanF.addrQ) : "";
   const allInv = byAddr ? allInv0.filter(atAddr) : allInv0;
   const inv = titanF.owesOnly ? allInv.filter(x => x[5] > 0) : allInv;   // "Only what's owed": the invoices that still owe
   const owedOf = sys => allInv.filter(x => x[0] === sys).reduce((n, x) => n + (x[5] || 0), 0);
@@ -15748,9 +15815,10 @@ function findClientEl(g) {
   return h("div", { class: "find-wrap" }, headCard,
     h("section", { class: "dash-card titan-card", id: "findLists" },
       warn.length ? h("p", { class: "dlg-err", id: "findWarn", text: warn.join(" ") }) : null,
+      part ? h("div", { class: "find-addr", id: "findPart" }, h("span", { class: "rps-chip on", text: (findHereOf(g, aq) || {}).street || aq }), busy ? h("span", { class: "meta loading", text: "Reading their other addresses and Housecall Pro…" }) : null) : null,
       addrName && titanF.kind !== "files" ? h("div", { class: "find-addr", id: "findAddr" },
         h("button", { type: "button", class: "rps-chip" + (!titanF.allAddr ? " on" : ""), id: "findAddrOne", "aria-pressed": String(!titanF.allAddr), onclick: () => { titanF.allAddr = false; renderTitan(); } }, `${addrName} · ${addrN}`),
-        h("button", { type: "button", class: "rps-chip" + (titanF.allAddr ? " on" : ""), id: "findAddrAll", "aria-pressed": String(!!titanF.allAddr), onclick: () => { titanF.allAddr = true; renderTitan(); } }, `All ${streets.size} addresses · ${allInv0.length + est0.filter(live).length}`)) : null,
+        h("button", { type: "button", class: "rps-chip" + (titanF.allAddr ? " on" : ""), id: "findAddrAll", "aria-pressed": String(!!titanF.allAddr), onclick: () => { titanF.allAddr = true; renderTitan(); } }, `${streets.size > 1 ? `All ${streets.size} addresses` : "All of theirs"} · ${allInv0.length + est0.filter(live).length}`)) : null,
       h("div", { class: "dash-head" }, tabs, h("span", { class: "find-owesbox" },
         owed && titanF.kind !== "files" && titanF.kind !== "est" ? h("button", { type: "button", class: "rps-chip" + (titanF.owesOnly ? " on" : ""), id: "findOwesOnly", "aria-pressed": String(!!titanF.owesOnly),
           onclick: () => { titanF.owesOnly = !titanF.owesOnly; renderTitan(); } }, "Only what's owed") : null,
@@ -29416,7 +29484,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   srvRead: "Total Services Revenue", srvSync: "Total Services Revenue: reading Housecall Pro", srvMapPut: "Total Services Revenue: save the columns",
   cpmRead: "Clients Per Month", marketing: "Marketing", mktPut: "Marketing: a save", rpRead: "Referral Partners",
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
-  supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops", fleetEta: "Map, miles to next stop", fleetAddr: "Map, a truck's address",
+  supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops", fleetEta: "Map, miles to next stop", fleetAddr: "Map, a truck's address", finderHere: "Client, one address",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
   changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", finderSearch: "Clients: a search", finderClient: "Clients: a client", finderInvoice: "Clients: an invoice", finderFiles: "Clients: photos and files", finderFile: "Clients: a file", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
@@ -37197,7 +37265,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 769;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 770;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

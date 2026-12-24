@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 390;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 391;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -529,6 +529,9 @@ function doPost(e) {
       case "finderClient":   // ServiceTitan › Clients: a client's invoices and estimates, in both systems
         if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderClient_(req));
+      case "finderHere":     // the client search, by an address: ServiceTitan's jobs at that one address, before the whole client is read
+        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(finderHere_(req));
       case "finderFiles":    // ServiceTitan › Clients: a client's photos, videos and files, in both systems
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(finderFiles_(req));
@@ -7135,7 +7138,8 @@ function finderClient_(req) {
     { sys: "hc", path: "/jobs", query: { customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" } },
     { sys: "hc", path: "/estimates", query: { customer_id: hc, page_size: 100, sort_by: "created_at", sort_direction: "desc" } });
   if (st) w.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + st, query: {} }, { sys: "st", path: "/crm/v2/tenant/{tenant}/customers/" + st + "/contacts", query: { pageSize: 50, page: 1 } },
-    { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: findStInvQ_(st, !!hc, 1) }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1, sort: "-CreatedOn" } });
+    { sys: "st", path: "/accounting/v2/tenant/{tenant}/invoices", query: findStInvQ_(st, !!hc, 1) }, { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 1, sort: "-CreatedOn" } },
+    { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { customerId: st, pageSize: 100, page: 2, sort: "-CreatedOn" } }, { sys: "st", path: "/crm/v2/tenant/{tenant}/locations", query: { customerId: st, pageSize: 200, active: "Any", page: 1 } });
   fetchMix_(w);
   if (hc) out.hc = finderHcClient_(hc, tz);
   if (st) out.st = finderStClient_(st, tz, !!hc, out);
@@ -7156,6 +7160,57 @@ function finderClient_(req) {
     out.imported += before - out.st.inv.length;
   }
   try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* the cache is only a speed-up */ }
+  return out;
+}
+/** { st: a ServiceTitan client's id, q: an address, hc: 1 when they're in Housecall Pro too } → only what's at that
+ *  address, in a few seconds (a property manager's whole history takes much longer): { ok, at, street, st: { inv, est } }
+ *  with finderClient_'s rows. Kept as long as theirs. */
+function finderHere_(req) {
+  const st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "", m = fxHouse_(req.q);
+  if (!st || !m) return { ok: false, error: "bad_request" };
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_no_keys" };
+  const key = [m.n, m.dir, m.name].filter(Boolean).join(" "), cache = CacheService.getScriptCache(), ck = "here2" + (m.end ? "e" : "") + "_" + st + "_" + (req.hc ? 1 : 0) + "_" + key.replace(/[^a-z0-9]/g, "_").slice(0, 60);
+  const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } }
+  const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), street: "", st: { inv: [], est: [], old: [], warn: "" } };   // (old: ServiceTitan's copies of Housecall Pro's jobs there)
+  const LOC = "/crm/v2/tenant/{tenant}/locations", at = function (r) { return r.error ? [] : r.list.filter(function (l) { return l && l.id != null && (l.customerId == null || String(l.customerId) === st)
+    && fxHouseIs_(m, fxHouse_(l.address && l.address.street)); }); };
+  let r = titanAll_(LOC, { customerId: st, street: key, pageSize: 50, active: "Any" }, k, 1), locs = at(r);
+  if (!locs.length) { r = titanAll_(LOC, { customerId: st, pageSize: 200, active: "Any" }, k, 15); locs = at(r); }   // (the street asked another way: all of theirs)
+  if (r.error) return { ok: false, error: r.error };
+  locs = locs.slice(0, 8);
+  const street = {}, jobs = [];
+  locs.forEach(function (l) { street[String(l.id)] = String(l.address.street || "").slice(0, 80); });
+  out.street = locs.length ? street[String(locs[0].id)] : "";
+  const JOBS = "/jpm/v2/tenant/{tenant}/jobs", names = titanNames_(k, false), bu = names.error ? {} : names.bu;
+  const old = function (x) { return !!req.hc && /imported default/i.test(String(bu[String(x.businessUnitId || (x.businessUnit && x.businessUnit.id) || "")] || (x.businessUnit && x.businessUnit.name) || "")); };
+  if (locs.length) fetchMix_(locs.map(function (l) { return { sys: "st", path: JOBS, query: { locationId: l.id, pageSize: 100, page: 1, sort: "-CreatedOn" } }; }), k).forEach(function (a, i) {
+    if (!a || a.error) { out.st.warn = (a && a.error) || "st_unreachable"; return; }
+    ((a.data && a.data.data) || []).forEach(function (j) { if (j && j.id != null && String(j.locationId) === String(locs[i].id) && (j.customerId == null || String(j.customerId) === st)) jobs.push(j); });
+  });
+  const mine = jobs, uniq = function (f) { return mine.map(f).map(function (x) { return String(x || ""); }).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; }); };
+  // their invoices, first visits and estimates, asked for together
+  const inv = uniq(function (j) { return j.invoiceId; }), first = uniq(function (j) { return j.firstAppointmentId; }), asks = [], kind = [];
+  const add = function (t, path, query) { kind.push(t); asks.push({ sys: "st", path: path, query: query }); };
+  for (let i = 0; i < inv.length; i += 50) add("i", "/accounting/v2/tenant/{tenant}/invoices", { ids: inv.slice(i, i + 50).join(","), pageSize: 50, page: 1 });
+  for (let i = 0; i < first.length; i += 50) add("a", "/jpm/v2/tenant/{tenant}/appointments", { ids: first.slice(i, i + 50).join(","), pageSize: 50, page: 1 });
+  if (mine.length) locs.forEach(function (l) { add("e", "/sales/v2/tenant/{tenant}/estimates", { locationId: l.id, pageSize: 100, active: "Any", page: 1 }); });
+  const got = { i: [], a: [], e: [] }, jobBy = {}, visit = {};
+  if (asks.length) fetchMix_(asks, k).forEach(function (a, i) { if (!a || a.error) out.st.warn = (a && a.error) || "st_unreachable"; else Array.prototype.push.apply(got[kind[i]], (a.data && a.data.data) || []); });
+  mine.forEach(function (j) { jobBy[String(j.id)] = j; });
+  got.a.forEach(function (a) { if (a && a.jobId != null && !/cancel/i.test(String(a.status || ""))) visit[String(a.jobId)] = findDay_(a.start, tz); });
+  got.i.forEach(function (v) {
+    const jid = v && v.job && v.job.id != null ? String(v.job.id) : "", j = jobBy[jid], num = String((v && (v.referenceNumber || (v.job && v.job.number) || v.id)) || "");
+    if (!j || v.id == null) return;
+    out.st[old(v) || old(j) || (req.hc && FIND_HC_NUM.test(num)) ? "old" : "inv"].push(["st", String(v.id), num, visit[jid] || stDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)), String(j.jobStatus || "").replace(/([a-z])([A-Z])/g, "$1 $2").slice(0, 30), stText_(v.summary).slice(0, 120), jid, street[String(j.locationId)] || ""]);
+  });
+  got.e.forEach(function (e) {
+    const j = e && jobBy[String(e.jobId || "")];
+    if (!j || e.id == null || old(e) || old(j)) return;
+    out.st.est.push(["st", String(e.id), String(j.jobNumber || j.id), visit[String(j.id)] || findDay_(e.createdOn, tz), Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100), e.active === false ? "x" : titanEstSt_(e),
+      stText_(e.name || e.summary).slice(0, 120), String(j.id), findDay_(e.soldOn, tz), street[String(j.locationId)] || ""]);
+  });
+  if (!out.st.warn) { try { cache.put(ck, JSON.stringify(out), FIND_KEEP_S); } catch (e) { /* only a speed-up */ } }
   return out;
 }
 /** A ServiceTitan client's invoices. With their Housecall Pro side shown too: only those invoiced from Dec 1 (ServiceTitan's
@@ -8052,11 +8107,11 @@ const ACT_MAX = 400;
 function calActivity_(req) {
   const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "", id = String(req.job || "");
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "cact_" + sys + "_" + id;
+  const cache = CacheService.getScriptCache(), ck = "cact2_" + sys + "_" + id;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const out = sys === "st" ? calStActivity_(id) : calHcActivity_(id);
   if (out.ok) {
-    out.list = out.list.filter(function (x) { return x[0]; }).sort(function (a, b) { return a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0; }).slice(0, ACT_MAX);
+    out.list = out.list.filter(function (x) { return x[0] || x[3] === "n"; }).sort(function (a, b) { return a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0; }).slice(0, ACT_MAX);
     out.at = new Date().toISOString();
     try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, 300); } catch (e) { /* only a speed-up */ }
   }
@@ -8219,7 +8274,12 @@ function calHcActivity_(id) {
       (Array.isArray(v.payments) ? v.payments : []).forEach(function (p) { if (p) add(p.paid_at || p.created_at, "", "Payment: " + actWords_(p.payment_method || "Payment") + " " + actMoney_((Number(p.amount) || 0) / 100) + " to invoice #" + num, "p"); });
     });
   }
-  (Array.isArray(j.notes) ? j.notes : []).forEach(function (n) { if (n && n.content) add(n.created_at || j.updated_at, (n.created_by && (n.created_by.name || [n.created_by.first_name, n.created_by.last_name].filter(Boolean).join(" "))) || n.author || "", "Note: " + n.content, "n"); });
+  // its notes, the newest first: Housecall Pro sends them oldest first, mostly with no date and no name (the job's own
+  // last change was put on them: a note of today said a month ago, and was last): no date is said then
+  (Array.isArray(j.notes) ? j.notes : []).slice().reverse().forEach(function (n) {
+    if (!n || !n.content) return;
+    list.push([calIso_(n.created_at) || "", (n.created_by && (n.created_by.name || [n.created_by.first_name, n.created_by.last_name].filter(Boolean).join(" "))) || n.author || "", noteText_("Note: " + n.content), "n"]);
+  });
   return { ok: true, sys: "hc", job: id, list: list, errs: errs, seen: {} };
 }
 /** Who booked a ServiceTitan job, when, and for how much: { by, at (ISO), cents (null: not known), how ("summary": the
@@ -10115,7 +10175,7 @@ function fxPacksSave_(idx) {
     // the client's name (· their contact person) first; their locations' and projects' names after it (searched as names)
     const name = !own ? others : !others ? ownName : (ownName.indexOf(" · ") > -1 ? ownName : ownName + " · ") + " · " + others;
     const f = function (i, max) { return uniq(list.map(function (x) { return x[i]; }), max); };
-    fr[ck] = [p[0], "c", p[2], p[2], name, f(FX_I.nums, 20000), f(FX_I.addr, 6000), f(FX_I.ph, 2000), f(FX_I.em, 2000), "", own ? own[FX_I.day] || "" : ""];
+    fr[ck] = [p[0], "c", p[2], p[2], name, f(FX_I.nums, 20000), f(FX_I.addr, 90000), f(FX_I.ph, 2000), f(FX_I.em, 2000), "", own ? own[FX_I.day] || "" : ""];
   });
   const a = { v: FX_V, at: at, r: fr, w: [], status: status, notes: notes };
   fxWords_(a);
@@ -10327,11 +10387,26 @@ function fxLev_(a, b, max) {
   }
   return prev[b.length];
 }
+/** An address's number, its N/S/E/W when it has one, and its street's first word ("110 W Sample Blvd": 110, w, sample), or
+ *  null. "12 North St": north is the street. */
+const FX_DIR = { n: "n", s: "s", e: "e", w: "w", ne: "ne", nw: "nw", se: "se", sw: "sw", north: "n", south: "s", east: "e", west: "w", northeast: "ne", northwest: "nw", southeast: "se", southwest: "sw" };
+const FX_SUFFIX = /^(st|street|rd|road|ave|avenue|dr|drive|ln|lane|ct|court|pl|place|blvd|boulevard|way|cir|circle|ter|terrace|pkwy|parkway|hwy|highway|sq|square|trl|trail)$/;
+function fxHouse_(a) {
+  const t = String(a || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ");
+  if (!/^\s*\d+[a-z]?[,.]?\s+\S/i.test(String(a || "")) || !/^\d+[a-z]?$/.test(t[0] || "") || !t[1]) return null;
+  const dir = FX_DIR[t[1]] && t[2] && !FX_SUFFIX.test(t[2]) ? FX_DIR[t[1]] : "", name = dir ? t[2] : t[1];
+  return name.length < 2 || !/[a-z]/.test(name) ? null : { n: t[0], dir: dir, name: name, end: !t[dir ? 3 : 2] };   // (end: nothing after it, so it may be half typed)
+}
+/** The same house: a typed address (its last word may be half typed) and one on file. */
+function fxHouseIs_(q, a) { return !!q && !!a && q.n === a.n && (a.name === q.name || (q.end && q.name.length >= 3 && a.name.indexOf(q.name) === 0)) && (!q.dir || !a.dir || q.dir === a.dir); }
+const FX_STREET = (function () { const o = {}; [["court", "ct"], ["street", "st"], ["road", "rd"], ["drive", "dr"], ["avenue", "ave"], ["lane", "ln"], ["place", "pl"], ["circle", "cir"], ["terrace", "ter"], ["boulevard", "blvd"], ["parkway", "pkwy"], ["highway", "hwy"], ["square", "sq"], ["trail", "trl"],
+  ["northwest", "nw"], ["northeast", "ne"], ["southwest", "sw"], ["southeast", "se"], ["north", "n"], ["south", "s"], ["east", "e"], ["west", "w"]].forEach(function (x) { o[x[0]] = x[1]; o[x[1]] = x[0]; }); return o; })();
 /** The search: every word typed must be somewhere about the client (a misspelled word: the words within a letter or two
  *  of it); a phone by any 4 digits or more. → { list: [client …, score, why: [{ f: field, t: the words around it, ref }]] }. */
 function fxSearch_(idx, q) {
   const toks = fxNorm_(q).split(" ").map(function (t) { return t.replace(/^[.]+|[.]+$/g, ""); }).filter(function (t) { return t.length >= 2 || /^\d$/.test(t); }).slice(0, 8);
   const digits = fxDigits_(q), phone = digits.length >= 4 && !/[a-z]{2}/i.test(q.replace(/@.*/, ""));
+  const street = phone ? null : fxHouse_(q);   // an address typed: its number and street
   const vocab = {}; idx.w.forEach(function (x) { vocab[x] = 1; });
   const variants = toks.map(function (t) {
     const out = [t];
@@ -10339,6 +10414,8 @@ function fxSearch_(idx, q) {
       const max = t.length >= 7 ? 2 : 1;
       idx.w.forEach(function (w) { if ((w[0] === t[0] || w[1] === t[1]) && fxLev_(t, w, max) <= max) out.push(w); });
     }
+    // an address: "Court" and "Ct" are the same word (the other way of writing it: a whole word only)
+    if (street && FX_STREET[t]) out.splice(1, 0, FX_STREET[t]);
     return out.slice(0, 16);
   });
   const W = [[FX_I.name, 6, "name"], [FX_I.nums, 6, "number"], [FX_I.ph, 6, "phone"], [FX_I.em, 4, "email"], [FX_I.addr, 3, "address"], [FX_I.text, 1.5, "notes"]];
@@ -10376,7 +10453,7 @@ function fxSearch_(idx, q) {
           low.forEach(function (f, ri) {
             W.forEach(function (w, wi) {
               const s = f[wi], m = findAt(s, v);
-              if (!m) return;
+              if (!m || (vi && street && v === FX_STREET[toks[i]] && !ends(s, m.at + v.length))) return;
               const at = m.at;
               let sc = w[1] * (m.mid ? 0.5 : 1.5) * (vi ? 0.6 : 1);
               if (!m.mid && ends(s, at + v.length)) sc *= 1.2;
@@ -10392,12 +10469,20 @@ function fxSearch_(idx, q) {
     }
     // the words together as typed, in a name ("ian woods"): that client first
     if (score && phrase && low.some(function (f) { const at = f[0].indexOf(phrase); return at > -1 && edge(f[0], at); })) score += 8;
-    by[ck] = { score: score, full: !phone && inName === toks.length, why: why.sort(function (a, b) { return (b.f === "notes") - (a.f === "notes"); }).slice(0, 3) };
+    // the number and the street together in one of their addresses: that client first, that address said
+    let here = "";
+    if (score && street) recs.some(function (r, ri) { if (low[ri][4].indexOf(street.n) < 0) return false;
+      here = String(r[FX_I.addr]).split(" · ").filter(function (a) { return fxHouseIs_(street, fxHouse_(a)); })[0] || ""; if (!here) return false;
+      why.length = 0; why.push({ f: "address", t: here.slice(0, 160), ref: ref(r) }); return true; });
+    if (here) score += 8;
+    by[ck] = { here: !!here, score: score, full: !phone && inName === toks.length, why: why.sort(function (a, b) { return (b.f === "notes") - (a.f === "notes"); }).slice(0, 3) };
   });
   // some clients have every word in their name: the rest (a word in an address or notes) are shown after them as weaker
+  const anyHere = Object.keys(by).some(function (ck) { return by[ck].here; });
+  if (anyHere) Object.keys(by).forEach(function (ck) { by[ck].full = by[ck].here; });   // (an address found: the ones with its words here and there after it)
   const anyFull = Object.keys(by).some(function (ck) { return by[ck].full; });
   const list = Object.keys(by).sort(function (a, b) { return (anyFull ? by[b].full - by[a].full : 0) || by[b].score - by[a].score; }).slice(0, 40).map(function (ck) {
-    return Object.assign(fxClient_(idx, ck), { why: by[ck].why, score: Math.round(by[ck].score * 10) / 10, weak: anyFull && !by[ck].full ? 1 : 0 });
+    return Object.assign(fxClient_(idx, ck), { why: by[ck].why, score: Math.round(by[ck].score * 10) / 10, weak: anyFull && !by[ck].full ? 1 : 0, here: by[ck].here ? 1 : 0 });
   });
   // full: how many have every word in their name (none: the names like it are looked for: fxNear_)
   return { ok: true, q: q, list: list, errs: [], loose: [], full: Object.keys(by).filter(function (ck) { return by[ck].full; }).length, fuzzy: variants.some(function (v) { return v.length > 1; }) };
