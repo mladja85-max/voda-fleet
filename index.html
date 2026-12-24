@@ -3293,6 +3293,11 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .ts-who-i.quiet span { color: var(--muted); }
 .ts-who-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .titan-stv { display: block; font-size: .72rem; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.titan-off { display: grid; gap: 8px; } .titan-off-h { display: flex; align-items: center; gap: 10px; } .titan-off-h .btn { margin-left: auto; }
+.titan-off-g { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 14px; } .titan-offb { display: grid; gap: 4px; text-align: left; font: inherit; color: inherit; cursor: pointer; padding: 12px 16px; margin: 0; align-content: start; }
+.titan-offb:hover { border-color: var(--accent); } .titan-offb.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); } .titan-offn { font-size: 1rem; } .titan-offl { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); } .titan-offl b { color: var(--ink); font-size: 1.1rem; }
+@media (max-width: 1100px) { .titan-off-g { grid-template-columns: repeat(3, minmax(0, 1fr)); } } @media (max-width: 560px) { .titan-off-g { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+.titan-ctile { cursor: pointer; } .titan-ctile:hover { border-color: var(--accent); } .titan-ctile.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .titan-tile .dash-k { display: flex; align-items: center; }
 .titan-sub-l { margin: -4px 0 0; color: var(--muted); font-size: .9rem; } .titan-sub-l b { color: var(--ink); }
 .titan-states { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 6px; }
@@ -17162,7 +17167,7 @@ const TITAN_CALLS_API = 183;                              // the Google script v
 const K_TITAN_CALLS = "voda.titanCalls";
 const TITAN_C_PER = { day: "Day", week: "Week", month: "Month", dates: "Dates" };
 const TITAN_C_TYPE = { b: "Booked", u: "Unbooked", a: "Abandoned", n: "Not a lead", x: "Excused", "": "Not classified" };
-const TITAN_C_KINDS = [["all", "All"], ["i", "Inbound"], ["o", "Outbound"], ["b", "Booked"], ["u", "Unbooked"], ["a", "Abandoned"], ["n", "Not a lead"]];
+const TITAN_C_KINDS = [["all", "All"], ["i", "Inbound"], ["o", "Outbound"], ["a", "Abandoned"], ["l", "Lead calls"], ["b", "Booked"], ["u", "Unbooked"], ["n", "Not a lead"]];
 const titanC = Object.assign({ per: "day", off: 0, from: "", to: "", who: "", src: "", kind: "all" }, store.get(K_TITAN_CALLS) || {}, { data: {}, busy: "", err: "", more: 0 });
 const titanCSave = () => store.set(K_TITAN_CALLS, { per: titanC.per, off: titanC.off, from: titanC.from, to: titanC.to, who: titanC.who, src: titanC.src, kind: titanC.kind });
 /** A phone number as (703) 555-0101 when it's a US one. */
@@ -17200,6 +17205,25 @@ function titanCSum(list) {
   }
   return o;
 }
+/* The office people first (each a box: tap for their calls), in the order picked; everyone else in the table under them.
+   Picked by an Admin, the same for every one (an older Google script: on this device). None picked: the five who
+   answered the most calls in the period. */
+const CALL_OFFICE_API = 388, K_CALL_OFFICE = "voda.callOffice", CALL_OFFICE_N = 5;
+function titanCOffice(d, all) {
+  const l = titanC.office || (d.office && d.office.length ? d.office : store.get(K_CALL_OFFICE) || []);
+  if (l.length) return l;
+  const n = {}; for (const c of all) if (c[3] === "i" && c[6] && !/voice agent/i.test(c[6])) n[c[6]] = (n[c[6]] || 0) + 1;
+  return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, CALL_OFFICE_N).map(x => x[0]);
+}
+async function titanCOfficeSave(names) {
+  titanC.saving = true; titanC.pickErr = ""; renderTitan();
+  try {
+    if (apiLevel && apiLevel >= CALL_OFFICE_API) { const r = await api("titanCallsOffice", { names }); if (!r || !r.ok) throw r; titanC.office = r.office; }
+    else { store.set(K_CALL_OFFICE, names); titanC.office = names; }
+    titanC.pick = null;
+  } catch (e) { titanC.pickErr = `Not saved: ${titanErr(e || {})}`; }
+  titanC.saving = false; renderTitan();
+}
 function renderTitanCalls(box) {
   const today = lbToday(), r = titanCRange(), key = `${r.from}_${r.end}`, d = titanC.data[key], busy = titanC.busy === key;
   const tooLong = revLen(r.from, r.end) > 92;
@@ -17229,24 +17253,48 @@ function renderTitanCalls(box) {
     : [h("p", { class: "loading", text: "Reading ServiceTitan's calls…" })]));
   const all = d.calls || [], tot = titanCSum(all), leads = tot.b + tot.u;
   const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
-  const tile = (id, name, big, line, sub) => h("div", { class: "dash-card titan-tile", id },
+  // each box opens its calls right under the boxes (everyone's: the number on it); again: closed
+  const openKind = titanC.open && TITAN_C_KINDS.some(([k]) => k === titanC.kind) ? titanC.kind : "";
+  const tileOn = kd => openKind === kd && !titanC.who && !titanC.src;
+  const tile = (id, kd, name, big, line, sub) => h("div", { class: "dash-card titan-tile titan-ctile" + (tileOn(kd) ? " on" : ""), id, role: "button", tabindex: "0", "aria-pressed": String(tileOn(kd)), title: tileOn(kd) ? "Close the list" : "See these calls",
+      onclick: () => { const shut = tileOn(kd); titanC.open = !shut; titanC.kind = shut ? "all" : kd; titanC.who = ""; titanC.src = ""; go(); const el = $(id); if (el) el.focus({ preventScroll: true }); },
+      onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } } },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: name }), sub ? h("small", { class: "meta", text: sub }) : null),
     h("div", { class: "dash-big" }, h("b", { class: "titan-big", text: big })), h("p", { class: "titan-sub-l", text: line }));
   const tiles = h("div", { class: "titan-tiles", id: "titanCTiles" },
-    tile("titanCIn", "Inbound calls", fmt(tot.i), `${fmt(tot.i - all.filter(c => c[3] === "i" && c[4] === "a").length)} taken · ${fmt(all.filter(c => c[3] === "i" && c[4] === "a").length)} abandoned`, `${fmt(tot.n)} calls in all`),
-    tile("titanCBook", "Booking rate", pct(tot.b, leads), `${fmt(tot.b)} booked of ${fmt(leads)} lead call${leads === 1 ? "" : "s"}`, "booked ÷ (booked + unbooked)"),
-    (o => tile("titanCOut", "Outbound calls", fmt(tot.o), `Talk time ${titanDur(o.secs / 60)}${o.b ? ` · ${fmt(o.b)} booked` : ""}`, o.talked ? `avg call ${titanLen(o.secs / o.talked)}` : ""))(titanCSum(all.filter(c => c[3] === "o"))),
-    tile("titanCAb", "Abandoned", fmt(tot.a), `${pct(tot.a, tot.i)} of inbound calls`, "no one took it in ServiceTitan"));
+    tile("titanCIn", "i", "Inbound calls", fmt(tot.i), `${fmt(tot.i - all.filter(c => c[3] === "i" && c[4] === "a").length)} taken · ${fmt(all.filter(c => c[3] === "i" && c[4] === "a").length)} abandoned`, `${fmt(tot.n)} calls in all`),
+    (o => tile("titanCOut", "o", "Outbound calls", fmt(tot.o), `Talk time ${titanDur(o.secs / 60)}${o.b ? ` · ${fmt(o.b)} booked` : ""}`, o.talked ? `avg call ${titanLen(o.secs / o.talked)}` : ""))(titanCSum(all.filter(c => c[3] === "o"))),
+    tile("titanCAb", "a", "Abandoned", fmt(tot.a), `${pct(tot.a, tot.i)} of inbound calls`, "no one took it in ServiceTitan"),
+    tile("titanCBook", "l", "Booking rate", pct(tot.b, leads), `${fmt(tot.b)} booked of ${fmt(leads)} lead call${leads === 1 ? "" : "s"}`, "booked ÷ (booked + unbooked)"));
   // who took them; where they came from (each tappable: the list below shows only theirs)
   const group = (k, none, list = all) => { const m = new Map(); for (const c of list) { const g = c[k] || none; if (!m.has(g)) m.set(g, []); m.get(g).push(c); } return [...m.entries()].map(([g, l]) => [g, titanCSum(l)]); };
-  const who = titanC.who && all.some(c => (c[6] || "No one") === titanC.who) ? titanC.who : "";
+  const office = titanCOffice(d, all), isOff = new Set(office);
+  const who = titanC.who && (isOff.has(titanC.who) || all.some(c => (c[6] || "No one") === titanC.who)) ? titanC.who : "";
   const inbound = all.filter(c => c[3] === "i");
   const src = titanC.src && inbound.some(c => (c[7] || "No campaign") === titanC.src) ? titanC.src : "";
   const pickRow = (cls, attr, v, on, set) => ({ class: cls + (v === on ? " sel" : ""), [attr]: v, role: "button", tabindex: "0",
-    onclick: () => { set(v === on ? "" : v); go(); }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } });
-  const whoRows = group(6, "No one").sort((a, b) => (a[0] === "No one") - (b[0] === "No one") || b[1].n - a[1].n);
+    onclick: () => { titanC.who = ""; titanC.src = ""; set(v === on ? "" : v); titanC.open = v !== on; titanC.kind = "all"; go(); if (v !== on) { const el = $("titanCList"); if (el) el.scrollIntoView({ block: "nearest" }); } }, onkeydown: e => { if (e.key === "Enter") e.currentTarget.click(); } });
+  const last = g => (g === "No one" ? 2 : /voice agent/i.test(g) ? 1 : 0);
+  const pick = titanC.pick, canPick = isAdmin();
+  const offRow = h("section", { class: "titan-off", id: "titanCOffice" },
+    h("div", { class: "titan-off-h" }, h("h3", { class: "dash-k", text: "Office" }), h("small", { class: "meta", text: "tap one for their calls" }),
+      canPick ? h("button", { class: "btn small", type: "button", id: "titanCPickBtn", "aria-expanded": String(!!pick), onclick: () => { titanC.pick = pick ? null : office.slice(); titanC.pickErr = ""; renderTitan(); } }, "Choose who") : null),
+    pick ? h("div", { class: "dash-card ts-who", id: "titanCPick" },
+      h("p", { class: "meta", text: "Tap the names in the order you want them. Tap again to take one off." }),
+      h("div", { class: "rps-chips" }, [...new Set([...pick, ...office, ...all.map(c => c[6]).filter(Boolean)])].sort((a, b) => a.localeCompare(b)).map(n => { const at = pick.indexOf(n);
+        return h("button", { type: "button", class: "rps-chip" + (at >= 0 ? " on" : ""), "data-n": n, "aria-pressed": String(at >= 0), onclick: () => { if (at >= 0) pick.splice(at, 1); else if (pick.length < 10) pick.push(n); renderTitan(); } }, at >= 0 ? `${at + 1}. ${n}` : n); })),
+      h("div", { class: "ts-who-acts" }, h("button", { class: "btn small primary", type: "button", id: "titanCPickSave", disabled: !!titanC.saving || !pick.length, onclick: () => titanCOfficeSave(pick.slice()) }, titanC.saving ? "Saving…" : "Save"),
+        h("button", { class: "btn small", type: "button", onclick: () => { titanC.pick = []; renderTitan(); } }, "Clear"),
+        h("button", { class: "btn small", type: "button", onclick: () => { titanC.pick = null; titanC.pickErr = ""; renderTitan(); } }, "Cancel"),
+        titanC.pickErr ? h("span", { class: "dlg-err", text: titanC.pickErr }) : null)) : null,
+    h("div", { class: "titan-off-g", style: `--n:${Math.max(1, office.length)}` }, office.map(n => { const o = titanCSum(all.filter(c => c[6] === n)), on = !!openKind && who === n;
+      return h("button", { type: "button", class: "dash-card titan-offb" + (on ? " on" : ""), "data-off": n, "aria-pressed": String(on), title: on ? "Close the list" : `${n}'s calls`,
+          onclick: () => { titanC.open = !on; titanC.who = on ? "" : n; titanC.src = ""; titanC.kind = "all"; go(); const el = [...document.querySelectorAll("#titanCOffice [data-off]")].find(x => x.dataset.off === n); if (el) el.focus({ preventScroll: true }); } },
+        h("b", { class: "titan-offn", text: n }), h("span", { class: "titan-offl" }, h("span", null, h("b", { text: fmt(o.i) }), " in"), h("span", null, h("b", { text: fmt(o.o) }), " out"), h("span", null, h("b", { text: fmt(o.b) }), " booked")),
+        h("small", { class: "meta", text: [o.b + o.u ? `${pct(o.b, o.b + o.u)} booking rate` : "", o.secs ? `${titanDur(o.secs / 60)} talk` : ""].filter(Boolean).join(" · ") || "No calls taken" })); })));
+  const whoRows = group(6, "No one").filter(([g]) => !isOff.has(g)).sort((a, b) => last(a[0]) - last(b[0]) || b[1].n - a[1].n);
   const whoCard = h("section", { class: "dash-card titan-card" },
-    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Who took the calls" }), h("small", { class: "meta", text: "tap one for theirs" })),
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Technicians and everyone else" }), h("small", { class: "meta", text: "tap one for theirs" })),
     whoRows.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanCWho" },
       h("thead", null, h("tr", null, h("th", { text: "Person" }), h("th", { class: "n", text: "In" }), h("th", { class: "n", text: "Out" }), h("th", { class: "n", text: "Booked" }),
         h("th", { class: "n ph-no", text: "Unbooked" }), h("th", { class: "n", text: "Rate" }), h("th", { class: "n ph-no", text: "Talk time" }), h("th", { class: "n ph-no", text: "Avg call" }))),
@@ -17264,7 +17312,7 @@ function renderTitanCalls(box) {
         h("td", { class: "n" }, h("b", { text: pct(o.b, o.b + o.u) })), h("td", { class: "n", text: fmt(o.a) })))))) : h("p", { class: "meta", text: "No inbound calls here." }));
   // the calls: the person and campaign picked, by kind; newest first
   const base = all.filter(c => (!who || (c[6] || "No one") === who) && (!src || (c[3] === "i" && (c[7] || "No campaign") === src)));
-  const kindOf = (c, k) => k === "all" || (k === "i" || k === "o" ? c[3] === k : c[4] === k);
+  const kindOf = (c, k) => k === "all" || (k === "i" || k === "o" ? c[3] === k : k === "l" ? c[4] === "b" || c[4] === "u" : c[4] === k);
   const kind = TITAN_C_KINDS.some(([k]) => k === titanC.kind) ? titanC.kind : "all";
   const list = base.filter(c => kindOf(c, kind)).sort((a, b) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : b[2] - a[2]));
   const LIM = 200 + 200 * (titanC.more || 0);
@@ -17274,8 +17322,9 @@ function renderTitanCalls(box) {
   const stCls = { b: "s", u: "o", a: "d", n: "x", x: "x", "": "x" };
   const multi = r.from !== r.end;
   const listCard = h("section", { class: "dash-card titan-card", id: "titanCList" },
-    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", id: "titanCListTitle", text: ["Calls", who, src].filter(Boolean).join(" · ") }),
-      h("small", { class: "meta", text: `${fmt(list.length)} call${list.length === 1 ? "" : "s"} · newest first` })),
+    h("div", { class: "dash-head" }, h("h3", { class: "dash-k", id: "titanCListTitle", text: [openKind && kind !== "all" ? TITAN_C_KINDS.find(([k]) => k === kind)[1].replace(/^(Inbound|Outbound|Abandoned|Booked|Unbooked)$/, "$1 calls") : "Calls", who, src].filter(Boolean).join(" · ") }),
+      h("small", { class: "meta", text: `${fmt(list.length)} call${list.length === 1 ? "" : "s"} · newest first` }),
+      openKind ? h("button", { class: "btn small", type: "button", id: "titanCShut", onclick: () => { titanC.open = false; titanC.kind = "all"; titanC.who = ""; titanC.src = ""; go(); } }, "Close") : null),
     chips,
     list.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanCTable" },
       h("thead", null, h("tr", null, h("th", { text: "When" }), h("th", { text: "Client" }), h("th", { class: "ph-no", text: "Person" }), h("th", { class: "ph-no", text: "Campaign" }),
@@ -17295,7 +17344,7 @@ function renderTitanCalls(box) {
   box.replaceChildren(...[...head,
     titanC.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanC.err} Showing what was read ${fmtTime(new Date(d.at))}.` })) : null,
     d.more ? h("p", { class: "dlg-err", id: "titanCMoreWarn", text: "So many calls that not every one could be read at once: pick fewer days." }) : null,
-    tiles, h("div", { class: "titan-two titan-c2" }, whoCard, srcCard), listCard, how].filter(Boolean));
+    tiles, offRow, openKind ? listCard : null, h("div", { class: "titan-two titan-c2" }, whoCard, srcCard), openKind ? null : listCard, how].filter(Boolean));
 }
 /* ---------- ServiceTitan: check the connection (Admins) ----------
    The Google script reads ServiceTitan (read only) through VODA Hub, the app made in ServiceTitan's Developer Portal,
@@ -36996,7 +37045,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 764;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 765;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
