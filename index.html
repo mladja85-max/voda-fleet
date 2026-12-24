@@ -18260,6 +18260,8 @@ const fmapEtaOf = (t, a) => { const e = a && fmap.eta[fmapEtaK(t, a)]; return e 
 const fmapDur = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
 /** "24 min drive (14 mi)", or "11 mi away" (the straight line, till Google's is in). */
 const fmapAway = (t, a, dist) => { const e = fmapEtaOf(t, a); return e ? `${fmapDur(e.min)} drive (${fmapMi(e.m)})` : isFinite(dist) ? `${fmapMi(dist)} away` : ""; };
+/** Minutes of driving to a visit: Google's, else the straight line (m, meters) and a third at 30 mph; NaN: not known. */
+const fmapDriveMin = (t, a, m) => { const e = fmapEtaOf(t, a); return e ? e.min : isFinite(m) ? Math.round(m * 1.3 / 1609.34 * 2) : NaN; };
 function fmapEtaAsk(list, dd, draw) {   // (dd, draw: for the Calendar's Late)
   const d = dd || fmap.data;
   if (!d || d.past || (!dd && fmap.day) || fmap.etaBusy || !apiLevel || apiLevel < ETA_API || Date.now() < fmap.etaNo || !navigator.onLine) return;
@@ -18329,9 +18331,8 @@ function calLateMap() {
     if (x.k === "off" || !x.pos) return;
     const a = x.k === "late" ? x.ap : x.next, start = a ? fmapMin(a.time) : NaN;
     if (!a || !isFinite(start) || been.has(a.id) || /done|complet|hold|cancel|work|arriv/i.test(a.st || "")) return;
-    const e = fmapEtaOf(x.t, a), m = x.k === "late" ? x.dist : x.nextM;
-    const min = e ? e.min : isFinite(m) ? Math.round(m * 1.3 / 1609.34 * 2) : NaN;   // (no answer from Google yet: the straight line and a third, at 30 mph)
-    const over = now >= start + FMAP_GRACE, k = x.k === "late" || over ? "late" : now + min > start + FMAP_GRACE ? "may" : "";
+    const m = x.k === "late" ? x.dist : x.nextM, min = fmapDriveMin(x.t, a, m), late = now + min > start + FMAP_GRACE;
+    const over = now >= start + FMAP_GRACE || (now >= start && late), k = x.k === "late" || over ? "late" : late ? "may" : "";
     if (!k) return;
     const there = (now + (min || 0)) % 1440, going = /driv/i.test(x.pos.drive || "");
     const why = [x.k === "on" && x.ap ? `still at ${x.ap.client || "another job"}` : going ? "driving" : x.k === "shop" ? "at the shop" : x.place ? `at ${x.place}` : "parked", fmapAway(x.t, a, m),
@@ -18505,10 +18506,11 @@ function fmapState0(t, d, nowMin) {
   const leftTxt = done ? `left ${done.client || "the job"} at ${hmL(leftAt(done))}` : "";
   const dTo = a => (a && a.lat != null ? fmapM(pos.lat, pos.lng, a.lat, a.lng) : NaN);
   const atShop = !!(d && d.shop && fmapM(pos.lat, pos.lng, d.shop.lat, d.shop.lng) <= (d.shop.radius || 150));
-  const lateFor = cur && nowMin >= win(cur)[0] + FMAP_GRACE ? cur : missed;
+  // late: 15+ minutes after the start; or started, and driving from where he is now he can't be there by then
+  const lateFor = cur && (nowMin >= win(cur)[0] + FMAP_GRACE || nowMin + fmapDriveMin(t, cur, dTo(cur)) > win(cur)[0] + FMAP_GRACE) ? cur : missed;
   if (lateFor) { const m = dTo(lateFor);
     return Object.assign(out, { k: "late", ap: lateFor, dist: m, head: `Late · not at ${lateFor.client || "the job"} yet`, sub: [`job ${when(lateFor)}`, fmapAway(t, lateFor, m), atShop ? "at the shop" : /driv/i.test(pos.drive || "") ? "driving" : `parked${since}`].filter(Boolean).join(" · ") }); }
-  if (atShop) return Object.assign(out, { k: "shop", ap: next, head: "At the shop", sub: next ? [`next: ${next.client || "a job"} at ${fmapT(next.time)}`, fmapEtaOf(t, next) ? fmapAway(t, next) : ""].filter(Boolean).join(" · ") : [leftTxt, mine.length ? "no more jobs today" : ""].filter(Boolean).join(" · ") });
+  if (atShop) return Object.assign(out, { k: "shop", ap: cur || next, head: "At the shop", sub: cur || next ? [`next: ${(cur || next).client || "a job"} at ${fmapT((cur || next).time)}`, fmapEtaOf(t, cur || next) ? fmapAway(t, cur || next) : ""].filter(Boolean).join(" · ") : [leftTxt, mine.length ? "no more jobs today" : ""].filter(Boolean).join(" · ") });
   if (/driv/i.test(pos.drive || "")) { const a = cur || next;
     return Object.assign(out, { k: "drv", ap: a, dist: dTo(a), head: a ? `Driving to ${a.client || "the job"}` : "Driving", sub: [a ? [`job at ${fmapT(a.time)}`, fmapAway(t, a, dTo(a))].filter(Boolean).join(" · ") : "", leftTxt].filter(Boolean).join(" · ") }); }
   const a = cur || next;
@@ -36813,7 +36815,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 759;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 760;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
