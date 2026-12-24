@@ -11507,6 +11507,21 @@ function ghClose() { const x = $("addrPg"); if (x) x.remove(); }
    when, how long — at the address only (next door / nearby: in Address history ›) ---- */
 const jpGps = {};   // the address (lower case) → { busy, res, err, at }
 const GPS_LIVE_API = 348, JP_GPS_STALE = 5 * 60e3;   // today's stops read from One Step there and then (the history is hours behind)
+/** The stops at an address, and the trucks parked there now that One Step hasn't sent as a stop yet (it does once it's
+ *  over): [truck, from, to, meters, address, true: there now]. */
+function jpGpsHits(o) {
+  const res = o && o.res && o.res.ok ? o.res : null;
+  if (!res) return [];
+  const hits = (res.hits || []).slice(), p = res.place, d = calLate.d, now = Date.now();
+  if (!p || p.lat == null || !d || d.day !== lbToday()) return hits;
+  for (const [id, lat, lng, drive, since, at, online] of d.live || []) {
+    const from = Date.parse(since || ""), m = lat == null ? NaN : fmapM(lat, lng, p.lat, p.lng);
+    if (!online || !(m <= 150) || !/park|idl/i.test(drive || "") || !(from <= now) || now - Date.parse(at || "") > 2 * 36e5) continue;
+    const had = hits.findIndex(x => String(x[0]) === String(id) && x[2] >= from - 60e3);
+    if (had >= 0) hits[had] = [id, hits[had][1], now, hits[had][3], hits[had][4], true]; else hits.push([id, from, now, Math.round(m), "", true]);
+  }
+  return hits;
+}
 function jpGpsEl(addr) {
   addr = String(addr || "").replace(/\s+/g, " ").trim();
   if (addr.length < 6 || !ghCan()) return null;
@@ -11515,11 +11530,11 @@ function jpGpsEl(addr) {
   if (!o.busy && (!(o.res || o.err) || (o.res && Date.now() - o.at > JP_GPS_STALE))) {
     o.busy = true;
     api("gpsFind", Object.assign({ q: addr, r: 400 }, !apiLevel || apiLevel >= GPS_LIVE_API ? { live: true } : {}), 120000).then(r => { o.res = r; o.at = Date.now(); o.err = ""; }, e => { const c = e && (e.code || e.error || e.message) || ""; o.err = /not_allowed/.test(c) ? "no" : /no_place/.test(c) ? "Google couldn't find this address." : "Couldn't read the trucks' GPS just now."; })
-      .finally(() => { o.busy = false; if ($("jobPg")) calJobDraw(); });
+      .finally(() => { o.busy = false; if ($("jobPg")) { if ($("jpTechs") && $("jpGps")) jpTechsDraw(); else calJobDraw(); } });
   }
   if (o.err === "no") return null;
   // at the address or next door (a truck parked a house or two along: still the job); the block: in Address history
-  const hits = o.res && o.res.ok ? (o.res.hits || []).filter(x => ghBand(x[3]) <= 1).sort((p, q) => q[1] - p[1]) : [], N = 6;
+  const hits = o.res && o.res.ok ? jpGpsHits(o).filter(x => ghBand(x[3]) <= 1).sort((p, q) => q[1] - p[1]) : [], N = 6;
   const all = () => { gh.q = addr; ghOpen(); ghSearch(); };
   return h("section", { class: "jp-card jp-gps", id: "jpGps" }, h("h3", { class: "jp-h", text: "Trucks at the address" }),
     o.busy && !o.res ? h("p", { class: "loading", text: "Reading the trucks' GPS…" })
@@ -11531,7 +11546,7 @@ function jpGpsEl(addr) {
           return days.map(g => h("div", { class: "jp-gps-day" }, h("div", { class: "jp-gps-dh", text: ghDayText(g.xs[0][1]).replace(new RegExp(`, ${new Date().getFullYear()}$`), "") }),
             g.xs.map(x => { const t = ghTruck(x[0]);
               return h("div", { class: "jp-gps-r" },
-                h("span", { class: "jp-gps-t", text: `${fmtTime(new Date(x[1]))} – ${fmtTime(new Date(x[2]))}` }),
+                h("span", { class: "jp-gps-t", text: `${fmtTime(new Date(x[1]))} – ${x[5] ? "there now" : fmtTime(new Date(x[2]))}` }),
                 h("div", { class: "jp-gps-w" }, h("i", { class: "cal-dot", style: `background:${t && t.color ? t.color : "#5f6368"}` }), h("span", { text: ghName(t) }),
                   t && t.plate && t.driver ? h("span", { class: "meta", text: ` · ${t.driver}` }) : null, h("span", { class: "meta", text: ` · ${ghDur(x[2] - x[1])}` }),
                   ghBand(x[3]) === 1 ? h("span", { class: "jp-gps-nd", title: `About ${x[3]} m from the address${x[4] ? ` (${x[4]})` : ""}`, text: "next door" }) : null)); }))); })()),
@@ -12074,11 +12089,11 @@ function jpTechsEl(z, addr) {
   const own = jpTechTrucks(z), gps = jpGps[String(addr || "").replace(/\s+/g, " ").trim().toLowerCase()], mine = new Set((z.aps || []).map(a => `st-${z.job}a${a}`));
   const states = isToday && z.aps ? calLateStates() : [];
   const stay = n => {   // his truck at the address (or next door) that day: { in, out, there (still) }
-    const ids = own.get(n), hits = !ids || !gps || !gps.res || !gps.res.ok ? [] : (gps.res.hits || []).filter(x => ids.has(String(x[0])) && ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day);
+    const ids = own.get(n), hits = !ids || !gps || !gps.res || !gps.res.ok ? [] : jpGpsHits(gps).filter(x => ids.has(String(x[0])) && ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day);
     // today: also as the Map has it now (his truck gone from the job: left, at once, not only once its GPS is 15 minutes old)
     const x = ids && states.find(y => ids.has(String(y.t.id)) && (y.visits || []).some(v => mine.has(v.a.id))), v = x && x.visits.find(q => mine.has(q.a.id)), on = !!x && x.k === "on" && x.ap && mine.has(x.ap.id);
     const hit = v && v.hit;
-    if (!hits.length && !hit) return null;
+    if (!hits.length && !hit) return on ? { in: 0, out: now, there: true } : null;
     const ins = hits.map(q => q[1]).concat(hit ? [hit[0]] : []), outs = hits.map(q => q[2]).concat(hit ? [hit[1]] : []).map(q => Math.min(q, now)), out = Math.max(...outs);
     const gone = !!x && !on && x.k !== "off" && !!x.pos && ((hit && hit[1] <= now) || (v.a.lat != null && fmapM(x.pos.lat, x.pos.lng, v.a.lat, v.a.lng) > 500));
     return { in: Math.min(...ins), out, there: isToday && !gone && (on || now - out < JP_TT_OFF || (!!gps && !!gps.at && gps.at - out < JP_TT_OFF)) };
@@ -12095,10 +12110,10 @@ function jpTechsEl(z, addr) {
   return box(h("table", { class: "jp-tbl jp-ttbl" }, h("thead", null, h("tr", null, h("th", { text: "Name" }), h("th", { text: "Arrived" }), h("th", { text: "Left" }), h("th", { class: "n", title: "Arrive to Done", text: "On job" }))),
     h("tbody", null, z.techs.map(t => {
       const [n, mins, k, arr, dn, open] = t, s = off ? null : stay(n), going = k === "o" && isToday && !over && !off, e = !arr && !s && (going || (k === "a" && began && isToday && !over && !off)) ? eta(n) : null, on = !!open && isToday && !over && !off;
-      const word = e && e.late ? "Late" : jpTechWord(z, t), sIn = s ? `truck ${T(s.in)}` : "", gone = s && !s.there, sOut = gone ? `truck ${T(s.out)}` : "";
+      const word = e && e.late ? "Late" : jpTechWord(z, t), sIn = s ? (s.in ? `truck ${T(s.in)}` : "truck there now") : "", gone = s && !s.there, sOut = gone ? `truck ${T(s.out)}` : "";
       const total = (mins || 0) + (on ? Math.max(0, Math.round((now - open) / 60e3)) : 0);
       return h("tr", { "data-tech": n }, h("td", null, dot(n), n, h("small", { class: "jp-tt-st " + (word === "Working" ? "w" : word === "On the way" ? "o" : word === "Late" ? "l" : ""), text: word })),
-        arr ? cell(T(arr), sIn, s && Math.abs(s.in - arr) >= JP_TT_OFF, "His truck's GPS: when it got to the address")
+        arr ? cell(T(arr), sIn, s && !!s.in && Math.abs(s.in - arr) >= JP_TT_OFF, "His truck's GPS: when it got to the address")
           : e && !e.at ? cell(h("span", { class: "jp-tt-no", title: "His truck isn't at the address (its GPS)", text: "Not there yet" }))
           : e ? cell(h("span", { class: "jp-tt-eta", text: T(e.at) }), e.going ? "expected" : "if he leaves now", false, e.going ? "About when he'll be there: the drive from where his truck is now" : "His truck isn't moving: the drive from where it is now")
           : cell(began && !off && !going ? not("No Arrive tapped in ServiceTitan: he may still be there") : s ? not("No Arrive tapped in ServiceTitan") : none(), sIn, !!s, "His truck's GPS: when it got to the address"),
@@ -12107,12 +12122,14 @@ function jpTechsEl(z, addr) {
         h("td", { class: "n" }, total ? findVisitTime(total) : none(), on && total ? h("small", { text: "so far" }) : null));
     }))));
 }
-/** The box alone, drawn again: each minute, and when where the trucks are came in. */
+/** The box and the trucks' under it alone, drawn again: each minute, and when where the trucks are came in. */
 function jpTechsDraw() {
   const el = $("jpTechs"), o = jpTechsNow;
-  if (el && o && $("jobPg") && !document.hidden) el.replaceWith(jpTechsEl(o.z, o.addr));
+  if (!el || !o || !$("jobPg")) return;
+  el.replaceWith(jpTechsEl(o.z, o.addr));
+  const g = $("jpGps"); if (g) { const n = jpGpsEl(o.addr); if (n) g.replaceWith(n); else g.remove(); }
 }
-setInterval(() => { if (jpTechsNow && jpTechsNow.z.day === lbToday()) jpTechsDraw(); }, 60e3);
+setInterval(() => { if (!document.hidden && jpTechsNow && jpTechsNow.z.day === lbToday()) jpTechsDraw(); }, 60e3);
 /** The project's other jobs (not canceled) of an estimate built inside a ServiceTitan job. */
 const estOthers = (d, id) => ((d && d.proj && Array.isArray(d.proj.visits) && d.proj.visits) || []).filter(x => x && x.sys === "st" && x.job && String(x.job) !== id && !/cancel/i.test(String(x.st || "")));
 /** The job an estimate was built inside, once it's sold and its project has other jobs: a job like them (ServiceTitan: 3
@@ -18583,7 +18600,7 @@ function fmapDayVisits(x, d) {
   const back = lastLeft ? shopStops.find(sp => sp[0] >= lastLeft) : null;
   // each visit's name opens its job in ServiceTitan
   const nm = r => (r.a.job ? `<a href="${fmapEsc(titanJobUrl(r.a.job))}" target="_blank" rel="noopener noreferrer" title="Job #${fmapEsc(r.a.n || r.a.job)} in ServiceTitan">${fmapEsc(r.a.client || "a job")} ↗</a>` : fmapEsc(r.a.client || "a job"));
-  const row = r => `<li>${nm(r)} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : `${r.a === x.ap || fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
+  const row = r => `<li>${nm(r)} · ${r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : r.a === x.ap && x.k === "on" ? "there now" : `${r.a === x.ap || fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
   return `<div class="fmap-pv"><b>His visits today</b>`
     + (leftShop ? `<div class="fmap-pvx">Left the shop · ${fmapEsc(hm(leftShop[1]))}</div>` : "")
     + `<ol class="fmap-pvl">${vs.slice(0, 10).map(row).join("")}</ol>`
@@ -18612,6 +18629,9 @@ const fmapK = k => ((fmap.data && fmap.data.past ? FMAP_KP : FMAP_K)[k] || FMAP_
 function fmapState(t, d, nowMin) {
   if (d && d.past) return fmapStateDay(t, d);
   const out = fmapState0(t, d, nowMin);
+  // at the job now, and One Step's stops don't have it yet (it sends a stop once it's over): there since it parked
+  const here = out.k === "on" && (out.visits || []).find(v => v.a === out.ap), since = here && !here.hit && /park|idl/i.test(out.pos.drive || "") ? Date.parse(out.pos.since || "") : NaN;
+  if (isFinite(since) && since <= Date.now()) here.hit = [since, Date.now() + 864e5];
   // his next stop: the visit he's late for or heading to; on a job (or with none under way): the next one not made yet
   // (one at the same address as the job he's on isn't a drive)
   const left = a => { const v = (out.visits || []).find(r => r.a === a); return !!(v && v.hit && v.hit[1] <= Date.now()); };
@@ -18706,7 +18726,8 @@ async function fmapSwap(tid, people) {
   toast(people === null ? "Back to its usual driver" : people.length ? `${people.join(" + ")} in it ${day ? "that day" : "today"}` : `Nobody in it ${day ? "that day" : "today"}`);
   try {
     const r = await api("fleetSwap", Object.assign({ truck: tid, people }, day ? { day } : {}), 60000);
-    if (r && r.ok) { if (fmap.data === d) { d.swap = r.swap || {}; fmapPeople(d); renderFmap(); } }
+    if (r && r.ok) { if (fmap.data === d) { d.swap = r.swap || {}; fmapPeople(d); renderFmap(); }
+      if (!day) { calLate.at = 0; if (calLate.d) { calLate.d.swap = r.swap || {}; fmapPeople(calLate.d); } } }   // (the Calendar's Late and the job pages: at once)
     else throw r;
   } catch (e) { if (fmap.data === d) { d.swap = was; fmapPeople(d); renderFmap(); } toast(`Not saved: ${errText(e, "try again")}`); }
 }
