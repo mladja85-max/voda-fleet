@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 387;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 388;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -501,7 +501,10 @@ function doPost(e) {
         return json_(titanEst_(req));
       case "titanCalls":  // the ServiceTitan tab › Calls (Admins): a period's calls
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
-        return json_(titanCalls_(req));
+        { const cr = titanCalls_(req); if (cr && cr.ok) cr.office = callOffice_(); return json_(cr); }
+      case "titanCallsOffice":   // Calls: the office people shown first, in their order, the same for every Admin
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(callOfficeSet_(req));
       case "titanTime":   // the ServiceTitan tab › Timesheets (Admins, and whoever has Timesheets ticked): a period's job and non-job timesheets
         if (!canSee_(user, TS_ACC)) return json_({ ok: false, error: "not_allowed" });
         { const tr = titanTime_(req); if (tr && tr.ok) { tr.skip = tsSkip_(); tr.everyone = tsEveryone_(); try { tr.appr = tsApprovals_(tr.from, tr.to); } catch (e) { tr.appr = null; } } return json_(tr); }
@@ -10762,6 +10765,19 @@ function titanCallType_(c) {
 }
 /** { ok, from, to, today, at, calls: [[id, day, minute, "i"|"o", type, seconds, agent, campaign, reason, client,
  *  their number, job #, business unit, dept]], more, ms }. */
+/** The office people shown first on Calls, in their order (their names in ServiceTitan; kept in the script's own
+ *  properties, not in the code). None set: [] (the app shows who answers the most). */
+function callOffice_() {
+  try { const v = JSON.parse(PropertiesService.getScriptProperties().getProperty("CALL_OFFICE") || "[]"); return Array.isArray(v) ? v.map(String) : []; } catch (e) { return []; }
+}
+function callOfficeSet_(req) {
+  if (!Array.isArray(req.names)) return { ok: false, error: "bad_request" };
+  const names = req.names.map(function (x) { return String(x || "").replace(/\s+/g, " ").trim().slice(0, 60); })
+    .filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, 10);
+  const P = PropertiesService.getScriptProperties();
+  if (names.length) P.setProperty("CALL_OFFICE", JSON.stringify(names)); else P.deleteProperty("CALL_OFFICE");
+  return { ok: true, office: names };
+}
 function titanCalls_(req) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd");
   const ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || "")) && !isNaN(Date.parse(d + "T12:00:00Z")); };
