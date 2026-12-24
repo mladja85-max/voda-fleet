@@ -3336,6 +3336,8 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .titan-open-flag { color: var(--due); font-weight: 700; }
 #titanTDays .dash-head { flex-wrap: wrap; gap: 6px 12px; } #titanTCsv { margin-left: auto; }
 .titan-two.titan-tt { grid-template-columns: minmax(0, 1fr); }
+.titan-cb { color: var(--ok); } .titan-cb b { font-weight: 700; } .titan-cb small { display: block; color: var(--muted); } .titan-cb.no { color: var(--due); font-weight: 700; } .titan-cb.ag { color: var(--accent); } .titan-cb-ph { display: none; }
+@media (max-width: 560px) { .titan-cb-ph { display: block; margin-top: 3px; } }
 .titan-two.titan-c2 { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
 .titan-ph { white-space: nowrap; } .titan-dir { display: inline-block; width: 1.2em; font-weight: 900; } .titan-dir.i { color: var(--ok); } .titan-dir.o { color: var(--accent); }
 #titanCTable td.titan-when-c, #titanCTable td.n, #titanCWho td.n, #titanCSrc td.n { white-space: nowrap; }
@@ -17169,7 +17171,7 @@ const TITAN_CALLS_API = 183;                              // the Google script v
 const K_TITAN_CALLS = "voda.titanCalls";
 const TITAN_C_PER = { day: "Day", week: "Week", month: "Month", dates: "Dates" };
 const TITAN_C_TYPE = { b: "Booked", u: "Unbooked", a: "Abandoned", n: "Not a lead", x: "Excused", "": "Not classified" };
-const TITAN_C_KINDS = [["all", "All"], ["i", "Inbound"], ["o", "Outbound"], ["a", "Abandoned"], ["l", "Lead calls"], ["b", "Booked"], ["u", "Unbooked"], ["n", "Not a lead"]];
+const TITAN_C_KINDS = [["all", "All"], ["i", "Inbound"], ["o", "Outbound"], ["a", "Abandoned"], ["m", "Not called back"], ["l", "Lead calls"], ["b", "Booked"], ["u", "Unbooked"], ["n", "Not a lead"]];
 const titanC = Object.assign({ per: "day", off: 0, from: "", to: "", who: "", src: "", kind: "all" }, store.get(K_TITAN_CALLS) || {}, { data: {}, busy: "", err: "", more: 0 });
 const titanCSave = () => store.set(K_TITAN_CALLS, { per: titanC.per, off: titanC.off, from: titanC.from, to: titanC.to, who: titanC.who, src: titanC.src, kind: titanC.kind });
 /** A phone number as (703) 555-0101 when it's a US one. */
@@ -17206,6 +17208,37 @@ function titanCSum(list) {
     if (c[5] > 0 && t !== "a") { o.secs += c[5]; o.talked++; }
   }
   return o;
+}
+/* Abandoned calls: did anyone call back? The same phone number (or the same client) later: the first call out to it, by
+   whom and when; else they called again and someone took it; else not called back. Looked for in the period and up to
+   7 days after it (read behind the page). Only calls through ServiceTitan: one from a cell phone isn't there. */
+const CALL_AFTER_DAYS = 7;
+titanC.after = {};   // the period → { busy, calls, at, err }
+const titanNum = v => { const n = String(v || "").replace(/\D/g, ""); return n.length >= 10 ? n.slice(-10) : n.length >= 7 ? n : ""; };
+const titanCallT = c => `${c[1]} ${String(c[2]).padStart(4, "0")}`;
+async function titanCAfterLoad(r) {
+  const key = `${r.from}_${r.end}`, today = lbToday(), from = lbAddDays(r.end, 1);
+  if (r.end >= today || !titanFull() || !apiLevel) return;
+  const o = titanC.after[key]; if (o && (o.busy || Date.now() - o.at < 5 * 60e3)) return;
+  const to = lbAddDays(r.end, CALL_AFTER_DAYS) > today ? today : lbAddDays(r.end, CALL_AFTER_DAYS), n = titanC.after[key] = { busy: true, at: Date.now(), calls: (o && o.calls) || null, err: false };
+  try { const d = await api("titanCalls", { from, to }, 240000); if (d && d.ok) n.calls = d.calls || []; else n.err = true; } catch (e) { n.err = true; }
+  n.busy = false; n.at = Date.now();
+  if (titanOn() && titanSubOn() === "calls") renderTitan();
+}
+/** For each abandoned call: { k: "back" (called back) | "again" (they called again, taken) | "" (neither) | "?" (no
+ *  number to look for), c: that call, n: tries out to it }. */
+function titanCBacks(all, after) {
+  const by = new Map(), add = (k, c) => { if (!k) return; if (!by.has(k)) by.set(k, []); by.get(k).push(c); }, ks = c => [titanNum(c[10]) && `#${titanNum(c[10])}`, c[9] && `@${c[9].toLowerCase()}`].filter(Boolean);
+  const list = all.concat(after || []); for (const c of list) for (const k of ks(c)) add(k, c);
+  const out = new Map();
+  for (const c of all) {
+    if (c[3] !== "i" || c[4] !== "a") continue;
+    const k = ks(c); if (!k.length) { out.set(c[0], { k: "?" }); continue; }
+    const later = [...new Set(k.flatMap(x => by.get(x) || []))].filter(x => x[0] !== c[0] && titanCallT(x) >= titanCallT(c)).sort((a, b) => (titanCallT(a) < titanCallT(b) ? -1 : 1));
+    const outs = later.filter(x => x[3] === "o"), took = later.find(x => x[3] === "i" && x[4] !== "a" && x[6]);
+    out.set(c[0], outs.length ? { k: "back", c: outs[0], n: outs.length } : took ? { k: "again", c: took } : { k: "" });
+  }
+  return out;
 }
 /* The office people first (each a box: tap for their calls), in the order picked; everyone else in the table under them.
    Picked by an Admin, the same for every one (an older Google script: on this device). None picked: the five who
@@ -17257,6 +17290,15 @@ function renderTitanCalls(box) {
     ? [h("p", { class: "dlg-err", id: "titanErr", text: titanC.err }), h("button", { class: "btn small", type: "button", onclick: () => { titanC.err = ""; titanCallsLoad(r.from, r.end, true); } }, "Try again")]
     : [h("p", { class: "loading", text: "Reading ServiceTitan's calls…" })]));
   const all = d.calls || [], tot = titanCSum(all), leads = tot.b + tot.u;
+  const aft = titanC.after[key], backs = titanCBacks(all, aft && aft.calls), missed = c => { const b = backs.get(c[0]); return !!b && b.k === ""; };
+  if (r.end < today && backs.size) setTimeout(() => titanCAfterLoad(r), 0);
+  const nBack = [...backs.values()].filter(b => b.k === "back").length, nAgain = [...backs.values()].filter(b => b.k === "again").length, nMiss = [...backs.values()].filter(b => b.k === "").length;
+  const looking = r.end < today && (!aft || (aft.busy && !aft.calls));   // (the days after not in yet)
+  const backTxt = (b, c) => { const x = b.c, day = x[1] === c[1] ? "" : `${lbDayText(x[1])}, `; return `${day}${titanClock(x[2])}${x[5] ? ` · ${titanLen(x[5])}` : ""}${b.n > 1 ? ` · ${b.n} tries` : ""}`; };
+  const backEl = c => { const b = backs.get(c[0]); if (!b) return null;
+    if (b.k === "?") return h("span", { class: "meta", text: "No number" });
+    if (!b.k) return looking ? h("span", { class: "meta", text: "Checking…" }) : h("span", { class: "titan-cb no", title: aft && aft.err ? "The days after couldn't be read" : "No call out to this number in ServiceTitan", text: "Not called back" });
+    return h("span", { class: "titan-cb" + (b.k === "again" ? " ag" : ""), title: b.k === "again" ? "They called again and it was taken" : "Called back from ServiceTitan" }, h("b", { text: b.k === "again" ? `Called again · ${b.c[6]} took it` : `✓ ${b.c[6] || "Called back"}` }), h("small", { text: backTxt(b, c) })); };
   const pct = (a, b) => (b ? `${Math.round(a / b * 100)}%` : "–");
   // each box opens its calls right under the boxes (everyone's: the number on it); again: closed
   const openKind = titanC.open && TITAN_C_KINDS.some(([k]) => k === titanC.kind) ? titanC.kind : "";
@@ -17269,7 +17311,7 @@ function renderTitanCalls(box) {
   const tiles = h("div", { class: "titan-tiles", id: "titanCTiles" },
     tile("titanCIn", "i", "Inbound calls", fmt(tot.i), `${fmt(tot.i - all.filter(c => c[3] === "i" && c[4] === "a").length)} taken · ${fmt(all.filter(c => c[3] === "i" && c[4] === "a").length)} abandoned`, `${fmt(tot.n)} calls in all`),
     (o => tile("titanCOut", "o", "Outbound calls", fmt(tot.o), `Talk time ${titanDur(o.secs / 60)}${o.b ? ` · ${fmt(o.b)} booked` : ""}`, o.talked ? `avg call ${titanLen(o.secs / o.talked)}` : ""))(titanCSum(all.filter(c => c[3] === "o"))),
-    tile("titanCAb", "a", "Abandoned", fmt(tot.a), `${pct(tot.a, tot.i)} of inbound calls`, "no one took it in ServiceTitan"),
+    tile("titanCAb", "a", "Abandoned", fmt(tot.a), !tot.a ? "None" : looking ? `${pct(tot.a, tot.i)} of inbound calls` : [`${fmt(nBack)} called back`, nAgain ? `${fmt(nAgain)} called again` : "", `${fmt(nMiss)} not called back`].filter(Boolean).join(" · "), `${pct(tot.a, tot.i)} of inbound calls`),
     tile("titanCBook", "l", "Booking rate", pct(tot.b, leads), `${fmt(tot.b)} booked of ${fmt(leads)} lead call${leads === 1 ? "" : "s"}`, "booked ÷ (booked + unbooked)"));
   // who took them; where they came from (each tappable: the list below shows only theirs)
   const group = (k, none, list = all) => { const m = new Map(); for (const c of list) { const g = c[k] || none; if (!m.has(g)) m.set(g, []); m.get(g).push(c); } return [...m.entries()].map(([g, l]) => [g, titanCSum(l)]); };
@@ -17296,7 +17338,7 @@ function renderTitanCalls(box) {
       return h("button", { type: "button", class: "dash-card titan-offb" + (on ? " on" : ""), "data-off": n, "aria-pressed": String(on), title: on ? "Close the list" : `${n}'s calls`,
           onclick: () => { titanC.open = !on; titanC.who = on ? "" : n; titanC.src = ""; titanC.kind = "all"; go(); const el = [...document.querySelectorAll("#titanCOffice [data-off]")].find(x => x.dataset.off === n); if (el) el.focus({ preventScroll: true }); } },
         h("b", { class: "titan-offn", text: n }), h("span", { class: "titan-offl" }, h("span", null, h("b", { text: fmt(o.i) }), " in"), h("span", null, h("b", { text: fmt(o.o) }), " out"), h("span", null, h("b", { text: fmt(o.b) }), " booked")),
-        h("small", { class: "meta", text: [o.b + o.u ? `${pct(o.b, o.b + o.u)} booking rate` : "", o.secs ? `${titanDur(o.secs / 60)} talk` : ""].filter(Boolean).join(" · ") || "No calls taken" })); })));
+        h("small", { class: "meta", text: [o.b + o.u ? `${pct(o.b, o.b + o.u)} booking rate` : "", o.secs ? `${titanDur(o.secs / 60)} talk` : "", (m => m ? `${fmt(m)} abandoned called back` : "")([...backs.values()].filter(b => b.k === "back" && b.c[6] === n).length)].filter(Boolean).join(" · ") || "No calls taken" })); })));
   const whoRows = group(6, "No one").filter(([g]) => !isOff.has(g)).sort((a, b) => last(a[0]) - last(b[0]) || b[1].n - a[1].n);
   const whoCard = h("section", { class: "dash-card titan-card" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", text: "Technicians and everyone else" }), h("small", { class: "meta", text: "tap one for theirs" })),
@@ -17317,7 +17359,7 @@ function renderTitanCalls(box) {
         h("td", { class: "n" }, h("b", { text: pct(o.b, o.b + o.u) })), h("td", { class: "n", text: fmt(o.a) })))))) : h("p", { class: "meta", text: "No inbound calls here." }));
   // the calls: the person and campaign picked, by kind; newest first
   const base = all.filter(c => (!who || (c[6] || "No one") === who) && (!src || (c[3] === "i" && (c[7] || "No campaign") === src)));
-  const kindOf = (c, k) => k === "all" || (k === "i" || k === "o" ? c[3] === k : k === "l" ? c[4] === "b" || c[4] === "u" : c[4] === k);
+  const kindOf = (c, k) => k === "all" || (k === "i" || k === "o" ? c[3] === k : k === "m" ? missed(c) : k === "l" ? c[4] === "b" || c[4] === "u" : c[4] === k);
   const kind = TITAN_C_KINDS.some(([k]) => k === titanC.kind) ? titanC.kind : "all";
   const list = base.filter(c => kindOf(c, kind)).sort((a, b) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : b[2] - a[2]));
   const LIM = 200 + 200 * (titanC.more || 0);
@@ -17325,7 +17367,7 @@ function renderTitanCalls(box) {
     TITAN_C_KINDS.map(([k, t]) => h("button", { type: "button", class: "rps-chip" + (k === kind ? " on" : ""), "data-k": k, "aria-pressed": String(k === kind), onclick: () => { titanC.kind = k; go(); } },
       t, h("small", { class: "titan-chip-n", text: ` ${fmt(base.filter(c => kindOf(c, k)).length)}` }))));
   const stCls = { b: "s", u: "o", a: "d", n: "x", x: "x", "": "x" };
-  const multi = r.from !== r.end;
+  const multi = r.from !== r.end, showBack = list.slice(0, LIM).some(c => backs.has(c[0]));
   const listCard = h("section", { class: "dash-card titan-card", id: "titanCList" },
     h("div", { class: "dash-head" }, h("h3", { class: "dash-k", id: "titanCListTitle", text: [openKind && kind !== "all" ? TITAN_C_KINDS.find(([k]) => k === kind)[1].replace(/^(Inbound|Outbound|Abandoned|Booked|Unbooked)$/, "$1 calls") : "Calls", who, src].filter(Boolean).join(" · ") }),
       h("small", { class: "meta", text: `${fmt(list.length)} call${list.length === 1 ? "" : "s"} · newest first` }),
@@ -17333,19 +17375,20 @@ function renderTitanCalls(box) {
     chips,
     list.length ? h("div", { class: "lb-scroll" }, h("table", { class: "titan-tbl", id: "titanCTable" },
       h("thead", null, h("tr", null, h("th", { text: "When" }), h("th", { text: "Client" }), h("th", { class: "ph-no", text: "Person" }), h("th", { class: "ph-no", text: "Campaign" }),
-        h("th", { class: "ph-no", text: "Reason" }), h("th", { text: "Call" }), h("th", { class: "n", text: "Length" }), h("th", { class: "ph-no", text: "Job #" }))),
+        h("th", { class: "ph-no", text: "Reason" }), h("th", { text: "Call" }), showBack ? h("th", { class: "ph-no", title: "Who called this number back, and when", text: "Called back by" }) : null, h("th", { class: "n", text: "Length" }), h("th", { class: "ph-no", text: "Job #" }))),
       h("tbody", null, list.slice(0, LIM).map(c => h("tr", { "data-call": c[0] },
         h("td", { class: "titan-when-c" }, h("span", { class: "titan-dir " + c[3], title: c[3] === "o" ? "Outbound" : "Inbound", text: c[3] === "o" ? "↗" : "↙" }),
           `${multi ? lbDayText(c[1]) + " · " : ""}${titanClock(c[2])}`),
         h("td", null, c[9] || h("span", { class: "meta titan-ph", text: titanPhone(c[10]) || "–" })),
         h("td", { class: "ph-no", text: c[6] || "–" }), h("td", { class: "ph-no", text: c[7] || "–" }), h("td", { class: "ph-no", text: c[8] || "–" }),
-        h("td", null, h("span", { class: "titan-est-st " + stCls[c[4]], text: c[3] === "o" && !c[4] ? "Outbound" : TITAN_C_TYPE[c[4]] })),
+        h("td", null, h("span", { class: "titan-est-st " + stCls[c[4]], text: c[3] === "o" && !c[4] ? "Outbound" : TITAN_C_TYPE[c[4]] }), backs.has(c[0]) ? h("div", { class: "titan-cb-ph" }, backEl(c)) : null),
+        showBack ? h("td", { class: "ph-no" }, backEl(c)) : null,
         h("td", { class: "n", text: c[5] ? titanLen(c[5]) : "–" }),
         // its job #: the job page in the Hub (the Calendar's); without the Calendar: the job in ServiceTitan
         h("td", { class: "ph-no" }, /^\d{1,15}$/.test(String(c[11] || "")) ? h("a", { class: "titan-c-job", href: titanJobUrl(c[11]), target: titanTarget(), rel: "noopener noreferrer", title: calCan() ? "Open the job" : "Open the job in ServiceTitan",
           onclick: e => { if (!calCan()) return; e.preventDefault(); calJobOpen(["st", "", String(c[11]), "", "", "", c[9] || "", "", [], "", "j", "", String(c[11])]); }, text: c[11] }) : c[11] || "")))))) : h("p", { class: "meta", id: "titanCNone", text: all.length ? "No calls here." : "No calls in these days. ServiceTitan only has the calls on phone numbers connected to it." }),
     list.length > LIM ? h("button", { class: "btn small", type: "button", id: "titanCMore", onclick: () => { titanC.more = (titanC.more || 0) + 1; renderTitan(); } }, `Show ${fmt(Math.min(200, list.length - LIM))} more`) : null);
-  const how = howFold("titanCHow", h("p", { class: "hint", text: "Every call on the phone numbers connected to ServiceTitan, with ServiceTitan's own classification. Booked: a job was booked on the call. Unbooked: a lead call with no job booked. Abandoned: no one took it in ServiceTitan (no answer, or answered without clicking the call bubble). Not a lead: its call reason isn't a lead. Booking rate: booked of the lead calls (booked and unbooked), as ServiceTitan counts it; abandoned calls are shown on their own. Campaign: the marketing campaign of the number that was called. Calls reclassified in ServiceTitan show after Read again." }));
+  const how = howFold("titanCHow", h("p", { class: "hint", text: "Every call on the phone numbers connected to ServiceTitan, with ServiceTitan's own classification. Booked: a job was booked on the call. Unbooked: a lead call with no job booked. Abandoned: no one took it in ServiceTitan (no answer, or answered without clicking the call bubble). Not a lead: its call reason isn't a lead. Booking rate: booked of the lead calls (booked and unbooked), as ServiceTitan counts it; abandoned calls are shown on their own. Called back: the first call out to the same number (or the same client) after an abandoned call, in the period or up to 7 days after it, and who made it; Called again: they called again themselves and someone took it. Only calls made through ServiceTitan: a call back from a cell phone isn't known here. Campaign: the marketing campaign of the number that was called. Calls reclassified in ServiceTitan show after Read again." }));
   box.replaceChildren(...[...head,
     titanC.err ? h("div", { class: "titan-err-row" }, h("p", { class: "dlg-err", id: "titanErr", text: `${titanC.err} Showing what was read ${fmtTime(new Date(d.at))}.` })) : null,
     d.more ? h("p", { class: "dlg-err", id: "titanCMoreWarn", text: "So many calls that not every one could be read at once: pick fewer days." }) : null,
@@ -37056,7 +37099,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 766;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 767;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
