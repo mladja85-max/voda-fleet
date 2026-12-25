@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 391;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 392;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -10945,7 +10945,7 @@ function titanCalls_(req) {
   if (!ok(from) || !ok(to) || from > to || (Date.parse(to) - Date.parse(from)) / 864e5 > TITAN_CALL_DAYS) return { ok: false, error: "bad_request" };
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
-  const cache = CacheService.getScriptCache(), ck = "st_calls_" + k.tenant + "_" + from + "_" + to;
+  const cache = CacheService.getScriptCache(), ck = "st_calls2_" + k.tenant + "_" + from + "_" + to;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const next = new Date(Date.parse(to + "T12:00:00Z") + 864e5).toISOString().slice(0, 10);
   const q = { createdOnOrAfter: titanUtc_(from), createdBefore: titanUtc_(next), pageSize: 500 };
@@ -10969,7 +10969,7 @@ function titanCalls_(req) {
     const bu = nm(x.businessUnit || c.businessUnit);
     rows.push([id, t.slice(0, 10), Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)), out ? "o" : "i", titanCallType_(c), titanSecs_(c.duration),
       nm(c.agent) || nm(c.createdBy), nm(c.campaign), nm(c.reason), nm(c.customer), String((out ? c.to : c.from) || "").replace(/[^\d+]/g, "").slice(-15),
-      String(x.jobNumber || c.jobNumber || ""), bu, bu ? titanDept_(bu) : ""]);
+      String(x.jobNumber || c.jobNumber || ""), bu, bu ? titanDept_(bu) : "", c.customer && c.customer.id ? String(c.customer.id) : ""]);   // (the last: the client's id, to open their profile)
   });
   rows.sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : a[2] - b[2]; });
   const res = { ok: true, from: from, to: to, today: today, at: new Date().toISOString(), calls: rows, more: !!r.more, ms: REQ_ST_MS_ };

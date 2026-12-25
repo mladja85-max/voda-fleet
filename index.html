@@ -3297,6 +3297,10 @@ button.at-paid { cursor: pointer; } button.at-paid:focus-visible { outline: 2px 
 .titan-off-g { display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 14px; } .titan-offb { display: grid; gap: 4px; text-align: left; font: inherit; color: inherit; cursor: pointer; padding: 12px 16px; margin: 0; align-content: start; }
 .titan-offb:hover { border-color: var(--accent); } .titan-offb.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); } .titan-offn { font-size: 1rem; } .titan-offl { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); } .titan-offl b { color: var(--ink); font-size: 1.1rem; }
 @media (max-width: 1100px) { .titan-off-g { grid-template-columns: repeat(3, minmax(0, 1fr)); } } @media (max-width: 560px) { .titan-off-g { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+.titan-caller { font: inherit; background: none; border: 0; padding: 2px 0; margin: 0; color: var(--accent); font-weight: 600; text-align: left; cursor: pointer; } .titan-caller:hover, .titan-caller[aria-expanded="true"] { text-decoration: underline; }
+.titan-cmenu { position: fixed; z-index: 60; min-width: 250px; max-width: calc(100vw - 16px); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.2); padding: 6px; }
+.titan-cmenu small { display: block; color: var(--muted); font-size: .82rem; } .titan-cmh { padding: 6px 10px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; } .titan-cmn { padding: 6px 10px; margin: 0; font-size: .85rem; max-width: 260px; }
+.titan-cmi { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; } .titan-cmi:hover, .titan-cmi:focus { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); } .titan-cmk { width: 26px; text-align: center; flex: none; } .titan-cmk.st { font-weight: 800; font-size: .8rem; color: #e8562a; }
 .titan-ctile { cursor: pointer; } .titan-ctile:hover { border-color: var(--accent); } .titan-ctile.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .titan-tile .dash-k { display: flex; align-items: center; }
 .titan-sub-l { margin: -4px 0 0; color: var(--muted); font-size: .9rem; } .titan-sub-l b { color: var(--ink); }
@@ -17428,6 +17432,36 @@ async function titanCOfficeSave(names) {
   } catch (e) { titanC.pickErr = `Not saved: ${titanErr(e || {})}`; }
   titanC.saving = false; renderTitan();
 }
+/* A caller tapped: where to open their profile, in VODA Hub or in ServiceTitan. A number ServiceTitan has no client for (or
+   an older Google script, which didn't send who it is): looked up in the Hub, by the number, else the name. */
+function titanCallMenuShut(back) {
+  const m = $("titanCMenu"); if (!m) return;
+  const b = m.from; m.remove(); document.removeEventListener("pointerdown", m.out, true); document.removeEventListener("keydown", m.key, true); window.removeEventListener("scroll", m.gone, true); window.removeEventListener("resize", m.gone);
+  if (b && b.isConnected) { b.setAttribute("aria-expanded", "false"); if (back) b.focus({ preventScroll: true }); }
+}
+function titanCallMenu(btn, c) {
+  const was = $("titanCMenu"), same = was && was.from === btn; titanCallMenuShut(); if (same) return;
+  const id = /^\d+$/.test(String(c[14] || "")) ? String(c[14]) : "", ph = titanPhone(c[10]), look = String(c[10] || "").replace(/\D/g, "").slice(-10) || c[9];
+  const item = (icon, t, sub, go) => h("button", { type: "button", role: "menuitem", class: "titan-cmi", onclick: () => { titanCallMenuShut(); go(); } }, h("span", { class: "titan-cmk", "aria-hidden": "true", text: icon }), h("span", null, h("b", { text: t }), sub ? h("small", { text: sub }) : null));
+  const m = h("div", { id: "titanCMenu", class: "titan-cmenu", role: "menu", "aria-label": `Open ${c[9] || ph || "the caller"}` },
+    h("div", { class: "titan-cmh" }, h("b", { text: c[9] || "No name" }), ph ? h("small", { text: ph }) : null),
+    calQAny() ? (id ? item("💧", "Open in VODA Hub", "Their invoices, estimates and files", () => calQClient({ key: `call|st${id}`, hc: null, st: { sys: "st", id, name: c[9], phone: c[10] || "" }, why: [], score: 0 }, ""))
+      : look ? item("🔎", "Look up in VODA Hub", c[10] ? "By this phone number" : "By this name", () => calQAll(look)) : null) : null,
+    id ? h("a", { role: "menuitem", class: "titan-cmi", href: titanHref(`Customer/${id}`), target: titanTarget(), rel: "noopener noreferrer", onclick: () => setTimeout(titanCallMenuShut, 0) }, h("span", { class: "titan-cmk st", "aria-hidden": "true", text: "ST" }), h("span", null, h("b", { text: "Open in ServiceTitan ↗" }), h("small", { text: "Their profile there" })))
+      : h("p", { class: "meta titan-cmn", text: c[9] ? "Their ServiceTitan link comes with the updated Google script." : "ServiceTitan has no client with this number." }));
+  document.body.append(m);
+  const b = btn.getBoundingClientRect(), w = m.offsetWidth, ht = m.offsetHeight;
+  m.style.left = `${Math.max(8, Math.min(b.left, innerWidth - w - 8))}px`; m.style.top = `${b.bottom + ht + 8 > innerHeight && b.top - ht - 4 > 0 ? b.top - ht - 4 : b.bottom + 4}px`;
+  m.from = btn; btn.setAttribute("aria-expanded", "true");
+  m.out = e => { if (!m.contains(e.target) && !btn.contains(e.target)) titanCallMenuShut(); };
+  m.gone = () => { const n = btn.getBoundingClientRect(); if (!btn.isConnected || Math.abs(n.top - b.top) > 4 || Math.abs(n.left - b.left) > 4) titanCallMenuShut(); };   // (the list scrolled under it)
+  m.key = e => { const l = [...m.querySelectorAll('[role="menuitem"]')], i = l.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); titanCallMenuShut(true); } else if (e.key === "Tab") titanCallMenuShut();
+    else if (l.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) { e.preventDefault(); l[(i + (e.key === "ArrowDown" ? 1 : l.length - 1)) % l.length].focus(); } };
+  document.addEventListener("pointerdown", m.out, true); document.addEventListener("keydown", m.key, true); window.addEventListener("resize", m.gone);
+  const f = m.querySelector('[role="menuitem"]'); if (f) f.focus({ preventScroll: true });
+  window.addEventListener("scroll", m.gone, true);
+}
 function renderTitanCalls(box) {
   const today = lbToday(), r = titanCRange(), key = `${r.from}_${r.end}`, d = titanC.data[key], busy = titanC.busy === key;
   const tooLong = revLen(r.from, r.end) > 92;
@@ -17545,7 +17579,7 @@ function renderTitanCalls(box) {
       h("tbody", null, list.slice(0, LIM).map(c => h("tr", { "data-call": c[0] },
         h("td", { class: "titan-when-c" }, h("span", { class: "titan-dir " + c[3], title: c[3] === "o" ? "Outbound" : "Inbound", text: c[3] === "o" ? "↗" : "↙" }),
           `${multi ? lbDayText(c[1]) + " · " : ""}${titanClock(c[2])}`),
-        h("td", null, c[9] || h("span", { class: "meta titan-ph", text: titanPhone(c[10]) || "–" })),
+        h("td", null, c[9] || c[10] ? h("button", { type: "button", class: "titan-caller" + (c[9] ? "" : " titan-ph"), "aria-haspopup": "menu", "aria-expanded": "false", title: "Open their profile: VODA Hub or ServiceTitan", onclick: e => titanCallMenu(e.currentTarget, c) }, c[9] || titanPhone(c[10])) : h("span", { class: "meta", text: "–" })),
         h("td", { class: "ph-no", text: c[6] || "–" }), h("td", { class: "ph-no", text: c[7] || "–" }), h("td", { class: "ph-no", text: c[8] || "–" }),
         h("td", null, h("span", { class: "titan-est-st " + stCls[c[4]], text: c[3] === "o" && !c[4] ? "Outbound" : TITAN_C_TYPE[c[4]] }), backs.has(c[0]) ? h("div", { class: "titan-cb-ph" }, backEl(c)) : null),
         showBack ? h("td", { class: "ph-no" }, backEl(c)) : null,
@@ -37265,7 +37299,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 770;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 771;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
