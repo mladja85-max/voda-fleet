@@ -11409,6 +11409,7 @@ const titanSum = rows => rows.reduce((a, j) => [a[0] + (j[6] || 0), a[1] + 1], [
    ServiceTitan's Schedule Board: the first technician's; none, the business unit's; neither, green). A week (a time
    grid; on a phone a list by day) or a day (a column for each technician). A tap: what it is, who, where; the client in
    the Hub, or it in its CRM. Read only. ---------- */
+const CAL_TWIN_API = 393;   // the Google script that finds the Housecall Pro job behind ServiceTitan's copy of it
 const CAL_JOB_API = 251;   // the Google script that reads a job or an estimate as a page (calJob)
 const TITAN_CAL_API = 245, K_TITAN_CAL = "voda.titanCal", CAL_HPX = 46, CAL_STALE = 120000, CAL_AHEAD = 30 * 60e3;
 /* The Calendar reads ServiceTitan again by itself every CAL_AUTO while it's on screen (this week or a later one): the
@@ -11793,7 +11794,7 @@ function calList(d, days, list) {
 /* ---- A job or an estimate as a page here, as Housecall Pro's job page: the visits as tabs; the client on the left; the
    steps (scheduled, on the way, started, finished, invoiced, paid), who was on it and how long, the invoice and every line
    item with its description, the totals and notes in the middle; the fields, tags and photos on the right. ---- */
-const calJob = { data: {}, err: {}, busy: "", ev: null, key: "", vi: {}, act: {}, actErr: {}, actBusy: new Set(), actKind: "all", fAsked: new Set(), sales: {}, salesErr: {}, salesBusy: new Set(), saleSaving: new Set() };
+const calJob = { twin: {}, data: {}, err: {}, busy: "", ev: null, key: "", vi: {}, act: {}, actErr: {}, actBusy: new Set(), actKind: "all", fAsked: new Set(), sales: {}, salesErr: {}, salesBusy: new Set(), saleSaving: new Set() };
 /** A note's time. One read before script 263 was cut short and lost its time zone ("…T15:31:22.44333"): that's UTC. */
 function calNoteAt(v) {
   const x = String(v || "").trim();
@@ -12193,6 +12194,18 @@ function jpEstToJob(d, ev) {
   calJob.back = { job: id, key: `stj_${main.job}`, EF, V,
     ev: ["st", "", String(main.job), d.custId || ev[3] || "", "", "", d.client || ev[6] || "", "", [], "", "j", ev[11] || "", String(main.num || "")] };
 }
+/* ServiceTitan's import made each segment of a Housecall Pro job a job of its own (#24001-1, -2, -3), without its line
+   items, photos or notes. Such a copy opens the Housecall Pro job itself, its segments as visits; the copy: a tab. */
+const CAL_HC_NUM = /^\d{1,6}(-\d{1,3})?$/;
+function calTwinAsk(ev, key) {
+  const n = String(ev[12] || "");
+  if (ev[0] !== "st" || ev[10] === "e" || calJob.stay === key || (apiLevel && apiLevel < CAL_TWIN_API) || (n && !CAL_HC_NUM.test(n))) return {};
+  return Object.assign({ twin: 1 }, n ? { n } : {}, ev.day || ev[4] ? { d: ev.day || calDayOf(ev[4]) } : {});
+}
+function calJobTwin(ev, key, id) {
+  calJob.from = ev; calJob.fromAuto = true;
+  calJobOpen(["hc", id, id, "", "", "", ev[6] || "", "", [], "", "j", ev[11] || "", ev[12] || ""]);
+}
 async function calJobOpen(ev, fresh) {
   calHoverOff(true); if (!$("jobPg")) jpGpsOpen = "";
   if (calJob.back && !(ev && ev[10] === "e" && String(ev[2] || "") === calJob.back.job) && !(ev && calJob.back.ev && ev[2] === calJob.back.ev[2])) calJob.back = null;   // (opened something else)
@@ -12205,6 +12218,7 @@ async function calJobOpen(ev, fresh) {
   calQClear(); calRecentJob(ev); hnStale();
   const est = loc ? String(ev[27]) : kind === "e" && /^[\d,]{1,90}$/.test(String(ev[13] || "")) ? String(ev[13]) : "";   // the estimate(s) by id (made at the address, not on the job)
   const key = `${sys}${kind}_${id}${est ? `_${est}` : ""}${loc ? "_l" : ""}`;
+  if (sys === "st" && calJob.twin[key] && calJob.stay !== key && !fresh) { calJobTwin(ev, key, calJob.twin[key]); return; }   // (found before: straight there)
   if (ev[1] && calJob.ev && calJob.ev[2] === ev[2] && calJob.ev[1] !== ev[1]) delete calJob.vi[key];   // (another day of the same job: on that day)
   calJob.ev = ev; calJob.key = key; calJob.shut = false;
   if (ev[3]) {   // the client's photos and files (the same as Clients reads)
@@ -12215,7 +12229,14 @@ async function calJobOpen(ev, fresh) {
   calJobDraw();
   if (calJob.data[key] && !calJob.data[key].stored && !fresh) return;
   calJob.busy = key; delete calJob.err[key]; calJobDraw();
-  try { const d = await api("calJob", Object.assign({ sys, kind, id, fresh: !!fresh }, est ? { est } : {}, loc ? { loc: 1 } : {}), 120000); if (d && d.ok || !calJob.data[key]) calJob.data[key] = d; calJobKeep(key); }
+  try { const d = await api("calJob", Object.assign({ sys, kind, id, fresh: !!fresh }, est ? { est } : {}, loc ? { loc: 1 } : {}, calTwinAsk(ev, key)), 120000);
+    if (d && d.ok && d.twin) {   // ServiceTitan's copy of a Housecall Pro job: that job, all its segments
+      calJob.data[`hcj_${d.twin.id}`] = d.job; calJobKeep(`hcj_${d.twin.id}`); calJob.twin[key] = d.twin.id; delete calJob.data[key];
+      const all = store.get(K_CALJOB_D) || {}; if (all[key]) { delete all[key]; store.set(K_CALJOB_D, all); }
+      calJob.busy = ""; if (calJob.key === key && !calJob.shut) calJobTwin(ev, key, d.twin.id);
+      return;
+    }
+    if (d && d.ok || !calJob.data[key]) calJob.data[key] = d; calJobKeep(key); }
   catch (e) { if (!calJob.data[key]) calJob.err[key] = titanDayErr(e); }
   calJob.busy = "";
   if (calJob.key === key) calJobDraw();
@@ -14786,8 +14807,8 @@ function jpStCopyTab(ev) {
   const f = calJob.from;
   if (!f || !calJob.fromAuto || ev[0] !== "hc") return null;
   const fk = `stj_${f[2]}`, fd = calJob.data[fk], v = fd && fd.proj && fd.proj.visits && fd.proj.visits[0];
-  const day = (v && v.day) || calDayOf(f[4] || "") || "";
-  return h("button", { type: "button", role: "tab", class: "jp-tab jp-stcopy", "aria-selected": "false", id: "jpStCopy", title: "The ServiceTitan job the import made for this (not counted before the day set on the client)",
+  const day = (v && v.day) || f.day || (f[4] ? calDayOf(f[4]) : "") || "";
+  return h("button", { type: "button", role: "tab", class: "jp-tab jp-stcopy", "aria-selected": "false", id: "jpStCopy", title: "The ServiceTitan job the import made for this (without its line items, photos and notes)",
     onclick: () => { calJob.stay = fk; calJob.from = null; calJob.fromAuto = false; calJobOpen(f); } },
     h("span", { class: "jp-tday", text: `ServiceTitan copy${day ? ` · ${day.slice(5, 7)}/${day.slice(8, 10)}/${day.slice(2, 4)}` : ""}` }),
     h("span", { class: "jp-tnum" }, `#${f[12] || (v && v.num) || f[2]}`, " ", v && v.st ? h("span", { class: "jp-pill x", text: v.st }) : null));
@@ -15019,9 +15040,9 @@ function calQParts(q) {
     if (waitAt && !isAt(inv0)) out.push(h("p", { class: "cal-qm loading", id: "calQAt", text: `Reading the jobs at ${q}…` }));
     else if (!cd && calQs.cdBusy === calQs.cd) out.push(h("p", { class: "cal-qm loading", id: "calQJobs", text: "Reading their jobs and estimates…" }));
     const all = (n, shown, t, kind) => (n > Math.min(3, shown) ? h("button", { type: "button", class: "cal-qall", onclick: () => calQGo(() => { calQClient(one, q); titanF.kind = kind; renderTitan(); }) }, `All ${n} ${t} ›`) : null);
-    const cash = c => (c ? lbCash(c / 100) : "");
-    out.push(...sec(isAt(inv0) ? "Jobs at this address" : "Jobs", inv.slice(0, 3).map(r => { const ev = findJobEv(r, one); return row("j", `Job #${r[2] || "–"}`, r[6] ? h("span", { class: `jp-pill ${findVisitCls(r[6])}`, text: findVisitWord(r[6]).replace(/^✓ /, "") }) : null, [r[7], day(r[3]), cash(r[4]), r[5] > 0 && !findNotYet(r) ? `owes ${cash(r[5])}` : ""], [r[0]],
-      () => { if (!ev) { calQClient(one, q); return; } calJobOpen(ev); calRecentJob(ev, { addr: String(r[9] || ""), day: String(r[3] || "") }); }, `i${r[0]}${r[1]}`); }), all(isAt(inv0) && inv.length > 3 ? inv.length : waitAt ? 0 : inv0.length, inv.length, isAt(inv0) && inv.length > 3 ? "jobs at this address" : "jobs", "inv")));
+    const cash = c => (c ? lbCash(c / 100) : ""), jobs1 = findOnePerJob(inv);
+    out.push(...sec(isAt(inv0) ? "Jobs at this address" : "Jobs", jobs1.slice(0, 3).map(r => { const ev = findJobEv(r, one); return row("j", `Job #${(r.segs ? String(r[2]).split("-")[0] : r[2]) || "–"}`, r[6] ? h("span", { class: `jp-pill ${findVisitCls(r[6])}`, text: findVisitWord(r[6]).replace(/^✓ /, "") }) : null, [r.segs ? `${r.segs} segments` : "", r[7], day(r[3]), cash(r[4]), r[5] > 0 && !findNotYet(r) ? `owes ${cash(r[5])}` : ""], [r[0]],
+      () => { if (!ev) { calQClient(one, q); return; } calJobOpen(ev); calRecentJob(ev, { addr: String(r[9] || ""), day: String(r[3] || "") }); }, `i${r[0]}${r[1]}`); }), all(isAt(inv0) && jobs1.length > 3 ? jobs1.length : waitAt ? 0 : findOnePerJob(inv0).length, jobs1.length, isAt(inv0) && jobs1.length > 3 ? "jobs at this address" : "jobs", "inv")));
     out.push(...sec("Estimates", ests.slice(0, 3).map(r => row("e", `Estimate${r[2] ? ` #${r[2]}` : ""}`, h("span", { class: `jp-pill ${{ s: "ok", d: "d" }[r[5]] || ""}`, text: (FIND_EST[r[5]] || FIND_EST.o)[0] }), [r[6], day(r[3]), cash(r[4])], [r[0]],
       () => { const ev = calQEstEv(r, one); calJobOpen(ev); calRecentJob(ev, { day: String(r[3] || "") }); }, `e${r[0]}${r[1]}`)), all(isAt(est0) ? ests.length : waitAt ? 0 : est0.length, ests.length, "estimates", "est")));
   }
@@ -15675,8 +15696,22 @@ const findHcUrl = (kind, id) => `${HCP_WEB}${kind}/${encodeURIComponent(id)}`;
 function findJobEv(x, g) {
   if (!calCan() || !x) return null;
   const who = (g && ((g.hc && g.hc.name) || (g.st && g.st.name))) || "", num = String(x[2] || "");
-  if (x[0] === "st") return /^\d{1,15}$/.test(String(x[8] || "")) ? ["st", "", String(x[8]), "", "", "", who, "", [], "", "j", "", num] : null;
+  if (x[0] === "st") return /^\d{1,15}$/.test(String(x[8] || "")) ? Object.assign(["st", "", String(x[8]), "", "", "", who, "", [], "", "j", "", num], { day: String(x[3] || "") }) : null;
   return x[0] === "hc" && /^[\w-]{1,40}$/.test(String(x[1] || "")) ? ["hc", String(x[1]), String(x[1]), "", "", "", who, "", [], "", "j", "", num] : null;
+}
+/** A Housecall Pro job's segments (24001-1, -2, -3), from either system: which rows are one job. */
+const findBase = x => (CAL_HC_NUM.test(String(x[2] || "")) ? `${x[0]}${String(x[2]).split("-")[0]}` : "");
+function findBases(rows) { const m = new Map(); for (const x of rows) { const b = findBase(x); if (b) m.set(b, (m.get(b) || []).concat([x])); } return m; }
+/** The rows with a job's segments next to each other (where its latest one is), the last segment first. */
+function findTogether(rows) {
+  const m = findBases(rows), seg = x => Number(String(x[2]).split("-")[1]) || 0, did = new Set();
+  return rows.flatMap(x => { const b = findBase(x); if (!b) return [x]; if (did.has(b)) return []; did.add(b); return m.get(b).slice().sort((p, q) => seg(q) - seg(p)); });
+}
+/** One row for each job: its latest segment's, with the whole job's total and what it owes (.segs: how many). */
+function findOnePerJob(rows) {
+  const m = findBases(rows), did = new Set();
+  return rows.flatMap(x => { const b = findBase(x), l = b ? m.get(b) : null; if (!l || l.length < 2) return [x]; if (did.has(b)) return []; did.add(b);
+    return [Object.assign(x.slice(), { 4: l.reduce((n, y) => n + (y[4] || 0), 0), 5: l.reduce((n, y) => n + (findNotYet(y) ? 0 : y[5] || 0), 0), segs: l.length })]; });
 }
 function findJobOpen(x, g) { const e = findJobEv(x, g); if (e) calJobOpen(e); }
 function findLink(kind, row, text) {
@@ -15782,7 +15817,9 @@ function findClientEl(g) {
   const byAddr = more && !titanF.allAddr;
   const addrName = more ? (allInv0.concat(est0).find(atAddr) || [])[9] || (titanF.res ? titanF.res.q : titanF.addrQ) : "";
   const allInv = byAddr ? allInv0.filter(atAddr) : allInv0;
-  const inv = titanF.owesOnly ? allInv.filter(x => x[5] > 0) : allInv;   // "Only what's owed": the invoices that still owe
+  const segsOf = findBases(allInv);   // (a job's segments: kept together, each saying which one it is)
+  const segEl = x => { const l = segsOf.get(findBase(x)) || []; return l.length > 1 ? h("small", { class: "meta find-seg", title: `All of job #${String(x[2]).split("-")[0]}: opening one shows every segment`, text: ` segment ${Number(String(x[2]).split("-")[1]) || 1} of ${l.length}` }) : null; };
+  const inv = titanF.owesOnly ? allInv.filter(x => x[5] > 0) : findTogether(allInv);   // "Only what's owed": the invoices that still owe
   const owedOf = sys => allInv.filter(x => x[0] === sys).reduce((n, x) => n + (x[5] || 0), 0);
   const est = byAddr ? est0.filter(atAddr) : est0;
   const money = c => lbCash((c || 0) / 100);
@@ -15800,7 +15837,7 @@ function findClientEl(g) {
       h("td", null, findSysEl(x[0]), " ", !apiLevel || apiLevel >= FIND_INV_API
           ? [findJobEv(x, g) ? h("button", { type: "button", class: "find-inv-open", title: "Its job page here in VODA Hub (as the Calendar opens it)", onclick: () => findJobOpen(x, g) }, `#${x[2] || "–"}`)
               : h("button", { type: "button", class: "find-inv-open", title: "See it here, with its line items", onclick: () => findInvOpen(x), onmouseenter: () => findPrefetch("i", x), onmouseleave: () => findStopAhead("i", x) }, `#${x[2] || "–"}`), " ", findLink("inv", x, "")]
-          : findLink("inv", x, `#${x[2] || "–"}`), x[6] ? (findVisitCls(x[6]) === "ok" ? h("span", { class: "fv-dot ok find-stdot", title: x[6] }) : h("small", { class: "meta", text: ` ${x[6]}` })) : null),
+          : findLink("inv", x, `#${x[2] || "–"}`), x[6] ? (findVisitCls(x[6]) === "ok" ? h("span", { class: "fv-dot ok find-stdot", title: x[6] }) : h("small", { class: "meta", text: ` ${x[6]}` })) : null, segEl(x)),
       h("td", { class: "ph-no find-what", text: x[7] || "", title: x[7] || null }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
       x.nyet ? h("td", { class: "n meta find-nyet", title: "Not invoiced yet (a visit still to come, on hold, or canceled): not counted in what's owed, as in Housecall Pro and Accounts receivable", text: `${money(x.nyet)} not yet` })
         : h("td", { class: "n" + (x[5] > 0 ? " find-due" : " meta"), text: x[5] > 0 ? money(x[5]) : "–" }), h("td", { class: "find-fill" })))),
@@ -37299,7 +37336,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 771;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 772;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

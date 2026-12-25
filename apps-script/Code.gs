@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 392;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 393;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7634,7 +7634,12 @@ function finderHcProject_(cur, tz) {
   let sibs = [j];
   if (num.indexOf("-") > -1 && base && cid) {
     const r = hcpGet_("/jobs", { customer_id: cid, page_size: 100 });
-    const list = r.error ? [] : ((r.data && r.data.jobs) || []).filter(function (x) { const n = String((x && x.invoice_number) || ""); return x && x.id && (n === base || n.indexOf(base + "-") === 0); });
+    // (a property manager with hundreds of jobs: the other pages too, together; a segment past the first 100 was missing)
+    const pages = r.error ? 1 : Math.min(FIND_HC_PAGES, Number(r.data && r.data.total_pages) || 1), more = [];
+    for (let p = 2; p <= pages; p++) more.push({ path: "/jobs", query: { customer_id: cid, page_size: 100, page: p } });
+    const all = r.error ? [] : ((r.data && r.data.jobs) || []).slice();
+    hcpGetAll_(more).forEach(function (x) { if (x && !x.error) Array.prototype.push.apply(all, (x.data && x.data.jobs) || []); });
+    const once = {}, list = all.filter(function (x) { if (!x || !x.id || once[x.id]) return false; once[x.id] = 1; return true; }).filter(function (x) { const n = String((x && x.invoice_number) || ""); return x && x.id && (n === base || n.indexOf(base + "-") === 0); });
     if (list.length) sibs = list;
     if (!sibs.some(function (x) { return String(x.id) === cur.id; })) sibs.push(j);
   }
@@ -7927,9 +7932,16 @@ function calJob_(req) {
   // est: the estimate(s) to show (by id), when it isn't on the job (an estimate made at the address, sold, the job made from it)
   const estIds = sys === "st" && kind === "e" ? String(req.est || "").split(",").filter(function (x) { return /^\d{1,15}$/.test(x); }).slice(0, 5) : [];
   const loc = !!req.loc && estIds.length > 0;   // an estimate with no job at all (made at the address): the estimate by itself
-  const cache = CacheService.getScriptCache(), ck = "cjob8_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "");
+  const cache = CacheService.getScriptCache(), ck = "cjob9_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "") + (req.twin ? "_t" : "");
   if (!req.fresh) { const c = pickCacheGet_(cache, ck); if (c && c.ok) return c; }   // (a big job's page is over 100 KB: zipped, in parts)
   const tz = Session.getScriptTimeZone();
+  // ServiceTitan's copy of a Housecall Pro job (the import made each segment a job of its own, without its line items,
+  // photos or notes): the Housecall Pro job itself, with its segments. (n: its number and d: its day, when the app has them; twin: an app that knows this answer)
+  if (req.twin && sys === "st" && kind === "j" && (!req.n || FIND_HC_NUM.test(String(req.n)))) {
+    let tw = ""; try { tw = calHcTwin_(id, tz, String(req.n || ""), /^\d{4}-\d\d-\d\d$/.test(String(req.d || "")) ? String(req.d) : ""); } catch (e) { tw = ""; }
+    const o = tw ? calJob_({ sys: "hc", kind: "j", id: tw, fresh: !!req.fresh }) : null;
+    if (o && o.ok) { const t = { ok: true, twin: { st: id, id: tw }, job: o }; pickCachePut_(cache, t, ck, FIND_KEEP_S); return t; }
+  }
   let out;
   if (sys === "hc" && kind === "e") out = calHcEstimate_(id, tz);
   else if (sys === "hc") out = finderInvoice_({ sys: "hc", id: id, fresh: !!req.fresh });
@@ -7938,6 +7950,35 @@ function calJob_(req) {
   if (out && out.ok && !(sys === "hc" && kind === "e")) { try { calPays_(out, tz); } catch (e) { out.paysErr = "read"; } }
   if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); pickCachePut_(cache, out, ck, FIND_KEEP_S); }
   return out;
+}
+/** The Housecall Pro job a ServiceTitan job is the import's copy of (its id), or "": found by its number among Housecall
+ *  Pro's jobs of its day (the copy keeps both), else 2 weeks around it. Kept 6 hours. */
+function calHcTwin_(id, tz, n, d) {
+  if (!hcpKey_()) return "";
+  const cache = CacheService.getScriptCache(), ck = "hctwin1_" + id, had = cache.get(ck);
+  if (had) return had === "-" ? "" : had;
+  let err = false;
+  const look = function (num, a, b) {
+    const got = hcpJobsIn_(a, b);
+    if (got.error) { err = true; return ""; }
+    const of = function (v) { return got.jobs.filter(function (j) { return j && j.id && String(j.invoice_number || "") === v; })[0]; }, x = of(num) || (num.indexOf("-") < 0 ? of(num + "-1") : null);
+    return x ? String(x.id) : "";
+  };
+  // the number and day are on the row that was clicked: no ServiceTitan read needed
+  const quick = n && d ? look(n, d, d) : "";
+  if (quick) { cache.put(ck, quick, 21600); return quick; }
+  const k = titanKeys_();
+  if (k.missing.length) return "";
+  PRE_ = {};
+  const jr = titanGet_("/jpm/v2/tenant/{tenant}/jobs/" + id, {}, k), num = jr.error ? "" : String((jr.data && jr.data.jobNumber) || "");
+  if (jr.error) return "";
+  if (!FIND_HC_NUM.test(num)) { cache.put(ck, "-", 21600); return ""; }
+  const ap = titanAll_("/jpm/v2/tenant/{tenant}/appointments", { jobId: id, pageSize: 50 }, k, 1);
+  const days = (ap.error ? [] : ap.list).map(function (a) { return a ? findDay_(a.start, tz) : ""; }).filter(Boolean).sort(), day = days[0] || findDay_(jr.data.completedOn || jr.data.createdOn, tz);
+  if (!day) return "";
+  const hit = look(num, day, day) || (err ? "" : look(num, tmAddDays_(day, -14), tmAddDays_(day, 14)));
+  if (hit || !err) cache.put(ck, hit || "-", hit ? 21600 : 1800);
+  return hit;
 }
 function calStJob_(id, tz, fresh, asEst, estIds) {
   const k = titanKeys_();
