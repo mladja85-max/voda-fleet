@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 400;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 401;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -359,6 +359,7 @@ function doPost(e) {
         return json_(setShop_(req));
       case "fleetMap":     // Warehouse › Map: every truck's spot now and today's visits (who, where, when): admins and whoever has Trucks
         if (!canSee_(user, "trucks") && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });   // (Calendar › Late too)
+        warmUsed_("map");
         return json_(fleetMap_(req));
       case "fleetEta":     // Warehouse › Map: how far each truck is from its next stop, driving (Google's directions)
         if (!canSee_(user, "trucks") && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });   // (Calendar › Late too)
@@ -633,6 +634,7 @@ function doPost(e) {
         return json_(estPdf_(req));
       case "titanCal":    // the ServiceTitan tab › Calendar (Admins): a week's visits from both CRMs, in their technicians' colours
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
+        warmUsed_("cal");
         return json_(titanCal_(req));
       case "titanProd":   // the ServiceTitan tab › Production (Admins, a test): each technician's days, jobs and revenue
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
@@ -695,6 +697,7 @@ function doPost(e) {
         return json_(withLock_(function () { return srvMapPut_(req); }));
       case "cashRead":
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
+        warmUsed_("cash", req);
         return json_(cashRead_(req));
       case "invSentMark":   // Invoices not sent: one sent another way marked sent (or undone)
         if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
@@ -713,6 +716,7 @@ function doPost(e) {
         return json_(teamHcp_(req));
       case "pickRead":    // Operations: Restoration jobs with equipment to pick up (no pickup visit)
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
+        warmUsed_("pick");
         return json_(pickRead_(req));
       case "pickClear":   // ... a job set as No pickup needed (or back on the list)
         if (!canSee_(user, "revenue")) return json_({ ok: false, error: "not_allowed" });
@@ -4028,13 +4032,13 @@ function fleetMap_(req) {
   // truck, the places (slow: kept, worked out again every FMAP_BASE_MS). { quick } takes the kept part however old and
   // says { stale }: the app shows it at once, then asks for the whole. { fresh }: everything again
   const old = function (o) { return !past && !(Date.now() - Date.parse(o.baseAt || "") < FMAP_BASE_MS); };
-  if (!req.fresh) { const hit = cache.get(ck); if (hit) { try { const o = JSON.parse(hit);
+  if (!req.fresh && !req.warm) { const hit = cache.get(ck); if (hit) { try { const o = JSON.parse(hit);
     if (req.quick || !old(o)) { if (!past) o.stale = old(o); return fleetPeople_(o, fleetSwaps_(day)); } } catch (e) { /* read again */ } } }
   const tp = {}; let tt = Date.now();   // how long each part took (ms)
   const lap = function (n) { tp[n] = Date.now() - tt; tt = Date.now(); };
   const bk = "fbase1_" + day;
   let base = null, bad = false;
-  if (!past && !req.fresh) { try { base = JSON.parse(cache.get(bk) || "null"); } catch (e) { base = null; } if (base && old(base) && !req.quick) base = null; }
+  if (!past && !req.fresh) { try { base = JSON.parse(cache.get(bk) || "null"); } catch (e) { base = null; } if (base && ((old(base) && !req.quick) || (req.warm && Date.now() - Date.parse(base.baseAt || "") > WARM_AGE_MS))) base = null; if (req.warm && base) return { ok: true, kept: true }; }
   const devs = ghDevices_(), live = [], stops = {}, seen = {};
   let liveErr = "";
   lap("trucks");
@@ -7780,6 +7784,60 @@ function finderHcProject_(cur, tz) {
    and its non-job events only (so nothing twice). Each in its first technician's colour, as ServiceTitan's Schedule Board
    does: the colour set in ServiceTitan (Settings › People › Technicians) when its API gives it, else the same person's
    colour in Housecall Pro, else none (the app gives them one of its own, the same each time). Read only. ---------- */
+/* ---- Copies kept ready: the Calendar's week, the Map's schedule, Money in and Equipment to pick up take ServiceTitan (or
+   the Sheet) 5 to 10 seconds. The last answer of each is kept 6 hours (lastPut_), and a screen that has nothing yet gets
+   it at once ({ quick }), then asks for the one as it is now. While someone has been using one of them (the last half
+   hour, 7 AM to 7 PM), readyTick reads it again every 5 minutes, so the copy is recent. Google allows timers only so
+   much time a day, for all of them together: readyTick stops for the day at WARM_DAY_MS, and rests 10 minutes when a
+   read took over 30 seconds (ServiceTitan slow). ---- */
+const WARM_USED_S = 1800, WARM_AGE_MS = 210e3, WARM_RUN_MS = 100e3, WARM_DAY_MS = 25 * 60e3, WARM_SLOW_MS = 30e3, WARM_FROM = 7, WARM_TO = 19, WARM_DAY = "WARM_DAY";
+function lastPut_(key, out) { pickCachePut_(CacheService.getScriptCache(), { t: Date.now(), d: out }, "last1_" + key, 21600); }
+/** The last answer kept: { age (ms), d } or null. */
+function lastGet_(key) { const x = pickCacheGet_(CacheService.getScriptCache(), "last1_" + key); return x && x.d && x.t ? { age: Math.max(0, Date.now() - x.t), d: x.d } : null; }
+/** Someone looked at it (Money in: at which days, the last two): readyTick keeps it ready. Never in the answer's way. */
+function warmUsed_(what, req) {
+  try {
+    const C = CacheService.getScriptCache();
+    let v = "1";
+    if (what === "cash") {
+      const one = [req.from, req.to, req.jf, req.jt].map(function (x) { return String(x || "").slice(0, 10); });
+      let l = []; try { l = JSON.parse(C.get("warm_cash") || "[]") || []; } catch (e) { l = []; }
+      v = JSON.stringify([one].concat(l.filter(function (x) { return x.join() !== one.join(); })).slice(0, 2));
+    }
+    C.put("warm_" + what, v, WARM_USED_S);
+    if (C.get("warm_on")) return;
+    if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === "readyTick"; })) ScriptApp.newTrigger("readyTick").timeBased().everyMinutes(5).create();
+    C.put("warm_on", "1", 21600);
+  } catch (e) { /* only a speed-up */ }
+}
+function readyTick() {
+  const tz = Session.getScriptTimeZone(), now = tmNow_(), today = Utilities.formatDate(now, tz, "yyyy-MM-dd"), hh = Number(Utilities.formatDate(now, tz, "HH"));
+  if (hh < WARM_FROM || hh >= WARM_TO) return "hours";
+  const C = CacheService.getScriptCache(), P = PropertiesService.getScriptProperties();
+  if (C.get("warm_run") || C.get("warm_slow")) return "busy";
+  let used = 0;
+  try { const d = String(P.getProperty(WARM_DAY) || "").split("|"); if (d[0] === today) used = Number(d[1]) || 0; } catch (e) { used = 0; }
+  if (used >= WARM_DAY_MS) return "limit";
+  const want = C.getAll(["warm_cal", "warm_map", "warm_cash", "warm_pick"]) || {}, t0 = Date.now(), did = [];
+  if (!Object.keys(want).length) return "nobody";
+  C.put("warm_run", "1", 300);
+  const old = function (key) { const x = lastGet_(key); return !x || x.age > WARM_AGE_MS; };
+  const step = function (name, fn) {
+    if (Date.now() - t0 > WARM_RUN_MS || C.get("warm_slow")) return;
+    const t = Date.now();
+    try { if (fn() !== false) did.push(name); } catch (e) { /* the next time */ }
+    if (Date.now() - t > WARM_SLOW_MS) C.put("warm_slow", "1", 600);
+  };
+  try {
+    if (want.warm_cal) step("cal", function () { const wd = new Date(today + "T12:00:00Z").getUTCDay(), from = tmAddDays_(today, -wd), to = tmAddDays_(from, 6); if (!old("cal_" + from + "_" + to)) return false; titanCal_({ from: from, to: to }); });
+    if (want.warm_map) step("map", function () { fleetMap_({ warm: true }); });
+    if (want.warm_pick) step("pick", function () { if (!old("pick")) return false; pickRead_({ force: true }); });
+    if (want.warm_cash) JSON.parse(want.warm_cash).forEach(function (x) { step("cash", function () { cashRead_({ from: x[0], to: x[1], jf: x[2], jt: x[3] }); }); });
+  } finally {
+    try { P.setProperty(WARM_DAY, today + "|" + (used + Date.now() - t0)); C.remove("warm_run"); } catch (e) { /* ends by itself */ }
+  }
+  return did.join();
+}
 const CAL_MAX_DAYS = 42, CAL_KEEP_S = 45;   // (the app reads again every 2 minutes: a week kept 45 seconds for everyone looking at it)
 const CAL_ST_FROM = "2026-12-01";   // the days from it: ServiceTitan only; before it: Housecall Pro only
 const calHex_ = function (v) { const t = String(v || "").trim(); return /^#?[0-9a-f]{6}$/i.test(t) ? (t[0] === "#" ? t : "#" + t).toLowerCase() : ""; };
@@ -7828,7 +7886,8 @@ function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
   const C = CacheService.getScriptCache(), ck = "cal8_" + from + "_" + to;
-  if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) { delete c.tp; return c; } }   // (a month is often over 100 KB: zipped, in parts)
+  if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) { delete c.tp; c.age = Math.max(0, Date.now() - Date.parse(c.at)); return c; } }   // (a month is often over 100 KB: zipped, in parts)
+  if (req.quick && !req.fresh) { const q = calLast_(from, to, tz); if (q) return q; }   // (nothing on the screen yet: the last copy, at once)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
   const name = function (x) { return String(x || "").replace(/\s+/g, " ").trim(); };
   // ---- ServiceTitan
@@ -7982,7 +8041,20 @@ function titanCal_(req) {
   out.ev.sort(function (a, b) { return a[4] < b[4] ? -1 : a[4] > b[4] ? 1 : 0; });
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
   pickCachePut_(C, out, ck, CAL_KEEP_S);
+  if (!out.warn.st && !out.warn.techs) lastPut_("cal_" + from + "_" + to, out);   // (not one with ServiceTitan's part missing)
   return out;
+}
+/** The Calendar's last copy of from..to (a day: out of its week's), with how old it is (age, ms); null if none. */
+function calLast_(from, to, tz) {
+  let x = lastGet_("cal_" + from + "_" + to);
+  if (!x && from === to) {
+    const sun = tmAddDays_(from, -new Date(from + "T12:00:00Z").getUTCDay());
+    x = lastGet_("cal_" + sun + "_" + tmAddDays_(sun, 6));
+    if (x) { x.d.from = from; x.d.to = to; x.d.ev = (x.d.ev || []).filter(function (e) { const t = new Date(e[4]); return !isNaN(t) && Utilities.formatDate(t, tz, "yyyy-MM-dd") === from; }); }
+  }
+  if (!x || !x.d.ok) return null;
+  delete x.d.tp; x.d.age = x.age;
+  return x.d;
 }
 /** The Calendar: estimates made at an address with no job (ServiceTitan's "location opportunity": no visit, no time),
  *  on the day they were made. The ones at one address that day are one (its options): the highest amount. Shown while
@@ -11615,7 +11687,10 @@ function cashRead_(req) {
   const C = CacheService.getScriptCache(), ck = "cashr4_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5,
     [stamp, hcpAmAt_(), from, to, String(req.jf || ""), String(req.jt || "")].join("|"))).slice(0, 22);
   // (a year's answer is often over the cache's 100 KB a key: zipped, in parts)
-  const out = pickCacheGet_(C, ck) || (function () { const o = cashReadNow_(req, from, to); pickCachePut_(C, o, ck, 1800); return o; })();
+  const lk = "cash_" + [from, to, String(req.jf || ""), String(req.jt || "")].join("_");
+  let out = pickCacheGet_(C, ck);
+  if (!out && req.quick) { const q = lastGet_(lk); if (q) { q.d.stale = true; q.d.age = q.age; return q.d; } }   // (nothing on the screen yet: the last copy at once; asked again as it is now)
+  if (!out) { out = cashReadNow_(req, from, to); pickCachePut_(C, out, ck, 1800); if (out && out.ok) lastPut_(lk, Object.assign({}, out, { stamp: stamp })); }
   // when each was read, and whether ServiceTitan's are due a read: as they are now (a kept answer can be 30 minutes old)
   const P = PropertiesService.getScriptProperties(), stAt = Number(P.getProperty(CASH_ST_AT)) || 0, hAt = Number(P.getProperty(CASH_HCP_AT)) || 0;
   if (hAt && (!out.at || Date.parse(out.at) < hAt)) out.at = new Date(hAt).toISOString();
@@ -12566,6 +12641,7 @@ function pickRead_(req) {
   let cache = null;
   try { cache = CacheService.getScriptCache(); } catch (e) { cache = null; }
   if (!req.force && cache) { const c = pickCacheGet_(cache); if (c) return Object.assign(c, { cached: true }); }
+  if (req.quick && !req.force) { const q = lastGet_("pick"); if (q) return Object.assign(q.d, { stale: true }); }   // (nothing on the screen yet)
   const deadline = Date.now() + PICK_BUDGET_MS, tz = Session.getScriptTimeZone(), today = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd");
   // ServiceTitan's (from the switch on), merged with Housecall Pro's below; without Housecall Pro: ServiceTitan's alone
   const sk = titanKeys_();
@@ -12635,7 +12711,7 @@ function pickRead_(req) {
   if (H.fillError) out.fillError = H.fillError;
   if (st && st.error) out.stErr = { error: st.error, status: st.status || 0, why: st.why || "", area: st.area || "jobs" };
   else if (st) out.st = true;
-  if (out.done && cache) pickCachePut_(cache, out);
+  if (out.done && cache) { pickCachePut_(cache, out, null, 480); if (!out.stErr) lastPut_("pick", out); }
   return out;
 }
 
@@ -12803,7 +12879,7 @@ function pickClear_(req) {
   const s = pickTab_(PICK_CLR_SHEET, PICK_CLR_COLS, true), have = pickCleared_(s), at = new Date().toISOString(), note = supText_(req.note, 160);
   if (req.on) appendRows_(s, PICK_CLR_COLS.length, list.filter(function (k) { return !have[k]; }).map(function (k) { return [k, req.by || "", at, note]; }));
   else list.map(function (k) { return have[k] ? have[k].row : 0; }).filter(Boolean).sort(function (a, b) { return b - a; }).forEach(function (r) { s.deleteRow(r); });
-  try { CacheService.getScriptCache().remove(PICK_CACHE + ":n"); } catch (e) { /* read again anyway */ }
+  try { CacheService.getScriptCache().remove(PICK_CACHE + ":n"); CacheService.getScriptCache().remove("last1_pick:n"); } catch (e) { /* read again anyway */ }
   return { ok: true, cleared: Object.keys(pickCleared_(s)) };
 }
 /* ---- Invoices not sent from ServiceTitan: its jobs finished (Completed) from the switch on whose invoice still owes
