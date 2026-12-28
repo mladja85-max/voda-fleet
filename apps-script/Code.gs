@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 399;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 400;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9312,12 +9312,9 @@ function calAddr_(street, unit, city, state, zip) {
   const t = function (x) { return String(x == null ? "" : x).replace(/\s+/g, " ").trim(); };
   return [t(street), t(unit), [t(city), [t(state), t(zip)].filter(Boolean).join(" ")].filter(Boolean).join(" ")].filter(Boolean).join(", ").slice(0, 200);
 }
-/** A job with nothing billed (total $0) that has an estimate built inside it: the estimate's amount on the calendar and
- *  its hover card (ev[14]), and ev[21] = "e" (shown as an estimate). Its estimates are its options: a sold one's amount,
- *  else the biggest still open; dismissed ones aren't counted. Each such job's estimates asked for together. */
-function calStEstAmts_(out, jobs, k, fresh) {
-  const ids = Object.keys(jobs).filter(function (id) { return !(Math.round((Number(jobs[id].total) || 0) * 100)); }).slice(0, CAL_EST_MAX);
-  if (!ids.length) return;
+/** The estimates built inside these ServiceTitan jobs: { job id: [{ id, jobId, active, subtotal, total, name, status,
+ *  soldOn }] }; a job whose estimates couldn't be read isn't in it. */
+function stJobEsts_(ids, k, fresh) {
   // each job's estimates kept 10 minutes (only what's needed of them); the ones not kept read side by side
   const C = CacheService.getScriptCache(), ck = function (id) { return "calest_" + k.tenant + "_" + id; }, lists = {};
   let kept0 = {};
@@ -9334,6 +9331,15 @@ function calStEstAmts_(out, jobs, k, fresh) {
     try { const t = JSON.stringify(lists[id]); if (t.length < 90000) put[ck(id)] = t; } catch (e) { /* too big */ }
   });
   try { if (Object.keys(put).length) C.putAll(put, 600); } catch (e) { /* read next time */ }
+  return lists;
+}
+/** A job with nothing billed (total $0) that has an estimate built inside it: the estimate's amount on the calendar and
+ *  its hover card (ev[14]), and ev[21] = "e" (shown as an estimate). Its estimates are its options: a sold one's amount,
+ *  else the biggest still open; dismissed ones aren't counted. Each such job's estimates asked for together. */
+function calStEstAmts_(out, jobs, k, fresh) {
+  const ids = Object.keys(jobs).filter(function (id) { return !(Math.round((Number(jobs[id].total) || 0) * 100)); }).slice(0, CAL_EST_MAX);
+  if (!ids.length) return;
+  const lists = stJobEsts_(ids, k, fresh);
   const amt = {}, sent = {}, nm = {};
   let who = {}, kept = {};
   try { who = estWhoMap_(); } catch (e) { who = {}; }
@@ -12435,6 +12441,7 @@ function pickFill_(today, read, deadline) {
    out; an estimate visit with nothing on its invoice isn't a job (as on Operations). Each as Housecall Pro's: { job (the
    key: "p<project id>", or the job #), num (shown: "Project 1501"), id "st-<job>" (its latest job), client, proj (the
    project's name or the job type), from, last, ws, n (visits), addr, st: "none" | "sched", pick }; and those picked up. ---- */
+const PICK_EST_MAX = 400;   // jobs with nothing billed whose estimates are looked at a read
 const PICK_ST_SHEET = "Pickups ST", PICK_ST_COLS = ["Key", "Pickup job #", "Item", "Picked up"];
 /** A ServiceTitan line item's pickup name: whichever of its names says pick up (its name, its code, its description), "" if none. */
 const pickStName_ = it => (it ? [it.displayName, it.skuName, it.name, it.sku && it.sku.displayName, it.sku && it.sku.name, it.description] : [])
@@ -12492,12 +12499,23 @@ function pickSt_(k, cut, today) {
   if (tab && tab.getLastRow() > 1) tab.getRange(2, 1, tab.getLastRow() - 1, 3).getValues().forEach(function (r) { if (r[0] && pickItem_(r[2])) kept[String(r[0])] = true; });   // (a pickup truck kept before: not one)
   const items = [], picked = [], newly = [], info = {};
   let count = 0;
+  // an estimate visit whatever its job type ("Water Damage"): nothing billed, no pickup item, and an estimate built inside it
+  // that isn't sold. No equipment is out for it. Sold or billed: a job, back on the list. Its estimates not read: it stays
+  const billed = function (x) { return Math.round((Number(x && x.total) || 0) * 100) !== 0; };
+  const ask = all.filter(function (j) { const x = invBy[String(j.invoiceId || "")]; return !hcpOf(numOf(j)) && !billed(x) && !(x && Array.isArray(x.items) ? x.items : []).some(pickStName_); })
+    .map(function (j) { return String(j.id); }).filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(-PICK_EST_MAX);
+  let ests = {};
+  try { ests = ask.length ? stJobEsts_(ask, k, false) : {}; } catch (e) { ests = {}; }
+  const onlyEst = function (j) {
+    const l = (ests[String(j.id)] || []).filter(function (e) { return e && e.active !== false && (e.jobId == null || String(e.jobId) === String(j.id)); });
+    return l.length > 0 && !l.some(function (e) { return titanEstSt_(e) === "s"; });
+  };
   resto.forEach(function (g) {
     // its jobs: an estimate visit with nothing on its invoice isn't one; a job of another department only if it has the pickup
     const jobs = g.jobs.map(function (j) {
       const x = invBy[String(j.invoiceId || "")], jt = names.jt[String(j.jobTypeId || "")] || "";
       const lines = x && Array.isArray(x.items) ? x.items : [];
-      return { j: j, jt: jt, est: !hcpOf(numOf(j)) && /estimate/i.test(jt) && !((Number(x && x.total) || 0) > 0), r: isR(g, j), item: lines.map(pickStName_).filter(String)[0] || "", vs: byJob[String(j.id)] || [] };
+      return { j: j, jt: jt, est: !hcpOf(numOf(j)) && ((/estimate/i.test(jt) && !((Number(x && x.total) || 0) > 0)) || onlyEst(j)), r: isR(g, j), item: lines.map(pickStName_).filter(String)[0] || "", vs: byJob[String(j.id)] || [] };
     }).filter(function (o) { return !o.est && (o.r || o.item); });
     if (!jobs.length) return;
     let vs = [];
