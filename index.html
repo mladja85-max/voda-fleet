@@ -3580,7 +3580,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-pop .leaflet-popup-content { margin: 12px 14px; } .fmc { font-size: 12.5px; line-height: 1.35; }
 .fmc-h { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; } .fmc-h b { font-size: 13.5px; }
 .fmc-st { color: #fff; border-radius: 4px; padding: 1px 7px; font-size: 11.5px; font-weight: 700; white-space: nowrap; flex: none; }
-.fmc-what { font-weight: 600; margin-top: 4px; } .fmc-sub { color: #475569; } .fmc-after { color: #b91c1c; font-weight: 600; }
+.fmc-trk { color: #b45309; font-size: .92em; } .fmc-what { font-weight: 600; margin-top: 4px; } .fmc-sub { color: #475569; } .fmc-after { color: #b91c1c; font-weight: 600; }
 .fmc-g { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e5e7eb; }
 .fmc-g small { display: block; font-size: 10.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: #000; margin-bottom: 1px; }
 .fmap-lbl { background: rgba(255,255,255,.92); border: 1px solid #cbd5e1; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.15); padding: 1px 6px; font: 600 11px/16px Roboto, Arial, sans-serif; color: #1e293b; }
@@ -19017,12 +19017,21 @@ function fmapGroups(list) {
 const fmapGroupSig = list => fmapGroups(list).sig;
 /** Names by the pins: shown zoomed in (12+), hidden further out where they'd pile up. */
 function fmapLabels() { const map = fmap.map; if (!map || !map.getContainer || !map.getZoom) return; try { map.getContainer().classList.toggle("fmap-zfar", map.getZoom() < FMAP_LABEL_Z); } catch (e) { /* ok */ } }
+/** "truck 10:11 AM" under a tapped time that's 15+ minutes off it (not for houses on one street: it's the street's). */
+function fmapTrkOff(v, plain) {
+  const h = v.trk, tp = v.a.tp, hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); if (!h || !tp || v.shared || Math.abs(h[0] - tp.a) < 15 * 60e3) return "";
+  return plain ? ` (truck ${hm(h[0])})` : `<br><span class="fmc-trk">truck got here ${fmapEsc(hm(h[0]))}</span>`;
+}
 /** The popup's "Arrived … · Left …" for its job (today: still there while the stop goes on; no stops read: on site,
  *  parked since → arrived then). */
 function fmapArrLeft(x, d) {
   if (!x.ap || d && d.past) return "";
   const hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const v = (x.visits || []).find(r => r.a === x.ap);
+  // his taps in ServiceTitan first; the truck's time under them when it's 15+ minutes off
+  const tp = v && v.a.tp;
+  if (tp && tp.a) return `<br><b>Arrived</b> ${fmapEsc(hm(tp.a))} · ${tp.z ? `<b>Done</b> ${fmapEsc(hm(tp.z))}${x.k === "on" ? ", truck still here" : ""}` : x.k === "on" ? "<b>still there</b>" : "not done yet"}${fmapTrkOff(v)}`;
+  if (tp && tp.o && !(v && v.hit)) return `<br>${x.k === "on" ? "" : "Not there yet · "}on the way since ${fmapEsc(hm(tp.o))}`;
   if (v && v.street && x.onFrom) return `<br><b>On this street</b> since ${fmapEsc(hm(x.onFrom))} · <b>still there</b>`;   // (another house of his there first)
   if (v && v.done && v.hit) return `<br><b>Arrived</b> ${fmapEsc(hm(v.hit[0]))} · done, truck still here`;
   if (v && v.hit) { const still = x.k === "on" || v.hit[1] > Date.now();
@@ -19041,7 +19050,7 @@ function fmapDayVisits(x, d) {
   const shop = d && d.shop, st = ((d && d.stops) || {})[x.t.id] || [];
   const isShop = sp => !!shop && fmapM(sp[2], sp[3], shop.lat, shop.lng) <= (shop.radius || 150) + 50;
   const day0 = new Date(); day0.setHours(0, 0, 0, 0);
-  const at = r => (r.hit ? r.hit[0] : day0.getTime() + (fmapMin(r.a.time) || 0) * 60e3);
+  const at = r => (r.a.tp && r.a.tp.a ? r.a.tp.a : r.hit ? r.hit[0] : day0.getTime() + (fmapMin(r.a.time) || 0) * 60e3);
   vs.sort((p, q) => at(p) - at(q));
   const arrs = vs.filter(r => r.hit).map(r => r.hit[0]), lefts = vs.filter(r => r.hit && r.hit[1] <= now && !(r.a === x.ap && x.k === "on")).map(r => r.hit[1]);
   const shopStops = st.filter(isShop);
@@ -19050,7 +19059,7 @@ function fmapDayVisits(x, d) {
   const back = lastLeft ? shopStops.find(sp => sp[0] >= lastLeft) : null;
   // each visit's name opens its job in ServiceTitan
   const nm = r => (r.a.job ? `<a href="${fmapEsc(titanJobUrl(r.a.job))}" target="_blank" rel="noopener noreferrer" title="Job #${fmapEsc(r.a.n || r.a.job)} in ServiceTitan">${fmapEsc(r.a.client || "a job")} ↗</a>` : fmapEsc(r.a.client || "a job"));
-  const row = r => `<li>${nm(r)} · ${r.street ? "there now" : r.done && r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, done` : r.a === x.next && x.k === "on" && fmapTwins(r.a, x.ap) ? `next, same street (job ${fmapEsc(fmapT(r.a.time))})` : r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : r.a === x.ap && x.k === "on" ? "there now" : `${r.a === x.ap || fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
+  const row = r => `<li>${nm(r)} · ${r.a.tp && r.a.tp.a ? `arrived ${fmapEsc(hm(r.a.tp.a))}${fmapEsc(fmapTrkOff(r, true))}, ${r.a.tp.z ? `done ${fmapEsc(hm(r.a.tp.z))}` : r.a === x.ap && x.k === "on" ? "still there" : "not done yet"}` : r.a.tp && r.a.tp.o && !r.hit ? `on the way since ${fmapEsc(hm(r.a.tp.o))} (job ${fmapEsc(fmapT(r.a.time))})` : r.street ? "there now" : r.done && r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, done` : r.a === x.next && x.k === "on" && fmapTwins(r.a, x.ap) ? `next, same street (job ${fmapEsc(fmapT(r.a.time))})` : r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : r.a === x.ap && x.k === "on" ? "there now" : `${r.a === x.ap || fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
   return `<div class="fmap-pv"><b>His visits today</b>`
     + (leftShop ? `<div class="fmap-pvx">Left the shop · ${fmapEsc(hm(leftShop[1]))}</div>` : "")
     + `<ol class="fmap-pvl">${vs.slice(0, 10).map(row).join("")}</ol>`
@@ -19078,10 +19087,19 @@ const FMAP_KP = { late: ["Missed a visit", "#E24B4A"], on: ["Visited all", "#1D9
 const fmapK = k => ((fmap.data && fmap.data.past ? FMAP_KP : FMAP_K)[k] || FMAP_K[k] || ["", "#64748b"]);
 /** How far a visit is, by ServiceTitan's taps: 2 done, 1 working, 0 not started (the Map's schedule or the Calendar's, whichever is further on). */
 function fmapApSt(a) {
+  if (a.tp && (a.tp.z || a.tp.a)) return a.tp.z ? 2 : 1;   // (his own taps)
   const of = s => (/done|complet/i.test(s) ? 2 : /work|progress/i.test(s) ? 1 : 0);
   let n = of(String(a.st || ""));
   if (n < 2) for (const d of Object.values(titanCal.data || {})) { const ev = d && (d.ev || []).find(e => e[0] === "st" && e[10] !== "n" && `st-${e[2]}a${e[1]}` === a.id); if (ev) n = Math.max(n, ev[9] === "c" ? 2 : ev[9] === "w" ? 1 : 0); }
   return n;
+}
+/** The taps of who's in the truck on a visit: { o (on my way), a (arrived), z (done, all of them) }, or null: none. */
+function fmapTaps(d, a, crew, mine) {
+  const T = (d && d.taps) || {}, job = String(a.id).replace(/a[^a]*$/, "a"), one = mine.filter(b => String(b.id).startsWith(job)).length === 1;
+  const l = (T[a.id] || (one && T[job]) || []).filter(x => crew.some(p => fmapHit(x[0], p)));
+  if (!l.length) return null;
+  const min = i => Math.min(...l.map(x => x[i]).filter(Boolean)), fin = v => (isFinite(v) ? v : 0), in1 = l.filter(x => x[2] || x[3]);
+  return { o: fin(min(1)), a: fin(min(2)), z: in1.length && in1.every(x => x[3]) ? Math.max(...in1.map(x => x[3])) : 0 };
 }
 /** Two of his visits at different houses so close that the truck's GPS can't tell them apart (the same street). */
 const fmapTwins = (a, b) => a !== b && a.lat != null && b.lat != null && fmapM(a.lat, a.lng, b.lat, b.lng) <= FMAP_NEAR_M * 2 && fmapStreet(a.addr) !== fmapStreet(b.addr);
@@ -19102,7 +19120,11 @@ function fmapWhich(list, nowMin) {
 function fmapStreetFix(out) {
   const now = Date.now(), vs = out.visits || [], cur = out.k === "on" ? vs.find(v => v.a === out.ap) : null, hm = ms => new Date(ms).getHours() * 60 + new Date(ms).getMinutes();
   if (cur && fmapApSt(cur.a) === 2 && vs.some(q => fmapTwins(q.a, cur.a))) cur.done = true;
+  for (const v of vs) if (v.a.tp && v.a.tp.a && vs.some(q => fmapTwins(q.a, v.a))) {   // (tapped there: his taps say when)
+    v.tapd = true; v.street = false; v.shared = vs.some(q => fmapTwins(q.a, v.a) && fmapMin(q.a.time) < fmapMin(v.a.time)); v.hit = [v.a.tp.a, v.a.tp.z || now + 864e5]; v.ivs = [[v.a.tp.a, v.a.tp.z || now]];
+  }
   for (const v of vs) {
+    if (v.tapd) continue;
     const tw = vs.filter(q => fmapTwins(v.a, q.a) && (q.hit || q === cur) && (v.hit || v === cur));
     if (!tw.length) continue;
     const s = fmapApSt(v.a), later = tw.some(q => fmapMin(q.a.time) < fmapMin(v.a.time));
@@ -19122,7 +19144,7 @@ function fmapState(t, d, nowMin) {
   // how long he's been on the job: his truck's stops there today and now, added up. Moved a little or gone under 10
   // minutes: still there (it was counted from the last time it parked: 1 min, there over an hour)
   if (here && out.pos) {
-    const n = Date.now(), ps = /park|idl/i.test(out.pos.drive || "") ? Date.parse(out.pos.since || "") : NaN, iv = (here.ivs || []).concat(isFinite(ps) && ps <= n ? [[ps, n]] : []).map(v => [v[0], Math.min(v[1], n)]).filter(v => v[1] > v[0]).sort((p, q) => p[0] - q[0]);
+    const n = Date.now(), ps = !here.tapd && /park|idl/i.test(out.pos.drive || "") ? Date.parse(out.pos.since || "") : NaN, iv = (here.ivs || []).concat(isFinite(ps) && ps <= n ? [[ps, n]] : []).map(v => [v[0], Math.min(v[1], n)]).filter(v => v[1] > v[0]).sort((p, q) => p[0] - q[0]);
     let sum = 0, cur = null;
     for (const [a, z] of iv) { if (!cur || a > cur[1] + STAY_GAP) { if (cur) sum += cur[1] - cur[0]; cur = [a, z]; } else cur[1] = Math.max(cur[1], z); }
     if (cur) { out.onMs = sum + ((n - cur[1] < STAY_GAP ? n : cur[1]) - cur[0]); out.onFrom = iv[0][0]; out.sub = `${out.sub.replace(/ · there · .*$/, "")} · ${here.street ? "on this street" : "there"} · ${fmapAgo(new Date(n - out.onMs).toISOString())}`; }
@@ -19142,11 +19164,13 @@ function fmapState0(t, d, nowMin) {
   const win = a => { const s0 = fmapMin(a.time), e0 = fmapMin(a.end); return [s0, isFinite(e0) && e0 > s0 ? e0 : s0 + 120]; };
   const mine = ((d && d.appts) || []).filter(a => (a.who || []).some(w => crew.some(p => fmapHit(w, p)))).sort((a, b) => fmapMin(a.time) - fmapMin(b.time));
   const out = { pos, person, mine };
+  mine.forEach(a => { a.tp = fmapTaps(d, a, crew, mine); });
   // today's stops (the server's, a few minutes old): each visit's arrived (the first stop there) and left (the last
   // one's end; still going: still there) — a stop within 200 m of the job, or at its street address
   const tst = ((d && d.stops) || {})[t.id] || [];
   out.visits = mine.map(a => { const at = tst.filter(x => (a.lat != null && fmapM(x[2], x[3], a.lat, a.lng) <= FMAP_NEAR_M) || (x[4] && fmapStreet(x[4]) && fmapStreet(x[4]) === fmapStreet(a.addr)));
     return { a, hit: at.length ? [at[0][0], at[at.length - 1][1]] : null, ivs: at.map(x => [x[0], x[1]]) }; });
+  out.visits.forEach(v => { v.trk = v.hit; if (!v.hit && v.a.tp && v.a.tp.a && v.a.tp.z) v.hit = [v.a.tp.a, v.a.tp.z]; });   // (no GPS of it, tapped: been there)
   fmapStreetFix(out);
   const when = a => (a ? `${fmapT(a.time)}${a.end ? `–${fmapT(a.end)}` : ""}` : "");
   if (!pos) return Object.assign(out, { k: "off", head: "No GPS spot", sub: "" });
@@ -37491,7 +37515,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 781;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 782;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 395;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 396;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -3975,6 +3975,39 @@ function stopNameHit_(emp, who) {
  * lat, lng, drive ("Driving" / "Idling" / "Parked"), since, last report, 1 online / 0 not]; stops: { truck: [[from ms,
  * to ms, lat, lng, address]] }; usual: { truck id: the person who drives it (as Truck stops has it) }; swap: that day's
  * swaps (who was in which truck); person / crew: usual with the swaps put in; appts: the day's visits not canceled. ---------- */
+/** Today's taps in ServiceTitan's app: { visit's id ("st-<job>a<appointment>", or "st-<job>a" when it doesn't say which):
+ *  [[technician, on my way, arrived, done]] } (ms, 0: not tapped). Read again after a minute (quick: the kept ones, however
+ *  old); not read: the last kept, else none. */
+const FLEET_TAPS_MS = 60e3;
+function fleetTaps_(day, tz, quick, fresh) {
+  const cache = CacheService.getScriptCache(), ck = "ftaps1_" + day;
+  let kept = null;
+  try { kept = JSON.parse(cache.get(ck) || "null"); } catch (e) { kept = null; }
+  if (quick || (kept && !fresh && Date.now() - kept.at < FLEET_TAPS_MS)) return (kept && kept.t) || {};
+  try {
+    const k = titanKeys_();
+    if (k.missing.length || day < stFrom_()) return {};
+    const ts = titanAll_("/payroll/v2/tenant/{tenant}/jobs/timesheets", { startedOn: titanUtc_(day), endedOn: titanUtc_(tmAddDays_(day, 1)), pageSize: 500 }, k, 5);
+    if (ts.error) return (kept && kept.t) || {};
+    const people = titanPeople_(k, false) || {}, t = {}, ms = function (v) { return Date.parse(v || "") || 0; };
+    ts.list.forEach(function (x) {
+      const n = x && x.active !== false ? people[String(x.technicianId || "")] : "";
+      if (!n || !x.jobId || (x.canceledOn && !x.doneOn)) return;
+      const first = x.dispatchedOn || x.arrivedOn || x.doneOn;
+      if (!first || Utilities.formatDate(new Date(first), tz, "yyyy-MM-dd") !== day) return;
+      const id = "st-" + x.jobId + "a" + (x.appointmentId || ""), l = t[id] || (t[id] = []);
+      let c = l.filter(function (y) { return y[0] === n; })[0];
+      if (!c) { c = [n, 0, 0, 0]; l.push(c); }
+      const o = ms(x.dispatchedOn), a = ms(x.arrivedOn), z = ms(x.doneOn);
+      if (o && (!c[1] || o < c[1])) c[1] = o;
+      if (a && (!c[2] || a < c[2])) c[2] = a;
+      c[3] = a && !z ? -1 : c[3] < 0 ? c[3] : Math.max(c[3], z);   // (back on it: not done)
+    });
+    Object.keys(t).forEach(function (id) { t[id].forEach(function (c) { if (c[3] < 0) c[3] = 0; }); });
+    try { cache.put(ck, JSON.stringify({ at: Date.now(), t: t }), 21600); } catch (e) { /* only a speed-up */ }
+    return t;
+  } catch (e) { return (kept && kept.t) || {}; }
+}
 const FMAP_BASE_MS = 5 * 60e3, FMAP_KEEP_S = 45, FMAP_GEO = 40, FMAP_DAYS = 62, FMAP_OFF_M = 300;
 /** Meters between two spots. */
 function fmapM_(a, b, c, d) { const r = function (x) { return x * Math.PI / 180; }, dl = r(c - a), dn = r(d - b);
@@ -4010,7 +4043,7 @@ function fleetMap_(req) {
     } catch (e) { liveErr = String(e && e.message || e).slice(0, 160); }
     lap("gps");
     if (base) {
-      const o0 = { ok: true, day: day, today: today, past: false, at: new Date().toISOString(), live: live, stops: base.stops, liveErr: liveErr, usual: base.usual, appts: base.appts, shop: base.shop, places: base.places, note: base.note, baseAt: base.baseAt };
+      const o0 = { ok: true, day: day, today: today, past: false, at: new Date().toISOString(), live: live, stops: base.stops, liveErr: liveErr, usual: base.usual, appts: base.appts, shop: base.shop, places: base.places, note: base.note, baseAt: base.baseAt, taps: fleetTaps_(day, tz, !!req.quick, !!req.fresh) };
       try { const t = JSON.stringify(o0); if (t.length < 95000) cache.put(ck, t, FMAP_KEEP_S); } catch (e) { /* only a speed-up */ }
       o0.stale = old(o0); o0.tp = tp;
       return fleetPeople_(o0, fleetSwaps_(day));
@@ -4048,6 +4081,7 @@ function fleetMap_(req) {
   const places = prefs.places.slice(0, 80).map(function (p) { return { n: String(p.n || "").slice(0, 40), lat: Math.round(Number(p.lat) * 1e5) / 1e5, lng: Math.round(Number(p.lng) * 1e5) / 1e5, r: Number(p.r) || STOP_PLACE_M }; });
   const out = { ok: true, day: day, today: today, past: past, at: new Date().toISOString(), live: live, stops: stops, liveErr: liveErr, usual: usual, appts: appts, shop: shopAt_(), places: places, note: (ap.note || []).slice(0, 3) };
   if (!past) {
+    out.taps = fleetTaps_(day, tz, false, !!req.fresh);
     out.baseAt = out.at;
     // kept for the day (a part that couldn't be read isn't: tried again the next time)
     if (!bad) { try { const t = JSON.stringify({ baseAt: out.at, stops: stops, usual: usual, appts: appts, shop: out.shop, places: places, note: out.note }); if (t.length < 95000) cache.put(bk, t, 21600); } catch (e) { /* only a speed-up */ } }
