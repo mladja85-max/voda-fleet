@@ -3803,6 +3803,8 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-note { display: grid; gap: 2px; border-top: 1px solid #f1f3f4; padding-top: 8px; white-space: pre-line; } .jp-note:first-of-type { border-top: 0; padding-top: 0; }
 .jp-field { display: grid; gap: 2px; } .jp-field small { font-size: 11px; color: #5f6368; } .jp-pre { white-space: pre-line; font-size: 12px; }
 .jp-fhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; } .jp-fday { display: grid; gap: 6px; } .jp-fdh { font-size: 12px; border-bottom: 1px solid #f1f3f4; padding-bottom: 3px; }
+.jp-pdfs { display: grid; gap: 6px; } .jp-pdf { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; } .jp-pdf:hover { background: var(--accent-soft); }
+.jp-pdfk { flex: none; font-size: .7rem; padding: 3px 6px; border-radius: 5px; background: #b91c1c; color: #fff; } .jp-pdfn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .jp-pdf small { flex: none; }
 .jp-allfiles { justify-self: start; } .jp-estlink { margin-left: auto; font-size: 12px; font-weight: 400; } .jp-fdays { display: grid; gap: 14px; }
 .jp-toprow { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; } .jp-pays { align-content: start; }
 .jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; } .jp-txt { appearance: none; border: 0; background: none; padding: 0; margin: 0; color: #5f6368; display: grid; cursor: pointer; border-radius: 6px; } .jp-txt:hover { color: #1d4ed8; } .ch-acts .jp-txt .ce-ico { width: 16px; height: 16px; } .jp-txt:focus-visible { outline: 2px solid #1a56db; outline-offset: 2px; }
@@ -7723,7 +7725,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "finderCal", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "finderCal", "estPdfs", "estPdf", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -12624,6 +12626,25 @@ function jobSel(d) {
   const who = { sys, id, name: (d && d.client) || ev[6] || "", street: (d && d.address) || ev[11] || "" };
   return { key: `cal|${sys}${id}`, hc: sys === "hc" ? who : null, st: sys === "st" ? who : null, why: [], score: 0 };
 }
+/* A ServiceTitan estimate's PDFs: ServiceTitan doesn't hand out an estimate's own Documents, so they're taken from the
+   copies of the emails it was sent with. Read once when the page opens (again with Read again). */
+const EST_MAIL_API = 395, estPdfs = new Map();   // the estimates' ids → { at, list } or { busy } or { err }
+function estPdfEl(d) {
+  const ids = d.sys === "st" ? (d.options || []).map(o => String(o.id || "")).filter(x => /^\d{6,15}$/.test(x)).slice(0, 5) : [];
+  if (!ids.length || (apiLevel && apiLevel < EST_MAIL_API)) return null;
+  const k = ids.join("-"), had = estPdfs.get(k), at = String(d.at || "");
+  if (!had || (!had.busy && had.for !== at)) {
+    estPdfs.set(k, { busy: true, for: at, list: (had && had.list) || [] });
+    api("estPdfs", { ids, job: d.job ? String(d.jobNum || d.num || "") : "", to: d.email || "", names: d.options.map(o => String(o.name || "").slice(0, 160)), fresh: !!had }, 90000)
+      .then(r => estPdfs.set(k, { for: at, list: r.list || [], mails: r.mails || 0 })).catch(e => estPdfs.set(k, { for: at, list: (had && had.list) || [], err: e && e.error === "no_gmail" ? "The Hub can't read ServiceTitan's emails yet (in the script editor: run rebuildCalendarSetup once)." : titanDayErr(e) }))
+      .then(() => { if ($("jobPg")) calJobDraw(); });
+  }
+  const x = estPdfs.get(k), fs = x.list.map(f => ["mail", `${f.m}_${f.i}`, f.name, "pdf", "", f.at ? calDayOf(f.at) : "", "sent to the client", "", ""]);
+  if (!fs.length && !x.busy && !x.err && d.estSent === "n") return null;   // (not sent yet: no email to have it)
+  return h("section", { class: "jp-card", id: "jpEstPdfs" }, h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `PDF${fs.length > 1 ? "s" : ""} emailed to the client` })),
+    fs.length ? h("div", { class: "jp-pdfs" }, fs.map((f, i) => h("button", { type: "button", class: "jp-pdf", onclick: () => findView(fs, i) }, h("b", { class: "jp-pdfk", text: "PDF" }), h("span", { class: "jp-pdfn", text: f[2] }), h("small", { class: "meta", text: jpWhen(x.list[i].at) }))))
+      : h("p", { class: "meta" + (x.busy ? " loading" : ""), text: x.busy ? "Looking for its PDF…" : x.err || (x.mails ? "The email had no PDF on it." : "No email with a PDF found for it. One uploaded in ServiceTitan shows here once the estimate is emailed with it.") }));
+}
 function calJobFiles(d, z, V, key) {
   const g = jobSel(d);
   if (!g || (apiLevel && apiLevel < FIND_FILES_API)) return null;
@@ -14737,7 +14758,7 @@ function calJobDraw() {
     const hk = hnOn() ? hnKeys(d, ev, V, est, estOpt, EF, PD) : null;
     const hub = hk ? hnEl(hnPage(hk, `${word} #${(!est && V.length > 1 && z && (z.num || z.invNum)) || num || "–"}`, d.client || ev[6] || "", !est)) : null;
     body = h("div", { class: "jp-body" }, tabs, efCard,
-      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps, est ? hub : null,
+      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps, est ? estPdfEl(d) : null, est ? hub : null,
         EO ? null : bookCard, ...[].concat(work), prod, est ? null : hub, EO || actEl ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
         actEl)));
@@ -15556,8 +15577,8 @@ const TITAN_TIPS = {
 const FIND_API = 236;   // (237: the full search, built in the background)   // the Google script version that finds clients
 const titanF = { q: "", busy: "", err: "", res: null, sel: null, data: {}, kind: "inv", inv: null, invData: {} };
 const FIND_INV_API = 238, FIND_FAST_API = 239;   // the Google script version that reads one invoice's line items
-const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan", dry: "VODA Hub", note: "VODA Hub" };
-const findOwn = f => f[0] === "dry" || f[0] === "note";   // kept in VODA Hub (a dry log picture, a note's picture): not the CRM's
+const FIND_SYS = { hc: "Housecall Pro", st: "ServiceTitan", dry: "VODA Hub", note: "VODA Hub", mail: "Estimate's email" };
+const findOwn = f => f[0] === "dry" || f[0] === "note" || f[0] === "mail";   // kept in VODA Hub (a dry log picture, a note's picture): not the CRM's
 const findSysEl = sys => h("span", { class: `find-sys ${sys}`, title: FIND_SYS[sys], text: sys === "hc" ? "HCP" : "ST" });
 /** The same client in both: the same name (letters only) at the same street number, or the same name with no street. */
 const findKey = c => `${String(c.name || "").toLowerCase().replace(/[^a-z]/g, "")}|${(String(c.street || "").match(/^\d+/) || [""])[0]}`;
@@ -15896,7 +15917,7 @@ function findClientEl(g) {
     h("thead", null, h("tr", null, h("th", { text: "Day", title: "The day the estimate visit was scheduled and dispatched to the technician" }), h("th", { text: "Estimate" }), h("th", { class: "ph-no", text: "What" }), h("th", { class: "n", text: "Total" }), h("th", { text: "Status" }), h("th", { class: "find-fill" }))),
     h("tbody", null, est.map(x => h("tr", { "data-sys": x[0], "data-id": x[1], class: x[5] === "x" ? "find-x" : null },
       h("td", { text: x[3] ? lbDayText(x[3]) + (x[3].slice(0, 4) !== lbToday().slice(0, 4) ? `, ${x[3].slice(0, 4)}` : "") : "–" }),
-      h("td", null, findSysEl(x[0]), " ", findLink("est", x, x[2] ? `#${x[2]}` : "Estimate")),
+      h("td", null, findSysEl(x[0]), " ", ...(calCan() && (x[0] === "st" || x[1]) ? [h("button", { type: "button", class: "find-inv-open", title: "The estimate's page here in VODA Hub", onclick: () => calJobOpen(calQEstEv(x, g)) }, x[2] ? `#${x[2]}` : "Estimate"), " ", findLink("est", x, "")] : [findLink("est", x, x[2] ? `#${x[2]}` : "Estimate")])),
       h("td", { class: "ph-no find-what", text: x[6] || "", title: x[6] || null }), h("td", { class: "n" }, h("b", { text: money(x[4]) })),
       h("td", null, h("span", { class: `titan-est-st ${FIND_EST[x[5]] ? FIND_EST[x[5]][1] : "o"}`, text: (FIND_EST[x[5]] || FIND_EST.o)[0] + (x[5] === "s" && x[8] ? ` ${lbDayText(x[8])}` : "") })), h("td", { class: "find-fill" })))),
     h("tfoot", null, h("tr", null, h("td", { text: `${counted.length} estimate${counted.length === 1 ? "" : "s"}${est.length > counted.length ? ` · ${est.length - counted.length} canceled` : ""}` }), h("td", { text: `${sold.length} sold` }), h("td", { class: "ph-no" }),
@@ -15953,6 +15974,17 @@ function findFileUrl(f) {
       const b = atob(r.data), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i);
       const out = { url: URL.createObjectURL(new Blob([a], { type: "image/png" })), mime: "image/png" }; titanF.fileUrl.set(k, out); return out;
     }).catch(e => ({ error: titanDayErr(e) })).finally(() => findFileReads.delete(k));
+    findFileReads.set(k, p);
+    return p;
+  }
+  if (f[0] === "mail") {   // a PDF from the email the estimate was sent with
+    const k = `mail_${f[1]}`, had = titanF.fileUrl.get(k);
+    if (had) return Promise.resolve(had);
+    if (findFileReads.has(k)) return findFileReads.get(k);
+    const [m, i] = String(f[1]).split("_"), p = api("estPdf", { m, i: Number(i) }, 120000).then(r => {
+      const b = atob(r.data), a = new Uint8Array(b.length); for (let n = 0; n < b.length; n++) a[n] = b.charCodeAt(n);
+      const out = { url: URL.createObjectURL(new Blob([a], { type: "application/pdf" })), mime: "application/pdf" }; titanF.fileUrl.set(k, out); return out;
+    }).catch(e => ({ error: e && e.error === "not_found" ? "That email isn't in the mailbox any more." : titanDayErr(e) })).finally(() => findFileReads.delete(k));
     findFileReads.set(k, p);
     return p;
   }
@@ -29604,7 +29636,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   srvRead: "Total Services Revenue", srvSync: "Total Services Revenue: reading Housecall Pro", srvMapPut: "Total Services Revenue: save the columns",
   cpmRead: "Clients Per Month", marketing: "Marketing", mktPut: "Marketing: a save", rpRead: "Referral Partners",
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
-  supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops", fleetEta: "Map, miles to next stop", fleetAddr: "Map, a truck's address", finderHere: "Client, one address", finderCal: "Search, rebuild calendar",
+  supplies: "Warehouse", supplyReport: "Warehouse: a report", history: "Truck history", services: "Truck services", saveTruck: "Truck: a save", tmSkip: "Truck: skip", gpsStops: "Truck stops", fleetEta: "Map, miles to next stop", fleetAddr: "Map, a truck's address", finderHere: "Client, one address", finderCal: "Search, rebuild calendar", estPdfs: "Estimate: its emailed PDFs", estPdf: "Estimate: a PDF",
   receiptRead: "Receipt reading", receiptFile: "Receipt file", users: "Users", saveUser: "Users: a save", invite: "Users: an invite", resetUser: "Users: a new passcode",
   changePasscode: "Passcode change", settingsOwner: "Settings' owner", setPayroll: "Payroll access", setDocs: "Documents access", hcpTest: "Housecall Pro check", titanTest: "ServiceTitan check", titanDepts: "ServiceTitan business units", titanDay: "ServiceTitan", titanProd: "ServiceTitan production", finderSearch: "Clients: a search", finderClient: "Clients: a client", finderInvoice: "Clients: an invoice", finderFiles: "Clients: photos and files", finderFile: "Clients: a file", titanEst: "ServiceTitan estimates", titanTime: "ServiceTitan timesheets", titanCalls: "ServiceTitan calls", hcpFirstDay: "Housecall Pro's first job", estProbe: "For Claude: an estimate", docList: "Documents", docSave: "Documents: a save", docDelete: "Documents: remove", docFile: "Documents: a file", estMarkSent: "Mark sent",
   backupInfo: "Backups", backupSet: "Backups: a change", tmMail: "TM hrs email", setShop: "The shop's place", gpsStopsSet: "Truck stops: a setting", saveService: "Truck: a service",
@@ -37385,7 +37417,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 774;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 775;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

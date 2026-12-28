@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 394;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 395;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -619,6 +619,12 @@ function doPost(e) {
       case "calJob":      // Calendar: one job or estimate as a page in the app (as Housecall Pro's job page)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(calJob_(req));
+      case "estPdfs":     // a ServiceTitan estimate's page: the PDFs on the emails it was sent with
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(estPdfs_(req));
+      case "estPdf":      // one of them, to see
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(estPdf_(req));
       case "titanCal":    // the ServiceTitan tab › Calendar (Admins): a week's visits from both CRMs, in their technicians' colours
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         return json_(titanCal_(req));
@@ -7003,6 +7009,7 @@ function fetchMix_(list, k) {
 /* ---------- ServiceTitan › Clients (Admins): find a client in Housecall Pro and ServiceTitan; their invoices and
    estimates in both, each opening where it lives. Read only. ---------- */
 const FIND_N = 25;         // clients found at most, in each system
+const FIND_ST_LOCS = 60;   // a client's places looked at for estimates made with no job (the newest places)
 const FIND_ST_JOBS = 40;
 const FIND_HC_PAGES = 20;
 const FIND_HC_NUM = /^\d{1,6}(-\d{1,3})?$/;   // a Housecall Pro invoice # (26314, 25834-2); ServiceTitan's are its 9-digit job numbers   // a Housecall Pro client's jobs read for what they owe: up to 2,000   // a ServiceTitan client's jobs whose estimates are read (the newest)
@@ -7184,7 +7191,7 @@ function finderClient_(req) {
   const ok = function (v) { return /^[A-Za-z0-9_-]{1,80}$/.test(String(v || "")); };
   const hc = ok(req.hc) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
   if (!hc && !st) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "find5_" + hc + "_" + st;
+  const cache = CacheService.getScriptCache(), ck = "find6_" + hc + "_" + st;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), imported: 0 };
@@ -7226,7 +7233,7 @@ function finderHere_(req) {
   if (!st || !m) return { ok: false, error: "bad_request" };
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys" };
-  const key = [m.n, m.dir, m.name].filter(Boolean).join(" "), cache = CacheService.getScriptCache(), ck = "here2" + (m.end ? "e" : "") + "_" + st + "_" + (req.hc ? 1 : 0) + "_" + key.replace(/[^a-z0-9]/g, "_").slice(0, 60);
+  const key = [m.n, m.dir, m.name].filter(Boolean).join(" "), cache = CacheService.getScriptCache(), ck = "here3" + (m.end ? "e" : "") + "_" + st + "_" + (req.hc ? 1 : 0) + "_" + key.replace(/[^a-z0-9]/g, "_").slice(0, 60);
   const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } }
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), street: "", st: { inv: [], est: [], old: [], warn: "" } };   // (old: ServiceTitan's copies of Housecall Pro's jobs there)
   const LOC = "/crm/v2/tenant/{tenant}/locations", at = function (r) { return r.error ? [] : r.list.filter(function (l) { return l && l.id != null && (l.customerId == null || String(l.customerId) === st)
@@ -7250,7 +7257,7 @@ function finderHere_(req) {
   const add = function (t, path, query) { kind.push(t); asks.push({ sys: "st", path: path, query: query }); };
   for (let i = 0; i < inv.length; i += 50) add("i", "/accounting/v2/tenant/{tenant}/invoices", { ids: inv.slice(i, i + 50).join(","), pageSize: 50, page: 1 });
   for (let i = 0; i < first.length; i += 50) add("a", "/jpm/v2/tenant/{tenant}/appointments", { ids: first.slice(i, i + 50).join(","), pageSize: 50, page: 1 });
-  if (mine.length) locs.forEach(function (l) { add("e", "/sales/v2/tenant/{tenant}/estimates", { locationId: l.id, pageSize: 100, active: "Any", page: 1 }); });
+  locs.forEach(function (l) { add("e", "/sales/v2/tenant/{tenant}/estimates", { locationId: l.id, pageSize: 100, active: "Any", page: 1 }); });
   const got = { i: [], a: [], e: [] }, jobBy = {}, visit = {};
   if (asks.length) fetchMix_(asks, k).forEach(function (a, i) { if (!a || a.error) out.st.warn = (a && a.error) || "st_unreachable"; else Array.prototype.push.apply(got[kind[i]], (a.data && a.data.data) || []); });
   mine.forEach(function (j) { jobBy[String(j.id)] = j; });
@@ -7262,6 +7269,7 @@ function finderHere_(req) {
   });
   got.e.forEach(function (e) {
     const j = e && jobBy[String(e.jobId || "")];
+    if (!j && e && !old(e) && locs.some(function (l) { return findNoJobEst_(e, l.id); })) { out.st.est.push(findNoJobRow_(e, tz, street[String(e.locationId)] || "")); return; }
     if (!j || e.id == null || old(e) || old(j)) return;
     out.st.est.push(["st", String(e.id), String(j.jobNumber || j.id), visit[String(j.id)] || findDay_(e.createdOn, tz), Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100), e.active === false ? "x" : titanEstSt_(e),
       stText_(e.name || e.summary).slice(0, 120), String(j.id), findDay_(e.soldOn, tz), street[String(j.locationId)] || ""]);
@@ -7365,7 +7373,13 @@ function finderStClient_(id, tz, hasHc, top) {
   // (ServiceTitan's own before the copies of Housecall Pro's history, which aren't shown)
   const jobs = all.slice().sort(function (x, y) { return (imported(x) ? 1 : 0) - (imported(y) ? 1 : 0) || String(y.createdOn || "").localeCompare(String(x.createdOn || "")); }).slice(0, FIND_ST_JOBS);
   const first = all.map(function (j) { return String(j.firstAppointmentId || ""); }).filter(function (x, i, a) { return x && x !== "0" && a.indexOf(x) === i; });
+  const lr = titanAll_("/crm/v2/tenant/{tenant}/locations", { customerId: id, pageSize: 200, active: "Any" }, k, 2);
+  // the estimates made at one of their places with no job: asked by place (they were asked by job only, so these weren't there)
+  const places = (lr.error ? [] : lr.list).filter(function (l) { return l && l.id != null && (l.customerId == null || String(l.customerId) === id); })
+    .sort(function (x, y) { return Number(y.id) - Number(x.id); }).slice(0, FIND_ST_LOCS);
+  const locQ = function (l) { return { locationId: l.id, pageSize: 100, active: "Any" }; };
   const pre = jobs.map(function (j) { return { sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: { jobId: j.id, pageSize: 50, active: "Any", page: 1 } }; });
+  places.forEach(function (l) { pre.push({ sys: "st", path: "/sales/v2/tenant/{tenant}/estimates", query: Object.assign(locQ(l), { page: 1 }) }); });
   for (let i = 0; i < first.length; i += 50) pre.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/appointments", query: { pageSize: 200, ids: first.slice(i, i + 50).join(","), page: 1 } });
   fetchMix_(pre, k);   // the estimates and the first visits, asked for together
   const visit = {}, off = [];
@@ -7384,7 +7398,6 @@ function finderStClient_(id, tz, hasHc, top) {
   }
   // each place's street (a client with many properties: the app can show one address's jobs)
   const street = {}, jobLoc = {};
-  const lr = titanAll_("/crm/v2/tenant/{tenant}/locations", { customerId: id, pageSize: 200, active: "Any" }, k, 2);
   if (!lr.error) lr.list.forEach(function (l) { if (l && l.id != null) street[String(l.id)] = String((l.address && l.address.street) || "").slice(0, 80); });
   all.forEach(function (j) { if (j.locationId != null) jobLoc[String(j.id)] = street[String(j.locationId)] || ""; });
   const jst = {};   // each job's status in words (InProgress: In Progress), for its invoice's row
@@ -7414,8 +7427,17 @@ function finderStClient_(id, tz, hasHc, top) {
     });
     if (all.length > FIND_ST_JOBS) out.more = all.length;
   }
+  places.forEach(function (l) {
+    const r = titanAll_("/sales/v2/tenant/{tenant}/estimates", locQ(l), k, 1);
+    if (r.error) { out.warn = out.warn || r.error; return; }
+    r.list.forEach(function (e) { if (findNoJobEst_(e, l.id) && !imported(e)) out.est.push(findNoJobRow_(e, tz, street[String(l.id)] || "")); });
+  });
   return out;
 }
+/** An estimate made at a place (its id) with no job, and its row: like a job's, its own number and the day it was made, no job. */
+const findNoJobEst_ = (e, loc) => !!e && e.id != null && (e.jobId == null || String(e.jobId) === "0") && e.locationId != null && String(e.locationId) === String(loc);
+const findNoJobRow_ = (e, tz, street) => ["st", String(e.id), String(e.id), findDay_(e.createdOn, tz), Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100), e.active === false ? "x" : titanEstSt_(e),
+  stText_(e.name || e.summary).slice(0, 120), "", findDay_(e.soldOn, tz), street];
 /** { sys: "hc" | "st", id } (Housecall Pro's job id, ServiceTitan's invoice id) → one invoice as the app shows it:
  *  { num, day, client, address, phone, email, type, summary, cents, due, terms, status, visits: [days], job (id),
  *  lines: [[name, description, qty, unit ¢, ¢, day]] }. Kept 5 minutes (fresh: read now). Read only. */
@@ -17455,6 +17477,60 @@ function rbStPdf_(num, evId, out, calId) {
     }
   }
   return { status: msgs.length ? "no Xactimate PDF on the estimate emails yet" : "no estimate email with #" + num + " yet" };
+}
+/* The same emails, for the estimate's page: ServiceTitan's API gives a job's files only, not an estimate's own (its
+   Documents), so the page shows the PDFs from the copies of the emails it was sent with. Only emails from ServiceTitan
+   are looked at. { ids: [estimate ids], job: its job's number, to: the client's email, names: [the estimates' names] }
+   → { list: [{ m (the email), i (which attachment), name, at, size }] }, the newest email first, each file once. */
+const EST_PDF_KEEP_S = 600, stMailFrom_ = m => /@([a-z0-9-]+\.)*onservicetitan\.com>?\s*$/i.test(String(m.getFrom() || "").trim());
+function estPdfs_(req) {
+  const num = function (v) { return /^\d{6,15}$/.test(String(v || "")); };
+  const ids = (Array.isArray(req.ids) ? req.ids : []).map(String).filter(num).slice(0, 5), job = num(req.job) ? String(req.job) : "";
+  const to = /^[^@\s"(){}:]+@[^@\s"(){}:]+\.[a-z]{2,}$/i.test(String(req.to || "").trim()) ? String(req.to).trim() : "";
+  const plain = function (v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
+  const names = (Array.isArray(req.names) ? req.names : []).map(plain).filter(function (x) { return x.length >= 12; }).slice(0, 5);
+  if (!ids.length) return { ok: false, error: "bad_request" };
+  const cache = CacheService.getScriptCache(), ck = "estpdf1_" + ids.join("-");
+  if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
+  const seen = {}, msgs = [], look = function (q, fits) {
+    GmailApp.search("from:onservicetitan.com has:attachment newer_than:" + RB_ST_MAIL_DAYS + "d " + q, 0, 20).forEach(function (t) {
+      t.getMessages().forEach(function (m) {
+        const id = m.getId();
+        if (seen[id] || !stMailFrom_(m)) return;
+        const subj = String(m.getSubject() || "");
+        if (fits(subj, subj + "\n" + String(m.getPlainBody() || ""))) { seen[id] = 1; msgs.push(m); }
+      });
+    });
+  };
+  try {
+    const has = function (t, n) { return new RegExp("(^|\\D)" + n + "(\\D|$)").test(t); };
+    look("{" + ids.concat(job ? [job] : []).join(" ") + "}", function (s, all) { return ids.some(function (n) { return has(all, n); }) || (!!job && has(s, job) && /estimate/i.test(s)); });   // (its job's number: not that job's invoice emails)
+    // its number nowhere on them: the ones to this client that say the estimate's name
+    if (!msgs.length && to && names.length) look("to:" + to, function (s, all) { const t = plain(all); return names.some(function (n) { return t.indexOf(n) > -1; }); });
+  } catch (e) { return { ok: false, error: "no_gmail" }; }
+  msgs.sort(function (a, b) { return b.getDate().getTime() - a.getDate().getTime(); });
+  const once = {}, list = [];
+  msgs.forEach(function (m) {
+    m.getAttachments({ includeInlineImages: false }).forEach(function (a, i) {
+      const name = String(a.getName() || "Estimate.pdf"), k = name + "|" + a.getSize();
+      if (!(/pdf/i.test(String(a.getContentType() || "")) || /\.pdf$/i.test(name)) || once[k] || list.length >= 12) return;
+      once[k] = 1; list.push({ m: m.getId(), i: i, name: name.slice(0, 160), at: m.getDate().toISOString(), size: a.getSize() });
+    });
+  });
+  const out = { ok: true, list: list, mails: msgs.length };
+  try { cache.put(ck, JSON.stringify(out), list.length ? EST_PDF_KEEP_S : 60); } catch (e) { /* only a speed-up */ }
+  return out;
+}
+function estPdf_(req) {
+  if (!/^[0-9a-f]{8,40}$/i.test(String(req.m || ""))) return { ok: false, error: "bad_request" };
+  let m = null;
+  try { m = GmailApp.getMessageById(String(req.m)); } catch (e) { m = null; }
+  const a = m && stMailFrom_(m) ? m.getAttachments({ includeInlineImages: false })[Number(req.i) || 0] : null;
+  if (!a) return { ok: false, error: "not_found" };
+  if (a.getSize() > RB_PDF_MAX) return { ok: false, error: "too_big" };
+  const bytes = a.getBytes();
+  if (rcptKind_(bytes) !== "application/pdf") return { ok: false, error: "not_found" };
+  return { ok: true, name: String(a.getName() || "Estimate.pdf"), mime: "application/pdf", data: Utilities.base64Encode(bytes) };
 }
 /** A booked ServiceTitan one with no PDF on it yet: looked for once an hour, for a month after it was approved. */
 function rbStPdfLater_(x, r, ev, s, out, today, calId) {
