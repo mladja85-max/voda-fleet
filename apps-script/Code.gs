@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 396;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 397;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8044,7 +8044,7 @@ function calJob_(req) {
   // est: the estimate(s) to show (by id), when it isn't on the job (an estimate made at the address, sold, the job made from it)
   const estIds = sys === "st" && kind === "e" ? String(req.est || "").split(",").filter(function (x) { return /^\d{1,15}$/.test(x); }).slice(0, 5) : [];
   const loc = !!req.loc && estIds.length > 0;   // an estimate with no job at all (made at the address): the estimate by itself
-  const cache = CacheService.getScriptCache(), ck = "cjob9_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "") + (req.twin ? "_t" : "");
+  const cache = CacheService.getScriptCache(), ck = "cjob10_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "") + (req.twin ? "_t" : "");
   if (!req.fresh) { const c = pickCacheGet_(cache, ck); if (c && c.ok) return c; }   // (a big job's page is over 100 KB: zipped, in parts)
   const tz = Session.getScriptTimeZone();
   // ServiceTitan's copy of a Housecall Pro job (the import made each segment a job of its own, without its line items,
@@ -9252,10 +9252,28 @@ function prodRecs_(req) {
   try { const t = JSON.stringify(out); if (t.length < 95000) C.put("prec_idx", t, 600); } catch (e) { /* too big to keep */ }
   return out;
 }
+/** An option's message to the client, and its notes (a list of them; it was written out as "[object Object]"). */
+function hcOptText_(o) {
+  const txt = function (v) { return Array.isArray(v) ? v.map(txt).filter(Boolean).join("\n") : v && typeof v === "object" ? findDesc_(v.content || v.text || v.note || v.body || v.message || "") : findDesc_(v); };
+  return [txt(o.message_from_pro || o.message), txt(o.notes)].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join("\n");
+}
+/** A Housecall Pro estimate's files, its own and its options' (each once), as the app's viewer has them:
+ *  ["hc", id, name, kind, url, day, where, "", ""]. */
+function hcEstFiles_(e, tz) {
+  const seen = {}, out = [], num = String(e.estimate_number || "");
+  const add = function (list, where) { (Array.isArray(list) ? list : []).forEach(function (a) {
+    const id = String((a && (a.id || a.url)) || ""), name = String((a && (a.file_name || a.fileName || a.name)) || "file").slice(0, 160);
+    if (!id || !a.url || seen[id] || out.length >= 60) return;
+    seen[id] = 1; out.push(["hc", id, name, fileKind_(name, a.file_type || a.contentType || a.type), String(a.url), findDay_(a.created_at || a.updated_at, tz), where, "", ""]); }); };
+  add(e.attachments, "estimate #" + num);
+  (Array.isArray(e.options) ? e.options : []).forEach(function (o) { if (o) add(o.attachments, "estimate #" + (o.option_number || num)); });
+  return out;
+}
 /** A Housecall Pro estimate: its options (name, total, approved/declined, line items), the visit, the client. */
 function calHcEstimate_(id, tz) {
   if (!hcpKey_()) return { ok: false, error: "no_key" };
-  const r = hcpGet_("/estimates/" + encodeURIComponent(id), {});
+  let r = hcpGet_("/estimates/" + encodeURIComponent(id), { "expand[]": "attachments" });   // (with its files)
+  if (r.error && r.error !== "no_key") r = hcpGet_("/estimates/" + encodeURIComponent(id), {});
   if (r.error) return { ok: false, error: r.error };
   const e = r.data || {}, cu = e.customer || {}, a = e.address || {}, sc = e.schedule || {}, wt = e.work_timestamps || {};
   const opts = Array.isArray(e.options) ? e.options.filter(Boolean) : [];
@@ -9265,7 +9283,7 @@ function calHcEstimate_(id, tz) {
     const i = need.indexOf(o), lines = Array.isArray(o.line_items) ? findHcLines_(o.line_items) : i > -1 && got[i] && !got[i].error ? findHcLines_(got[i].data) : [];
     const st = String(o.approval_status || "").toLowerCase();
     return { name: stText_(o.name).slice(0, 120) || "Option", num: String(o.option_number || ""), cents: Math.round(Number(o.total_amount) || 0),
-      st: /approved/.test(st) && !/not|un/.test(st) ? "s" : /declin/.test(st) ? "d" : "o", lines: lines, msg: findDesc_(o.message || o.notes).slice(0, 2000) };
+      st: /approved/.test(st) && !/not|un/.test(st) ? "s" : /declin/.test(st) ? "d" : "o", lines: lines, msg: hcOptText_(o).slice(0, 2000) };
   });
   const techs = (Array.isArray(e.assigned_employees) ? e.assigned_employees : []).map(function (x) { return [[x.first_name, x.last_name].filter(Boolean).join(" "), null]; }).filter(function (t) { return t[0]; });
   const visit = { sys: "hc", job: id, num: String(e.estimate_number || ""), inv: "", invNum: "", day: findDay_(sc.scheduled_start || e.created_at, tz), days: [],
@@ -9276,7 +9294,7 @@ function calHcEstimate_(id, tz) {
     client: String(cu.company || [cu.first_name, cu.last_name].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim().slice(0, 120), custId: String(cu.id || ""),
     address: fxAddr_(a), phone: String(cu.mobile_number || cu.home_number || cu.work_number || ""), email: String(cu.email || ""), type: "Estimate", summary: "",
     status: visit.st, cents: Math.max.apply(null, [0].concat(options.map(function (o) { return o.cents; }))), due: 0, terms: "", visits: [visit.day].filter(Boolean),
-    lines: [], linesErr: "", options: options, tags: calHcTags_(e.tags), notes: calHcNotes_(e.notes), proj: { visits: [visit], cents: 0, due: 0, n: 1 } };
+    lines: [], linesErr: "", options: options, files: hcEstFiles_(e, tz), tags: calHcTags_(e.tags), notes: calHcNotes_(e.notes), proj: { visits: [visit], cents: 0, due: 0, n: 1 } };
 }
 /** "1503 Harvard St NW, Apt 2, Washington DC 20009" */
 function calAddr_(street, unit, city, state, zip) {
@@ -9555,7 +9573,7 @@ function finderFiles_(req) {
   // the jobs a page needs (a job page: its visits' jobs), read even when the client has more jobs than are read
   const want = (Array.isArray(req.jobs) ? req.jobs : []).map(function (x) { return x && /^\d{1,15}$/.test(String(x.id)) ? { id: String(x.id), proj: /^\d{1,15}$/.test(String(x.proj || "")) ? String(x.proj) : "" } : null; })
     .filter(Boolean).slice(0, 30);
-  const cache = CacheService.getScriptCache(), ck = "ffiles_" + hc + "_" + st + (want.length ? "_" + want.map(function (x) { return x.id; }).sort().join(".").slice(0, 120) : "");
+  const cache = CacheService.getScriptCache(), ck = "ffiles2_" + hc + "_" + st + (want.length ? "_" + want.map(function (x) { return x.id; }).sort().join(".").slice(0, 120) : "");
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), files: [], errs: [], more: 0 };
@@ -9576,7 +9594,8 @@ function finderFiles_(req) {
     const c = got[0].data || {};
     (Array.isArray(c.attachments) ? c.attachments : []).forEach(function (a) { add("hc", a, "client", ""); });
     ((got[1].data && got[1].data.jobs) || []).forEach(function (j) { (Array.isArray(j.attachments) ? j.attachments : []).forEach(function (a) { add("hc", a, "invoice #" + (j.invoice_number || ""), j.id, findDay_(j.schedule && j.schedule.scheduled_start, tz)); }); });
-    ((got[2].data && got[2].data.estimates) || []).forEach(function (e) { (Array.isArray(e.attachments) ? e.attachments : []).forEach(function (a) { add("hc", a, "estimate #" + (e.estimate_number || ""), hcEstWebId_(e), ""); }); });
+    ((got[2].data && got[2].data.estimates) || []).forEach(function (e) { const once = {};
+      [e].concat(Array.isArray(e.options) ? e.options : []).forEach(function (o) { (o && Array.isArray(o.attachments) ? o.attachments : []).forEach(function (a) { if (!a || once[a.id]) return; once[a.id] = 1; add("hc", a, "estimate #" + (e.estimate_number || ""), hcEstWebId_(e), ""); }); }); });
   }
   if (st) {
     const jr = got[hc ? 3 : 0];
