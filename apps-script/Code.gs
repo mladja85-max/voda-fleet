@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 398;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 399;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -423,6 +423,12 @@ function doPost(e) {
       case "ofPut":
         if (!canOffice_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return ofPut_(req); }));
+      case "emRead":      // Office › Emergency Schedule: whoever sees Office
+        if (!canOffice_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(emRead_(user));
+      case "emPut":       // ... its order and changes: Admins
+        if (user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return emPut_(req); }));
       case "pcRead":
         if (!canOffice_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(pcRead_(req, user));
@@ -19937,6 +19943,70 @@ function ofPut_(req) {
 // One row per document, in JSON, like the Office tab: "config" (the people, in the grid's order, and the months each one
 // is here) and one row per month ("2026-11": each day, each person's entry: { k: kind, m: minutes, t: "HH:MM", n: note,
 // at, by }).
+
+/* ---- Office › Emergency Schedule: who is on call each week (Monday to Sunday), one turn after another, starting over
+   after the last. Kept on the Emergency schedule tab as { orders: [{ from (a Monday), turns: [names], at (whose turn that
+   week is, 0 = the first) }], weeks: { Monday: { n (who instead), w (the week traded with), at, by } } }. A new order
+   counts from its week on: the weeks before stay as they were. ---- */
+const EM_SHEET = "Emergency schedule", EM_MAX = 60;
+function emName_(v) { const t = supText_(v, 60).replace(/\s*\/\s*/g, "/"); return /^[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F0-9 .,&'\/-]*$/.test(t) ? t : ""; }
+function emMon_(v) { const t = String(v || ""), d = new Date(t + "T12:00:00Z"); return /^\d{4}-\d{2}-\d{2}$/.test(t) && !isNaN(d) && d.toISOString().slice(0, 10) === t && d.getUTCDay() === 1 ? t : ""; }
+function emDoc_(x) {
+  const out = { orders: [], weeks: {} };
+  (x && Array.isArray(x.orders) ? x.orders : []).slice(-40).forEach(function (o) {
+    const from = emMon_(o && o.from), turns = (o && Array.isArray(o.turns) ? o.turns : []).map(emName_).filter(String).slice(0, EM_MAX);
+    if (from && turns.length) out.orders.push({ from: from, turns: turns, at: Math.max(0, Math.min(turns.length - 1, Math.floor(Number(o.at) || 0))) });
+  });
+  out.orders.sort(function (a, b) { return a.from < b.from ? -1 : a.from > b.from ? 1 : 0; });
+  const w = x && x.weeks && typeof x.weeks === "object" ? x.weeks : {};
+  Object.keys(w).sort().slice(-600).forEach(function (k) {
+    const n = emMon_(k) && emName_(w[k] && w[k].n);
+    if (!n) return;
+    out.weeks[k] = { n: n, at: supText_(w[k].at, 40), by: supText_(w[k].by, 40) };
+    if (emMon_(w[k].w)) out.weeks[k].w = w[k].w;
+  });
+  return out;
+}
+/** Whose turn a week is by the order ("" before the first). */
+function emTurn_(doc, week) {
+  const o = doc.orders.filter(function (x) { return x.from <= week; }).pop();
+  return o ? o.turns[(Math.round((new Date(week + "T12:00:00Z") - new Date(o.from + "T12:00:00Z")) / 6048e5) + o.at) % o.turns.length] : "";
+}
+function emLoad_() { let d = null; lbRows_(SpreadsheetApp.getActive().getSheetByName(EM_SHEET)).forEach(function (r) { if (r.key === "schedule") d = lbParse_(r.json); }); return emDoc_(d); }
+function emRead_(user) { return { ok: true, doc: emLoad_(), admin: user.role === "admin" }; }
+/** One change: { order: { from, turns, at } } the order from that week on (changes to those weeks are dropped);
+ *  { swap: [Monday, Monday] } two weeks traded; { week, n } someone else that week; { back: Monday } as in the order again
+ *  (a trade: both weeks). A week already changed is put back first. */
+function emPut_(req) {
+  const doc = emLoad_(), now = new Date().toISOString(), by = String(req.by || "");
+  if (req.order) {
+    const one = emDoc_({ orders: [req.order] }).orders[0], asked = Array.isArray(req.order.turns) ? req.order.turns.length : 0;
+    if (!one || one.turns.length !== asked) return { ok: false, error: "bad_names" };
+    doc.orders = doc.orders.filter(function (o) { return o.from < one.from; }).concat([one]);
+    Object.keys(doc.weeks).forEach(function (k) { const w = doc.weeks[k].w; if (k >= one.from) { delete doc.weeks[k]; if (w && w < one.from && doc.weeks[w]) delete doc.weeks[w].w; } });
+  } else if (Array.isArray(req.swap)) {
+    const a = emMon_(req.swap[0]), b = emMon_(req.swap[1]), na = a && emTurn_(doc, a), nb = b && emTurn_(doc, b);
+    if (!na || !nb || a === b) return { ok: false, error: "bad_week" };
+    if (doc.weeks[a] || doc.weeks[b]) return { ok: false, error: "changed_before" };
+    doc.weeks[a] = { n: nb, w: b, at: now, by: by }; doc.weeks[b] = { n: na, w: a, at: now, by: by };
+  } else if (req.back) {
+    const k = emMon_(req.back), e = k && doc.weeks[k];
+    if (e) { delete doc.weeks[k]; if (e.w && doc.weeks[e.w] && doc.weeks[e.w].w === k) delete doc.weeks[e.w]; }
+  } else {
+    const k = emMon_(req.week), n = emName_(req.n);
+    if (!k || !emTurn_(doc, k)) return { ok: false, error: "bad_week" };
+    if (!n) return { ok: false, error: "bad_names" };
+    if (doc.weeks[k] && doc.weeks[k].w) return { ok: false, error: "changed_before" };
+    if (n === emTurn_(doc, k)) delete doc.weeks[k]; else doc.weeks[k] = { n: n, at: now, by: by };
+  }
+  const ss = SpreadsheetApp.getActive();
+  let s = ss.getSheetByName(EM_SHEET);
+  if (!s) { s = ss.insertSheet(EM_SHEET); s.getRange(1, 1, 1, LB_COLS.length).setValues([LB_COLS]).setFontWeight("bold"); s.setFrozenRows(1); s.getRange("A:B").setNumberFormat("@"); }
+  const byKey = {};
+  lbRows_(s).forEach(function (r) { byKey[r.key] = r; });
+  lbSaveRow_(s, byKey, "schedule", JSON.stringify(doc), now, by);
+  return { ok: true, doc: doc, admin: true };
+}
 
 const AT_SHEET = "Attendance";
 // late (m: minutes late, t: came in at), left early (t: left at), sick, vacation, off, no call / no show, company closed
