@@ -2501,7 +2501,7 @@ dialog#dlg[open] .rv-pick .rv-unpaid-body > .lb-scroll { flex: none; overflow-y:
 .pk-segs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: flex-start; } .pk-per { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 @media (max-width: 640px) { .pk-segs > *, .pk-per > * { min-width: 0; max-width: 100%; } .pk-per { width: 100%; } .pk-per > * { width: 100%; } .pk-per .seg { display: flex; } .pk-per .seg-btn { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; font-size: .86rem; }
   .pk-per .of-step { display: flex; justify-content: space-between; } .pk-per .lb-payrange { display: flex; flex-wrap: nowrap; align-items: flex-end; gap: 6px; } .pk-per .lb-paydate { flex: 1 1 0; min-width: 0; } .pk-per .lb-paydate input { width: 100%; min-width: 0; padding-left: 6px; padding-right: 4px; } }
-.pk-table :is(th, td):nth-child(2) { text-align: left; } .pk-table tbody :is(th, td):first-child .rv-sm, .pk-table .pk-cl .rv-sm, .pk-table .pk-cl strong { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
+.pk-table :is(th, td):nth-child(2) { text-align: left; } .pk-table .rv-twin { max-width: 420px; white-space: normal; } .pk-table tbody :is(th, td):first-child .rv-sm, .pk-table .pk-cl .rv-sm, .pk-table .pk-cl strong { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
 .pk-table tr.late .pk-day, .pk-late { color: var(--due); font-weight: 700; } .pk-table .pk-item { font-size: .84rem; color: var(--muted); } .pk-table .pk-visits { white-space: nowrap; font-size: .86rem; }
 .pk-table .pk-act { text-align: right; white-space: nowrap; } .pk-table .pk-act > span { display: inline-flex; gap: 8px; align-items: center; }
 .pk-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: .88rem; }
@@ -27592,6 +27592,21 @@ const pickOf = st => ((pickDoc && pickDoc.items) || []).filter(x => x.st === st)
 const pickLate = x => x.st === "sched" && x.pick && x.pick.day < lbToday();   // its pickup day went by, not marked done
 const pickNum = x => x.num || `#${x.job}`;   // a ServiceTitan project: "Project 1501"; else the job #
 const pickProj = x => [x.proj, x.was ? `was ${x.was} in Housecall Pro` : ""].filter(Boolean).join(" · ");   // a job moved to ServiceTitan
+/** The same address written the same way: "12 West Sample Boulevard, Town, VA 20100-1234" → "12 w sample blvd|20100"; "" without a house number. */
+const PICK_ST = { street: "st", avenue: "ave", av: "ave", drive: "dr", road: "rd", lane: "ln", court: "ct", place: "pl", boulevard: "blvd", circle: "cir", terrace: "ter", parkway: "pkwy", highway: "hwy", square: "sq", trail: "trl",
+  north: "n", south: "s", east: "e", west: "w", northeast: "ne", northwest: "nw", southeast: "se", southwest: "sw", apartment: "#", apt: "#", unit: "#", suite: "#", ste: "#" };
+const pickAddrKey = a => { const s = String(a || "").toLowerCase(), zip = (/\b(\d{5})(?:-\d{4})?\s*$/.exec(s) || [])[1] || "";
+  const st = s.split(",")[0].replace(/#/g, " # ").replace(/[^a-z0-9# ]+/g, " ").trim().split(/\s+/).map(w => PICK_ST[w] || w).join(" ").replace(/# (# )+/g, "# ");
+  return /^\d/.test(st) && st.includes(" ") ? `${st}|${zip}` : ""; };
+/** Jobs that might be one job listed twice: another one at the same address, their visits within 30 days of each other
+ *  (years apart: another job). Job # → those jobs. Only flagged: nothing is taken off. */
+function pickTwins() {
+  const by = {}, out = {};
+  for (const x of ((pickDoc && pickDoc.items) || []).concat((pickDoc && pickDoc.cleared) || [])) { const k = pickAddrKey(x.addr); if (k) (by[k] = by[k] || []).push(x); }
+  const near = (a, b) => a.job !== b.job && lbAddDays(a.last, 30) >= (b.from || b.last) && lbAddDays(b.last, 30) >= (a.from || a.last);
+  for (const l of Object.values(by)) if (l.length > 1) for (const x of l) { const o = l.filter(y => x.last && y.last && near(x, y)); if (o.length) out[x.job] = o; }
+  return out;
+}
 function pickPaint() {
   const el = $("revPick");
   if (el) el.replaceWith(pickEl());
@@ -27638,7 +27653,7 @@ function pickEl() {
 }
 /** The list: Not scheduled (no pickup visit), Pickup scheduled, No pickup needed; the latest jobs first. */
 function pickDlg(which) {
-  const st = { k: which || "none", per: "all", off: 0, from: "", to: "" };
+  const st = { k: which || "none", per: "all", off: 0, from: "", to: "", tw: false };
   const box = h("div", { class: "rv-unpaid-body" });
   // All, or a period as on Operations (Day … Year with ‹ ›, or Dates): the last visit's day; a scheduled one, its pickup's
   const dayOf = x => (x.st === "sched" && x.pick && x.pick.day) || x.last || "";
@@ -27648,7 +27663,12 @@ function pickDlg(which) {
     const today = lbToday(), R = range();
     const inSpan = x => !R || (dayOf(x) >= R.from && dayOf(x) <= R.to);
     const lists = { none: pickOf("none"), sched: pickOf("sched"), clear: (pickDoc && pickDoc.cleared) || [] };
-    const shown = lists[st.k].filter(inSpan);
+    const twins = pickTwins(), inPer = lists[st.k].filter(inSpan), twN = inPer.filter(x => twins[x.job]).length;
+    if (!twN) st.tw = false;
+    // (only these: the ones at one address together)
+    const shown = st.tw ? inPer.filter(x => twins[x.job]).sort((a, b) => pickAddrKey(a.addr).localeCompare(pickAddrKey(b.addr)) || (a.last < b.last ? 1 : -1)) : inPer;
+    const twinEl = x => twins[x.job] ? h("small", { class: "rv-twin", "data-twin": x.job }, "⚑ Same address as ", twins[x.job].map((y, i) => [i ? ", " : "", hcpLink("job", y.id, pickNum(y)),
+      ` (${lbDayText(y.last).replace(/^\w+, /, "")}${y.st === "sched" ? ", pickup scheduled" : y.st === "clear" ? ", no pickup needed" : ""})`])) : null;
     const age = d => (d ? Math.round((lbDate(today) - lbDate(d)) / 864e5) : null);
     const dayText = d => { if (!d) return "–"; const x = lbDate(d), old = d.slice(0, 4) !== today.slice(0, 4);
       return [h("span", { class: "t-long", text: `${MONTHS[x.getMonth()]} ${x.getDate()}${old ? `, ${d.slice(0, 4)}` : ""}` }), h("span", { class: "t-short", text: `${x.getMonth() + 1}/${x.getDate()}${old ? `/${d.slice(2, 4)}` : ""}` })]; };
@@ -27677,7 +27697,7 @@ function pickDlg(which) {
     const card = x => { const a = age(x.last);
       return h("li", { class: "pk-card" + (pickLate(x) ? " late" : ""), "data-job": x.job },
         h("div", { class: "pk-c-top" }, hcpLink("job", x.id, pickNum(x)), h("strong", { class: "pk-client", text: x.client || "–" })),
-        x.addr ? h("div", { class: "pk-addr" }, mapLink(x.addr)) : null,
+        x.addr ? h("div", { class: "pk-addr" }, mapLink(x.addr)) : null, twinEl(x),
         pickProj(x) ? h("div", { class: "pk-proj", text: pickProj(x) }) : null,
         st.k === "sched" && x.pick ? h("div", { class: "pk-c-pick" }, "Pickup ", hcpLink("job", x.pick.id, dayText(x.pick.day)), x.pick.item ? ` · ${x.pick.item}` : "", pickLate(x) ? h("b", { class: "pk-late", text: " · past due" }) : null)
           : h("div", { class: "pk-c-last" }, `Last visit ${lbDayText(x.last).replace(/^\w+, /, "")}${x.last.slice(0, 4) !== today.slice(0, 4) ? `, ${x.last.slice(0, 4)}` : ""} · ${revStatus(x.ws)}`,
@@ -27687,7 +27707,7 @@ function pickDlg(which) {
     const phone = window.innerWidth <= 640;
     const row = x => h("tr", { "data-job": x.job, class: pickLate(x) ? "late" : "" },
       h("th", null, hcpLink("job", x.id, pickNum(x)), h("small", { class: "rv-sm", text: pickProj(x) })),
-      h("td", { class: "pk-cl" }, h("strong", { text: x.client || "–" }), x.addr ? h("small", { class: "rv-sm" }, mapLink(x.addr)) : null),
+      h("td", { class: "pk-cl" }, h("strong", { text: x.client || "–" }), x.addr ? h("small", { class: "rv-sm" }, mapLink(x.addr)) : null, twinEl(x)),
       h("td", { class: "pk-visits", text: `${x.n} · ${x.from === x.last ? "" : `${lbDayText(x.from).replace(/^\w+, /, "")} – `}${lbDayText(x.last).replace(/^\w+, /, "")}` }),
       st.k === "sched" ? [h("td", { class: "pk-day" }, x.pick ? hcpLink("job", x.pick.id, dayText(x.pick.day)) : "–", pickLate(x) ? h("small", { class: "pk-late", text: " past due" }) : null),
         h("td", { class: "pk-item", text: (x.pick && x.pick.item) || "" })]
@@ -27717,6 +27737,8 @@ function pickDlg(which) {
           }, st.k === "sched" ? "Pickup day" : "Last visit"),
           !R ? null : st.per === "dates" ? h("div", { class: "lb-daybar lb-payrange", id: "pkDates" }, stepBtn(-1), dateBox("pkFrom", R.from, "From", v => { st.from = v; st.to = v > R.to ? v : R.to; draw(); }), dateBox("pkTo", R.to, "To", v => { st.to = v; st.from = v < R.from ? v : R.from; draw(); }), stepBtn(1))
             : h("div", { class: "of-step" }, stepBtn(-1), h("strong", { id: "pkLabel", text: R.label }), stepBtn(1)))),
+      twN ? h("div", { class: "rv-twins", id: "pkTwins" }, h("span", { text: `⚑ ${twN} job${twN === 1 ? "" : "s"} here might be listed twice: another job at the same address, within 30 days. Nothing is taken off: check ${twN === 1 ? "it" : "them"}.` }),
+        h("button", { class: "btn small", type: "button", id: "pkTwinsBtn", "aria-pressed": String(st.tw), onclick: () => { st.tw = !st.tw; draw(); }, text: st.tw ? "Show all" : "Show only these" })) : null,
       shown.length && phone ? h("ul", { class: "pk-cards", id: "pkCards" }, shown.map(card)) :
       shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table pk-table", id: "pkTable" },
         h("thead", null, h("tr", null, head.map((t, i) => h("th", { class: i === 2 ? "pk-visits" : "", text: t })))),
@@ -37551,7 +37573,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 786;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 787;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
