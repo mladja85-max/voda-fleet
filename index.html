@@ -2498,7 +2498,10 @@ dialog#dlg[open] .rv-pick .rv-unpaid-body > .lb-scroll { flex: none; overflow-y:
 .pk-c-last, .pk-c-pick { font-size: .86rem; } .pk-c-last .rv-age.old { color: var(--due); } .pk-c-last .rv-age.mid { color: #b7791f; }
 .pk-c-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 3px; } .pk-c-visits, .pk-c-by { font-size: .8rem; color: var(--muted); }
 .pk-bulk-f summary { cursor: pointer; font-weight: 700; color: var(--muted); font-size: .88rem; padding: 4px 0; } .pk-bulk-f .pk-bulk { margin-top: 6px; }
-.pk-segs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.pk-segs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: flex-start; } .pk-per { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+@media (max-width: 640px) { .pk-segs > *, .pk-per > * { min-width: 0; max-width: 100%; } .pk-per { width: 100%; } .pk-per > * { width: 100%; } .pk-per .seg { display: flex; } .pk-per .seg-btn { flex: 1 1 auto; padding-left: 4px; padding-right: 4px; font-size: .86rem; }
+  .pk-per .of-step { display: flex; justify-content: space-between; } .pk-per .lb-payrange { display: flex; flex-wrap: nowrap; align-items: flex-end; gap: 6px; } .pk-per .lb-paydate { flex: 1 1 0; min-width: 0; } .pk-per .lb-paydate input { width: 100%; min-width: 0; padding-left: 6px; padding-right: 4px; } }
+.pk-table :is(th, td):nth-child(2) { text-align: left; } .pk-table tbody :is(th, td):first-child .rv-sm, .pk-table .pk-cl .rv-sm, .pk-table .pk-cl strong { max-width: 360px; overflow: hidden; text-overflow: ellipsis; }
 .pk-table tr.late .pk-day, .pk-late { color: var(--due); font-weight: 700; } .pk-table .pk-item { font-size: .84rem; color: var(--muted); } .pk-table .pk-visits { white-space: nowrap; font-size: .86rem; }
 .pk-table .pk-act { text-align: right; white-space: nowrap; } .pk-table .pk-act > span { display: inline-flex; gap: 8px; align-items: center; }
 .pk-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: .88rem; }
@@ -27635,11 +27638,15 @@ function pickEl() {
 }
 /** The list: Not scheduled (no pickup visit), Pickup scheduled, No pickup needed; the latest jobs first. */
 function pickDlg(which) {
-  const st = { k: which || "none", span: "all" };
+  const st = { k: which || "none", per: "all", off: 0, from: "", to: "" };
   const box = h("div", { class: "rv-unpaid-body" });
+  // All, or a period as on Operations (Day … Year with ‹ ›, or Dates): the last visit's day; a scheduled one, its pickup's
+  const dayOf = x => (x.st === "sched" && x.pick && x.pick.day) || x.last || "";
+  const range = () => { if (st.per === "all") return null; if (st.per !== "dates") return ofRange(st.per, st.off);
+    const [from, to] = st.from <= st.to ? [st.from, st.to] : [st.to, st.from]; return { from, to, label: revSpanText(from, to) }; };
   const draw = () => {
-    const today = lbToday(), y0 = `${today.slice(0, 4)}-01-01`, d90 = lbAddDays(today, -90);
-    const inSpan = x => st.span === "all" || (st.span === "year" ? x.last >= y0 : x.last >= d90);
+    const today = lbToday(), R = range();
+    const inSpan = x => !R || (dayOf(x) >= R.from && dayOf(x) <= R.to);
     const lists = { none: pickOf("none"), sched: pickOf("sched"), clear: (pickDoc && pickDoc.cleared) || [] };
     const shown = lists[st.k].filter(inSpan);
     const age = d => (d ? Math.round((lbDate(today) - lbDate(d)) / 864e5) : null);
@@ -27692,6 +27699,10 @@ function pickDlg(which) {
       h("button", { class: "btn small", type: "button", id: "pkBulk", onclick: () => { const d = before.value, jobs = lists.none.filter(x => x.last < d).map(x => x.job);
         if (!d || !jobs.length) { toast("No job on the list was last visited before that day."); return; }
         if (confirm(`No pickup needed for ${fmt(jobs.length)} jobs last visited before ${lbDayText(d)}? They move to No pickup needed; each can go back on the list.`)) setClear(jobs, true, `last visited before ${d}`); } }, "Clear them"))) : null;
+    const hi = lbAddDays(today, 366);
+    const stepBtn = n => h("button", { class: "btn small", type: "button", id: n < 0 ? "pkPrev" : "pkNext", "aria-label": n < 0 ? "Earlier" : "Later", disabled: n < 0 ? R.from <= LB_FIRST_DAY : R.to >= hi,
+      onclick: () => { if (st.per === "dates") { const len = revLen(R.from, R.to); st.from = lbAddDays(R.from, n * len); st.to = lbAddDays(R.to, n * len); } else st.off += n; draw(); } }, n < 0 ? "‹" : "›");
+    const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }), lbDateInput({ id, value, min: LB_FIRST_DAY, max: hi, "aria-label": label }, onpick, LB_FIRST_DAY, hi));
     const keepTop = box.scrollTop, keepFold = !!(box.querySelector("#pkBulkFold") || {}).open;   // a read coming in while scrolling: stay put
     box.replaceChildren(...[
       h("div", { class: "ru-top" }, h("p", { class: "meta" + (pickSt.busy ? " rev-status busy" : ""), id: "pkStatus", text: status }),
@@ -27699,14 +27710,19 @@ function pickDlg(which) {
       h("div", { class: "pk-segs" },
         h("div", { class: "seg rv-seg", role: "tablist", "aria-label": "Which" }, [["none", "Not scheduled"], ["sched", "Pickup scheduled"], ["clear", "No pickup needed"]].map(([k, t]) =>
           h("button", { class: "seg-btn", type: "button", "data-k": k, "aria-pressed": String(k === st.k), onclick: () => { st.k = k; draw(); } }, t, h("em", { text: ` ${fmt(lists[k].filter(inSpan).length)}` })))),
-        h("div", { class: "seg rv-seg", role: "tablist", "aria-label": "Last visit" }, [["all", "All"], ["year", "This year"], ["d90", "Last 90 days"]].map(([k, t]) =>
-          h("button", { class: "seg-btn", type: "button", "data-span": k, "aria-pressed": String(k === st.span), onclick: () => { st.span = k; draw(); } }, t)))),
+        h("div", { class: "pk-per", id: "pkPer" },
+          lbSeg([["all", "All"]].concat(Object.entries(REV_PER)), st.per, k => {
+            if (k === "dates" && st.per !== "dates") { st.from = R ? R.from : lbAddDays(today, -30); st.to = R ? R.to : today; }   // (Dates starts from the period on screen)
+            st.per = k; st.off = 0; draw();
+          }, st.k === "sched" ? "Pickup day" : "Last visit"),
+          !R ? null : st.per === "dates" ? h("div", { class: "lb-daybar lb-payrange", id: "pkDates" }, stepBtn(-1), dateBox("pkFrom", R.from, "From", v => { st.from = v; st.to = v > R.to ? v : R.to; draw(); }), dateBox("pkTo", R.to, "To", v => { st.to = v; st.from = v < R.from ? v : R.from; draw(); }), stepBtn(1))
+            : h("div", { class: "of-step" }, stepBtn(-1), h("strong", { id: "pkLabel", text: R.label }), stepBtn(1)))),
       shown.length && phone ? h("ul", { class: "pk-cards", id: "pkCards" }, shown.map(card)) :
       shown.length ? h("div", { class: "lb-scroll" }, h("table", { class: "lb-table pk-table", id: "pkTable" },
         h("thead", null, h("tr", null, head.map((t, i) => h("th", { class: i === 2 ? "pk-visits" : "", text: t })))),
         h("tbody", null, shown.map(row)),
         h("tfoot", null, h("tr", null, h("th", { colspan: String(head.length), text: `${fmt(shown.length)} job${shown.length === 1 ? "" : "s"}` })))))
-        : h("p", { class: "meta", id: "pkNone", text: !pickDoc ? "" : st.k === "none" ? "✓ Every Restoration job has a pickup visit (or is marked No pickup needed)." : st.k === "sched" ? "No pickup on the calendar." : "No job marked No pickup needed." }),
+        : h("p", { class: "meta", id: "pkNone", text: !pickDoc ? "" : R && lists[st.k].length ? `None in ${R.label}. All has ${fmt(lists[st.k].length)}.` : st.k === "none" ? "✓ Every Restoration job has a pickup visit (or is marked No pickup needed)." : st.k === "sched" ? "No pickup on the calendar." : "No job marked No pickup needed." }),
       bulk].filter(Boolean));
     box.scrollTop = keepTop;
     if (keepFold && $("pkBulkFold")) $("pkBulkFold").open = true;
@@ -37535,7 +37551,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 785;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 786;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
