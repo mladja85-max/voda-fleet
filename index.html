@@ -12072,6 +12072,11 @@ function jpEstWhoEl(EF) {
     sold.length ? h("span", { class: "meta", text: ` · sold: ${sold.map(e => `${e.name} ${lbCash((e.cents || 0) / 100)}${e.soldBy ? ` by ${e.soldBy}` : ""}${e.soldAt ? ` · ${lbDayText(e.soldAt)}` : ""}`).join("; ")}` }) : null);
 }
 /** A tech's own status on a visit ([name, minutes, d / w / o / a]); an older Google script: the visit's. */
+/** The signs a CRM writes as codes in its texts ("&ndash;" → "–"). */
+function deEnt(v) {
+  const s = String(v || ""); if (!/&(#\d+|#x[\da-f]+|\w+);/i.test(s)) return s;
+  return s.replace(/&(#\d+|#x[\da-f]+|\w+);/gi, m => { const t = document.createElement("textarea"); t.innerHTML = m; return t.value; });
+}
 function jpTechWord(z, t) {
   const w = { d: "Done", w: "Working", o: "On the way", a: "Assigned" };
   if (t[2] === "w" && /complete|done/i.test(String(z.st || ""))) return "Done";
@@ -12143,6 +12148,17 @@ function jpTechsEl(z, addr, sib) {
     const a = x.next && mine.has(x.next.id) ? x.next : x.ap, e = fmapEtaOf(x.t, a), min = fmapDriveMin(x.t, a, a === x.next ? x.nextM : x.dist), going = x.k === "drv" || /driv/i.test(x.pos.drive || "");
     return isFinite(min) ? { late: x.k === "late", at: Math.max(now, (e && going ? e.t : now) + min * 60e3), going } : { late: x.k === "late" };
   };
+  // not on his way yet (before the visit too): how far his truck is and what it's doing; or why that can't be said
+  const wait = n => {
+    if (!states.length) return null;
+    const ids = own.get(n), xs = ids ? states.filter(y => ids.has(String(y.t.id))) : [], x = xs.find(y => y.next && mine.has(y.next.id)) || xs.find(y => y.k !== "off") || xs[0];
+    if (!x) return { sub: "no truck set", tip: "No truck in the Hub has his name today: set it on the Map (who's in which truck)" };
+    if (x.k === "off" || !x.pos) return { sub: "truck's GPS off", tip: x.sub || "No GPS spot from his truck" };
+    if (x.k === "on" && x.ap && mine.has(x.ap.id)) return null;
+    if (!(x.next && mine.has(x.next.id))) return (x.visits || []).some(v => mine.has(v.a.id) && v.hit) ? null : { sub: x.next || (x.k === "on" && x.ap) ? "another job first" : "", tip: "His truck has another visit before this one" };
+    const min = fmapDriveMin(x.t, x.next, x.nextM), doing = x.k === "on" ? "at another job" : x.k === "shop" ? "at the shop" : /driv/i.test(x.pos.drive || "") ? "driving" : "parked";
+    return isFinite(min) ? { big: fmapDur(Math.max(1, min)), sub: `away, ${doing}`, tip: "The drive from where his truck is now (its GPS)" } : { sub: `truck ${doing}`, tip: "This address isn't on the Map yet" };
+  };
   const cell = (big, sub, warn, tip) => h("td", { class: "jp-tt" }, big, sub ? h("small", { class: warn ? "jp-tt-w" : "", title: tip || "His truck's GPS at the address", text: sub }) : null);
   const none = () => h("span", { class: "meta", text: "–" }), not = tip => h("span", { class: "jp-tt-no", title: tip, text: "Not tapped" });
   if (isToday && calLateCan() && !off && !over && now - calLate.at > CAL_LATE_EVERY) setTimeout(calLateLoad, 0);
@@ -12150,6 +12166,7 @@ function jpTechsEl(z, addr, sib) {
   return box(h("table", { class: "jp-tbl jp-ttbl" }, h("thead", null, h("tr", null, h("th", { text: "Name" }), h("th", { text: "Arrived" }), h("th", { text: "Left" }), h("th", { class: "n", title: "How long each was on the job: Arrive to Done, or his truck's time at the address when the taps can't be right", text: "On job" }))),
     h("tbody", null, z.techs.map(t => {
       const [n, mins, k, arr, dn, open] = t, s = off ? null : stay(n), going = k === "o" && isToday && !over && !off, e = !arr && !s && (going || (k === "a" && began && isToday && !over && !off)) ? eta(n) : null, on = !!open && isToday && !over && !off;
+      const w8 = !arr && !s && !e && k === "a" && isToday && !over && !off ? wait(n) : null;
       const word = e && e.late ? "Late" : jpTechWord(z, t), sIn = s ? (s.in ? `truck ${T(s.in)}` : "truck there now") : "", gone = s && !s.there, sOut = gone ? `truck ${T(s.out)}` : "";
       // his time: Arrive to Done as tapped; a tap missing, or 15+ minutes off his truck's time there: his truck's time
       const tapped = (mins || 0) + (on ? Math.max(0, Math.round((now - open) / 60e3)) : 0), more = sib.flatMap(v => (v.techs || []).filter(x => x[0] === n && (x[3] || x[4]))), arr0 = Math.min(...[arr, ...more.map(x => x[3])].filter(Boolean)), dn0 = Math.max(dn || 0, ...more.map(x => x[4] || 0));
@@ -12157,10 +12174,13 @@ function jpTechsEl(z, addr, sib) {
       const byTruck = trk > 0 && (!tapped || !arr || Math.abs(s.in - arr0) >= JP_TT_OFF || (gone && Math.abs((on ? now : dn0) - s.out) >= JP_TT_OFF));
       const total = byTruck ? trk : tapped, still = !!total && !dn && isToday && !over && !off && (on || (!!s && s.there));
       if (total) { crew.n++; crew.min += total; crew.on = crew.on || still; }
-      return h("tr", { "data-tech": n }, h("td", null, dot(n), n, h("small", { class: "jp-tt-st " + (word === "Working" ? "w" : word === "On the way" ? "o" : word === "Late" ? "l" : ""), text: word })),
+      // the truck the Hub follows for him today (a wrong one is seen at once: changed on the Map)
+      const rides = isToday && !off && states.length ? [...(own.get(n) || [])].map(id => trucks.find(q => String(q.id) === id)).filter(Boolean).map(q => String(q.unit || q.plate || "")).filter(Boolean).slice(0, 2).join(", ") : "";
+      return h("tr", { "data-tech": n }, h("td", null, dot(n), n, rides ? h("small", { class: "jp-tt-trk", title: "His truck today, as the Hub has it (its GPS is the one followed). In another one: change it on the Map", text: rides }) : null, h("small", { class: "jp-tt-st " + (word === "Working" ? "w" : word === "On the way" ? "o" : word === "Late" ? "l" : ""), text: word })),
         arr ? cell(T(arr), sIn, s && !!s.in && Math.abs(s.in - arr0) >= JP_TT_OFF, "His truck's GPS: when it got to the address")
           : e && !e.at ? cell(h("span", { class: "jp-tt-no", title: "His truck isn't at the address (its GPS)", text: "Not there yet" }))
           : e ? cell(h("span", { class: "jp-tt-eta", text: T(e.at) }), e.going ? "expected" : "if he leaves now", false, e.going ? "About when he'll be there: the drive from where his truck is now" : "His truck isn't moving: the drive from where it is now")
+          : w8 && (w8.big || w8.sub) ? cell(w8.big ? h("span", { class: "jp-tt-eta", text: w8.big }) : began ? not("No Arrive tapped in ServiceTitan: he may still be there") : none(), w8.sub, false, w8.tip)
           : cell(began && !off && !going ? not("No Arrive tapped in ServiceTitan: he may still be there") : s ? not("No Arrive tapped in ServiceTitan") : none(), sIn, !!s, "His truck's GPS: when it got to the address"),
         dn ? cell(T(dn), sOut, gone && Math.abs(dn0 - s.out) >= JP_TT_OFF, "His truck's GPS: when it left the address")
           : cell(arr && (over || z.day < today) ? not("No Done tapped in ServiceTitan") : none(), sOut, true, "His truck's GPS: when it left the address"),
@@ -14688,7 +14708,7 @@ function calJobDraw() {
       h("div", { class: "jp-lrow" }, h("div", { class: "jp-lname" }, l.code ? h("span", { class: "inv-code", text: `${l.code} ` }) : null, l.name, l.n > 1 ? h("span", { class: "meta", text: ` × ${l.n}` }) : null),
         h("div", { class: "jp-lnum" }, h("small", { text: "Qty" }), fmt(Math.round((Number(l.qty) || 0) * 100) / 100)), h("div", { class: "jp-lnum" }, h("small", { text: "Unit price" }), money(l.unit)),
         h("div", { class: "jp-lnum jp-lamt" }, h("small", { text: "Amount" }), money(l.c))),
-      l.desc && l.desc !== l.name ? h("div", { class: "jp-ldesc", text: l.desc }) : null, flag ? flag(l) : null)), jpFoldBtn(ls.length, "line items")) : h("p", { class: "meta", text: "No line items." });
+      l.desc && l.desc !== l.name ? h("div", { class: "jp-ldesc", text: deEnt(l.desc) }) : null, flag ? flag(l) : null)), jpFoldBtn(ls.length, "line items")) : h("p", { class: "meta", text: "No line items." });
     // each line's sales check (matched by its name and amount, each used once)
     const saleUsed = new Set(), saleFor = l => {
       // (the sales check keeps a name's first 160 characters: a long one is matched on those)
@@ -14722,7 +14742,7 @@ function calJobDraw() {
           h("span", { class: `jp-pill ${o.st === "s" ? "ok" : o.st === "d" ? "x" : "s"}`, text: o.st === "s" ? (d.estJob ? "Sold" : "Approved") : o.st === "d" ? (d.estJob ? "Dismissed" : "Declined") : "Open" }),
           o.draft ? h("span", { class: "jp-pill x", text: "Draft" }) : null, o.sold ? h("small", { class: "meta", text: `sold ${lbDayText(o.sold)}` }) : null,
           d.estJob && o.id ? h("a", { class: "jp-inum jp-estlink", href: titanHref(`estimate/${o.id}`), target: titanTarget(), rel: "noopener noreferrer", text: "Open in ServiceTitan ↗" }) : null),
-        linesEl(findInvLines(o.lines || [])), o.msg ? h("div", { class: "jp-ldesc", text: o.msg }) : null, money3("Total", money(o.cents), "jp-tot")))
+        linesEl(findInvLines(o.lines || [])), o.msg ? h("div", { class: "jp-ldesc", text: deEnt(o.msg) }) : null, money3("Total", money(o.cents), "jp-tot")))
       : [h("section", { class: "jp-card", id: "jpInv" }, h("h3", { class: "jp-h" }, "Invoice ", z.inv ? h("a", { href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", class: "jp-inum", text: `#${z.invNum || z.num}` }) : h("span", { class: "meta", text: "not yet" }),
             jpDueLater(z) ? h("span", { class: "jp-pill x", id: "jpDueLater", text: `${money(z.due)} ${jpLaterWord(z) === "job canceled" ? "· job canceled" : "due when done"}` }) : z.due > 0 ? h("span", { class: "jp-pill d", text: `Due ${money(z.due)}` }) : z.inv && z.cents ? h("span", { class: "jp-pill ok", text: "Paid" }) : null,
             sentKnown && !sent ? h("span", { class: "jp-pill x", id: "jpNotSent", text: "Not sent" }) : null),
@@ -37417,7 +37437,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 775;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 776;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
