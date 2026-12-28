@@ -3763,7 +3763,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-body { flex: 1; overflow: auto; padding: 0 20px 30px; }
 .jp-tabs { display: flex; gap: 2px; overflow-x: auto; background: #fff; margin: 0 -20px 16px; padding: 0 20px; border-bottom: 1px solid #e3e5e8; position: sticky; top: 0; z-index: 2; }
 .jp-tab { border: 0; border-bottom: 3px solid transparent; background: none; font: inherit; padding: 8px 14px 6px; cursor: pointer; text-align: left; display: grid; gap: 1px; color: #3c4043; white-space: nowrap; }
-.jp-tab.on { border-bottom-color: #1d4ed8; }
+.jp-tab.on { border-bottom-color: #1d4ed8; } .jp-otabs.under { position: static; margin-top: -10px; }
 .jp-etab { border-right: 1px solid #e3e5e8; margin-right: 6px; } .jp-etab .jp-tday { font-weight: 700; color: #0f7b3e; } .jp-epill { font-style: normal; }
 .jp-efwho { margin: 0 0 14px; padding: 8px 12px; background: #f0faf4; border-left: 4px solid #0f7b3e; border-radius: 6px; } .jp-efrom { margin-bottom: 16px; border-left: 4px solid #0f7b3e; } .jp-efhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .jp-efacts { margin-left: auto; display: flex; gap: 6px; }
 .jp-efwho { margin: 8px 0; } .jp-eftbl td { padding: 6px 8px; border-top: 1px solid #eceff1; } .jp-eftbl td.n { text-align: right; font-variant-numeric: tabular-nums; } .jp-tday { font-size: 12px; } .jp-tnum { font-size: 11px; color: #5f6368; display: flex; gap: 6px; align-items: center; }
@@ -3804,7 +3804,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-field { display: grid; gap: 2px; } .jp-field small { font-size: 11px; color: #5f6368; } .jp-pre { white-space: pre-line; font-size: 12px; }
 .jp-fhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; } .jp-fday { display: grid; gap: 6px; } .jp-fdh { font-size: 12px; border-bottom: 1px solid #f1f3f4; padding-bottom: 3px; }
 .jp-pdfs { display: grid; gap: 6px; } .jp-pdf { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; } .jp-pdf:hover { background: var(--accent-soft); }
-.jp-pdfk { flex: none; font-size: .7rem; padding: 3px 6px; border-radius: 5px; background: #b91c1c; color: #fff; } .jp-pdfn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .jp-pdf small { flex: none; }
+.jp-pdfk { flex: none; font-size: .7rem; padding: 3px 6px; border-radius: 5px; background: #b91c1c; color: #fff; } .jp-pdfk.o { background: #64748b; } .jp-pdfn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .jp-pdf small { flex: none; }
 .jp-allfiles { justify-self: start; } .jp-estlink { margin-left: auto; font-size: 12px; font-weight: 400; } .jp-fdays { display: grid; gap: 14px; }
 .jp-toprow { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; } .jp-pays { align-content: start; }
 .jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; } .jp-txt { appearance: none; border: 0; background: none; padding: 0; margin: 0; color: #5f6368; display: grid; cursor: pointer; border-radius: 6px; } .jp-txt:hover { color: #1d4ed8; } .ch-acts .jp-txt .ce-ico { width: 16px; height: 16px; } .jp-txt:focus-visible { outline: 2px solid #1a56db; outline-offset: 2px; }
@@ -12663,6 +12663,13 @@ function jobSel(d) {
    copies of the emails it was sent with. Read once when the page opens (again with Read again). */
 const EST_MAIL_API = 395, estPdfs = new Map();   // the estimates' ids → { at, list } or { busy } or { err }
 function estPdfEl(d) {
+  if (d.sys === "hc") {   // Housecall Pro gives the estimate's files themselves
+    if (!Array.isArray(d.files)) return null;   // (an older script)
+    const F = d.files, K = { pdf: "PDF", img: "PHOTO", vid: "VIDEO" };
+    return h("section", { class: "jp-card", id: "jpEstPdfs" }, h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Files on this estimate${F.length ? ` · ${F.length}` : ""}` })),
+      F.length ? h("div", { class: "jp-pdfs" }, F.map((f, i) => h("button", { type: "button", class: "jp-pdf", onclick: () => findView(F, i) }, h("b", { class: "jp-pdfk" + (f[3] === "pdf" ? "" : " o"), text: K[f[3]] || "FILE" }), h("span", { class: "jp-pdfn", text: f[2] }), h("small", { class: "meta", text: f[5] ? lbDayText(f[5]) : "" }))))
+        : h("p", { class: "meta", text: "Housecall Pro sent no files for this estimate. If you see one there, use Open in Housecall Pro above." }));
+  }
   const ids = d.sys === "st" ? (d.options || []).map(o => String(o.id || "")).filter(x => /^\d{6,15}$/.test(x)).slice(0, 5) : [];
   if (!ids.length || (apiLevel && apiLevel < EST_MAIL_API)) return null;
   const k = ids.join("-"), had = estPdfs.get(k), at = String(d.at || "");
@@ -14750,8 +14757,13 @@ function calJobDraw() {
     if (salePan && bookBox) bookBox.append(salePan);
     const bookCard = bookBox || (salePan ? h("section", { class: "jp-card jp-booked jp-folds", id: "jpSalesCard" }, salePan) : null);
     const money3 = (k, v, cls) => h("div", { class: "jp-sum" + (cls ? ` ${cls}` : "") }, h("span", { text: k }), h("b", { text: v }));
+    // an estimate with several options: a tab for each at the top, as Housecall Pro has them (the sold one, else the highest, open first)
+    const O = est ? d.options || [] : [], oDef = Math.max(0, O.some(o => o.st === "s") ? O.findIndex(o => o.st === "s") : O.reduce((b, o, i) => ((o.cents || 0) > (O[b].cents || 0) ? i : b), 0)), oi = O.length > 1 ? Math.min(O.length - 1, (calJob.opt || {})[key] != null ? calJob.opt[key] : oDef) : 0;
+    const optTabs = O.length < 2 ? null : h("div", { class: "jp-tabs jp-otabs" + (tabs ? " under" : ""), role: "tablist", id: "jpOpts", "aria-label": "The estimate's options" }, O.map((o, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === oi ? " on" : ""), "aria-selected": String(i === oi), "data-o": i,
+      onclick: () => { calJob.opt = Object.assign(calJob.opt || {}, { [key]: i }); calJobDraw(); const c = document.querySelector("#jobPg [data-opt]"); if (c) { const q = c.getBoundingClientRect(); if (q.top < 120 || q.top > innerHeight * .6) c.scrollIntoView({ block: "center" }); } } },
+      h("span", { class: "jp-tday", text: d.sys === "hc" ? o.name : `Estimate ${i + 1}` }), h("span", { class: "jp-tnum" }, money(o.cents), " ", h("span", { class: `jp-pill ${o.st === "s" ? "ok" : o.st === "d" ? "x" : "s"}`, text: o.st === "s" ? (d.estJob ? "Sold" : "Approved") : o.st === "d" ? (d.estJob ? "Dismissed" : "Declined") : "Open" })))));
     const work = est
-      ? (d.options || []).map((o, i) => h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
+      ? O.map((o, i) => O.length > 1 && i !== oi ? null : h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
           h("span", { class: `jp-pill ${o.st === "s" ? "ok" : o.st === "d" ? "x" : "s"}`, text: o.st === "s" ? (d.estJob ? "Sold" : "Approved") : o.st === "d" ? (d.estJob ? "Dismissed" : "Declined") : "Open" }),
           o.draft ? h("span", { class: "jp-pill x", text: "Draft" }) : null, o.sold ? h("small", { class: "meta", text: `sold ${lbDayText(o.sold)}` }) : null,
           d.estJob && o.id ? h("a", { class: "jp-inum jp-estlink", href: titanHref(`estimate/${o.id}`), target: titanTarget(), rel: "noopener noreferrer", text: "Open in ServiceTitan ↗" }) : null),
@@ -14790,7 +14802,7 @@ function calJobDraw() {
     // the Hub's own notes and photos: on an estimate under its steps, on a job before its Activity
     const hk = hnOn() ? hnKeys(d, ev, V, est, estOpt, EF, PD) : null;
     const hub = hk ? hnEl(hnPage(hk, `${word} #${(!est && V.length > 1 && z && (z.num || z.invNum)) || num || "–"}`, d.client || ev[6] || "", !est)) : null;
-    body = h("div", { class: "jp-body" }, tabs, efCard,
+    body = h("div", { class: "jp-body" }, tabs, optTabs, efCard,
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps, est ? estPdfEl(d) : null, est ? hub : null,
         EO ? null : bookCard, ...[].concat(work), prod, est ? null : hub, EO || actEl ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
@@ -37523,7 +37535,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 783;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 784;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
