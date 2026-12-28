@@ -12138,7 +12138,7 @@ function jpTechsEl(z, addr, sib) {
     // the minutes his truck was there: its stops added up (one gone for supplies and back: not the time between); still there: to now
     const minsTo = end => { let sum = 0, cur = null;
       const iv = ins.map((a, i) => [a, there && outs[i] === out ? now : outs[i]]).map(([a, z2]) => [a, end ? Math.min(z2, end) : z2]).filter(([a, z2]) => z2 > a).sort((p, q) => p[0] - q[0]);
-      for (const [a, z2] of iv) { if (!cur || a > cur[1]) { if (cur) sum += cur[1] - cur[0]; cur = [a, z2]; } else cur[1] = Math.max(cur[1], z2); }
+      for (const [a, z2] of iv) { if (!cur || a > cur[1] + STAY_GAP) { if (cur) sum += cur[1] - cur[0]; cur = [a, z2]; } else cur[1] = Math.max(cur[1], z2); }
       return Math.round((sum + (cur ? cur[1] - cur[0] : 0)) / 60e3); };
     return { in: Math.min(...ins), out, there, mins: minsTo };
   };
@@ -18827,7 +18827,7 @@ function fmapCard(x, d, c, sheet) {
   const e = fmapEsc, g = x.t.gps || {}, pos = x.pos || {}, past = !!(d && d.past);
   const dt = iso => { const t = Date.parse(iso || ""); return isFinite(t) ? new Date(t).toLocaleString("en-US", { month: "numeric", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : ""; };
   const still = /park|idl|stop/i.test(pos.drive || "") || ["on", "shop", "park"].includes(x.k);
-  const how = x.k === "off" ? fmapAgo(pos.at) : ["on", "park", "shop"].includes(x.k) ? fmapAgo(pos.since) : "";   // (late / driving: no time on it)
+  const how = x.k === "off" ? fmapAgo(pos.at) : x.k === "on" && x.onMs ? fmapAgo(new Date(Date.now() - x.onMs).toISOString()) : ["on", "park", "shop"].includes(x.k) ? fmapAgo(pos.since) : "";   // (late / driving: no time on it)
   const badge = `${fmapK(x.k)[0]}${how ? ` ${how}` : ""}`;
   if (sheet) sheet.badge = badge;
   // where it is: One Step's street address when that spot is where it is now; else its last stop's (that day)
@@ -18843,7 +18843,7 @@ function fmapCard(x, d, c, sheet) {
   return `<div class="fmc">${sheet ? hist : `<div class="fmc-h"><b>${e(fmapName(x))}</b><span class="fmc-st" style="background:${c}">${e(badge)}</span></div>`}`
     + `<div class="fmc-what" style="color:${c}">${e(x.head)}</div>${x.sub ? `<div class="fmc-sub">${e(x.sub)}</div>` : ""}`
     + `<div class="fmc-g">${cell("Location", `${x.place ? `<b>${e(x.place)}</b><br>` : ""}${e(spot) || (pos.lat == null ? "" : fmapAddrWait(x) ? `<span class="meta">Finding the address…</span>` : `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}`)}`)}`
-    + `${cell(past ? "Last stop" : still ? "Here since" : "Last report", e(dt(past ? (lastStop ? new Date(lastStop[0]).toISOString() : "") : still ? pos.since : pos.at)))}`
+    + `${cell(past ? "Last stop" : still ? (x.k === "on" && x.onFrom && Date.parse(pos.since || "") - x.onFrom > 3 * 60e3 ? "Last parked" : "Here since") : "Last report", e(dt(past ? (lastStop ? new Date(lastStop[0]).toISOString() : "") : still ? pos.since : pos.at)))}`
     + `${cell(x.ap && !past && fmapMin(x.ap.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "Next job" : "Job", job)}${cell("Arrived / left", al)}`
     + `${past ? "" : cell("To his next stop", fmapEtaCell(x))}`
     + `${cell(past ? "Techs that day" : "Techs today", e(crew))}</div>`
@@ -19069,12 +19069,21 @@ function fmapStateDay(t, d) {
 }
 const FMAP_KP = { late: ["Missed a visit", "#E24B4A"], on: ["Visited all", "#1D9E75"], park: ["No visits", "#64748b"], off: ["No GPS", "#BA7517"] };
 const fmapK = k => ((fmap.data && fmap.data.past ? FMAP_KP : FMAP_K)[k] || FMAP_K[k] || ["", "#64748b"]);
+const STAY_GAP = 10 * 60e3;   // a truck gone from a job less than this: still on it
 function fmapState(t, d, nowMin) {
   if (d && d.past) return fmapStateDay(t, d);
   const out = fmapState0(t, d, nowMin);
   // at the job now, and One Step's stops don't have it yet (it sends a stop once it's over): there since it parked
   const here = out.k === "on" && (out.visits || []).find(v => v.a === out.ap), since = here && !here.hit && /park|idl/i.test(out.pos.drive || "") ? Date.parse(out.pos.since || "") : NaN;
   if (isFinite(since) && since <= Date.now()) here.hit = [since, Date.now() + 864e5];
+  // how long he's been on the job: his truck's stops there today and now, added up. Moved a little or gone under 10
+  // minutes: still there (it was counted from the last time it parked: 1 min, there over an hour)
+  if (here && out.pos) {
+    const n = Date.now(), ps = /park|idl/i.test(out.pos.drive || "") ? Date.parse(out.pos.since || "") : NaN, iv = (here.ivs || []).concat(isFinite(ps) && ps <= n ? [[ps, n]] : []).map(v => [v[0], Math.min(v[1], n)]).filter(v => v[1] > v[0]).sort((p, q) => p[0] - q[0]);
+    let sum = 0, cur = null;
+    for (const [a, z] of iv) { if (!cur || a > cur[1] + STAY_GAP) { if (cur) sum += cur[1] - cur[0]; cur = [a, z]; } else cur[1] = Math.max(cur[1], z); }
+    if (cur) { out.onMs = sum + ((n - cur[1] < STAY_GAP ? n : cur[1]) - cur[0]); out.onFrom = iv[0][0]; out.sub = `${out.sub.replace(/ · there · .*$/, "")} · there · ${fmapAgo(new Date(n - out.onMs).toISOString())}`; }
+  }
   // his next stop: the visit he's late for or heading to; on a job (or with none under way): the next one not made yet
   // (one at the same address as the job he's on isn't a drive)
   const left = a => { const v = (out.visits || []).find(r => r.a === a); return !!(v && v.hit && v.hit[1] <= Date.now()); };
@@ -19094,7 +19103,7 @@ function fmapState0(t, d, nowMin) {
   // one's end; still going: still there) — a stop within 200 m of the job, or at its street address
   const tst = ((d && d.stops) || {})[t.id] || [];
   out.visits = mine.map(a => { const at = tst.filter(x => (a.lat != null && fmapM(x[2], x[3], a.lat, a.lng) <= FMAP_NEAR_M) || (x[4] && fmapStreet(x[4]) && fmapStreet(x[4]) === fmapStreet(a.addr)));
-    return { a, hit: at.length ? [at[0][0], at[at.length - 1][1]] : null }; });
+    return { a, hit: at.length ? [at[0][0], at[at.length - 1][1]] : null, ivs: at.map(x => [x[0], x[1]]) }; });
   const when = a => (a ? `${fmapT(a.time)}${a.end ? `–${fmapT(a.end)}` : ""}` : "");
   if (!pos) return Object.assign(out, { k: "off", head: "No GPS spot", sub: "" });
   if (!pos.online || (Date.now() - Date.parse(pos.at || "")) / 36e5 > 2) return Object.assign(out, { k: "off", head: "Offline", sub: pos.at ? `last report ${fmapAgo(pos.at)} ago` : "" });
@@ -37437,7 +37446,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 777;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 778;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
