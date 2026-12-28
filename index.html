@@ -3522,6 +3522,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 /* the day's totals under the calendar: in view at the bottom of the screen while the hours scroll */
 .cal-tot { position: sticky; bottom: 0; z-index: 4; overflow: hidden; background: var(--surface-2, #f6f7f9); border-top: 1px solid var(--line); color: var(--ink); }
 .cal-tot .cal-tgrid { --gut: 52px; display: grid; grid-template-columns: var(--gut) repeat(var(--cols), 1fr); min-width: calc(var(--gut) + var(--cols) * var(--colw, 120px)); }
+.cal-asof { white-space: nowrap; font-size: .8rem; }
 .cal-tgrid > * { padding: 7px 4px; text-align: center; font-size: .84rem; font-weight: 700; border-left: 1px solid var(--line); line-height: 1.3; } .cal-tgrid > .cal-tl { border-left: 0; padding: 7px 0 7px 6px; text-align: left; font-size: .72rem; color: var(--muted); align-self: center; }
 .cal-tgrid > .none { color: var(--muted); font-weight: 500; } .cal-tot .cal-tday { grid-column: 2 / -1; border-top: 1px solid var(--line); }
 .cal-cnt[data-d="c"] { color: #188038; } .cal-cnt[data-d="r"] { color: #c5221f; } .cal-cnt span { white-space: nowrap; }
@@ -11450,7 +11451,7 @@ const titanSum = rows => rows.reduce((a, j) => [a[0] + (j[6] || 0), a[1] + 1], [
    the Hub, or it in its CRM. Read only. ---------- */
 const CAL_TWIN_API = 393;   // the Google script that finds the Housecall Pro job behind ServiceTitan's copy of it
 const CAL_JOB_API = 251;   // the Google script that reads a job or an estimate as a page (calJob)
-const TITAN_CAL_API = 245, K_TITAN_CAL = "voda.titanCal", CAL_HPX = 46, CAL_STALE = 120000, CAL_AHEAD = 30 * 60e3;
+const TITAN_CAL_API = 245, K_TITAN_CAL = "voda.titanCal", CAL_HPX = 46, CAL_STALE = 120000, CAL_OLD = 6 * 60e3, CAL_AHEAD = 30 * 60e3;
 /* The Calendar reads ServiceTitan again by itself every CAL_AUTO while it's on screen (this week or a later one): the
    office moves visits all day. A week gone by: every 10 minutes; nobody touching this device for 10 minutes: every 5
    (and at once when they're back). Not while a job's page, a dialog, the hover card, the employee list or Bulk
@@ -11511,7 +11512,8 @@ async function calReadAhead(r) {
   const day = lbAddDays(r.from, 7), from = day, to = lbAddDays(day, 6), key = `${from}_${to}`, have = titanCal.data[key];
   if (have && !have.stored && Date.now() - (have.got || 0) < CAL_AHEAD) return;
   titanCal.pre = key;
-  try { const d = await api("titanCal", { from, to }, 120000); if (d && d.ok) { titanCal.data[key] = Object.assign(d, { got: Date.now() }); calKeep(); } } catch (e) { /* read when it's shown */ }
+  try { let d = await api("titanCal", { from, to, quick: true }, 120000); if (d && d.ok && d.age > CAL_AHEAD) d = await api("titanCal", { from, to }, 120000);
+    if (d && d.ok) { titanCal.data[key] = Object.assign(d, { got: Date.now() - (Number(d.age) || 0) }); calKeep(); } } catch (e) { /* read when it's shown */ }
   titanCal.pre = "";
   if (titanOn() && calRange().key === key) renderTitan();
 }
@@ -11538,9 +11540,16 @@ async function titanCalLoad(r, fresh, quiet) {
   let got = false;
   // quiet (read again by itself): it didn't work: the week stays as it was, tried again 2 minutes later
   const fail = msg => { if (!(quiet && titanCal.data[r.key])) titanCal.err = msg; };
-  try { const d = await api("titanCal", { from: r.from, to: r.to, fresh: !!fresh }, 120000); if (d && d.ok) { titanCal.data[r.key] = Object.assign(d, { got: Date.now() }); got = true; calKeep(); } else fail(titanErr(d)); }
+  // nothing read since the app opened: the last copy anyone read, at once ({ quick }); over 2 minutes old: read as it is now
+  // behind it (ServiceTitan slow: the copy stays, with its time)
+  const had = titanCal.data[r.key], quick = !fresh && !quiet && (!had || !!had.stored);
+  let again = false;
+  try { const d = await api("titanCal", Object.assign({ from: r.from, to: r.to, fresh: !!fresh }, quick ? { quick: true } : {}), 120000);
+    if (d && d.ok) { const age = Number(d.age) || 0, keep = quick && had && Date.parse(had.at) > Date.parse(d.at) ? had : d;
+      titanCal.data[r.key] = Object.assign(keep, { got: Date.now() - age, stored: false }); got = true; again = quick && age > CAL_STALE; calKeep(); } else fail(titanErr(d)); }
   catch (e) { fail(titanDayErr(e)); }
   titanCal.busy = "";
+  if (again) { titanCalLoad(r, false, true).then(() => calReadAhead(r)); return; }
   if (titanOn()) renderTitan();
   if (got && !fresh && !quiet) setTimeout(() => calReadAhead(r), 400);   // (a week opened; not each time it's read again by itself)
 }
@@ -15459,6 +15468,8 @@ function renderTitanCal(box) {
       h("button", { class: "cal-arrow", type: "button", id: "calPrev", "aria-label": "Earlier", onclick: () => go(-1) }, "‹"),
       h("button", { class: "cal-arrow", type: "button", id: "calNext", "aria-label": "Later", onclick: () => go(1) }, "›"),
       h("span", { class: "cal-lwrap" }, h("button", { class: "cal-label", type: "button", id: "calLabel", title: "Pick a day", onclick: () => { try { pickDay.showPicker(); } catch (e) { pickDay.focus(); pickDay.click(); } } }, calLabel(r), h("i", { class: "cal-caret", text: "▾" })), pickDay),
+      // not from just now (ServiceTitan slow, or no connection): from when
+      d && d.at && r.to >= today && Date.now() - Date.parse(d.at) > CAL_OLD ? h("span", { class: "meta cal-asof", id: "calAsOf", text: `as of ${revReadText(d.at)}${busy ? " · updating…" : ""}` }) : null,
       d ? calSearchEl() : null,
       d ? h("span", { class: "cal-flt" },
         h("span", { class: "cal-depts cal-ns", role: "group", "aria-label": "Not sent" }, [["e", "Estimates not sent"], ["i", "Invoices not sent"]].map(([k, t]) => {
@@ -24385,12 +24396,13 @@ async function cashLoad(from, to, jt) {
   const key = `${from}|${to}|${jt || ""}`;
   cashSt.loading[key] = true;   // (two periods can load at once: the page's and a tile's)
   try {
-    const out = await api("cashRead", Object.assign({ from, to }, jt ? { jf: from, jt } : {}));
+    // nothing kept on this device: the last copy anyone read, at once ({ quick }); read again as it is now right after
+    const out = await api("cashRead", Object.assign({ from, to }, jt ? { jf: from, jt } : {}, cashKept()[key] ? {} : { quick: true })), stale = !!out.stale;
     const cmp = out.cmp && typeof out.cmp === "object" && Array.isArray(out.cmp.diff) ? out.cmp : null;
-    cashDoc = { key, items: Array.isArray(out.items) ? out.items : [], dups: Array.isArray(out.dups) ? out.dups : [], cmp, left: Number(out.left) || 0, at: out.at || "", stAt: out.stAt || "", stFrom: out.stFrom || "", stamp: typeof out.stamp === "string" ? out.stamp : null, got: Date.now(), t: Date.now() };
-    cashStampIs(out.stamp); if (session) cashKeep(cashDoc);
+    cashDoc = { key, items: Array.isArray(out.items) ? out.items : [], dups: Array.isArray(out.dups) ? out.dups : [], cmp, left: Number(out.left) || 0, at: out.at || "", stAt: out.stAt || "", stFrom: out.stFrom || "", stamp: typeof out.stamp === "string" ? out.stamp : null, got: Date.now() - (stale ? Number(out.age) || 0 : 0), t: stale ? 0 : Date.now() };
+    if (!stale) cashStampIs(out.stamp); if (session) cashKeep(cashDoc);
     cashSt.left = cashDoc.left; cashSt.err = ""; retryOk("cash");
-    if ((cashDoc.left || out.stDue) && !cashSt.syncing) cashSync(false);   // Housecall Pro's jobs to read, or ServiceTitan's payments due
+    if (!stale && (cashDoc.left || out.stDue) && !cashSt.syncing) cashSync(false);   // Housecall Pro's jobs to read, or ServiceTitan's payments due
   } catch (e) { cashSt.err = retryLater("cash", e, () => { if (view.tab === "revenue") renderRevenue(); else dashRedraw(); }) ? "" : revErrText(e); }
   finally { delete cashSt.loading[key]; }
   if (view.tab === "revenue") renderRevenue(); else dashRedraw();
@@ -27675,8 +27687,14 @@ async function pickLoad(force) {
   pickSt.busy = true; pickSt.err = ""; pickSt.rounds = 0; pickPaint();
   try {
     // the first time is a lot to read: a few minutes a call, asked again while Operations (or the list) is open
-    for (let again = !!force; ; again = true) {
-      const out = await api("pickRead", { force: again }, 175000);
+    for (let again = !!force, quick = !pickDoc && !force; ; again = true) {
+      let out = await api("pickRead", quick ? { force: false, quick: true } : { force: again }, 175000);
+      if (quick && out.stale) {   // the last copy anyone read, at once; then as it is now
+        pickDoc = { items: Array.isArray(out.items) ? out.items : [], cleared: Array.isArray(out.cleared) ? out.cleared : [], at: out.at || "", done: !!out.done, left: out.left || {}, jobs: Number(out.jobs) || 0, picked: Number(out.picked) || 0, st: !!out.st, stErr: "" };
+        pickPaint();
+        out = await api("pickRead", { force: false }, 175000);
+      }
+      quick = false;
       pickSt.rounds++;
       pickDoc = { items: Array.isArray(out.items) ? out.items : [], cleared: Array.isArray(out.cleared) ? out.cleared : [], at: out.at || new Date().toISOString(),
         done: !!out.done, left: out.left || {}, jobs: Number(out.jobs) || 0, picked: Number(out.picked) || 0,
@@ -37786,7 +37804,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 790;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 791;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
