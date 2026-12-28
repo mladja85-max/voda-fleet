@@ -3763,7 +3763,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-body { flex: 1; overflow: auto; padding: 0 20px 30px; }
 .jp-tabs { display: flex; gap: 2px; overflow-x: auto; background: #fff; margin: 0 -20px 16px; padding: 0 20px; border-bottom: 1px solid #e3e5e8; position: sticky; top: 0; z-index: 2; }
 .jp-tab { border: 0; border-bottom: 3px solid transparent; background: none; font: inherit; padding: 8px 14px 6px; cursor: pointer; text-align: left; display: grid; gap: 1px; color: #3c4043; white-space: nowrap; }
-.jp-tab.on { border-bottom-color: #1d4ed8; }
+.jp-tab.on { border-bottom-color: #1d4ed8; } .jp-otabs.under { position: static; margin-top: -10px; }
 .jp-etab { border-right: 1px solid #e3e5e8; margin-right: 6px; } .jp-etab .jp-tday { font-weight: 700; color: #0f7b3e; } .jp-epill { font-style: normal; }
 .jp-efwho { margin: 0 0 14px; padding: 8px 12px; background: #f0faf4; border-left: 4px solid #0f7b3e; border-radius: 6px; } .jp-efrom { margin-bottom: 16px; border-left: 4px solid #0f7b3e; } .jp-efhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .jp-efacts { margin-left: auto; display: flex; gap: 6px; }
 .jp-efwho { margin: 8px 0; } .jp-eftbl td { padding: 6px 8px; border-top: 1px solid #eceff1; } .jp-eftbl td.n { text-align: right; font-variant-numeric: tabular-nums; } .jp-tday { font-size: 12px; } .jp-tnum { font-size: 11px; color: #5f6368; display: flex; gap: 6px; align-items: center; }
@@ -14757,8 +14757,13 @@ function calJobDraw() {
     if (salePan && bookBox) bookBox.append(salePan);
     const bookCard = bookBox || (salePan ? h("section", { class: "jp-card jp-booked jp-folds", id: "jpSalesCard" }, salePan) : null);
     const money3 = (k, v, cls) => h("div", { class: "jp-sum" + (cls ? ` ${cls}` : "") }, h("span", { text: k }), h("b", { text: v }));
+    // an estimate with several options: a tab for each at the top, as Housecall Pro has them (the sold one, else the highest, open first)
+    const O = est ? d.options || [] : [], oDef = Math.max(0, O.some(o => o.st === "s") ? O.findIndex(o => o.st === "s") : O.reduce((b, o, i) => ((o.cents || 0) > (O[b].cents || 0) ? i : b), 0)), oi = O.length > 1 ? Math.min(O.length - 1, (calJob.opt || {})[key] != null ? calJob.opt[key] : oDef) : 0;
+    const optTabs = O.length < 2 ? null : h("div", { class: "jp-tabs jp-otabs" + (tabs ? " under" : ""), role: "tablist", id: "jpOpts", "aria-label": "The estimate's options" }, O.map((o, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === oi ? " on" : ""), "aria-selected": String(i === oi), "data-o": i,
+      onclick: () => { calJob.opt = Object.assign(calJob.opt || {}, { [key]: i }); calJobDraw(); const c = document.querySelector("#jobPg [data-opt]"); if (c) { const q = c.getBoundingClientRect(); if (q.top < 120 || q.top > innerHeight * .6) c.scrollIntoView({ block: "center" }); } } },
+      h("span", { class: "jp-tday", text: d.sys === "hc" ? o.name : `Estimate ${i + 1}` }), h("span", { class: "jp-tnum" }, money(o.cents), " ", h("span", { class: `jp-pill ${o.st === "s" ? "ok" : o.st === "d" ? "x" : "s"}`, text: o.st === "s" ? (d.estJob ? "Sold" : "Approved") : o.st === "d" ? (d.estJob ? "Dismissed" : "Declined") : "Open" })))));
     const work = est
-      ? (d.options || []).map((o, i) => h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
+      ? O.map((o, i) => O.length > 1 && i !== oi ? null : h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
           h("span", { class: `jp-pill ${o.st === "s" ? "ok" : o.st === "d" ? "x" : "s"}`, text: o.st === "s" ? (d.estJob ? "Sold" : "Approved") : o.st === "d" ? (d.estJob ? "Dismissed" : "Declined") : "Open" }),
           o.draft ? h("span", { class: "jp-pill x", text: "Draft" }) : null, o.sold ? h("small", { class: "meta", text: `sold ${lbDayText(o.sold)}` }) : null,
           d.estJob && o.id ? h("a", { class: "jp-inum jp-estlink", href: titanHref(`estimate/${o.id}`), target: titanTarget(), rel: "noopener noreferrer", text: "Open in ServiceTitan ↗" }) : null),
@@ -14797,7 +14802,7 @@ function calJobDraw() {
     // the Hub's own notes and photos: on an estimate under its steps, on a job before its Activity
     const hk = hnOn() ? hnKeys(d, ev, V, est, estOpt, EF, PD) : null;
     const hub = hk ? hnEl(hnPage(hk, `${word} #${(!est && V.length > 1 && z && (z.num || z.invNum)) || num || "–"}`, d.client || ev[6] || "", !est)) : null;
-    body = h("div", { class: "jp-body" }, tabs, efCard,
+    body = h("div", { class: "jp-body" }, tabs, optTabs, efCard,
       h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps, est ? estPdfEl(d) : null, est ? hub : null,
         EO ? null : bookCard, ...[].concat(work), prod, est ? null : hub, EO || actEl ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
