@@ -4100,6 +4100,9 @@ th.titan-tip { cursor: help; } th.titan-tip > span, th.titan-tip:not(:has(span))
 .em-t tr.past td { opacity: .5; } .em-t tr.now td { box-shadow: inset 0 3px 0 var(--ink), inset 0 -3px 0 var(--ink); }
 .em-t small { margin-left: 8px; font-weight: 600; font-size: .78rem; } .em-tag { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 99px; background: #fff; color: #111; font-size: .72rem; font-weight: 800; vertical-align: 2px; }
 .em-t .em-chg { font: inherit; font-size: .82rem; font-weight: 700; color: inherit; background: none; border: 1px solid currentColor; border-radius: 8px; padding: 1px 9px; cursor: pointer; }
+.em-how { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: .9rem; } .em-how .seg-btn { padding: 4px 10px; font-size: .84rem; } .em-stat { font-weight: 700; color: var(--muted); } .em-stat.saved { color: #188038; } .em-stat.error { color: var(--due); }
+.em-pk { display: inline-flex; gap: 6px; max-width: 100%; vertical-align: middle; } .em-t td:has(.em-pk) { padding-top: 2px; padding-bottom: 2px; } .em-sel { font: inherit; font-size: .92rem; font-weight: 700; padding: 0 6px; height: 24px; border: 1px solid rgba(0,0,0,.25); border-radius: 7px; background: #fff; color: #111; width: 150px; vertical-align: middle; min-width: 0; cursor: pointer; } .em-sel option { color: #111; background: #fff; }
+@media (max-width: 600px) { .em-pk { display: flex; } .em-t td.em-n { width: auto; } .em-sel { width: 50%; max-width: 104px; flex: 1 1 0; height: 28px; padding: 0 2px; font-size: .8rem; } }
 .em-form { display: grid; gap: 12px; } .em-form label { display: grid; gap: 4px; font-weight: 700; } .em-form :is(select, textarea, input) { font: inherit; font-weight: 500; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); width: 100%; }
 @media (max-width: 600px) { .em-t th, .em-t td { padding: 4px 6px; font-size: .88rem; } .em-t small { display: block; margin: 0; } .em-t th { font-size: .68rem; } .em-line { gap: 6px; } .em-line .em-now { flex-basis: 100%; } .em-now > div { white-space: normal; } .em-bar { width: 100%; } .em-tag { display: table; margin: 1px 0 0; white-space: nowrap; } .em-t .em-y { display: none; } .em-now { gap: 8px; } .em-now > div { flex: 1 1 130px; padding: 7px 10px; } .em-now b { font-size: 1.05rem; grid-column: 1 / -1; } .em-now span { grid-column: 1 / -1; font-size: .8rem; } .em-t .em-chg { padding: 3px 6px; } .em-t .em-wk { font-size: 0; } .em-t .em-wk b { font-size: .88rem; } }
 /* ---- Office › Revenue per State ---- */
@@ -32279,7 +32282,7 @@ const OF_PER = { day: "Day", week: "Week", month: "Month", year: "Year" };
 const ofCfg = () => ofCleanConfig(ofData && ofData.config);
 /** The office person linked to this login. */
 const ofMe = () => (ofData && ofData.me ? ofCfg().people.find(p => p.user === ofData.me) || null : null);
-const ofTypingNow = () => { const a = document.activeElement; return !!(a && a.tagName === "INPUT" && a.closest && a.closest("#ofView") && document.hasFocus()); };
+const ofTypingNow = () => { const a = document.activeElement; return !!(a && (a.tagName === "INPUT" || (a.tagName === "SELECT" && a.closest("#emTable"))) && a.closest && a.closest("#ofView") && document.hasFocus()); };
 const ofThisYear = () => clockNow().getFullYear();
 
 /** The office's day and hours: New York's, whatever the computer's own clock or time zone says (a computer set to
@@ -32493,7 +32496,7 @@ function renderOffice() {
 }
 /* ---- Office › Emergency Schedule: who is on call each week (Monday to Sunday), one turn after another, starting over
    after the last. Everyone with Office sees it; Admins set the order and change weeks. ---- */
-const EM_API = 399, EM_ROWS = 11;   // (at least 11 weeks on the screen: a short order goes round more than once)
+const EM_API = 399, EM_ROWS = 11;   // (a round to start with; an order of 1 to 3 weeks goes round till 11 show)
 const EM_COLORS = [["#4d8a33", "#fff"], ["#0f766e", "#fff"], ["#5f6368", "#fff"], ["#e79a9a", "#111"], ["#f1c232", "#111"], ["#ff8a2b", "#111"], ["#235f2f", "#fff"], ["#8b1fe0", "#fff"], ["#2f6fe4", "#fff"], ["#9a4f08", "#fff"], ["#35d84a", "#111"]];
 let emData = null, emAt = 0, emBusy = false, emErr = "", emOff = 0;   // { doc: { orders, weeks }, admin }
 const emMon = day => lbAddDays(day, -((new Date(day + "T00:00:00Z").getUTCDay() + 6) % 7));
@@ -32508,10 +32511,10 @@ function emWeek(mon) {
   return { mon, end: lbAddDays(mon, 6), i, len: o.turns.length, turn: o.turns[i], n: chg ? chg.n : o.turns[i], chg };
 }
 async function emLoad() {
-  if (emBusy || !ofCan() || !retryDue("em")) return;
+  if (emBusy || emQ.length || emSending || !ofCan() || !retryDue("em")) return;
   emBusy = true;
-  const draw = () => { if (view.tab === "office" && ofView.tab === "em" && !dlg.open) renderOffice(); };
-  try { const out = await api("emRead"); emData = { doc: out.doc, admin: !!out.admin }; emErr = ""; retryOk("em"); }
+  const draw = () => { if (view.tab === "office" && ofView.tab === "em" && !dlg.open && !ofTypingNow()) renderOffice(); };
+  try { const out = await api("emRead"); if (!emQ.length && !emSending) emData = { doc: out.doc, admin: !!out.admin }; emErr = ""; retryOk("em"); }
   catch (e) { emErr = retryLater("em", e, () => { emAt = 0; draw(); }) ? "" : errText(e, "It"); }
   emBusy = false; emAt = Date.now(); draw();
 }
@@ -32548,24 +32551,65 @@ function emOrderDlg() {
     last ? h("p", { class: "meta", text: "The weeks before it stay as they were. Weeks changed by hand from it on go back to the order." }) : null,
     emFoot("emSave", "Save", async () => { const l = names(); if (!l.length) { toast("Type at least one name."); return false; } return emSave({ order: { from: from.value, turns: l, at: Number(who.value) || 0 } }, "Saved: the emergency schedule."); })));
 }
-/** One week: trade it with another, someone else that week, or as in the order again. */
-function emWeekDlg(mon) {
-  const w = emWeek(mon), title = h("h3", { id: "dlgTitle", text: `Week of ${emShort(w.mon, w.end)}` });
-  if (w.chg) {
-    const o = w.chg.w ? emWeek(w.chg.w) : null;
-    openDialog(h("div", { class: "em-form" }, title, h("p", null, h("b", { text: w.n }), ` is on call instead of ${w.turn}.`, o ? ` Traded with the week of ${emShort(o.mon, o.end)}.` : ""),
-      w.chg.by ? h("p", { class: "meta", text: `Changed by ${w.chg.by}${w.chg.at ? `, ${lbDayText(ofNyDay(new Date(w.chg.at)))}` : ""}.` }) : null,
-      emFoot("emBack", o ? "Put both weeks back" : `Back to ${w.turn}`, () => emSave({ back: mon }, "Back to the order."))));
-    return;
+/* Who's on call is picked on the week itself (Admins). Every round: the pick is that week's from now on, round after
+   round; This week only: just that week. Each pick shows at once and saves by itself, one after another. */
+let emQ = [], emSending = false, emTimer = 0, emStat = "", emOnce = false;
+const EM_OPEN = "Nobody yet";
+function emQueue(ops) { emQ = ops; emStat = "pending"; clearTimeout(emTimer); emTimer = setTimeout(emFlush, 700); renderOffice(); }
+async function emFlush() {
+  clearTimeout(emTimer);
+  if (emSending || !emQ.length) return;
+  emSending = true; emStat = "saving"; emStatDraw();
+  let doc = null;
+  while (emQ.length) {
+    const op = emQ[0];
+    try { doc = (await api("emPut", op)).doc; if (emQ[0] === op) emQ.shift(); }
+    catch (e) { emSending = false; emStat = "error"; emErr = `Not saved yet. ${errText(e, "It")}`; emStatDraw(); return; }
   }
-  const this0 = emMon(ofToday()), opts = Array.from({ length: w.len * 2 + 1 }, (_, i) => emWeek(lbAddDays(this0, 7 * i))).filter(x => x && x.mon !== mon && !x.chg && x.turn !== w.turn);
-  const sel = h("select", { id: "emWith" }, h("option", { value: "", text: "Pick a week" }), opts.map(x => h("option", { value: x.mon, text: `${x.n} · ${emShort(x.mon, x.end)}` })));
-  const inp = h("input", { id: "emCover", type: "text", maxlength: "60", placeholder: "Name", autocomplete: "off" });
-  sel.addEventListener("change", () => { if (sel.value) inp.value = ""; }); inp.addEventListener("input", () => { if (inp.value) sel.value = ""; });
-  openDialog(h("div", { class: "em-form" }, title, h("p", null, "On call: ", h("b", { text: w.n })),
-    h("label", null, "Trade weeks with", sel), h("label", null, "Or someone else this week only", inp),
-    emFoot("emChgSave", "Save", async () => { const n = inp.value.trim(); if (!sel.value && !n) { toast("Pick a week to trade with, or type a name."); return false; }
-      return sel.value ? emSave({ swap: [mon, sel.value] }, "Saved: the two weeks are traded.") : emSave({ week: mon, n }, `Saved: ${n} that week.`); })));
+  emSending = false; emStat = "saved"; emErr = ""; emAt = Date.now();
+  if (doc) emData = { doc, admin: true };
+  if (view.tab === "office" && ofView.tab === "em" && !dlg.open && !ofTypingNow()) renderOffice(); else emStatDraw();
+}
+window.addEventListener("beforeunload", e => { if (emQ.length || emSending) { emFlush(); e.preventDefault(); e.returnValue = ""; } });
+function emStatDraw() { const el = $("emStat"); if (el) el.replaceWith(emStatEl()); }
+const emStatEl = () => h("span", { id: "emStat", class: "em-stat " + emStat, "aria-live": "polite" }, emStat === "error" ? [emErr, " ", h("button", { class: "btn small", type: "button", onclick: emFlush }, "Try again")] : emStat === "pending" || emStat === "saving" ? "Saving…" : emStat === "saved" ? "Saved" : "");
+/** The round on screen as `names` (a week each) from `start` on, and every round after it; one-week changes and orders set
+ *  for later rounds stay (covers: [[Monday, name]] of this round). */
+function emSetRound(start, names, covers) {
+  const doc = emData.doc, one = { from: start, turns: names, at: 0 }, end = lbAddDays(start, 7 * names.length);
+  const later = doc.orders.filter(o => o.from >= end), keep = covers.concat(Object.keys(doc.weeks).filter(k => k >= end).sort().map(k => [k, doc.weeks[k].n]));
+  const weeks = {}; for (const [k, v] of Object.entries(doc.weeks)) if (k < start) weeks[k] = v;
+  for (const [k, n] of keep) weeks[k] = { n };
+  emData.doc = { orders: doc.orders.filter(o => o.from < start).concat([one], later), weeks };
+  emQueue(emQ.filter(op => (op.order ? op.order.from : op.week || op.back || "") < start && !op.swap).concat([{ order: one }], later.map(o => ({ order: o })), keep.map(([week, n]) => ({ week, n }))));
+}
+/** One week only: `n` instead of the round's (the same as the round's: as in the round again). */
+function emSetOnce(w, n) {
+  const doc = emData.doc, pair = w.chg && w.chg.w, ops = emQ.slice();
+  if (pair) { ops.push({ back: w.mon }); const o = doc.weeks[pair]; if (o && o.w === w.mon) { ops.push({ week: pair, n: o.n }); doc.weeks[pair] = { n: o.n }; } }
+  if (n === w.turn) delete doc.weeks[w.mon]; else doc.weeks[w.mon] = { n };
+  ops.push({ week: w.mon, n });
+  emQueue(ops);
+}
+/** Everyone to pick from: the names on the schedule, and Attendance's people here now (in capitals when the schedule is). */
+function emPeople() {
+  const out = [], seen = new Set(), add = n => { n = String(n || "").trim(); const k = n.toLowerCase(); if (n && n !== EM_OPEN && !seen.has(k)) { seen.add(k); out.push(n); } };
+  for (const o of emData.doc.orders) o.turns.forEach(t => t.split("/").forEach(add));
+  for (const w of Object.values(emData.doc.weeks)) w.n.split("/").forEach(add);
+  const caps = out.length > 0 && out.every(n => n === n.toUpperCase()), ym = ofToday().slice(0, 7);
+  if (atData) atCfg().people.filter(p => atHere(p, ym, ym)).forEach(p => add(caps ? p.name.toUpperCase() : p.name));
+  return out.sort((x, y) => x.localeCompare(y));
+}
+let emAtAsked = false;
+/** A week's one or two people as dropdowns; go(name) once picked ("A" or "A/B"). */
+function emPicks(w, people, go) {
+  const [a, ...rest] = w.n === EM_OPEN ? [""] : w.n.split("/"), b = rest.join("/");
+  const sel = (id, val, none, on) => { const list = val && !people.includes(val) ? [val, ...people] : people;
+    const s = h("select", { class: "em-sel", "data-p": id, "aria-label": id === "1" ? `On call, week of ${emDate(w.mon)}` : `Second person, week of ${emDate(w.mon)}`,
+      onchange: () => { let v = s.value; if (v === "+") { v = String(prompt("Name:", "") || "").replace(/\s+/g, " ").trim();
+        if (v && !/^[A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F0-9 .,&'-]{0,28}$/.test(v)) { toast("A name can have letters, numbers and spaces."); v = ""; } if (!v) { s.value = val; return; } } on(v); } },
+      h("option", { value: "", text: none }), list.map(n => h("option", { value: n, text: n })), h("option", { value: "+", text: "Other name…" })); s.value = val; return s; };
+  return h("span", { class: "em-pk" }, sel("1", a, EM_OPEN, v => go(v ? (b && b !== v ? `${v}/${b}` : v) : b || EM_OPEN)), a ? sel("2", b, "+ 2nd", v => go(v && v !== a ? `${a}/${v}` : a)) : null);
 }
 function emEl() {
   if (apiLevel && apiLevel < EM_API) return [h("div", { class: "panel" }, h("h2", { text: "One more step: update the Google script" }),
@@ -32573,27 +32617,37 @@ function emEl() {
   if (Date.now() - emAt > 5 * 60e3 && !emBusy && !offline) setTimeout(emLoad, 0);
   if (!emData) return [h("p", { class: "loading", text: emErr || (offline ? "The Emergency Schedule needs a connection." : "Loading the emergency schedule…") })];
   const admin = isAdmin() && emData.admin, doc = emData.doc;
-  if (!doc.orders.length) return [h("div", { class: "panel lb-empty" }, h("h2", { text: "No emergency schedule yet" }), h("p", { class: "meta", text: admin ? "Paste the names once, one line per week: the weeks fill in by themselves and start over after the last." : "An admin hasn't set it up yet." }),
-    admin ? h("div", null, h("button", { class: "btn primary", type: "button", id: "emEdit", onclick: emOrderDlg }, "Set the order")) : null)];
+  if (!doc.orders.length) return [h("div", { class: "panel lb-empty" }, h("h2", { text: "No emergency schedule yet" }), h("p", { class: "meta", text: admin ? "Pick who is on call each week: after the last week it starts over with the first." : "An admin hasn't set it up yet." }),
+    admin ? h("div", null, h("button", { class: "btn primary", type: "button", id: "emEdit", onclick: () => emSetRound(emMon(ofToday()), Array(EM_ROWS).fill(EM_OPEN), []) }, "Pick the people"), " ", h("button", { class: "btn", type: "button", id: "emPaste", onclick: emOrderDlg }, "Paste a list")) : null)];
+  if (admin && !atData && !emAtAsked && canSee("attendance")) { emAtAsked = true; setTimeout(async () => { await atLoad(); if (view.tab === "office" && ofView.tab === "em" && !dlg.open && !ofTypingNow()) renderOffice(); }, 0); }   // (its people, to pick from)
   const this0 = emMon(ofToday()), now = emWeek(this0), first = doc.orders[0].from;
-  const base = now || emWeek(first), len = base.len * Math.ceil(EM_ROWS / base.len), start = lbAddDays(base.mon, 7 * (emOff * len - base.i)), end = lbAddDays(start, 7 * len - 1);
+  const base = now || emWeek(first), thin = base.len < 4, len = thin ? base.len * Math.ceil(EM_ROWS / base.len) : base.len, start = lbAddDays(base.mon, 7 * (emOff * len - base.i)), end = lbAddDays(start, 7 * len - 1);
   const next = emWeek(now ? lbAddDays(this0, 7) : first), rows = Array.from({ length: len }, (_, i) => emWeek(lbAddDays(start, 7 * i))).filter(Boolean);
   const step = n => { emOff += n; renderOffice(); };
+  // the round on screen, week by week, and its one-week changes
+  const turns = Array.from({ length: len }, (_, i) => { const w = emWeek(lbAddDays(start, 7 * i)); return w ? (thin ? w.n : w.turn) : EM_OPEN; });
+  const covers = skip => (thin ? [] : rows.filter(w => w.chg && w.mon !== skip).map(w => [w.mon, w.chg.n]));
+  const at = w => Math.round((lbDate(w.mon) - lbDate(start)) / 6048e5);
+  const pickd = (w, n) => { if (emOnce && !thin) emSetOnce(w, n); else emSetRound(start, turns.map((t, i) => (i === at(w) ? n : t)), covers(w.mon)); };
+  const drop = w => { if (confirm(`Take the week of ${emShort(w.mon, w.end)} (${w.n}) off the round? The weeks after it move up one.`)) emSetRound(start, turns.filter((t, i) => i !== at(w)), []); };
+  const people = admin ? emPeople() : [];
   return [h("div", { class: "em", id: "emPage" },
     h("div", { class: "em-line" }, h("div", { class: "em-now" }, now ? h("div", { class: "on", id: "emNow" }, h("small", { text: "On call this week" }), h("b", { text: now.n }), h("span", { text: `until ${lbDayText(now.end)}` })) : null,
       h("div", { id: "emNext" }, h("small", { text: now ? "Next week" : "First week" }), h("b", { text: next.n }), h("span", { text: `from ${lbDayText(next.mon)}` }))),
     h("div", { class: "em-bar" }, h("div", { class: "of-step" }, h("button", { class: "btn small", type: "button", id: "emPrev", "aria-label": "Earlier", disabled: start <= first, onclick: () => step(-1) }, "‹"),
         h("strong", { id: "emLabel", text: `${emDate(start)} – ${emDate(end)}` }), h("button", { class: "btn small", type: "button", id: "emNextBtn", "aria-label": "Later", disabled: emOff > 40, onclick: () => step(1) }, "›")),
       emOff ? h("button", { class: "btn small", type: "button", id: "emToday", onclick: () => { emOff = 0; renderOffice(); } }, "This round") : null,
-      admin ? h("button", { class: "btn small", type: "button", id: "emEdit", onclick: emOrderDlg }, h("span", { class: "t-long", text: "Change the order" }), h("span", { class: "t-short", text: "Order" })) : null)),
+      admin ? h("button", { class: "btn small", type: "button", id: "emEdit", onclick: emOrderDlg }, "Paste a list") : null, admin ? emStatEl() : null)),
     h("table", { class: "em-t", id: "emTable" }, h("thead", null, h("tr", null, ["Week", "Name", "Start", "Finish", ""].map(t => h("th", { text: t })))),
       h("tbody", null, rows.map(w => { const [b, t] = EM_COLORS[w.i % EM_COLORS.length];
         return h("tr", { "data-mon": w.mon, class: w.mon === this0 ? "now" : w.end < ofToday() ? "past" : "", style: `--em-b:${b};--em-t:${t}` },
           h("td", { class: "em-wk" }, "Week ", h("b", { text: String(w.i + 1) })),
-          h("td", { class: "em-n" }, w.n, w.mon === this0 ? h("span", { class: "em-tag", text: "On call now" }) : null, w.chg ? h("small", { text: `${w.chg.w ? "traded with" : "instead of"} ${w.turn}` }) : null),
+          h("td", { class: "em-n" }, admin && w.end >= ofToday() ? emPicks(w, people, n => { if (n !== w.n) pickd(w, n); }) : w.n, w.mon === this0 ? h("span", { class: "em-tag", text: "On call now" }) : null, w.chg && !thin ? h("small", { text: `${w.chg.w ? "traded with" : "instead of"} ${w.turn}` }) : null),
           h("td", null, emDateEl(w.mon)), h("td", null, emDateEl(w.end)),
-          h("td", { class: "em-e" }, admin && w.end >= ofToday() ? h("button", { class: "em-chg", type: "button", onclick: () => emWeekDlg(w.mon) }, "Change") : null)); }))),
-    emErr ? h("p", { class: "dlg-err", text: emErr }) : null)];
+          h("td", { class: "em-e" }, admin && w.end >= ofToday() ? h("button", { class: "em-chg", type: "button", "aria-label": `Take the week of ${emDate(w.mon)} off`, title: "Take this week off the round", onclick: () => drop(w) }, "✕") : null)); }))),
+    admin ? h("div", { class: "em-how" }, h("button", { class: "btn small", type: "button", id: "emAdd", onclick: () => emSetRound(start, turns.concat([EM_OPEN]), covers()) }, "+ Add a week"),
+      h("span", { text: "A pick counts for" }), lbSeg([["", "every round"], ["1", "that week only"]], emOnce ? "1" : "", k => { emOnce = !!k; renderOffice(); }, "A pick counts for")) : null,
+    emErr && emStat !== "error" ? h("p", { class: "dlg-err", text: emErr }) : null)];
 }
 
 /* ---- Office › Revenue per State (Operations access): the money and jobs of the period on screen by service and by
@@ -37732,7 +37786,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 789;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 790;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
