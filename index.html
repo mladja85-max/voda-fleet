@@ -3580,7 +3580,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-pop .leaflet-popup-content { margin: 12px 14px; } .fmc { font-size: 12.5px; line-height: 1.35; }
 .fmc-h { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; } .fmc-h b { font-size: 13.5px; }
 .fmc-st { color: #fff; border-radius: 4px; padding: 1px 7px; font-size: 11.5px; font-weight: 700; white-space: nowrap; flex: none; }
-.fmc-trk { color: #b45309; font-size: .92em; } .fmc-what { font-weight: 600; margin-top: 4px; } .fmc-sub { color: #475569; } .fmc-after { color: #b91c1c; font-weight: 600; }
+.fmc-what { font-weight: 600; margin-top: 4px; } .fmc-sub { color: #475569; } .fmc-after { color: #b91c1c; font-weight: 600; }
 .fmc-g { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e5e7eb; }
 .fmc-g small { display: block; font-size: 10.5px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: #000; margin-bottom: 1px; }
 .fmap-lbl { background: rgba(255,255,255,.92); border: 1px solid #cbd5e1; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.15); padding: 1px 6px; font: 600 11px/16px Roboto, Arial, sans-serif; color: #1e293b; }
@@ -12111,6 +12111,11 @@ function jpTechTrucks(z) {
   return out;
 }
 /** sib: the project's other visits that day (the same address: his truck's time there is shared between them). */
+/** Two houses side by side: one street, the numbers up to 60 apart (not the same house). One of them may have no comma. */
+function jpSameBlock(a, b) {
+  const t = v => { const w = fmapStreet(v).split(" "); return w.length > 1 ? [parseInt(w[0], 10), w.slice(1).join(" ")] : null; }, p = t(a), q = t(b);
+  return !!(p && q && p[0] !== q[0] && Math.abs(p[0] - q[0]) <= 60 && Math.min(p[1].length, q[1].length) > 2 && (`${p[1]} `.startsWith(`${q[1]} `) || `${q[1]} `.startsWith(`${p[1]} `)));
+}
 function jpTechsEl(z, addr, sib) {
   sib = sib || [];
   jpTechsNow = { z, addr, sib };
@@ -12133,7 +12138,7 @@ function jpTechsEl(z, addr, sib) {
     // another house of his on the same street: the truck's time there is the first one's, not this one's
     const y = ids && states.find(q => ids.has(String(q.t.id)) && (q.visits || []).some(u => mine.has(u.a.id) && (u.shared || (q.next === u.a && q.k === "on" && q.ap && fmapTwins(u.a, q.ap)))));
     if (y) return on ? { in: 0, out: now, there: true, mins: () => 0 } : null;
-    const hit = v && v.hit;
+    const hit = v && (v.tapd || v.byTap ? v.trk : v.hit);
     if (!hits.length && !hit) return on ? { in: 0, out: now, there: true, mins: () => 0 } : null;
     const ins = hits.map(q => q[1]).concat(hit ? [hit[0]] : []), outs = hits.map(q => q[2]).concat(hit ? [hit[1]] : []).map(q => Math.min(q, now)), out = Math.max(...outs);
     const gone = !!x && !on && x.k !== "off" && !!x.pos && ((hit && hit[1] <= now) || (v.a.lat != null && fmapM(x.pos.lat, x.pos.lng, v.a.lat, v.a.lng) > 500));
@@ -12163,20 +12168,24 @@ function jpTechsEl(z, addr, sib) {
     const min = fmapDriveMin(x.t, x.next, x.nextM), doing = x.k === "on" ? "at another job" : x.k === "shop" ? "at the shop" : /driv/i.test(x.pos.drive || "") ? "driving" : "parked";
     return isFinite(min) ? { big: fmapDur(Math.max(1, min)), sub: `away, ${doing}`, tip: "The drive from where his truck is now (its GPS)" } : { sub: `truck ${doing}`, tip: "This address isn't on the Map yet" };
   };
+  // his other visit that day so close that the truck's GPS can't tell the two apart: his taps count, not the truck's time
+  const close = n => states.some(y => (y.visits || []).some(v => mine.has(v.a.id) && (y.visits || []).some(q => fmapTwins(v.a, q.a)) && (v.a.who || []).some(w => fmapHit(w, n))))
+    || Object.values(titanCal.data || {}).some(d => (d && d.ev || []).some(e => e[0] === "st" && e[10] !== "n" && String(e[2]) !== String(z.job) && calDayOf(e[4]) === z.day && (e[8] || []).includes(n) && jpSameBlock(addr, e[11])));
   const cell = (big, sub, warn, tip) => h("td", { class: "jp-tt" }, big, sub ? h("small", { class: warn ? "jp-tt-w" : "", title: tip || "His truck's GPS at the address", text: sub }) : null);
   const none = () => h("span", { class: "meta", text: "–" }), not = tip => h("span", { class: "jp-tt-no", title: tip, text: "Not tapped" });
   if (isToday && calLateCan() && !off && !over && now - calLate.at > CAL_LATE_EVERY) setTimeout(calLateLoad, 0);
   const crew = { n: 0, min: 0, on: false };   // everyone's time added up
   return box(h("table", { class: "jp-tbl jp-ttbl" }, h("thead", null, h("tr", null, h("th", { text: "Name" }), h("th", { text: "Arrived" }), h("th", { text: "Left" }), h("th", { class: "n", title: "How long each was on the job: Arrive to Done, or his truck's time at the address when the taps can't be right", text: "On job" }))),
     h("tbody", null, z.techs.map(t => {
-      const [n, mins, k, arr, dn, open] = t, s = off ? null : stay(n), going = k === "o" && isToday && !over && !off, e = !arr && !s && (going || (k === "a" && began && isToday && !over && !off)) ? eta(n) : null, on = !!open && isToday && !over && !off;
+      const [n, mins, k, arr, dn, open] = t, amb = !off && close(n), s = off || (amb && arr) ? null : stay(n), going = k === "o" && isToday && !over && !off, e = !arr && !s && (going || (k === "a" && began && isToday && !over && !off)) ? eta(n) : null, on = !!open && isToday && !over && !off;
       const w8 = !arr && !s && !e && k === "a" && isToday && !over && !off ? wait(n) : null;
       const word = e && e.late ? "Late" : jpTechWord(z, t), sIn = s ? (s.in ? `truck ${T(s.in)}` : "truck there now") : "", gone = s && !s.there, sOut = gone ? `truck ${T(s.out)}` : "";
-      // his time: Arrive to Done as tapped; a tap missing, or 15+ minutes off his truck's time there: his truck's time
+      // his time: from when his truck got there to when it left. Arrive to Done as tapped only where the GPS can't tell:
+      // another visit of his next door or at the same address (a tap missing there: the truck's), or no GPS of it
       const tapped = (mins || 0) + (on ? Math.max(0, Math.round((now - open) / 60e3)) : 0), more = sib.flatMap(v => (v.techs || []).filter(x => x[0] === n && (x[3] || x[4]))), arr0 = Math.min(...[arr, ...more.map(x => x[3])].filter(Boolean)), dn0 = Math.max(dn || 0, ...more.map(x => x[4] || 0));
-      const trk = s && s.in ? Math.round(s.mins(dn0 && s.there ? dn0 : 0) / (more.length + 1)) : 0;
-      const byTruck = trk > 0 && (!tapped || !arr || Math.abs(s.in - arr0) >= JP_TT_OFF || (gone && Math.abs((on ? now : dn0) - s.out) >= JP_TT_OFF));
-      const total = byTruck ? trk : tapped, still = !!total && !dn && isToday && !over && !off && (on || (!!s && s.there));
+      const trk = s && s.in ? Math.round(s.mins(dn0 && s.there && (amb || sib.length) ? dn0 : 0) / (more.length + 1)) : 0;
+      const byTruck = trk > 0 && !((amb || more.length) && tapped && arr && (!more.length || Math.abs(s.in - arr0) < JP_TT_OFF));
+      const total = byTruck ? trk : tapped, still = !!total && isToday && !off && (byTruck ? !!s && s.there && (!dn || !(amb || sib.length)) : !dn && !over && on);
       if (total) { crew.n++; crew.min += total; crew.on = crew.on || still; }
       // the truck the Hub follows for him today (a wrong one is seen at once: changed on the Map)
       const rides = isToday && !off && states.length ? [...(own.get(n) || [])].map(id => trucks.find(q => String(q.id) === id)).filter(Boolean).map(q => String(q.unit || q.plate || "")).filter(Boolean).slice(0, 2).join(", ") : "";
@@ -17024,8 +17033,10 @@ function titanFix(d, g, today) {
       const st = g.stays[`${day}|${job}`]; if (!st) continue;
       const iv = tr.flatMap(t => st[t] || []).map(x => x.slice()).sort((a, b) => a[0] - b[0]).reduce((l, x) => { const p = l[l.length - 1]; if (p && x[0] <= p[1]) p[1] = Math.max(p[1], x[1]); else l.push(x); return l; }, []);
       if (!iv.length) continue;
-      const s = JSON.stringify(iv); if (!grp.has(s)) grp.set(s, { iv, jobs: [] });
-      grp.get(s).jobs.push([job, rows.filter(x => x[2] === job)]);
+      // (jobs whose truck time runs over each other: at one address, or next door: looked at as one)
+      const over = [...grp.entries()].filter(([, q]) => q.iv.some(([a, b]) => iv.some(([p, z]) => Math.min(b, z) - Math.max(a, p) > 1))), one = { iv, jobs: [[job, rows.filter(x => x[2] === job)]] };
+      for (const [s, q] of over) { grp.delete(s); one.jobs = q.jobs.concat(one.jobs); one.iv = q.iv.concat(one.iv).map(x => x.slice()).sort((a, b) => a[0] - b[0]).reduce((l, x) => { const p = l[l.length - 1]; if (p && x[0] <= p[1]) p[1] = Math.max(p[1], x[1]); else l.push(x); return l; }, []); }
+      grp.set(job, one);
     }
     for (const { iv, jobs } of grp.values()) {
       const all = jobs.flatMap(j => j[1]), end = x => (x[8] != null ? x[8] : x[9]);
@@ -17034,6 +17045,8 @@ function titanFix(d, g, today) {
       const good = jobs.every(([, l]) => l.every(x => x[7] != null && end(x) != null) && l.reduce((n, x) => n + end(x) - x[7], 0) >= 1)
         && Math.abs(Math.min(...arrs) - iv[0][0]) < TS_TRUCK_OFF && Math.abs(Math.max(...ends) - iv[iv.length - 1][1]) < TS_TRUCK_OFF;
       if (good) continue;
+      // several jobs the GPS can't tell apart, each tapped Arrive and Done: as tapped
+      if (jobs.length > 1 && jobs.every(([, l]) => l.every(x => x[7] != null && end(x) != null) && l.reduce((n, x) => n + end(x) - x[7], 0) >= 1)) continue;
       // only while he was clocked in (his real clock-ins and clock-outs; a shift carried past midnight: as it is)
       const c = clk.get(k) || [], real = c.length && c.every(([a, b]) => b != null && b < TITAN_MIDNIGHT[0] && a > TITAN_MIDNIGHT[1]);
       const at = real ? iv.flatMap(([a, b]) => c.map(([p, q]) => [Math.max(a, p), Math.min(b, q)])).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]) : iv;
@@ -19017,20 +19030,15 @@ function fmapGroups(list) {
 const fmapGroupSig = list => fmapGroups(list).sig;
 /** Names by the pins: shown zoomed in (12+), hidden further out where they'd pile up. */
 function fmapLabels() { const map = fmap.map; if (!map || !map.getContainer || !map.getZoom) return; try { map.getContainer().classList.toggle("fmap-zfar", map.getZoom() < FMAP_LABEL_Z); } catch (e) { /* ok */ } }
-/** "truck 10:11 AM" under a tapped time that's 15+ minutes off it (not for houses on one street: it's the street's). */
-function fmapTrkOff(v, plain) {
-  const h = v.trk, tp = v.a.tp, hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); if (!h || !tp || v.shared || Math.abs(h[0] - tp.a) < 15 * 60e3) return "";
-  return plain ? ` (truck ${hm(h[0])})` : `<br><span class="fmc-trk">truck got here ${fmapEsc(hm(h[0]))}</span>`;
-}
 /** The popup's "Arrived … · Left …" for its job (today: still there while the stop goes on; no stops read: on site,
  *  parked since → arrived then). */
 function fmapArrLeft(x, d) {
   if (!x.ap || d && d.past) return "";
   const hm = ms => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const v = (x.visits || []).find(r => r.a === x.ap);
-  // his taps in ServiceTitan first; the truck's time under them when it's 15+ minutes off
+  // the truck's times; his taps only where the GPS can't tell (two addresses side by side, or no GPS of it)
   const tp = v && v.a.tp;
-  if (tp && tp.a) return `<br><b>Arrived</b> ${fmapEsc(hm(tp.a))} · ${tp.z ? `<b>Done</b> ${fmapEsc(hm(tp.z))}${x.k === "on" ? ", truck still here" : ""}` : x.k === "on" ? "<b>still there</b>" : "not done yet"}${fmapTrkOff(v)}`;
+  if (tp && tp.a && (v.tapd || v.byTap)) return `<br><b>Arrived</b> ${fmapEsc(hm(tp.a))} · ${tp.z ? `<b>Done</b> ${fmapEsc(hm(tp.z))}${x.k === "on" ? ", truck still here" : ""}` : x.k === "on" ? "<b>still there</b>" : "not done yet"}`;
   if (tp && tp.o && !(v && v.hit)) return `<br>${x.k === "on" ? "" : "Not there yet · "}on the way since ${fmapEsc(hm(tp.o))}`;
   if (v && v.street && x.onFrom) return `<br><b>On this street</b> since ${fmapEsc(hm(x.onFrom))} · <b>still there</b>`;   // (another house of his there first)
   if (v && v.done && v.hit) return `<br><b>Arrived</b> ${fmapEsc(hm(v.hit[0]))} · done, truck still here`;
@@ -19050,7 +19058,7 @@ function fmapDayVisits(x, d) {
   const shop = d && d.shop, st = ((d && d.stops) || {})[x.t.id] || [];
   const isShop = sp => !!shop && fmapM(sp[2], sp[3], shop.lat, shop.lng) <= (shop.radius || 150) + 50;
   const day0 = new Date(); day0.setHours(0, 0, 0, 0);
-  const at = r => (r.a.tp && r.a.tp.a ? r.a.tp.a : r.hit ? r.hit[0] : day0.getTime() + (fmapMin(r.a.time) || 0) * 60e3);
+  const at = r => (r.hit ? r.hit[0] : day0.getTime() + (fmapMin(r.a.time) || 0) * 60e3);
   vs.sort((p, q) => at(p) - at(q));
   const arrs = vs.filter(r => r.hit).map(r => r.hit[0]), lefts = vs.filter(r => r.hit && r.hit[1] <= now && !(r.a === x.ap && x.k === "on")).map(r => r.hit[1]);
   const shopStops = st.filter(isShop);
@@ -19059,7 +19067,7 @@ function fmapDayVisits(x, d) {
   const back = lastLeft ? shopStops.find(sp => sp[0] >= lastLeft) : null;
   // each visit's name opens its job in ServiceTitan
   const nm = r => (r.a.job ? `<a href="${fmapEsc(titanJobUrl(r.a.job))}" target="_blank" rel="noopener noreferrer" title="Job #${fmapEsc(r.a.n || r.a.job)} in ServiceTitan">${fmapEsc(r.a.client || "a job")} ↗</a>` : fmapEsc(r.a.client || "a job"));
-  const row = r => `<li>${nm(r)} · ${r.a.tp && r.a.tp.a ? `arrived ${fmapEsc(hm(r.a.tp.a))}${fmapEsc(fmapTrkOff(r, true))}, ${r.a.tp.z ? `done ${fmapEsc(hm(r.a.tp.z))}` : r.a === x.ap && x.k === "on" ? "still there" : "not done yet"}` : r.a.tp && r.a.tp.o && !r.hit ? `on the way since ${fmapEsc(hm(r.a.tp.o))} (job ${fmapEsc(fmapT(r.a.time))})` : r.street ? "there now" : r.done && r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, done` : r.a === x.next && x.k === "on" && fmapTwins(r.a, x.ap) ? `next, same street (job ${fmapEsc(fmapT(r.a.time))})` : r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : r.a === x.ap && x.k === "on" ? "there now" : `${r.a === x.ap || fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
+  const row = r => `<li>${nm(r)} · ${r.tapd || r.byTap ? `arrived ${fmapEsc(hm(r.a.tp.a))}, ${r.a.tp.z ? `done ${fmapEsc(hm(r.a.tp.z))}` : r.a === x.ap && x.k === "on" ? "still there" : "not done yet"}` : r.a.tp && r.a.tp.o && !r.hit ? `on the way since ${fmapEsc(hm(r.a.tp.o))} (job ${fmapEsc(fmapT(r.a.time))})` : r.street ? "there now" : r.done && r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, done` : r.a === x.next && x.k === "on" && fmapTwins(r.a, x.ap) ? `next, same street (job ${fmapEsc(fmapT(r.a.time))})` : r.hit ? `arrived ${fmapEsc(hm(r.hit[0]))}, ${r.hit[1] > now || (r.a === x.ap && x.k === "on") ? "still there" : `left ${fmapEsc(hm(r.hit[1]))}`}` : r.a === x.ap && x.k === "on" ? "there now" : `${r.a === x.ap || fmapMin(r.a.time) > new Date().getHours() * 60 + new Date().getMinutes() ? "not there yet" : "not visited"} (job ${fmapEsc(fmapT(r.a.time))})`}</li>`;
   return `<div class="fmap-pv"><b>His visits today</b>`
     + (leftShop ? `<div class="fmap-pvx">Left the shop · ${fmapEsc(hm(leftShop[1]))}</div>` : "")
     + `<ol class="fmap-pvl">${vs.slice(0, 10).map(row).join("")}</ol>`
@@ -19170,7 +19178,7 @@ function fmapState0(t, d, nowMin) {
   const tst = ((d && d.stops) || {})[t.id] || [];
   out.visits = mine.map(a => { const at = tst.filter(x => (a.lat != null && fmapM(x[2], x[3], a.lat, a.lng) <= FMAP_NEAR_M) || (x[4] && fmapStreet(x[4]) && fmapStreet(x[4]) === fmapStreet(a.addr)));
     return { a, hit: at.length ? [at[0][0], at[at.length - 1][1]] : null, ivs: at.map(x => [x[0], x[1]]) }; });
-  out.visits.forEach(v => { v.trk = v.hit; if (!v.hit && v.a.tp && v.a.tp.a && v.a.tp.z) v.hit = [v.a.tp.a, v.a.tp.z]; });   // (no GPS of it, tapped: been there)
+  out.visits.forEach(v => { v.trk = v.hit; if (!v.hit && v.a.tp && v.a.tp.a && v.a.tp.z) { v.hit = [v.a.tp.a, v.a.tp.z]; v.byTap = true; } });   // (no GPS of it, tapped: been there)
   fmapStreetFix(out);
   const when = a => (a ? `${fmapT(a.time)}${a.end ? `–${fmapT(a.end)}` : ""}` : "");
   if (!pos) return Object.assign(out, { k: "off", head: "No GPS spot", sub: "" });
@@ -37515,7 +37523,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 782;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 783;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
