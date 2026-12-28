@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 393;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 394;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -529,6 +529,9 @@ function doPost(e) {
       case "finderClient":   // ServiceTitan › Clients: a client's invoices and estimates, in both systems
         if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderClient_(req));
+      case "finderCal":      // the client search, in the rebuild calendar's own events (a tenant written only there)
+        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(finderCal_(req));
       case "finderHere":     // the client search, by an address: ServiceTitan's jobs at that one address, before the whole client is read
         if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderHere_(req));
@@ -7040,6 +7043,59 @@ function finderSearch_(req) {
   if (live.ok) live.idx = status || fxStatus_(null);
   return live;
 }
+/* ---- The search in the rebuild calendar ("VODA rebuilds"): what the office typed on its events (a tenant, a phone, a
+   job scheduled there by hand) is in neither CRM. A year and a half back, a year ahead, kept 10 minutes. Read only; the
+   lines with money on them are left out. { q } → { list: [{ t, d, a, w (the line it's in), u }] }: coming ones first. ---- */
+const FIND_CAL_KEEP_S = 600, FIND_CAL_N = 12;
+function finderCalEvents_(fresh) {
+  const cache = CacheService.getScriptCache(), ck = "fcal1", had = fresh ? null : pickCacheGet_(cache, ck);
+  if (had && had.list) return had;
+  const id = String(PropertiesService.getScriptProperties().getProperty("REBUILD_CALENDAR_ID") || "").trim();
+  if (!id) return { list: [] };
+  const list = [], day = 864e5, now = Date.now();
+  let page = "";
+  for (let n = 0; n < 4; n++) {
+    const g = rbGoogle_("get", "https://www.googleapis.com/calendar/v3/calendars/" + encodeURIComponent(id) + "/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin=" + encodeURIComponent(new Date(now - 550 * day).toISOString())
+      + "&timeMax=" + encodeURIComponent(new Date(now + 365 * day).toISOString()) + "&fields=" + encodeURIComponent("nextPageToken,items(status,visibility,summary,location,description,htmlLink,start)") + (page ? "&pageToken=" + encodeURIComponent(page) : ""));
+    if (g.code >= 300 || !g.data) return { error: "calendar", list: [] };
+    (g.data.items || []).forEach(function (e) {
+      if (!e || e.status === "cancelled" || e.visibility === "private" || e.visibility === "confidential") return;
+      const text = String(e.description || "").replace(/<(br|\/p|\/div|\/li)[^>]*>/gi, "\n").split("\n").map(stText_).filter(function (l) { return l && l.indexOf("$") < 0; }).join("\n").slice(0, 3000);
+      list.push([stText_(e.summary).slice(0, 160), String((e.start && (e.start.dateTime || e.start.date)) || ""), stText_(e.location).slice(0, 200), text, String(e.htmlLink || "")]);
+    });
+    page = g.data.nextPageToken || "";
+    if (!page) break;
+  }
+  const out = { list: list };
+  pickCachePut_(cache, out, ck, FIND_CAL_KEEP_S);
+  return out;
+}
+function finderCal_(req) {
+  const q = String(req.q || "").replace(/\s+/g, " ").trim().slice(0, 80), toks = fxNorm_(q).split(" ").map(function (t) { return t.replace(/^[.]+|[.]+$/g, ""); }).filter(Boolean).slice(0, 8);
+  if (q.replace(/[^A-Za-z0-9]/g, "").length < 3) return { ok: true, list: [] };
+  const got = finderCalEvents_(!!req.fresh);
+  if (got.error) return { ok: false, error: got.error };
+  const digits = fxDigits_(q), phone = digits.length >= 7 && !/[a-z]/i.test(q) ? digits.slice(-10) : "";
+  const has = function (words, t, loose) {
+    return words.some(function (w) { return w.indexOf(t) === 0 || (loose && t.length >= 4 && /^[a-z]+$/.test(t) && w[0] === t[0] && fxLev_(t, w, t.length >= 7 ? 2 : 1) <= (t.length >= 7 ? 2 : 1)) || (FX_STREET[t] && w === FX_STREET[t]); });
+  };
+  const find = function (loose) {
+    return got.list.map(function (e) {
+      const lines = String(e[3]).split("\n");
+      if (phone) { const l = lines.concat([e[0], e[2]]).filter(function (x) { return fxDigits_(x).indexOf(phone) > -1; })[0]; return l ? { e: e, w: l } : null; }
+      const words = fxNorm_([e[0], e[2], e[3]].join(" ")).split(" ");
+      if (!toks.length || !toks.every(function (t) { return has(words, t, loose); })) return null;
+      const n = function (l) { const w = fxNorm_(l).split(" "); return toks.filter(function (t) { return has(w, t, loose); }).length; };
+      const best = lines.reduce(function (b, l) { const k = n(l); return k > b.k ? { k: k, l: l } : b; }, { k: Math.max(n(e[0]), n(e[2])), l: "" });   // (in the title or address: nothing more to say)
+      return { e: e, w: best.l };
+    }).filter(Boolean);
+  };
+  let hits = find(false);
+  if (!hits.length && !phone) hits = find(true);   // misspelled
+  const now = new Date(Date.now() - 864e5).toISOString().slice(0, 10), day = function (h) { return h.e[1].slice(0, 10); };
+  hits.sort(function (a, b) { const x = day(a) >= now, y = day(b) >= now; return x !== y ? (x ? -1 : 1) : (x ? 1 : -1) * (a.e[1] < b.e[1] ? -1 : a.e[1] > b.e[1] ? 1 : 0); });
+  return { ok: true, n: hits.length, list: hits.slice(0, FIND_CAL_N).map(function (h) { return { t: h.e[0], d: h.e[1], a: h.e[2], w: h.w.slice(0, 160), u: h.e[4] }; }) };
+}
 function finderLive_(req) {
   const q = String(req.q || "").replace(/[^A-Za-z0-9 '&.,@#()+-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
   if (q.replace(/[^A-Za-z0-9]/g, "").length < 3) return { ok: false, error: "bad_request" };
@@ -10516,14 +10572,20 @@ function fxSearch_(idx, q) {
       here = String(r[FX_I.addr]).split(" · ").filter(function (a) { return fxHouseIs_(street, fxHouse_(a)); })[0] || ""; if (!here) return false;
       why.length = 0; why.push({ f: "address", t: here.slice(0, 160), ref: ref(r) }); return true; });
     if (here) score += 8;
-    by[ck] = { here: !!here, score: score, full: !phone && inName === toks.length, why: why.sort(function (a, b) { return (b.f === "notes") - (a.f === "notes"); }).slice(0, 3) };
+    // a name typed, its words only here and there in different places of a client with many (one address's street, another
+    // address's): not a find, said after the rest
+    let apart = false;
+    if (score && !here && toks.length > 1 && !inName && toks.every(function (t) { return /^[a-z]+$/.test(t); })) apart = !low.some(function (f) {
+      return f[4].split(" · ").some(function (a) { const one = f.slice(); one[4] = a; return variants.every(function (vs) { return vs.some(function (v) { return one.some(function (s) { return !!findAt(s, v); }); }); }); });
+    });
+    by[ck] = { apart: apart, here: !!here, score: score, full: !phone && inName === toks.length, why: why.sort(function (a, b) { return (b.f === "notes") - (a.f === "notes"); }).slice(0, 3) };
   });
   // some clients have every word in their name: the rest (a word in an address or notes) are shown after them as weaker
   const anyHere = Object.keys(by).some(function (ck) { return by[ck].here; });
   if (anyHere) Object.keys(by).forEach(function (ck) { by[ck].full = by[ck].here; });   // (an address found: the ones with its words here and there after it)
   const anyFull = Object.keys(by).some(function (ck) { return by[ck].full; });
-  const list = Object.keys(by).sort(function (a, b) { return (anyFull ? by[b].full - by[a].full : 0) || by[b].score - by[a].score; }).slice(0, 40).map(function (ck) {
-    return Object.assign(fxClient_(idx, ck), { why: by[ck].why, score: Math.round(by[ck].score * 10) / 10, weak: anyFull && !by[ck].full ? 1 : 0, here: by[ck].here ? 1 : 0 });
+  const list = Object.keys(by).sort(function (a, b) { return (anyFull ? by[b].full - by[a].full : 0) || by[a].apart - by[b].apart || by[b].score - by[a].score; }).slice(0, 40).map(function (ck) {
+    return Object.assign(fxClient_(idx, ck), { why: by[ck].why, score: Math.round(by[ck].score * 10) / 10, weak: by[ck].apart || (anyFull && !by[ck].full) ? 1 : 0, apart: by[ck].apart ? 1 : 0, here: by[ck].here ? 1 : 0 });
   });
   // full: how many have every word in their name (none: the names like it are looked for: fxNear_)
   return { ok: true, q: q, list: list, errs: [], loose: [], full: Object.keys(by).filter(function (ck) { return by[ck].full; }).length, fuzzy: variants.some(function (v) { return v.length > 1; }) };
