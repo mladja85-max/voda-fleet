@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 401;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 402;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -590,6 +590,9 @@ function doPost(e) {
       case "finderInvoice":  // ServiceTitan › Clients: one invoice with its line items, shown in the app
         if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderInvoice_(req));
+      case "calNotes":    // Calendar: the notes on the visits' jobs, for the small window (a mouse over a visit)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(calNotes_(req));
       case "calActivity": // Calendar › a job's page › Activity: everything that happened on the job, who and when
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(calActivity_(req));
@@ -7963,6 +7966,7 @@ function titanCal_(req) {
           sc.bu[String(j.businessUnitId || "")] || "",   // its business unit's colour (no technician's)
           Math.round((Number(j.total) || 0) * 100), bu[String(j.businessUnitId || "")] || "",
           stText_(j.summary || "").slice(0, 400), (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean), "", "", locFull[String(j.locationId || "")] || ""]);   // (the hover card: what, tags; the phone below)
+        if (/^\d{1,15}$/.test(String(j.projectId || ""))) out.ev[out.ev.length - 1][29] = String(j.projectId);   // its project (the Hub's notes are kept under it)
         if (/hold/i.test(String(j.jobStatus || ""))) out.ev[out.ev.length - 1][25] = "h";   // the job on hold: marked on the calendar
         if (j.campaignId != null && camp[String(j.campaignId)]) out.ev[out.ev.length - 1][26] = camp[String(j.campaignId)];
       });
@@ -8042,6 +8046,42 @@ function titanCal_(req) {
   out.at = new Date().toISOString(); out.ms = Date.now() - t0;
   pickCachePut_(C, out, ck, CAL_KEEP_S);
   if (!out.warn.st && !out.warn.techs) lastPut_("cal_" + from + "_" + to, out);   // (not one with ServiceTitan's part missing)
+  return out;
+}
+/** { jobs: [ServiceTitan job ids], keys: [the Hub's own notes' keys], fresh } → { ok, notes: { job id: [[by, when, text]] },
+ *  hub: { key: [[by, when, text]] } }: the newest first, 6 a job (n: how many there are). A job's are kept half an hour;
+ *  one that couldn't be read isn't in it. */
+const CNOTE_KEEP_S = 1800, CNOTE_MAX = 120;
+function calNotes_(req) {
+  const ids = (Array.isArray(req.jobs) ? req.jobs : []).map(String).filter(function (x, i, a) { return /^\d{1,15}$/.test(x) && a.indexOf(x) === i; }).slice(0, CNOTE_MAX);
+  const keys = (Array.isArray(req.keys) ? req.keys : []).map(String).filter(function (x) { return HN_KEY.test(x); }).slice(0, 400);
+  const out = { ok: true, notes: {}, hub: {}, n: {} }, C = CacheService.getScriptCache(), cut = function (l) { return l.sort(function (a, b) { return a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0; }).slice(0, 6); };
+  if (keys.length) {
+    const want = {};
+    keys.forEach(function (x) { want[x] = true; });
+    try { hnRows_().forEach(function (x) { if (want[x.key] && (x.text || x.files.length)) (out.hub[x.key] = out.hub[x.key] || []).push([x.by, x.at, x.text.slice(0, 600) || (x.files.length + (x.files.length === 1 ? " photo" : " photos"))]); }); } catch (e) { /* ServiceTitan's alone */ }
+    Object.keys(out.hub).forEach(function (x) { out.n[x] = out.hub[x].length; out.hub[x] = cut(out.hub[x]); });
+  }
+  let todo = ids;
+  if (!req.fresh && ids.length) {
+    const got = C.getAll(ids.map(function (x) { return "cnote1_" + x; })) || {};
+    todo = ids.filter(function (x) { try { const v = JSON.parse(got["cnote1_" + x] || "null"); if (!v) return true; out.notes[x] = v.l; out.n[x] = v.n; return false; } catch (e) { return true; } });
+  }
+  if (!todo.length) return out;
+  const k = titanKeys_();
+  if (k.missing.length) return out;
+  const res = fetchMix_(todo.map(function (x) { return { sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs/" + x + "/notes", query: { pageSize: 50, page: 1 } }; }), k), keep = {};
+  let ppl = null;
+  todo.forEach(function (x, i) {
+    const g = res[i];
+    if (!g || g.error || !g.data) { out.miss = (out.miss || 0) + 1; return; }
+    const raw = (Array.isArray(g.data) ? g.data : Array.isArray(g.data.data) ? g.data.data : []).filter(function (n) { return n && n.text; });
+    if (raw.length && !ppl) { try { ppl = titanPeople_(k, false) || {}; } catch (e) { ppl = {}; } }
+    const l = cut(raw.map(function (n) { return [n.createdById != null ? ppl["u" + n.createdById] || ppl[String(n.createdById)] || "" : "", calIso_(n.createdOn), findDesc_(n.text).slice(0, 600)]; }));
+    out.notes[x] = l; out.n[x] = raw.length;
+    keep["cnote1_" + x] = JSON.stringify({ l: l, n: raw.length });
+  });
+  try { if (Object.keys(keep).length) C.putAll(keep, CNOTE_KEEP_S); } catch (e) { /* read again next time */ }
   return out;
 }
 /** The Calendar's last copy of from..to (a day: out of its week's), with how old it is (age, ms); null if none. */
