@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 405;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 406;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -15527,6 +15527,21 @@ function estWhoApply_(r, who, roster) {
  *  technicians on its visit; none on a visit (an estimate on a location, one made with no visit): who made it (the
  *  report). A Housecall Pro one: the people assigned to it there. */
 function estWho_(r) { return String(r[16] || "") || (/^st-/.test(String(r[0])) ? String(r[21] || "") : ""); }
+/** Estimates now on another row ({ old row: new row }): their calls, notes and "sent" go with them. */
+function estMoved_(went) {
+  if (!Object.keys(went).length) return 0;
+  let n = 0;
+  [[OF_EST_CALLS, 3], [EST_SENT_TAB, 2]].forEach(function (x) {
+    const s = SpreadsheetApp.getActive().getSheetByName(x[0]), last = s ? s.getLastRow() : 0;
+    if (last < 2) return;
+    s.getRange(2, x[1], last - 1, 1).getValues().forEach(function (v, i) {
+      const to = went[String(v[0] || "")];
+      if (to) { s.getRange(i + 2, x[1]).setValue(to); n++; }
+    });
+  });
+  EST_SENT_ = null;
+  return n;
+}
 function estSyncSt_(force) {
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys", missing: k.missing };
@@ -15585,6 +15600,20 @@ function estSyncSt_(force) {
     const rid = e.jobId ? "st-" + e.jobId : "st-e" + e.id;
     (groups[rid] = groups[rid] || { list: [], gone: [] }).list.push(e);
   });
+  // one made with no job and given one since (or moved to another job): on its job's row now, so off the row it was on
+  // (it stayed there as it was then: open, $0). moved: { its old row: the row it's on now }
+  const moved = {}, held = {};
+  Object.keys(had).forEach(function (rid) { optsOf(had[rid]).forEach(function (o) { const m = /^st-e(\d+)j\d+$/.exec(String(o[4] || "")); if (m && /^st-\d+$/.test(rid)) held[m[1]] = rid; }); });
+  Object.keys(had).forEach(function (rid) {
+    optsOf(had[rid]).forEach(function (o) {
+      const id = (/^st-e(\d+)/.exec(String(o[4] || "")) || [])[1], e = id && byId[id];
+      if (!id || (e && (e.gone || old(e)))) return;
+      const now1 = e ? (e.jobId ? "st-" + e.jobId : "st-e" + id) : rid === "st-e" + id ? held[id] || rid : rid;   // (not read this time: on a job's row already)
+      if (now1 === rid) return;
+      if (rid === "st-e" + id) moved[rid] = now1;
+      else (groups[rid] = groups[rid] || { list: [], gone: [] }).gone.push(id);
+    });
+  });
   // estimate visits: in ServiceTitan booking an estimate makes a job (its Job type says Estimate), the estimate only once
   // it's built; each such job is an estimate from its visit on. The visits changed since the last read (the first time:
   // every visit from the switch on); the open rows' jobs read again (canceled, moved, someone else on it)
@@ -15600,7 +15629,7 @@ function estSyncSt_(force) {
   Object.keys(had).forEach(function (id) { if (String(had[id][9] || "open") === "open" && /^st-\d+$/.test(id)) maybe[id] = true; });
   Object.keys(maybe).forEach(function (rid) { if (!groups[rid]) groups[rid] = { list: [], gone: [], maybe: true }; });
   const rids = Object.keys(groups);
-  if (!rids.length && !who.read) { P.setProperty(EST_ST_AT, String(now)); P.setProperty(EST_ST_VER, EST_ST_V); if (cache) { try { cache.put("EST_ST_RAN", "1", EST_ST_EVERY_S); } catch (e) { /* every time */ } } return { ok: true, read: got.list.length, changed: 0, who: whoOut }; }
+  if (!rids.length && !who.read && !Object.keys(moved).length) { P.setProperty(EST_ST_AT, String(now)); P.setProperty(EST_ST_VER, EST_ST_V); if (cache) { try { cache.put("EST_ST_RAN", "1", EST_ST_EVERY_S); } catch (e) { /* every time */ } } return { ok: true, read: got.list.length, changed: 0, who: whoOut }; }
   const names = titanNames_(k, false);
   if (names.error) return fail(names, "names");
   // their jobs, each job's first visit (its day, who was on it), the clients and addresses
@@ -15646,7 +15675,7 @@ function estSyncSt_(force) {
     g.gone.forEach(function (id) { delete opts["st-e" + id]; });
     g.list.forEach(function (e) { opts["st-e" + e.id] = estStOpt_(e); });
     const list = Object.keys(opts).map(function (x) { return opts[x]; });
-    if (!list.length && !jm) return;
+    if (!list.length && !jm) { drop[rid] = true; return; }   // (its own row, and it was deleted)
     const live = list.filter(function (o) { return !o[6]; }), sold = live.filter(function (o) { return o[2] === "approved"; });
     const canceled = /cancel/i.test(String(j.jobStatus || ""));
     // no estimate built yet on an estimate visit: open, $0
@@ -15693,6 +15722,9 @@ function estSyncSt_(force) {
       if (sig(w) !== was) changed++;
     });
     Object.keys(drop).forEach(function (id) { if (now2[id] && !rows[id]) { delete now2[id]; changed++; } });
+    const went = {};
+    Object.keys(moved).forEach(function (id) { if (now2[id] && now2[moved[id]] && !rows[id]) { delete now2[id]; changed++; went[id] = moved[id]; } });
+    estMoved_(went);
     if (changed) {
       const all = Object.keys(now2).map(function (id) { const r = now2[id].slice(0, W); while (r.length < W) r.push(""); return r; })
         .sort(function (a, b) { return String(a[2]) < String(b[2]) ? 1 : String(a[2]) > String(b[2]) ? -1 : String(a[0]) < String(b[0]) ? 1 : -1; });
