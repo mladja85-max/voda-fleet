@@ -12310,7 +12310,9 @@ function jpTechsEl(z, addr, sib) {
   return box(...z.techs.map(t => {
       const [n, mins, k, arr, dn, open] = t, amb = !off && close(n), s = off || (amb && arr) ? null : stay(n), going = k === "o" && isToday && !over && !off, e = !arr && !s && (going || (k === "a" && began && isToday && !over && !off)) ? eta(n) : null, on = !!open && isToday && !over && !off;
       const w8 = !arr && !s && !e && k === "a" && isToday && !over && !off ? wait(n) : null;
-      const word = e && e.late ? "Late" : jpTechWord(z, t), gone = s && !s.there;
+      const tap = jpTechWord(z, t), gone = s && !s.there;
+      // his truck says it, not his last tap (On my way tapped and never Arrive: he was "On the way" after he'd left)
+      const word = e && e.late ? "Late" : tap === "Done" || !s ? tap : gone ? "Left" : "On job";
       // his time: from when his truck got there to when it left. Arrive to Done as tapped only where the GPS can't tell:
       // another visit of his next door or at the same address (a tap missing there: the truck's), or no GPS of it
       const tapped = (mins || 0) + (on ? Math.max(0, Math.round((now - open) / 60e3)) : 0), more = sib.flatMap(v => (v.techs || []).filter(x => x[0] === n && (x[3] || x[4]))), arr0 = Math.min(...[arr, ...more.map(x => x[3])].filter(Boolean)), dn0 = Math.max(dn || 0, ...more.map(x => x[4] || 0));
@@ -12331,7 +12333,7 @@ function jpTechsEl(z, addr, sib) {
       const cJob = cell("On job", total ? h("b", { text: findVisitTime(total) }) : none(), [byTruck ? "by truck" : "", still ? "so far" : ""].filter(Boolean).join(", "),
         byTruck ? `His truck's time at the address. Tapped: ${tapped ? findVisitTime(tapped) : arr && dn ? "Arrive and Done at the same time" : "not both"}` : total ? "Arrive to Done, as tapped" : "");
       return h("div", { class: "jp-tp", "data-tech": n }, h("div", { class: "jp-tp-h" }, dot(n), h("b", { text: n }), rides ? h("span", { class: "jp-tt-trk", title: "His truck today, as the Hub has it (its GPS is the one followed). In another one: change it on the Map, Who is driving?", text: `(${rides})` }) : null,
-        h("span", { class: "jp-tt-st " + (word === "Working" ? "w" : word === "On the way" ? "o" : word === "Late" ? "l" : ""), text: word })), h("div", { class: "jp-tp-g" }, cIn, cOut, cJob));
+        h("span", { class: "jp-tt-st " + (word === "Working" || word === "On job" ? "w" : word === "On the way" ? "o" : word === "Late" ? "l" : ""), title: s ? `From his truck. His last tap in ServiceTitan: ${tap}` : "His last tap in ServiceTitan", text: word })), h("div", { class: "jp-tp-g" }, cIn, cOut, cJob));
     }), crew.n > 1 ? h("div", { class: "jp-tt-tot", id: "jpTechsTot" }, h("b", { text: "Total" }), h("b", null, findVisitTime(crew.min), crew.on ? h("small", { text: "so far" }) : null)) : null);
 }
 /** The box and the trucks' under it alone, drawn again: each minute, and when where the trucks are came in. */
@@ -37976,7 +37978,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 798;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 799;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
