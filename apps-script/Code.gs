@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 406;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 407;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -4189,24 +4189,49 @@ function fleetStops_(devs, day) {
 }
 /** A day's swaps: { truck id: { ps: [techs] ([] nobody), p, by, at } } (kept 62 days). */
 function fleetSwapAll_() {
+  const P = PropertiesService.getScriptProperties();
   let v = {};
-  try { v = JSON.parse(PropertiesService.getScriptProperties().getProperty("FMAP_SWAP") || "{}") || {}; } catch (e) { v = {}; }
+  try { v = JSON.parse(P.getProperty("FMAP_SWAP") || "{}") || {}; } catch (e) { v = {}; }
   if (v.day && v.by) { const o = {}; o[v.day] = v.by; return o; }   // (as first kept: one day)
-  return v.days && typeof v.days === "object" ? v.days : {};
+  const out = v.days && typeof v.days === "object" ? v.days : {};
+  for (let i = 1; i < (Number(v.n) || 1); i++) { try { Object.assign(out, JSON.parse(P.getProperty("FMAP_SWAP_" + i) || "{}").days || {}); } catch (e) { /* those older days */ } }
+  return out;
+}
+/** Kept in parts, the newest days first (a script property holds 9 KB: 62 days of changes don't fit one). */
+function fleetSwapKeep_(days) {
+  const parts = [{}], size = [0], o = {};
+  Object.keys(days).sort().reverse().forEach(function (d) {
+    const n = Utilities.newBlob(JSON.stringify(days[d])).getBytes().length + 20;
+    if (size[size.length - 1] && size[size.length - 1] + n > 8000) { parts.push({}); size.push(0); }
+    parts[parts.length - 1][d] = days[d]; size[size.length - 1] += n;
+  });
+  parts.forEach(function (p, i) { o[i ? "FMAP_SWAP_" + i : "FMAP_SWAP"] = JSON.stringify(i ? { days: p } : { n: parts.length, days: p }); });
+  PropertiesService.getScriptProperties().setProperties(o);
 }
 function fleetSwaps_(day) { const all = fleetSwapAll_(); return all[day] && typeof all[day] === "object" ? all[day] : {}; }
 /** A swap's techs: ps (several), else p (one, as first kept). */
 function fleetCrew_(x) { return x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []; }
-/** { truck, day (today if none), people: [names] ([]: nobody; null: back to its usual driver) } (or person: one name):
+/** { truck, day (today if none), people: [names] ([]: nobody; null: back to its usual driver) } (or person: one name; or
+ *  { copy: 1, day }: every truck as the working day before):
  *  who's in a truck that day. Answers at once with that day's swaps (the app puts them in; nothing re-read). */
 function fleetSwap_(req, user) {
   const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), tid = String(req.truck || "");
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day || "")) ? String(req.day) : today;
   if (day > today || day < tmAddDays_(today, -FMAP_DAYS)) return { ok: false, error: "bad_request" };
-  if (!readTrucks_().some(function (x) { return String(x.truck.id) === tid; })) return { ok: false, error: "not_found" };
-  const all = fleetSwapAll_(), by = all[day] || {};
+  const ids = readTrucks_().map(function (x) { return String(x.truck.id); }), who = String((user && user.name) || "").slice(0, 40);
+  if (!req.copy && ids.indexOf(tid) < 0) return { ok: false, error: "not_found" };
+  const all = fleetSwapAll_();
+  let by = all[day] || {}, from = "";
+  if (req.copy) {   // as the working day before (Sundays are off): that day's changes in place of this one's
+    from = tmAddDays_(day, -1);
+    if (new Date(from + "T12:00:00Z").getUTCDay() === 0) from = tmAddDays_(from, -1);
+    const was = all[from] || {};
+    by = {};
+    Object.keys(was).forEach(function (t) { if (ids.indexOf(t) < 0) return; const ps = fleetCrew_(was[t]).slice(); by[t] = { ps: ps, p: ps[0] || "", by: who, at: new Date().toISOString() }; });
+  }
   const raw = Array.isArray(req.people) ? req.people : req.person === null || req.person === undefined ? null : [req.person];
-  if (raw === null) delete by[tid];
+  if (req.copy) { /* done */ }
+  else if (raw === null) delete by[tid];
   else {
     const ps = raw.map(function (p) { return String(p || "").replace(/\s+/g, " ").trim().slice(0, 60); }).filter(function (p, i, a) { return p && a.indexOf(p) === i; }).slice(0, 6);
     // a tech in one truck at a time: taken out of another truck's crew (a crew left empty: back to its usual driver)
@@ -4216,13 +4241,13 @@ function fleetSwap_(req, user) {
       if (left.length === was.length) return;
       if (left.length) by[o] = Object.assign({}, by[o], { ps: left, p: left[0] }); else delete by[o];
     });
-    by[tid] = { ps: ps, p: ps[0] || "", by: String((user && user.name) || "").slice(0, 40), at: new Date().toISOString() };
+    by[tid] = { ps: ps, p: ps[0] || "", by: who, at: new Date().toISOString() };
   }
   all[day] = by;
   if (!Object.keys(by).length) delete all[day];
   const keep = {}; Object.keys(all).filter(function (d) { return d >= tmAddDays_(today, -FMAP_DAYS); }).forEach(function (d) { keep[d] = all[d]; });
-  PropertiesService.getScriptProperties().setProperty("FMAP_SWAP", JSON.stringify({ days: keep }));
-  return { ok: true, day: day, swap: by };
+  fleetSwapKeep_(keep);
+  return req.copy ? { ok: true, day: day, swap: by, from: from } : { ok: true, day: day, swap: by };
 }
 /** One Step's stops for a device from..to (Dates): [{ f, t, lat, lng, a }] (ms, ms, coords, its address if it sends one). */
 function stopUrl_(device, from, to) {
