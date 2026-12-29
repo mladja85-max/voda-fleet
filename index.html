@@ -12823,6 +12823,16 @@ function estOrdEl(d, o) {
     busy ? null : h("button", { class: "btn small", type: "button", id: "jpOrdBtn", title: "Pick this estimate's PDF, downloaded from ServiceTitan: the items go in its order", onclick: () => inp.click() }, "Match its PDF"), inp,
     estOrd.err[id] ? h("span", { class: "dlg-err", text: estOrd.err[id] }) : null);
 }
+/* Its email found: the estimate was sent, shown at once here and on the Calendar (ServiceTitan's report, where "sent" comes
+   from, is read every 10 minutes). */
+function estMailNow(d, ids, r) {
+  const list = r.list || [], sent = r.sent || (ids.length === 1 && list.length ? { [ids[0]]: list.map(f => f.at).sort()[0] } : {});
+  const on = (d.options || []).filter(o => sent[String(o.id)]);
+  if (!on.length) return;
+  on.forEach(o => { if (!o.mailAt) o.mailAt = sent[String(o.id)]; o.mail = true; o.sent = "y"; if (!o.how || o.how === "marked sent") o.how = "emailed"; });
+  if (d.estSent !== "y" || d.estHow === "marked sent") { d.estSent = "y"; d.estHow = "emailed"; }
+  if (d.job) for (const w of Object.values(titanCal.data)) (w.ev || []).forEach(e => { if (e[0] === "st" && String(e[2]) === String(d.job) && e[22] === "n") e[22] = "y"; });
+}
 const EST_MAIL_API = 395, estPdfs = new Map();   // the estimates' ids → { at, list } or { busy } or { err }
 function estPdfEl(d) {
   const ids = d.sys === "st" ? (d.options || []).map(o => String(o.id || "")).filter(x => /^\d{6,15}$/.test(x)).slice(0, 5) : [];
@@ -12831,7 +12841,7 @@ function estPdfEl(d) {
   if (!had || (!had.busy && had.for !== at)) {
     estPdfs.set(k, { busy: true, for: at, list: (had && had.list) || [] });
     api("estPdfs", { ids, job: d.job ? String(d.jobNum || d.num || "") : "", to: d.email || "", names: d.options.map(o => String(o.name || "").slice(0, 160)), fresh: !!had }, 90000)
-      .then(r => { estPdfs.set(k, { for: at, list: r.list || [], mails: r.mails || 0 }); estOrdAuto(d, r.list || []); }).catch(e => estPdfs.set(k, { for: at, list: (had && had.list) || [], err: e && e.error === "no_gmail" ? "The Hub can't read ServiceTitan's emails yet (in the script editor: run rebuildCalendarSetup once)." : titanDayErr(e) }))
+      .then(r => { estPdfs.set(k, { for: at, list: r.list || [], mails: r.mails || 0 }); estMailNow(d, ids, r); estOrdAuto(d, r.list || []); }).catch(e => estPdfs.set(k, { for: at, list: (had && had.list) || [], err: e && e.error === "no_gmail" ? "The Hub can't read ServiceTitan's emails yet (in the script editor: run rebuildCalendarSetup once)." : titanDayErr(e) }))
       .then(() => { if ($("jobPg")) calJobDraw(); });
   }
   const x = estPdfs.get(k), fs = x.list.map(f => ["mail", `${f.m}_${f.i}`, f.name, "pdf", "", f.at ? calDayOf(f.at) : "", "sent to the client", "", ""]);
@@ -37910,7 +37920,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 794;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 795;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
