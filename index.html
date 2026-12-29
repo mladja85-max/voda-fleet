@@ -3703,6 +3703,8 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .ch-acts { display: grid; gap: 8px; } .ch-acts a { color: #5f6368; display: grid; } .ch-acts .ce-ico { width: 16px; height: 16px; } .ch-acts a:hover { color: #1d4ed8; }
 .ch-techs { display: flex; flex-wrap: wrap; gap: 2px 12px; } .ch-techs .cal-dot { width: 8px; height: 8px; margin-right: 5px; vertical-align: 0; }
 .ch-tags { display: flex; flex-wrap: wrap; gap: 4px; } .ch-tags i { font-style: normal; background: #1d4ed8; color: #fff; border-radius: 999px; padding: 1px 9px; font-size: 11px; }
+.ch-built { display: grid; justify-items: center; line-height: 1.15; padding: 3px 9px; border-radius: 8px; border: 1px solid #f7c48b; background: #fff4e5; color: #8a3f00; } .ch-built small { font-size: 10px; } .ch-built b { font-size: 14px; } .ch-built.plain { border-color: var(--line); background: none; color: inherit; } .ch-built.ok { border-color: #b7dfc1; background: #e6f4ea; color: #137333; }
+.ch-nt .ch-n1 { margin-bottom: 5px; } .ch-nt .ch-n1 span { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .ch-foot { margin: 0; font-size: 10.5px; color: #80868b; border-top: 1px solid #f1f3f4; padding-top: 6px; }
 .cal-hov.go { cursor: pointer; } .cal-hov.go:hover { box-shadow: 0 2px 8px rgba(60,64,67,.35), 0 8px 24px rgba(60,64,67,.22); }
 /* Address history (Trucks) */
@@ -7756,7 +7758,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "finderCal", "estPdfs", "estPdf", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["calNotes", "kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "finderCal", "estPdfs", "estPdf", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -8365,7 +8367,7 @@ function showSignIn(message, mode) {
 
 function signOut(message) {
   session = null; calLate.d = null; calLate.at = 0; titanCal.late = false; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); store.del(K_CALQ_R); calQClear(); hnForget(); cashForget(); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.full = false; fmap.days = {}; fmap.eta = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
-  emData = null; emAt = 0; lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
+  emData = null; emAt = 0; cnote.by = {}; lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
   if (drawer.open) drawer.close();
@@ -11540,6 +11542,43 @@ async function calReadAhead(r) {
   if (titanOn() && calRange().key === key) renderTitan();
 }
 const calKey = ev => `${ev[0]}|${ev[1]}`;
+/* The notes in the small window (a mouse over a visit): the job's in ServiceTitan and the Hub's own. The shown days' are
+   read quietly behind the Calendar, all at once, so they're there when the window opens; the window reads its own again
+   when they're over 3 minutes old. Kept while the app is open. */
+const CNOTE_API = 402, CNOTE_AHEAD = 15 * 60e3, CNOTE_OLD = 180e3;
+const cnote = { by: {}, busy: false };   // calKey → { at, l: [[by, when, text, "hub"?]], n }
+const cnoteOn = ev => !!session && apiLevel >= CNOTE_API && ev[10] !== "n";
+const cnoteKeys = ev => [ev[29] && `st:p${ev[29]}`, ev[2] && `${ev[0] === "hc" ? "hc" : "st"}:${ev[0] === "hc" && calIsEst(ev) ? "e" : "j"}${ev[2]}`].concat(String(ev[0] === "st" && ev[27] || "").split(",").filter(Boolean).map(x => `st:e${x}`))
+  .filter(k => k && /^(?:st:[pje]\d{1,15}|hc:[je][A-Za-z0-9_-]{1,80})$/.test(k));
+async function cnoteRead(evs, fresh) {
+  const job = ev => (ev[0] === "st" && /^\d{1,15}$/.test(String(ev[2] || "")) ? String(ev[2]) : "");
+  const d = await api("calNotes", { jobs: [...new Set(evs.map(job).filter(Boolean))], keys: [...new Set(evs.flatMap(cnoteKeys))], fresh: !!fresh }, 120000), at = Date.now();
+  for (const ev of evs) {
+    const j = job(ev), ks = cnoteKeys(ev);
+    if (j && !d.notes[j]) continue;   // (not read: tried again)
+    const l = ((j && d.notes[j]) || []).map(x => x.slice(0, 3)).concat(ks.flatMap(k => (d.hub[k] || []).map(x => [x[0], x[1], x[2], "hub"]))).sort((a, b) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0));
+    cnote.by[calKey(ev)] = { at, l, n: ((j && d.n[j]) || 0) + ks.reduce((s, k) => s + (d.n[k] || 0), 0) };
+  }
+}
+async function calNotesAhead(r) {
+  const d = titanCal.data[r.key];
+  if (!d || cnote.busy || !calCanHover() || titanCal.view === "month" || document.visibilityState !== "visible") return;
+  const today = lbToday(), far = ev => Math.abs(lbDate(calDayOf(ev[4])) - lbDate(today));
+  const todo = (d.ev || []).filter(ev => cnoteOn(ev) && !(cnote.by[calKey(ev)] && Date.now() - cnote.by[calKey(ev)].at < CNOTE_AHEAD)).sort((a, b) => far(a) - far(b)).slice(0, 100);
+  if (!todo.length) return;
+  cnote.busy = true;
+  try { await cnoteRead(todo); } catch (e) { /* read when the window opens */ }
+  cnote.busy = false;
+}
+/** The notes' line in the small window: the newest three, who and when; the rest on its page. */
+function cnoteEl(ev, busy) {
+  const o = cnote.by[calKey(ev)], when = v => { const t = calNoteAt(v); return t ? t.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : ""; };
+  const l = o ? o.l.slice(0, 3) : ev[19] ? [["", "", ev[19]]] : [], more = o ? o.n - l.length : 0;
+  return h("div", { class: "ch-row ch-nt", id: "calHovNotes" }, calIco("d"), h("div", { class: "ch-v" },
+    l.map(x => h("div", { class: "ch-n1" }, x[0] || x[1] || x[3] ? h("small", { text: [x[0], when(x[1]), x[3] ? "VODA Hub" : ""].filter(Boolean).join(" · ") }) : null, h("span", { text: x[2] }))),
+    more > 0 ? h("small", { text: `+ ${more} more: click to open it` }) : null,
+    !l.length ? h("span", { class: "meta", text: busy ? "Reading the notes…" : "No notes" }) : null));
+}
 /** Who's on it: as planned here (Edit assignment, not saved yet), else as it is in its CRM. */
 /** Who's on a visit, the highest ranked first (their role in Employees: Supervisor, Estimator, tech 3, 2, 1, Assistant):
  *  he gives the visit its colour and comes first in its initials and lists. The same rank: as the CRM lists them. */
@@ -11573,6 +11612,7 @@ async function titanCalLoad(r, fresh, quiet) {
   titanCal.busy = "";
   if (again) { titanCalLoad(r, false, true).then(() => calReadAhead(r)); return; }
   if (titanOn()) renderTitan();
+  if (got) setTimeout(() => calNotesAhead(r), 300);
   if (got && !fresh && !quiet) setTimeout(() => calReadAhead(r), 400);   // (a week opened; not each time it's read again by itself)
 }
 /* ---------------- Address history (Trucks): paste an address, see which truck was there, which days and times ----------------
@@ -14904,8 +14944,8 @@ function calJobDraw() {
   const nb = pg.querySelector(".jp-body"); if (nb && top) nb.scrollTop = top;
   if (!old) setTimeout(() => { const x = $("jpClose"); if (x) x.focus({ preventScroll: true }); }, 0);
 }
-/** A mouse over a visit (a computer): Housecall Pro's card beside it — its #, day and time, what it is, the amount, the
- *  client (where, their phone), notes, who's on it, its tags. Click: the full card. */
+/** A mouse over a visit (a computer): Housecall Pro's card beside it — its #, tags, day and time, the client (where,
+ *  their phone), who's on it, notes, the summary, the amount, the campaign. Click: the full card. */
 let calHovT = 0, calHovOff = 0;
 /** The Calendar as an Admin has it: Admins, and whoever has Calendar › Everything (Settings › Users): the client search
  *  (All clients ›) and a client's page, technicians' sales, the trucks at an address. */
@@ -14927,32 +14967,44 @@ function calHoverOn(d, ev, el) {
     const T = m => { const hh = Math.floor(m / 60) % 24; return `${hh % 12 || 12}:${String(m % 60).padStart(2, "0")}${hh < 12 ? "AM" : "PM"}`; };
     const day = new Date(`${calDayOf(ev[4])}T12:00:00`), when = `${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${day.getFullYear()} ${calDayOnly(ev) ? "· made that day, no visit" : `${T(s)} - ${T(e)}`}`;
     const row = (ico, ...kids) => h("div", { class: "ch-row" }, calIco(ico), h("div", { class: "ch-v" }, ...kids));
-    const what = ev[16] || ev[7], kind = nj ? "" : calIsEst(ev) ? "Estimate" : "Job";
+    const what = ev[16] || ev[7], kind = nj ? "" : calIsEst(ev) ? "Estimate" : "Job", tags = ev[17] || [], ybF = nj ? null : calYb(ev);
+    // the year it was built, when it's known (also where nothing needs testing)
+    const built = nj ? 0 : (ybF && ybF.y) || ((yb.map && calYbAddr(ev) && yb.map.get(ybKey(calYbAddr(ev)))) || {}).year || 0;
+    // its number, tags and time; the client; who's on it; its notes and summary; then the rest
     const card = h("div", { class: "cal-hov" + (nj ? "" : " go"), id: "calHov", role: "tooltip", onmouseenter: () => clearTimeout(calHovOff), onmouseleave: () => calHoverOff(),
       title: nj ? null : `Open the whole ${calIsEst(ev) ? "estimate" : "job"} here`, onclick: e => { if (nj || e.target.closest("a, button")) return; calJobOpen(ev); } },
       h("div", { class: "ch-row ch-top" }, calIco(nj ? "n" : calIsEst(ev) ? "e" : "j"),
         h("div", { class: "ch-v" }, nj || !calCrmUrl(ev) ? h("b", { text: nj ? (ev[6] || "Event") : `${kind} #${ev[12] || "–"}` })
           : h("a", { class: "ch-link ch-num", href: calCrmUrl(ev), target: ev[0] === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", title: `Open in ${ev[0] === "hc" ? "Housecall Pro" : "ServiceTitan"}`, text: `${kind} #${ev[12] || "–"}` }),
-          ev[24] && calIsEst(ev) ? h("span", { class: "ch-type", id: "calHovType", text: ev[24] }) : null,
+          ev[24] && calIsEst(ev) && !tags.some(t => String(t).trim().toLowerCase() === String(ev[24]).trim().toLowerCase()) ? h("span", { class: "ch-type", id: "calHovType", text: ev[24] }) : null,
           ev[25] === "h" ? h("span", { class: "ch-hold", id: "calHovHold", title: "The job is on hold in ServiceTitan", text: "On hold" }) : null,   // the estimate's own name in ServiceTitan ("Water damage estimate")
-          h("small", { text: when }))),
-      what ? row("c", h("span", { text: what })) : null,
-      ev[14] ? h("div", { class: "ch-row" }, h("span", { class: "ch-usd", text: "$" }), h("div", { class: "ch-v", text: lbCash(ev[14] / 100).replace(/^\$/, "") })) : null,
+          tags.length ? h("span", { class: "ch-tags" }, tags.map(t => h("i", { text: t }))) : null,
+          h("small", { text: when })),
+        // the year it was built, in the corner (what to test for: under the address)
+        built ? h("span", { class: `ch-built ${ybF ? ybF.cls : "plain"}`, id: "calHovBuilt", title: ybF ? ybF.text : null }, h("small", { text: "Built" }), h("b", { text: String(built) })) : null),
       !nj && (ev[6] || ev[11]) ? h("div", { class: "ch-row" }, calIco("u"), h("div", { class: "ch-v" },
         ev[3] && calFull() ? h("a", { class: "ch-link", href: "#", title: "Open the client in the Hub", text: ev[6] || "–", onclick: e => { e.preventDefault(); calHoverOff(true); calOpenClient(ev); } }) : h("span", { text: ev[6] || "–" }),
         ev[20] || ev[11] ? h("a", { class: "ch-addr", href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev[20] || ev[11])}`, target: "_blank", rel: "noopener noreferrer", title: "Open in Google Maps", text: ev[20] || ev[11] }) : null,
         ev[18] ? h("small", { text: titanPhone(ev[18]) || ev[18] }) : null,
-        (f => f ? h("small", { class: `ch-yb ${f.cls}`, id: "calHovYb", text: `${f.cls === "ok" ? "✓" : "⚠"} ${f.text}${f.y ? ` · built ${f.y}` : ""}` }) : null)(calYb(ev))),
+        (f => f ? h("small", { class: `ch-yb ${f.cls}`, id: "calHovYb", text: `${f.cls === "ok" ? "✓" : "⚠"} ${f.text}` }) : null)(ybF)),
         ev[18] ? h("span", { class: "ch-acts" }, textsBtn({ sys: ev[0], phone: ev[18], cust: ev[3], name: ev[6], job: ev[2] }), callBtn({ sys: ev[0], phone: ev[18], cust: ev[3], name: ev[6] })) : null) : null,
-      ev[19] ? row("d", h("span", { text: ev[19] })) : null,
       row("b", techs.length ? h("span", { class: "ch-techs" }, techs.map(t => h("span", null, h("i", { class: "cal-dot", style: `background:${(d.colors || {})[t] || CAL_BLUE}` }), t))) : h("span", { class: "meta", text: "No one assigned" })),
-      ev[17] && ev[17].length ? row("a", h("span", { class: "ch-tags" }, ev[17].map(t => h("i", { text: t })))) : null,
+      // the notes, then the summary
+      cnoteOn(ev) ? cnoteEl(ev, true) : ev[19] ? row("d", h("span", { text: ev[19] })) : null,
+      what ? row("c", h("span", { text: what })) : null,
+      ev[14] ? h("div", { class: "ch-row" }, h("span", { class: "ch-usd", text: "$" }), h("div", { class: "ch-v", text: lbCash(ev[14] / 100).replace(/^\$/, "") })) : null,
       ev[26] ? h("div", { class: "ch-row", id: "calHovCamp", title: "Campaign (lead source)" }, calIco("f"), h("div", { class: "ch-v", text: ev[26] })) : null,
       ev[15] && !nj ? h("p", { class: "ch-foot", text: `${ev[15]} · ${ev[0] === "hc" ? "Housecall Pro" : "ServiceTitan"}` }) : null);
     document.body.appendChild(card);
-    const b = el.getBoundingClientRect(), w = card.offsetWidth * UIZ, hh = card.offsetHeight * UIZ, vw = window.innerWidth, vh = window.innerHeight;
+    const b = el.getBoundingClientRect(), place = () => { const w = card.offsetWidth * UIZ, hh = card.offsetHeight * UIZ, vw = window.innerWidth, vh = window.innerHeight;
     const left = b.right + 8 + w <= vw - 8 ? b.right + 8 : b.left - 8 - w >= 8 ? b.left - 8 - w : Math.max(8, Math.min(vw - w - 8, b.left));
-    card.style.left = `${left / UIZ}px`; card.style.top = `${Math.max(8, Math.min(vh - hh - 8, b.top)) / UIZ}px`;   // (UIZ: the app drawn bigger)
+    card.style.left = `${left / UIZ}px`; card.style.top = `${Math.max(8, Math.min(vh - hh - 8, b.top)) / UIZ}px`; };   // (UIZ: the app drawn bigger)
+    place();
+    if (cnoteOn(ev)) {
+      const o = cnote.by[calKey(ev)], put = () => { const x = card.isConnected && card.querySelector("#calHovNotes"); if (x) { x.replaceWith(cnoteEl(ev, false)); place(); } };
+      if (o) put();
+      if (!o || Date.now() - o.at > CNOTE_OLD) cnoteRead([ev], !!o).then(put, () => { const x = card.isConnected && !o && card.querySelector("#calHovNotes .meta"); if (x) x.textContent = "The notes couldn't be read"; });
+    }
   }, 250);
 }
 /** The visit's client in the Hub (ServiceTitan › Clients). */
@@ -29884,7 +29936,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   goals: "Company goal", goalsPut: "Company goal: a save", estimates: "Estimates", estSync: "Estimates: reading Housecall Pro", estReportsPut: "Estimates: report picks", estReportPdf: "Estimates: report PDF",
   office: "Office calls", emRead: "Emergency Schedule", emPut: "Emergency Schedule: a save", ofPut: "Office calls: a save", ofBooked: "Office Scorecard: booked jobs", bkPick: "Who booked a job", ofEstimates: "Office › Estimates", ofEstMark: "Office › Estimates: a mark", ofEstDayMarks: "Office › Estimates: the day's marks",
   pcRead: "Past clients", pcSync: "Past clients: reading Housecall Pro", pcMark: "Past clients: a mark", pcMarks: "Past clients: marks", pcDayMarks: "Past clients: the day's marks",
-  kpiRead: "KPI", kpiPut: "KPI: a save", kpiSync: "KPI: reading ServiceTitan", kpiStNames: "KPI: the names in ServiceTitan", hubNotes: "Notes & photos", hubNoteSave: "Notes & photos: a save", hubNoteFile: "Notes & photos: a file", hubNoteDel: "Notes & photos: taken off", attendance: "Attendance", atPut: "Attendance: a save", trcDay: "Tech Report Cards", trcReport: "Tech Report Cards: report", trcMark: "Tech Report Cards: a mark",
+  calNotes: "Calendar: notes", kpiRead: "KPI", kpiPut: "KPI: a save", kpiSync: "KPI: reading ServiceTitan", kpiStNames: "KPI: the names in ServiceTitan", hubNotes: "Notes & photos", hubNoteSave: "Notes & photos: a save", hubNoteFile: "Notes & photos: a file", hubNoteDel: "Notes & photos: taken off", attendance: "Attendance", atPut: "Attendance: a save", trcDay: "Tech Report Cards", trcReport: "Tech Report Cards: report", trcMark: "Tech Report Cards: a mark",
   srvRead: "Total Services Revenue", srvSync: "Total Services Revenue: reading Housecall Pro", srvMapPut: "Total Services Revenue: save the columns",
   cpmRead: "Clients Per Month", marketing: "Marketing", mktPut: "Marketing: a save", rpRead: "Referral Partners",
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
@@ -37825,7 +37877,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 792;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 793;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
