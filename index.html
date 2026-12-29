@@ -3703,6 +3703,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .ch-acts { display: grid; gap: 8px; } .ch-acts a { color: #5f6368; display: grid; } .ch-acts .ce-ico { width: 16px; height: 16px; } .ch-acts a:hover { color: #1d4ed8; }
 .ch-techs { display: flex; flex-wrap: wrap; gap: 2px 12px; } .ch-techs .cal-dot { width: 8px; height: 8px; margin-right: 5px; vertical-align: 0; }
 .ch-tags { display: flex; flex-wrap: wrap; gap: 4px; } .ch-tags i { font-style: normal; background: #1d4ed8; color: #fff; border-radius: 999px; padding: 1px 9px; font-size: 11px; }
+.jp-ordbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: .86rem; }
 .ch-built { display: grid; justify-items: center; line-height: 1.15; padding: 3px 9px; border-radius: 8px; border: 1px solid #f7c48b; background: #fff4e5; color: #8a3f00; } .ch-built small { font-size: 10px; } .ch-built b { font-size: 14px; } .ch-built.plain { border-color: var(--line); background: none; color: inherit; } .ch-built.ok { border-color: #b7dfc1; background: #e6f4ea; color: #137333; }
 .ch-nt .ch-n1 { margin-bottom: 5px; } .ch-nt .ch-n1 span { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .ch-foot { margin: 0; font-size: 10.5px; color: #80868b; border-top: 1px solid #f1f3f4; padding-top: 6px; }
@@ -7758,7 +7759,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["calNotes", "kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "finderCal", "estPdfs", "estPdf", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["estOrder", "calNotes", "kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "finderCal", "estPdfs", "estPdf", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -12790,6 +12791,38 @@ function jobSel(d) {
 }
 /* A ServiceTitan estimate's PDFs: ServiceTitan doesn't hand out an estimate's own Documents, so they're taken from the
    copies of the emails it was sent with. Read once when the page opens (again with Read again). */
+/* Where an estimate's items go: ServiceTitan's API doesn't say, its PDF does. One emailed to the client is read by itself
+   the first time its page opens; for one not sent, its PDF is picked on the page. Until then: the usual order of the PDFs
+   read before (o.ord "usual"), or as added (""). */
+const EST_ORD_API = 403, estOrd = { asked: new Set(), busy: "", err: {} };
+const estOrdOn = (d, o) => d.sys === "st" && apiLevel >= EST_ORD_API && /^\d{6,15}$/.test(String((o && o.id) || "")) && (o.lines || []).length > 2;
+async function estOrdAsk(d, ests, more) {
+  const ev = calJob.ev, r = await api("estOrder", Object.assign({ ests }, more), 170000);
+  if ((r.done || []).length && $("jobPg") && calJob.ev === ev) await calJobOpen(ev, true);
+  return r;
+}
+function estOrdAuto(d, list) {
+  const ests = (d.options || []).filter(o => estOrdOn(d, o) && o.ord !== "pdf").map(o => String(o.id)), k = ests.join("-") + "|" + list.map(f => `${f.m}_${f.i}`).join();
+  if (!ests.length || !list.length || estOrd.asked.has(k)) return;
+  estOrd.asked.add(k);
+  estOrdAsk(d, ests, { mails: list.slice(0, 3).map(f => [f.m, f.i]) }).catch(() => { /* as it is */ });
+}
+function estOrdEl(d, o) {
+  if (!estOrdOn(d, o) || o.ord === "pdf") return null;
+  const id = String(o.id), busy = estOrd.busy === id;
+  const inp = h("input", { type: "file", accept: "application/pdf,.pdf", hidden: true, id: "jpOrdFile", onchange: async () => {
+    const f = inp.files && inp.files[0]; if (!f) return;
+    delete estOrd.err[id];
+    if (f.size > 12 * 1024 * 1024) { estOrd.err[id] = "That PDF is too big (12 MB at most)."; calJobDraw(); return; }
+    estOrd.busy = id; calJobDraw();
+    try { await estOrdAsk(d, [id], { data: await blobB64(f) }); toast("The items are in the PDF's order now."); }
+    catch (e) { estOrd.err[id] = { not_pdf: "That isn't a PDF.", other_estimate: `That PDF isn't estimate #${id}'s.`, not_matching: "That PDF doesn't have this estimate's items.", not_read: "Google couldn't read that PDF. Try again." }[e && e.error] || errText(e, "It"); }
+    estOrd.busy = ""; if ($("jobPg")) calJobDraw();
+  } });
+  return h("div", { class: "jp-ordbar", id: "jpOrd" }, h("span", { class: "meta", text: busy ? "Reading the PDF…" : o.ord === "usual" ? "In your estimates' usual order." : "ServiceTitan doesn't tell the Hub the items' order." }),
+    busy ? null : h("button", { class: "btn small", type: "button", id: "jpOrdBtn", title: "Pick this estimate's PDF, downloaded from ServiceTitan: the items go in its order", onclick: () => inp.click() }, "Match its PDF"), inp,
+    estOrd.err[id] ? h("span", { class: "dlg-err", text: estOrd.err[id] }) : null);
+}
 const EST_MAIL_API = 395, estPdfs = new Map();   // the estimates' ids → { at, list } or { busy } or { err }
 function estPdfEl(d) {
   const ids = d.sys === "st" ? (d.options || []).map(o => String(o.id || "")).filter(x => /^\d{6,15}$/.test(x)).slice(0, 5) : [];
@@ -12798,7 +12831,7 @@ function estPdfEl(d) {
   if (!had || (!had.busy && had.for !== at)) {
     estPdfs.set(k, { busy: true, for: at, list: (had && had.list) || [] });
     api("estPdfs", { ids, job: d.job ? String(d.jobNum || d.num || "") : "", to: d.email || "", names: d.options.map(o => String(o.name || "").slice(0, 160)), fresh: !!had }, 90000)
-      .then(r => estPdfs.set(k, { for: at, list: r.list || [], mails: r.mails || 0 })).catch(e => estPdfs.set(k, { for: at, list: (had && had.list) || [], err: e && e.error === "no_gmail" ? "The Hub can't read ServiceTitan's emails yet (in the script editor: run rebuildCalendarSetup once)." : titanDayErr(e) }))
+      .then(r => { estPdfs.set(k, { for: at, list: r.list || [], mails: r.mails || 0 }); estOrdAuto(d, r.list || []); }).catch(e => estPdfs.set(k, { for: at, list: (had && had.list) || [], err: e && e.error === "no_gmail" ? "The Hub can't read ServiceTitan's emails yet (in the script editor: run rebuildCalendarSetup once)." : titanDayErr(e) }))
       .then(() => { if ($("jobPg")) calJobDraw(); });
   }
   const x = estPdfs.get(k), fs = x.list.map(f => ["mail", `${f.m}_${f.i}`, f.name, "pdf", "", f.at ? calDayOf(f.at) : "", "sent to the client", "", ""]);
@@ -12837,7 +12870,7 @@ function calJobFiles(d, z, V, key, own) {
   const eq = !own && nK.p && all && all.ok && dryOk(d, calAsEst(calJob.ev, d)) ? jpEq(d, V, proj, key) : null, eqMap = eq ? jpEqMap(eq) : new Map();
   const eqLeft = eq ? every.filter(f => kindOf(f) === "p" && eq.asked.has(jpFileKey(f)) && eq.reads[jpFileKey(f)] == null) : [], eqTodo = eqLeft.filter(f => !eq.fail[jpFileKey(f)]);
   nK.r = every.filter(f => eqMap.has(jpFileKey(f))).length;
-  const fKind = ["all", "p", "v", "d"].concat(eq ? ["r"] : []).includes(calJob.fkind) ? calJob.fkind : "all", rOn = fKind === "r";
+  const fKind = ["all", "p", "v", "d"].concat(eq ? ["r"] : []).includes(calJob.fkind) && (calJob.fkind === "r" || nK[calJob.fkind]) ? calJob.fkind : "all", rOn = fKind === "r";
   if (eq) eq.now = every.filter(f => kindOf(f) === "p" && eq.asked.has(jpFileKey(f)));   // (photos only)
   // the ones not read yet: at once when Readings is open; else by themselves a moment after the page opens (each photo is
   // read once, then kept). On a phone only when Readings is tapped: the photos are read through it, on its data
@@ -14895,7 +14928,7 @@ function calJobDraw() {
           h("span", { class: `jp-pill ${o.st === "s" ? "ok" : o.st === "d" ? "x" : "s"}`, text: o.st === "s" ? (d.estJob ? "Sold" : "Approved") : o.st === "d" ? (d.estJob ? "Dismissed" : "Declined") : "Open" }),
           o.draft ? h("span", { class: "jp-pill x", text: "Draft" }) : null, o.sold ? h("small", { class: "meta", text: `sold ${lbDayText(o.sold)}` }) : null,
           d.estJob && o.id ? h("a", { class: "jp-inum jp-estlink", href: titanHref(`estimate/${o.id}`), target: titanTarget(), rel: "noopener noreferrer", text: "Open in ServiceTitan ↗" }) : null),
-        linesEl(findInvLines(o.lines || [])), o.msg ? h("div", { class: "jp-ldesc", text: deEnt(o.msg) }) : null, money3("Total", money(o.cents), "jp-tot")))
+        estOrdEl(d, o), linesEl(findInvLines(o.lines || [])), o.msg ? h("div", { class: "jp-ldesc", text: deEnt(o.msg) }) : null, money3("Total", money(o.cents), "jp-tot")))
       : [h("section", { class: "jp-card", id: "jpInv" }, h("h3", { class: "jp-h" }, "Invoice ", z.inv ? h("a", { href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", class: "jp-inum", text: `#${z.invNum || z.num}` }) : h("span", { class: "meta", text: "not yet" }),
             jpDueLater(z) ? h("span", { class: "jp-pill x", id: "jpDueLater", text: `${money(z.due)} ${jpLaterWord(z) === "job canceled" ? "· job canceled" : "due when done"}` }) : z.due > 0 ? h("span", { class: "jp-pill d", text: `Due ${money(z.due)}` }) : z.inv && z.cents ? h("span", { class: "jp-pill ok", text: "Paid" }) : null,
             sentKnown && !sent ? h("span", { class: "jp-pill x", id: "jpNotSent", text: "Not sent" }) : null),
@@ -29936,7 +29969,7 @@ const SPEED_NAMES = { "(app open)": "Opening the app (until its first answer)", 
   goals: "Company goal", goalsPut: "Company goal: a save", estimates: "Estimates", estSync: "Estimates: reading Housecall Pro", estReportsPut: "Estimates: report picks", estReportPdf: "Estimates: report PDF",
   office: "Office calls", emRead: "Emergency Schedule", emPut: "Emergency Schedule: a save", ofPut: "Office calls: a save", ofBooked: "Office Scorecard: booked jobs", bkPick: "Who booked a job", ofEstimates: "Office › Estimates", ofEstMark: "Office › Estimates: a mark", ofEstDayMarks: "Office › Estimates: the day's marks",
   pcRead: "Past clients", pcSync: "Past clients: reading Housecall Pro", pcMark: "Past clients: a mark", pcMarks: "Past clients: marks", pcDayMarks: "Past clients: the day's marks",
-  calNotes: "Calendar: notes", kpiRead: "KPI", kpiPut: "KPI: a save", kpiSync: "KPI: reading ServiceTitan", kpiStNames: "KPI: the names in ServiceTitan", hubNotes: "Notes & photos", hubNoteSave: "Notes & photos: a save", hubNoteFile: "Notes & photos: a file", hubNoteDel: "Notes & photos: taken off", attendance: "Attendance", atPut: "Attendance: a save", trcDay: "Tech Report Cards", trcReport: "Tech Report Cards: report", trcMark: "Tech Report Cards: a mark",
+  calNotes: "Calendar: notes", estOrder: "An estimate's order from its PDF", kpiRead: "KPI", kpiPut: "KPI: a save", kpiSync: "KPI: reading ServiceTitan", kpiStNames: "KPI: the names in ServiceTitan", hubNotes: "Notes & photos", hubNoteSave: "Notes & photos: a save", hubNoteFile: "Notes & photos: a file", hubNoteDel: "Notes & photos: taken off", attendance: "Attendance", atPut: "Attendance: a save", trcDay: "Tech Report Cards", trcReport: "Tech Report Cards: report", trcMark: "Tech Report Cards: a mark",
   srvRead: "Total Services Revenue", srvSync: "Total Services Revenue: reading Housecall Pro", srvMapPut: "Total Services Revenue: save the columns",
   cpmRead: "Clients Per Month", marketing: "Marketing", mktPut: "Marketing: a save", rpRead: "Referral Partners",
   repairs: "Repairs", repSync: "Repairs: reading Housecall Pro", repPut: "Repairs: a save", cpRead: "Contractor Payroll", cpSend: "Contractor Payroll: send", cpPay: "Contractor Payroll: paid",
@@ -37877,7 +37910,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 793;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 794;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

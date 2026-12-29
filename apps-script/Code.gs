@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 402;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 403;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -635,6 +635,9 @@ function doPost(e) {
       case "estPdf":      // one of them, to see
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(estPdf_(req));
+      case "estOrder":    // its items in the order of its PDF (the emailed one, or one picked on its page)
+        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(estOrder_(req));
       case "titanCal":    // the ServiceTitan tab › Calendar (Admins): a week's visits from both CRMs, in their technicians' colours
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });   // (the Calendar: Calendar access too)
         warmUsed_("cal");
@@ -7616,18 +7619,135 @@ function calPays_(out, tz) {
   }
 }
 /** ServiceTitan's estimate items: [name (code - name), description, qty, unit ¢, ¢, day] — the same as an invoice's.
- *  In ServiceTitan's order as best the API allows (it sends no position for an estimate's items): by section as its
- *  estimate page shows them (Service, Equipment, Material, then the rest), each in the order added (its id); an item
- *  group's items right after it. */
+ *  In ServiceTitan's order as best it can be known (its API sends no position for an estimate's items): see estLay_. */
 function findStEstLines_(e, tz) {
-  return stEstOrder_(Array.isArray(e && e.items) ? e.items : []).map(function (it) {
+  return estLay_(e).list.map(function (it) {
     const sku = it.sku || {}, q = it.qty !== undefined && it.qty !== null ? Number(it.qty) || 0 : it.quantity != null ? Number(it.quantity) || 0 : 1;
     const unit = Math.round((Number(it.unitRate != null ? it.unitRate : it.price) || 0) * 100), amt = it.total != null ? Number(it.total) * 100 : unit * q;
     const code = String(sku.name || it.skuName || ""), name = stText_(sku.displayName || it.displayName || "") || code;
     return [(code && name !== code ? code + " - " : "") + name, findDesc_(it.description), q, unit, Math.round(amt) || 0, ""];
   });
 }
-/** An estimate's items in ServiceTitan's order (see findStEstLines_). */
+/* ---- The order of an estimate's items. ServiceTitan's API doesn't say where an item is on the estimate; its PDF shows it.
+   So: 1. "pdf": the order of the estimate's own PDF, once read (the one emailed to the client, or one picked on its page:
+   estOrder_), kept on the "Estimate order" tab (the items' ids and codes only). 2. "usual": no PDF read, but most of its
+   items are on PDFs read before: the order those have. 3. "": by section, then as added (stEstOrder_). ---- */
+const EO_SHEET = "Estimate order", EO_COLS = ["Estimate", "Items", "Codes", "From", "By", "At"], EO_SHARE = .7;
+let EO_ALL_ = null;
+const eoCode_ = function (it) { return String((it && it.sku && it.sku.name) || (it && it.skuName) || "").replace(/\s+/g, " ").trim().toUpperCase().slice(0, 80); };
+/** { by: { estimate id: { ids, from } }, usual: { code: place } } from what was read, the newest last. */
+function eoAll_() {
+  if (EO_ALL_) return EO_ALL_;
+  const C = CacheService.getScriptCache();
+  let x = null;
+  try { x = pickCacheGet_(C, "estord1"); } catch (e) { x = null; }
+  if (!x || !x.by) {
+    x = { by: {}, usual: {} };
+    let l = [];
+    const arr = function (v) { try { const a = JSON.parse(String(v || "[]")); return Array.isArray(a) ? a.map(String) : []; } catch (e) { return []; } };
+    pcRows_(EO_SHEET, EO_COLS.length).map(function (r) { return { id: String(r[0] || ""), ids: arr(r[1]), codes: arr(r[2]), from: String(r[3] || ""), at: r[5] instanceof Date ? r[5].toISOString() : String(r[5] || "") }; })
+      .filter(function (r) { return r.id && r.ids.length; }).sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; })
+      .forEach(function (r) {   // (the newest first: its order wins; what only an older one has goes in after what's before it there)
+        x.by[r.id] = { ids: r.ids, from: r.from };
+        let at = -1;
+        r.codes.forEach(function (cd) { if (!cd) return; const i = l.indexOf(cd); if (i > -1) at = i; else { l.splice(at + 1, 0, cd); at += 1; } });
+      });
+    l.slice(0, 1500).forEach(function (cd, i) { x.usual[cd] = i + 1; });
+    try { pickCachePut_(C, x, "estord1", 21600); } catch (e) { /* read again next time */ }
+  }
+  return (EO_ALL_ = x);
+}
+/** An estimate's items laid out: { list, how: "pdf" | "usual" | "" }. An item added since its PDF
+ *  was read: last. In the usual order, one not known stays after the one it came after. */
+function estLay_(e) {
+  const base = stEstOrder_(Array.isArray(e && e.items) ? e.items : []);
+  if (base.length < 2) return { list: base, how: "pdf" };
+  let all = null;
+  try { all = eoAll_(); } catch (x) { return { list: base, how: "" }; }
+  const put = function (place) {
+    let last = -1;
+    return base.map(function (it, i) { const p = place(it); if (p != null) last = p; return { it: it, p: p != null ? p : last, q: p != null ? 0 : 1, i: i }; })
+      .sort(function (a, b) { return (a.p - b.p) || (a.q - b.q) || (a.i - b.i); }).map(function (x) { return x.it; });
+  };
+  const own = all.by[String(e.id)];
+  if (own) {
+    const at = {}; own.ids.forEach(function (x, i) { at[x] = i; });
+    if (base.some(function (it) { return at[String(it.id)] != null; })) return { list: put(function (it) { const p = at[String(it.id)]; return p != null ? p : 1e6; }), how: "pdf" };
+  }
+  const known = base.filter(function (it) { return all.usual[eoCode_(it)]; }).length;
+  if (known >= 3 && known >= base.length * EO_SHARE) return { list: put(function (it) { return all.usual[eoCode_(it)]; }), how: "usual" };
+  return { list: base, how: "" };
+}
+/** Where each item is in a PDF's words: its code at the start of its name ("CODE -"), else its description's first words.
+ *  The items in the PDF's order; found: how many are there. */
+function eoFind_(items, text) {
+  const raw = String(text || ""), up = raw.toUpperCase(), pos = [];
+  let flat = "";
+  for (let i = 0; i < raw.length; i++) if (/[a-z0-9]/i.test(raw[i])) { flat += raw[i].toLowerCase(); pos.push(i); }
+  const esc = function (t) { return t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"); }, used = {};
+  const rows = items.map(function (it) {
+    const cd = eoCode_(it), ds = findDesc_(it.description).toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 32);
+    let at = null;
+    if (cd.length >= 3) {
+      // a code of its own ("WTRINS"): anywhere in capitals (Google may read the "-" after it elsewhere); others need the "-"
+      const own = /^[A-Z][A-Z0-9_]{4,}[<>]*$/.test(cd), re = own ? new RegExp("(^|[^A-Za-z0-9])" + esc(cd) + "(?![A-Za-z0-9<>])", "g") : new RegExp("(^|[^A-Z0-9])" + esc(cd) + "\\s*[-\\u2010-\\u2015]", "g");
+      let m; while ((m = re.exec(own ? raw : up))) { const p = m.index + m[1].length; if (!used[p]) { used[p] = true; at = p; break; } }
+    }
+    if (at == null && ds.length >= 14) { let k = -1; while ((k = flat.indexOf(ds, k + 1)) > -1) { if (!used["d" + k]) { used["d" + k] = true; at = pos[k]; break; } } }
+    return { it: it, at: at };
+  });
+  let last = -1;
+  const list = rows.map(function (x, i) { if (x.at != null) last = x.at; return { it: x.it, p: x.at != null ? x.at : last, q: x.at != null ? 0 : 1, i: i }; })
+    .sort(function (a, b) { return (a.p - b.p) || (a.q - b.q) || (a.i - b.i); }).map(function (x) { return x.it; });
+  return { list: list, found: rows.filter(function (x) { return x.at != null; }).length };
+}
+/** Reads the order off the estimate's PDF: { ests: [its options' ids], mails: [[email, attachment]] } (the ones estPdfs_
+ *  gave, the newest first) or { ests, data (base64) } (picked on its page) → { ok, done: [ids] }. The PDF has to say the
+ *  estimate's number, and have at least 7 in 10 of its items. Google reads it (its copy goes in the trash); it isn't kept. */
+function estOrder_(req) {
+  const ids = (Array.isArray(req.ests) ? req.ests : []).map(String).filter(function (x) { return /^\d{6,15}$/.test(x); }).slice(0, 5);
+  if (!ids.length) return { ok: false, error: "bad_request" };
+  const C = CacheService.getScriptCache(), pdfs = [];
+  if (req.data) {
+    let b = null; try { b = Utilities.base64Decode(String(req.data)); } catch (e) { b = null; }
+    if (!b || !b.length || b.length > RB_PDF_MAX || rcptKind_(b) !== "application/pdf") return { ok: false, error: "not_pdf" };
+    pdfs.push({ from: "page", b: b });
+  } else (Array.isArray(req.mails) ? req.mails : []).slice(0, 3).forEach(function (x) {
+    const from = String((x || [])[0] || "") + "_" + (Number((x || [])[1]) || 0);
+    if (C.get("eono_" + from + "_" + ids.join("-"))) return;   // (read before: not its order)
+    pdfs.push({ from: from, m: x });
+  });
+  if (!pdfs.length) return { ok: true, done: [] };
+  const k = titanKeys_();
+  if (k.missing.length) return { ok: false, error: "st_not_set" };
+  const r = titanAll_("/sales/v2/tenant/{tenant}/estimates", { ids: ids.join(","), pageSize: 50, active: "Any" }, k, 1);
+  if (r.error) return { ok: false, error: r.error };
+  const ests = r.list.filter(function (e) { return e && ids.indexOf(String(e.id)) > -1; }), rows = [], done = [];
+  let why = "";
+  pdfs.forEach(function (p) {
+    if (ests.every(function (e) { return done.indexOf(String(e.id)) > -1; })) return;
+    let text = "";
+    try {
+      if (!p.b) { const g = estPdf_({ m: p.m[0], i: p.m[1] }); if (!g.ok) return; p.b = Utilities.base64Decode(g.data); }
+      text = String(rcptOcr_(Utilities.newBlob(p.b, "application/pdf", "estimate.pdf")) || "");
+    } catch (e) { why = "not_read"; return; }
+    let hit = false;
+    ests.forEach(function (e) {
+      const id = String(e.id), items = stEstOrder_(Array.isArray(e.items) ? e.items : []);
+      if (done.indexOf(id) > -1 || items.length < 2) return;
+      if (!new RegExp("(^|\\D)" + id + "(\\D|$)").test(text)) { why = why || "other_estimate"; return; }
+      const f = eoFind_(items, text);
+      if (f.found < Math.max(2, items.length * EO_SHARE)) { why = "not_matching"; return; }
+      hit = true; done.push(id);
+      rows.push([id, JSON.stringify(f.list.map(function (it) { return String(it.id); })), JSON.stringify(f.list.map(eoCode_)), p.from, String(req.by || ""), new Date().toISOString()]);
+    });
+    if (!hit && p.from !== "page") C.put("eono_" + p.from + "_" + ids.join("-"), "1", 21600);
+  });
+  if (rows.length) { withTabLock_(function () { pcUpsert_(EO_SHEET, EO_COLS, rows); }); EO_ALL_ = null; try { C.remove("estord1:n"); } catch (e) { /* 6 hours */ } }
+  return done.length || !req.data ? { ok: true, done: done } : { ok: false, error: why || "not_matching" };
+}
+/** An estimate's items by section as its page in ServiceTitan has them (Service, Equipment, Material, then the rest), each
+ *  in the order added (its id); an item group's items right after it. */
 function stEstOrder_(items) {
   const SEC = { service: 0, equipment: 1, material: 2 };
   const sec = function (it) { const t = String((it.sku && it.sku.type) || it.type || "").toLowerCase(); return SEC[t] !== undefined ? SEC[t] : 3; };
@@ -8313,7 +8433,8 @@ function calStJob_(id, tz, fresh, asEst, estIds) {
 function calStEstOpt_(e, tz) {
   const st = e.active === false ? "d" : titanEstSt_(e), lines = findStEstLines_(e, tz);
   const cents = Math.round((Number(e.subtotal != null ? e.subtotal : e.total) || 0) * 100) || lines.reduce(function (a, l) { return a + (l[4] || 0); }, 0);
-  return { name: stText_(e.name).slice(0, 120) || "Estimate", num: "", id: String(e.id), cents: cents, st: st, lines: lines, msg: findDesc_(e.summary).slice(0, 2000),
+  return { name: stText_(e.name).slice(0, 120) || "Estimate", num: "", id: String(e.id), cents: cents, st: st, lines: lines, ord: estLay_(e).how,   // (where the items' order comes from)
+    msg: findDesc_(e.summary).slice(0, 2000),
     day: findDay_(e.createdOn, tz), sold: findDay_(e.soldOn, tz), draft: e.isDraft === true || /draft/i.test(String((e.status && (e.status.name || e.status.value)) || e.status || "")) };
 }
 /** The Calendar: an estimate made at an address with no job (no visit) opened as its page: its options and line items,
