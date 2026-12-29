@@ -11286,7 +11286,7 @@ function bdmPop(l, kind, o, today) {
       kind !== "f" && l.st === "open" && nfu ? h("p", { class: "meta", text: `Follow-up: ${dt(nfu)}${nfu < today ? " (late)" : ""}` }) : null,
       kind === "m" ? h("p", { class: "meta bdmp-from", id: "bdmPopFrom", text: `From ${o.m.from ? `the ${lbDayText(o.m.from).replace(/, \d{4}$/, "")} note` : "the Call Summary"}` }) : null,
       c.name || c.phone || c.email ? h("p", { class: "bdmp-who", id: "bdmPopWho" }, c.name ? h("b", { text: c.name }) : null,
-        c.phone ? [c.name ? " · " : "", h("a", { href: `tel:${c.phone.replace(/[^\d+]/g, "")}`, text: c.phone })] : null,
+        c.phone ? [c.name ? " · " : "", isTouch() || !href ? telLink(c.phone) : h("a", { href, target: titanTarget(), rel: "noopener noreferrer", title: "Opens the lead in ServiceTitan: click the number there to call", text: c.phone })] : null,
         c.email ? [c.name || c.phone ? " · " : "", h("a", { href: `mailto:${c.email}`, text: c.email })] : null) : null,
       h("h3", { class: "jp-h bdmp-h", text: `Notes${l.notes != null ? ` · ${l.notes}` : ""}` }),
       notes.length ? h("ul", { class: "bdm-notes bdmp-notes", id: "bdmPopNotes" }, notes.map(n => h("li", null,
@@ -11400,6 +11400,28 @@ const titanHref = path => (titanAndroid()
   ? `intent://go.servicetitan.com/#/${path}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(`https://go.servicetitan.com/#/${path}`)};end`
   : `https://go.servicetitan.com/#/${path}`);
 const titanTarget = () => (titanAndroid() ? null : "_blank");   // (Chrome opens on its own; a new tab here would stay blank)
+/** A phone number to click. On a computer, one of ServiceTitan's: its page there (path: the client's, or the job's when
+ *  only that is known), where a click on the number calls it, recorded. Any other, or on a phone: a tel: link. */
+const telLink = (phone, path, cls, text) => (path && !isTouch()
+  ? h("a", { class: cls || null, href: titanHref(path), target: titanTarget(), rel: "noopener noreferrer", title: "Opens it in ServiceTitan: click the number there to call", onclick: e => e.stopPropagation() }, text || phone)
+  : h("a", { class: cls || null, href: `tel:${String(phone).replace(/[^\d+]/g, "")}` }, text || phone));
+const telJob = id => { const m = /^st-(\d{1,15})(?:i\d{1,15})?$/.exec(String(id || "")); return m ? `Job/Index/${m[1]}` : ""; };
+/* A tel: link clicked on a computer: Windows would ask which app to dial with. The number is copied instead, and Contact
+   Center Pro shown (Make a Call › Keypad; ServiceTitan has no link that puts a number in it). Its window is only brought
+   forward once open, never loaded again: a call could be on in it. */
+const CCPRO = "https://ccpro.servicetitan.com/";
+let ccproWin = null;
+document.addEventListener("click", e => {
+  const a = e.target && e.target.closest ? e.target.closest('a[href^="tel:"]') : null;
+  if (!a || isTouch() || e.defaultPrevented) return;
+  e.preventDefault();
+  const n = a.getAttribute("href").slice(4).split(",")[0].replace(/\D/g, "").replace(/^1(?=\d{10}$)/, ""), nice = titanPhone(n) || n;
+  const say = ok => toast(`${nice}${ok ? " copied" : ""}: in Contact Center Pro, Make a Call › Keypad.`);
+  let w = null; try { w = navigator.clipboard.writeText(n); } catch (x) { w = null; }
+  Promise.resolve(w || Promise.reject()).then(() => say(true), () => say(false)).then(() => {
+    try { if (ccproWin && !ccproWin.closed) ccproWin.focus(); else ccproWin = window.open(CCPRO, "_blank"); } catch (x) { /* the number is on the screen */ }
+  });
+}, true);
 const titanJobUrl = id => titanHref(`Job/Index/${encodeURIComponent(id)}`);
 const K_TITAN_SUB = "voda.titanSub", K_TITAN_PER = "voda.titanPer";
 const TITAN_WEEK_API = 195;                              // the Google script version that reads a week (Revenue & jobs › Week)
@@ -15959,7 +15981,7 @@ function findClientEl(g) {
   const where = [pick("street"), pick("city"), pick("state")].filter(Boolean).join(", "), phone = pick("phone"), email = pick("email");
   const headCard = h("section", { class: "dash-card titan-card find-client", id: "findClient" },
     h("div", { class: "find-chead" }, back, h("div", { class: "find-cname" }, h("h3", { text: c0.name || "(no name)" }), h("p", { class: "meta" },
-      [where, phone ? h("a", { href: `tel:${phone.replace(/[^\d+]/g, "")}`, text: phone }) : null, email ? h("a", { href: `mailto:${email}`, text: email }) : null]
+      [where, phone ? telLink(phone, g.st ? `Customer/${g.st.id}` : "") : null, email ? h("a", { href: `mailto:${email}`, text: email }) : null]
         .filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x]))),
         g.hc && g.st ? jpHcpOnlyEl(g.st.id) : null),   // (in both systems: the import may have copied their history)
       h("div", { class: "find-opens" }, ...opens.filter(Boolean),
@@ -33735,7 +33757,7 @@ function trcJobEl(j, day, admin, today) {
     h("div", { class: "trc-top" },
       h("span", { class: "trc-client" }, j.inv ? hcpLink("job", j.id, j.client || `#${j.inv}`) : (j.client || "(no name)")),
       j.inv ? h("span", { class: "meta", text: `#${j.inv}` }) : null,
-      tel ? h("a", { class: "pc-tel", href: `tel:+1${tel.slice(-10)}` }, j.phone) : h("span", { class: "meta", text: j.gone ? "" : "no phone" }),
+      tel ? telLink(`+1${tel.slice(-10)}`, telJob(j.id), "pc-tel", j.phone) : h("span", { class: "meta", text: j.gone ? "" : "no phone" }),
       h("span", { class: "meta", text: [j.time, j.type].filter(Boolean).join(" · ") })),
     h("div", { class: "trc-techs" }, h("b", { text: j.techs.length ? j.techs.join(", ") : "(no tech on the job)" }), j.gone ? h("span", { class: "meta", text: ` · moved to another day in ${/^st-/.test(j.id) ? "ServiceTitan" : "Housecall Pro"}` }) : null),
     h("div", { class: "trc-acts" },
@@ -35739,13 +35761,12 @@ function comEl() {
       return n || k === "all" ? h("button", { class: "seg-btn", type: "button", "data-y": String(k), "aria-pressed": String(String(yk) === String(k)), onclick: () => set("y", k) }, t, h("small", { text: ` ${fmt(n)}` })) : null; }));
   const search = h("input", { type: "search", class: "com-q", id: "comQ", placeholder: "Client, phone, address…", value: comView.q || "", "aria-label": "Search the commercial clients", "data-nodirty": "1" });
   search.addEventListener("input", () => { comView.q = search.value; clearTimeout(comEl.t); comEl.t = setTimeout(() => { store.set("voda.com", { y: comView.y, q: comView.q }); comShown = 60; renderOffice(); const s = $("comQ"); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }, 350); });
-  const tel = p => h("a", { class: "com-tel", href: `tel:${String(p).replace(/[^\d+]/g, "")}`, text: p });
   const row = x => h("li", { class: "com-row", "data-id": x.id },
     h("div", { class: "com-top" }, h("b", { class: "com-name", text: x.name || "No name" }), x.spent ? h("span", { class: "com-spent", title: "What their jobs came to, every year", text: lbMoney(Math.round(x.spent / 100)) }) : null),
     x.contact ? h("small", { class: "com-contact", text: x.contact }) : null,
     h("div", { class: "com-meta" }, `Last job ${lbDayText(x.last)}`, x.lastInv ? [" · ", hcpLink("job", x.lastJob, `#${x.lastInv}`)] : null, x.type ? ` · ${x.type}` : ""),
     h("div", { class: "com-years-l" }, x.years.map(y => h("span", { class: "com-y" + (y === last ? " last" : ""), text: String(y) })), h("small", { text: ` ${fmt(x.jobs)} job${x.jobs === 1 ? "" : "s"}` })),
-    x.phone || x.phone2 ? h("div", { class: "com-ph" }, x.phone ? tel(x.phone) : null, x.phone2 ? tel(x.phone2) : null) : null,
+    x.phone || x.phone2 ? h("div", { class: "com-ph" }, x.phone ? telLink(x.phone, telJob(x.lastJob), "com-tel") : null, x.phone2 ? telLink(x.phone2, telJob(x.lastJob), "com-tel") : null) : null,
     x.addr ? h("small", { class: "com-addr", text: x.addr }) : null);
   const n = comDoc.n || {};
   return box(
@@ -37804,7 +37825,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 791;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 792;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
