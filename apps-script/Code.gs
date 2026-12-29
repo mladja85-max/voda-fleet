@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 404;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 405;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7241,7 +7241,7 @@ function finderClient_(req) {
   const ok = function (v) { return /^[A-Za-z0-9_-]{1,80}$/.test(String(v || "")); };
   const hc = ok(req.hc) ? String(req.hc) : "", st = /^\d{1,15}$/.test(String(req.st || "")) ? String(req.st) : "";
   if (!hc && !st) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "find6_" + hc + "_" + st;
+  const cache = CacheService.getScriptCache(), ck = "find7_" + hc + "_" + st;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   PRE_ = {};
   const tz = Session.getScriptTimeZone(), out = { ok: true, at: new Date().toISOString(), imported: 0 };
@@ -7409,7 +7409,7 @@ function finderStClient_(id, tz, hasHc, top) {
   const all = jr.error ? [] : jr.list.filter(function (j) { return j && j.id != null && (j.customerId == null || String(j.customerId) === id); });
   // and the job of any invoice listed that isn't among them, by its id
   const iq = findStInvQ_(id, hasHc); delete iq.page;
-  const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", iq, k, hasHc ? 5 : 10);
+  const ir = titanAll_("/accounting/v2/tenant/{tenant}/invoices", iq, k, hasHc ? 5 : 10), late = [];
   if (!ir.error) {
     const have = {}, miss = []; all.forEach(function (j) { have[String(j.id)] = true; });
     ir.list.slice().sort(function (x, y) { return String((y && y.invoiceDate) || "").localeCompare(String((x && x.invoiceDate) || "")); }).forEach(function (v) {
@@ -7418,7 +7418,23 @@ function finderStClient_(id, tz, hasHc, top) {
     });
     const asks = [];
     for (let i = 0; i < miss.length; i += 50) asks.push({ sys: "st", path: "/jpm/v2/tenant/{tenant}/jobs", query: { pageSize: 50, page: 1, ids: miss.slice(i, i + 50).join(",") } });
-    if (asks.length) fetchMix_(asks, k).forEach(function (r) { if (r && !r.error) ((r.data && r.data.data) || []).forEach(function (j) { if (j && j.id != null) all.push(j); }); });
+    // and the invoice of any of their jobs that isn't listed: a job still to come has no invoice date, so asking from a day
+    // leaves it out. By its id (or its job's, when the job doesn't say it)
+    const listed = {}, IV = "/accounting/v2/tenant/{tenant}/invoices", jobN = asks.length;
+    ir.list.forEach(function (v) { if (v && v.job && v.job.id != null) listed[String(v.job.id)] = true; });
+    const lack = all.filter(function (j) { return !listed[String(j.id)] && !imported(j) && !/cancel/i.test(String(j.jobStatus || "")) && !(hasHc && FIND_HC_NUM.test(String(j.jobNumber || ""))); });
+    const byId = lack.map(function (j) { return String(j.invoiceId || ""); }).filter(function (x) { return x && x !== "0"; });
+    for (let i = 0; i < byId.length; i += 50) asks.push({ sys: "st", path: IV, query: { ids: byId.slice(i, i + 50).join(","), pageSize: 50, page: 1 } });
+    lack.filter(function (j) { return !j.invoiceId; }).slice(0, 15).forEach(function (j) { asks.push({ sys: "st", path: IV, query: { jobId: j.id, pageSize: 50, page: 1 } }); });
+    const lackJob = {}; lack.forEach(function (j) { lackJob[String(j.id)] = true; });
+    if (asks.length) fetchMix_(asks, k).forEach(function (r, i) {
+      if (i >= jobN && (!r || r.error)) { out.warn = out.warn || (r && r.error) || "st_unreachable"; return; }
+      if (r && !r.error) ((r.data && r.data.data) || []).forEach(function (x) {
+        if (!x || x.id == null) return;
+        if (i < jobN) all.push(x);
+        else if (x.job && lackJob[String(x.job.id)] && !late.some(function (y) { return String(y.id) === String(x.id); })) late.push(x);
+      });
+    });
   }
   // (ServiceTitan's own before the copies of Housecall Pro's history, which aren't shown)
   const jobs = all.slice().sort(function (x, y) { return (imported(x) ? 1 : 0) - (imported(y) ? 1 : 0) || String(y.createdOn || "").localeCompare(String(x.createdOn || "")); }).slice(0, FIND_ST_JOBS);
@@ -7453,9 +7469,13 @@ function finderStClient_(id, tz, hasHc, top) {
   const jst = {};   // each job's status in words (InProgress: In Progress), for its invoice's row
   all.forEach(function (j) { jst[String(j.id)] = String(j.jobStatus || "").replace(/([a-z])([A-Z])/g, "$1 $2").slice(0, 30); });
   // invoices
+  const since = tmAddDays_(CAL_ST_FROM, -7), isLate = {};
+  late.forEach(function (v) { isLate[String(v.id)] = true; });
   if (ir.error) out.warn = out.warn || ir.error;
-  else ir.list.forEach(function (v) {
-    if (!v || v.id == null || (v.customer && v.customer.id != null && String(v.customer.id) !== id)) return;
+  else ir.list.concat(late).forEach(function (v) {
+    if (!v || v.id == null || (!isLate[String(v.id)] && v.customer && v.customer.id != null && String(v.customer.id) !== id)) return;
+    // (older than what's asked for with Housecall Pro: history, shown from there)
+    if (isLate[String(v.id)] && hasHc && (stDay_(v.invoiceDate, tz) || visit[String(v.job.id)] || since) < since) return;
     if (imported(v)) { top.imported++; return; }
     const jid = v.job && v.job.id != null ? String(v.job.id) : "";
     out.inv.push(["st", String(v.id), String(v.referenceNumber || (v.job && v.job.number) || v.id), visit[jid] || stDay_(v.invoiceDate || v.createdOn, tz), findCents_(v.total), Math.max(0, findCents_(v.balance)),
@@ -7476,6 +7496,8 @@ function finderStClient_(id, tz, hasHc, top) {
       });
     });
     if (all.length > FIND_ST_JOBS) out.more = all.length;
+    // (an estimate visit's own $0 invoice, found by its job: it's its estimate, not an invoice)
+    out.inv = out.inv.filter(function (x) { return !(isLate[x[1]] && !x[4] && out.est.some(function (e) { return e[7] === x[8]; })); });
   }
   places.forEach(function (l) {
     const r = titanAll_("/sales/v2/tenant/{tenant}/estimates", locQ(l), k, 1);
