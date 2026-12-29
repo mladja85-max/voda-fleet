@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 403;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 404;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -15460,6 +15460,7 @@ function estWhoRead_(k, cut, force) {
   const tracked = !!P.getProperty(EST_WHO_SINCE), nowIso = new Date(now).toISOString();
   if (!tracked) P.setProperty(EST_WHO_SINCE, nowIso);
   const keep = function (row, old) {
+    if (old && String(old[4]) === "yes" && row[4] === "no") row[4] = "yes";   // (its email was found before the report has it: once sent, sent)
     [[8, 4], [9, 7], [10, 5]].forEach(function (x) {
       const at = x[0], flag = x[1], was = old ? String(old[at] instanceof Date ? old[at].toISOString() : old[at] || "") : "";
       if (row[at]) return;                                  // (the report's own time)
@@ -17800,7 +17801,9 @@ function rbStPdf_(num, evId, out, calId) {
 /* The same emails, for the estimate's page: ServiceTitan's API gives a job's files only, not an estimate's own (its
    Documents), so the page shows the PDFs from the copies of the emails it was sent with. Only emails from ServiceTitan
    are looked at. { ids: [estimate ids], job: its job's number, to: the client's email, names: [the estimates' names] }
-   → { list: [{ m (the email), i (which attachment), name, at, size }] }, the newest email first, each file once. */
+   → { list: [{ m (the email), i (which attachment), name, at, size }], sent: { estimate id: when } }, the newest email
+   first, each file once. An email that says the estimate's number (or the job's, when it has one estimate) means it was
+   sent: known at once, not when the report is read next (estMailed_). */
 const EST_PDF_KEEP_S = 600, stMailFrom_ = m => /@([a-z0-9-]+\.)*onservicetitan\.com>?\s*$/i.test(String(m.getFrom() || "").trim());
 function estPdfs_(req) {
   const num = function (v) { return /^\d{6,15}$/.test(String(v || "")); };
@@ -17836,9 +17839,28 @@ function estPdfs_(req) {
       once[k] = 1; list.push({ m: m.getId(), i: i, name: name.slice(0, 160), at: m.getDate().toISOString(), size: a.getSize() });
     });
   });
-  const out = { ok: true, list: list, mails: msgs.length };
+  const sent = {};
+  msgs.forEach(function (m) {   // (the newest first: the first time it was sent stays)
+    const t = String(m.getSubject() || "") + "\n" + String(m.getPlainBody() || ""), on = ids.filter(function (n) { return new RegExp("(^|\\D)" + n + "(\\D|$)").test(t); });
+    (on.length ? on : ids.length === 1 ? ids : []).forEach(function (n) { sent[n] = m.getDate().toISOString(); });
+  });
+  try { estMailed_(sent); } catch (e) { /* the report says it later */ }
+  const out = { ok: true, list: list, mails: msgs.length, sent: sent };
   try { cache.put(ck, JSON.stringify(out), list.length ? EST_PDF_KEEP_S : 60); } catch (e) { /* only a speed-up */ }
   return out;
+}
+/** Estimates whose email was found, marked emailed where the report's answers are kept (the ones it has already). */
+function estMailed_(sent) {
+  const M = estWhoMap_(), ids = Object.keys(sent).filter(function (id) { return M[id] && !M[id].mail; });
+  if (!ids.length) return 0;
+  return withTabLock_(function () {
+    return pcUpsert_(EST_WHO_SHEET, EST_WHO_COLS, ids.map(function (id) { return [id, "", "", "", "yes", "", "", "", sent[id], "", ""]; }), function (row, old) {
+      if (!old) return row;
+      const o = old.map(function (v) { return v instanceof Date ? v.toISOString() : v; });
+      o[4] = "yes"; if (!o[8]) o[8] = row[8];
+      return o;
+    });
+  });
 }
 function estPdf_(req) {
   if (!/^[0-9a-f]{8,40}$/i.test(String(req.m || ""))) return { ok: false, error: "bad_request" };
