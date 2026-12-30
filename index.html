@@ -11887,6 +11887,13 @@ function calGrid(d, cols, list, hStart, hEnd) {
         calLayout(list.filter(ev => !calDayOnly(ev) && c.has(ev) && calKindOk(ev))).map(x => calBlock(d, x, hStart)),
         c.today && nowM >= hStart * 60 && nowM <= hEnd * 60 ? h("div", { class: "cal-now", style: `top:${(nowM - hStart * 60) / 60 * CAL_HPX}px` }) : null))));
 }
+/** A visit's department, from its job: the business unit, then the job type ("c" cleaning, "r" restoration, with repairs and
+ *  reconstruction; "" neither says). A cleaning technician helping on a restoration job doesn't make it cleaning. */
+function calDeptOf(ev) {
+  const R = /resto|remediat|reconstr|rebuild|repair|water|mold|mould|fire|smoke|flood|sewage/i, C = /clean|carpet|rug|upholster|tile|grout|duct|dryer|pressure|power ?wash|window/i;
+  const bu = String(ev[15] || ""), jt = String(ev[7] || "");
+  return /clean/i.test(bu) && !/resto/i.test(bu) ? "c" : R.test(bu) ? "r" : R.test(jt) ? "r" : C.test(jt) ? "c" : "";
+}
 /** How many jobs and estimates among these visits of a day: { j, e }. A job with two visits that day is one, and so is a
  *  project (its jobs at one address for one client) and Housecall Pro's segments (#1234-1, -2); meals and time off: none. */
 function calCount(evs) {
@@ -15592,12 +15599,10 @@ function renderTitanCal(box) {
     titanCal.err = ""; renderTitan();
   };
   const days = []; for (let x = r.from; x <= r.to; x = lbAddDays(x, 1)) days.push(x);
-  // Cleaning / Restoration: only that department's technicians (their Unit in Employees) and their visits; a visit no
-  // one with a known unit is on: by its business unit
+  // Cleaning / Restoration: the job's own (calDeptOf), whoever is on it; only a visit whose job doesn't say goes by its technicians
   const dept = titanCal.dept, unitOf = t => (d && d.unit && d.unit[t]) || "";
-  const evDepts = ev => { const u = calTechs(ev).map(unitOf).filter(Boolean); return u.length ? u : /clean/i.test(ev[15] || "") ? ["c"] : /resto|water|mold|fire/i.test(ev[15] || "") ? ["r"] : []; };
-  const techOk = t => !dept || !unitOf(t) || unitOf(t) === dept;
-  const all = (d ? d.ev || [] : []).filter(ev => (titanCal.breaks || ev[10] !== "n") && (!dept || evDepts(ev).includes(dept))), techs = [...new Set(all.flatMap(calTechs))].filter(techOk).sort(calOrd(d));   // meals and time off: only when asked (⚙)
+  const evDepts = ev => { const k = ev[10] === "n" ? "" : calDeptOf(ev); return k ? [k] : calTechs(ev).map(unitOf).filter(Boolean); };
+  const all = (d ? d.ev || [] : []).filter(ev => (titanCal.breaks || ev[10] !== "n") && (!dept || evDepts(ev).includes(dept))), techs = [...new Set(all.flatMap(calTechs))].sort(calOrd(d));   // meals and time off: only when asked (⚙)
   for (const t of [...titanCal.who]) if (!techs.includes(t)) titanCal.who.delete(t);
   const who = titanCal.who;   // the people picked (none: all)
   const isOpen = ev => ev[10] !== "n" && !calDayOnly(ev) && !calLocEst(ev) && !calTechs(ev).length;   // a visit no technician is on (planned ones count as they're planned)
@@ -15608,7 +15613,7 @@ function renderTitanCal(box) {
   // Estimates not sent / Invoices not sent (what the script found: ev[22], ev[23])
   const notSent = { e: ev => ev[22] === "n", i: ev => ev[23] === "n" };
   const nNs = { e: all.filter(ev => notSent.e(ev) && inView(ev)).length, i: all.filter(ev => notSent.i(ev) && inView(ev)).length };
-  if (titanCal.ns && !nNs[titanCal.ns]) titanCal.ns = "";
+  if (d && titanCal.ns && !nNs[titanCal.ns]) titanCal.ns = "";   // (not while the days are still being read)
   titanCal.lateAll = all; const lateOn = !!titanCal.late && calLateCan(), lateIds = lateOn ? calLateOf() : null;
   const list0 = lateOn ? all.filter(ev => lateIds.has(calLateKey(ev))) : titanCal.open ? all.filter(isOpen) : who.size ? all.filter(ev => calTechs(ev).some(t => who.has(t))) : all;
   const list = titanCal.ns ? list0.filter(notSent[titanCal.ns]) : list0;   // (the search narrows nothing here: it has its own list)
@@ -15646,7 +15651,7 @@ function renderTitanCal(box) {
           onclick: () => { titanCal.notag = !titanCal.notag; renderTitan(); } }, "No tags", h("i", { class: "cal-opn" + (nNoTag ? " warn" : ""), text: String(nNoTag) })),
         calLateCan() ? calLateBtn() : null,
         h("span", { class: "cal-depts", role: "group", "aria-label": "Department" }, [["c", "Cleaning"], ["r", "Restoration"]].map(([k, t]) => h("button", { class: "cal-open cal-dept" + (dept === k ? " on" : ""), type: "button", id: `calDept${k.toUpperCase()}`, "data-k": k, "aria-pressed": String(dept === k),
-          title: dept === k ? "Everyone again" : `Only ${t}'s technicians and their visits`, onclick: () => { titanCal.dept = dept === k ? "" : k; titanCal.who.clear(); save(); renderTitan(); } }, t))),
+          title: dept === k ? "Everyone again" : `Only ${t} jobs and estimates, by their business unit and job type`, onclick: () => { titanCal.dept = dept === k ? "" : k; titanCal.who.clear(); save(); renderTitan(); } }, t))),
         techs.length ? calWhoEl(d, techs, tcol, calProdRev(all, r)) : null,
         null) : null,
       h("span", { class: "cal-right" },
@@ -15674,7 +15679,7 @@ function renderTitanCal(box) {
     const hStart = Math.max(0, Math.min(6, ...mins.map(m => Math.floor(m / 60)))), hEnd = Math.min(24, Math.max(20, ...mins.map(m => Math.ceil(m / 60))));
     const wd = x => new Date(`${x}T12:00:00`).getDay();
     const cols = titanCal.view === "day"
-      ? (who.size ? [...who].sort(calOrd(d)) : [...new Set(list.filter(ev => calDayOf(ev[4]) === r.from).flatMap(calTechs))].filter(techOk).sort(calOrd(d))).map(t => ({ head: [h("i", { class: "cal-dot", style: `background:${tcol(t)}` }), t], today: false, has: ev => calDayOf(ev[4]) === r.from && calTechs(ev).includes(t) }))
+      ? (who.size ? [...who].sort(calOrd(d)) : [...new Set(list.filter(ev => calDayOf(ev[4]) === r.from).flatMap(calTechs))].sort(calOrd(d))).map(t => ({ head: [h("i", { class: "cal-dot", style: `background:${tcol(t)}` }), t], today: false, has: ev => calDayOf(ev[4]) === r.from && calTechs(ev).includes(t) }))
         .concat(list.some(ev => calDayOf(ev[4]) === r.from && !calTechs(ev).length) ? [{ head: "Not assigned", today: false, has: ev => calDayOf(ev[4]) === r.from && !calTechs(ev).length }] : [])
       : days.map(x => ({ head: [h("small", { text: new Date(`${x}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" }) }), h("b", { text: x.slice(8) })], today: x === today, off: wd(x) === 0, has: ev => calDayOf(ev[4]) === x }));
     const wrap = cols.length ? h("div", { class: "lb-scroll cal-wrap" + (titanCal.view === "day" ? " byt" : "") }, calGrid(d, cols, list, hStart, hEnd)) : null;
