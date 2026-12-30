@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 415;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 416;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -536,6 +536,9 @@ function doPost(e) {
       case "finderClient":   // ServiceTitan › Clients: a client's invoices and estimates, in both systems
         if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderClient_(req));
+      case "finderSent":     // a client's page: which of its invoices and estimates were sent, and when
+        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(finderSent_(req));
       case "finderCal":      // the client search, in the rebuild calendar's own events (a tenant written only there)
         if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(finderCal_(req));
@@ -7308,6 +7311,60 @@ function finderClient_(req) {
     out.imported += before - out.st.inv.length;
   }
   try { const j = JSON.stringify(out); if (j.length < 95000) cache.put(ck, j, FIND_KEEP_S); } catch (e) { /* the cache is only a speed-up */ }
+  return out;
+}
+/** A client's page › Sent: { to: their email, inv: [[sys, id, #]], est: [[sys, id, job id]] } → { ok, inv: { "st|31":
+ *  [state, when, how] }, est: … }. state: "y" sent, "n" not, "" not known. how: "e" its own time (the copy of
+ *  ServiceTitan's email, Housecall Pro's sent_at, the report), "s" the Hub first saw it sent then (sent by that day),
+ *  "m" marked sent by hand, "" no time (sent before the Hub kept it). Read behind the page. */
+function finderSent_(req) {
+  const rows = function (l) { return (Array.isArray(l) ? l : []).filter(function (x) { return Array.isArray(x) && (x[0] === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(String(x[1] || "")) && (x[0] === "st" || x[0] === "hc"); }).slice(0, 200); };
+  const inv = rows(req.inv), est = rows(req.est), out = { ok: true, at: new Date().toISOString(), inv: {}, est: {} }, tz = Session.getScriptTimeZone();
+  const st = function (l) { return l.filter(function (x) { return x[0] === "st"; }); }, hc = function (l) { return l.filter(function (x) { return x[0] === "hc"; }); };
+  const dayOf = function (v) { const d = new Date(v); return isNaN(d) ? "" : Utilities.formatDate(d, tz, "yyyy-MM-dd"); };
+  // what the Hub kept of invoices seen sent: when (on the tab's first day: sent before it, no time)
+  const seen = {}; let first = "";
+  try { pcRows_(INV_SENT_SHEET, 6).forEach(function (r) { const k = String(r[0] || ""), at = r[4] instanceof Date ? r[4].toISOString() : String(r[4] || ""); if (!k) return; seen[k] = { at: at, how: String(r[5] || "seen") }; if (at && (!first || at < first)) first = at; }); } catch (e) { /* none kept */ }
+  const kept = function (k) { const x = seen[k]; return !x ? null : x.how === "marked" ? ["y", x.at, "m"] : dayOf(x.at) > dayOf(first) ? ["y", x.at, "s"] : ["y", "", ""]; };
+  const sti = st(inv), add = [];
+  if (sti.length) {
+    const k = titanKeys_(), r = k.missing.length ? { error: "st_no_keys" } : titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", sti.map(function (x) { return x[1]; }), k), by = {};
+    if (r.error) out.warn = r.error; else r.list.forEach(function (v) { if (v && v.id != null) by[String(v.id)] = v; });
+    sti.forEach(function (x) {
+      const v = by[String(x[1])], had = kept(invSentSt_(x[1])), is = v && invSentStOk_(v);
+      out.inv["st|" + x[1]] = had || (is ? ["y", "", ""] : v ? ["n", "", ""] : ["", "", ""]);
+      if (is && !had) add.push([invSentSt_(x[1]), "st", String(x[2] || "").slice(0, 30), "", "seen", ""]);
+    });
+  }
+  // Housecall Pro's: each job's invoices, with when they were sent (the newest 40)
+  const hci = hc(inv).slice(0, 40);
+  if (hci.length && hcpKey_()) hcpGetAll_(hci.map(function (x) { return { path: "/jobs/" + encodeURIComponent(x[1]) + "/invoices" }; })).forEach(function (r, i) {
+    const d = (r && !r.error && r.data) || null, l = !d ? null : Array.isArray(d) ? d : Array.isArray(d.invoices) ? d.invoices : Array.isArray(d.data) ? d.data : [];
+    if (!l) return;
+    const at = l.map(function (v) { return String((v && v.sent_at) || ""); }).filter(Boolean).sort()[0], had = l.map(function (v) { return kept(invSentHc_(v)); }).filter(Boolean)[0];
+    out.inv["hc|" + hci[i][1]] = at ? ["y", at, "e"] : had || (l.length ? ["n", "", ""] : ["", "", ""]);
+  });
+  // estimates: ServiceTitan's report (Email Sent, when), and what the Hub kept
+  const who = est.length ? estWhoMap_() : {}, M = est.length ? estSentMap_() : {};
+  const eKept = function (id) { const x = M[id]; return !x ? null : x.by ? ["y", x.at, "m"] : dayOf(x.at) > EST_SENT_FROM_ ? ["y", x.at, "s"] : ["y", "", ""]; };
+  st(est).forEach(function (x) {
+    const w = who[String(x[1])], mailed = w && (w.mail || w.opened || w.viewed), had = eKept("st-e" + x[1]) || (x[2] ? eKept("st-" + x[2]) : null);
+    out.est["st|" + x[1]] = mailed ? (w.mailAt ? ["y", w.mailAt, "s"] : had || ["y", "", ""]) : had && had[2] === "m" ? had : w && w.mail === false ? ["n", "", ""] : had || ["", "", ""];
+  });
+  const hce = hc(est);
+  if (hce.length) { const R = estRowsAll_(); hce.forEach(function (x) { const r = R[String(x[1])]; out.est["hc|" + x[1]] = eKept(String(x[1])) || (!r ? ["", "", ""] : estSentSt_(r[27]) ? ["y", "", ""] : ["n", "", ""]); }); }
+  // the copies of ServiceTitan's emails to them: the first time each went out, by its number
+  const to = /^[^@\s"(){}:]+@[^@\s"(){}:]+\.[a-z]{2,}$/i.test(String(req.to || "").trim()) ? String(req.to).trim() : "";
+  if (to && (sti.length || st(est).length)) try {
+    const mark = function (o, key, at) { const x = o[key]; if (x && (x[2] !== "e" || at < x[1])) o[key] = ["y", at, "e"]; };
+    GmailApp.search("from:onservicetitan.com to:" + to + " newer_than:" + RB_ST_MAIL_DAYS + "d", 0, 30).forEach(function (t) { t.getMessages().forEach(function (m) {
+      if (!stMailFrom_(m)) return;
+      const s = String(m.getSubject() || ""), all = s + "\n" + String(m.getPlainBody() || ""), at = m.getDate().toISOString(), has = function (n) { return /^\d{6,15}$/.test(String(n || "")) && new RegExp("(^|\\D)" + n + "(\\D|$)").test(all); };
+      if (/invoice/i.test(s) && !/estimate/i.test(s)) sti.forEach(function (x) { if (has(x[1]) || has(x[2])) mark(out.inv, "st|" + x[1], at); });
+      else st(est).forEach(function (x) { if (has(x[1])) mark(out.est, "st|" + x[1], at); });
+    }); });
+  } catch (e) { /* no Gmail: the times the Hub has */ }
+  if (add.length) { try { invSentPut_(add); } catch (e) { /* the next time */ } }
   return out;
 }
 /** { st: a ServiceTitan client's id, q: an address, hc: 1 when they're in Housecall Pro too } → only what's at that
