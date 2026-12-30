@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 417;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 418;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -12737,7 +12737,13 @@ function invSentMark_(req, user) {
   if (!/^(hc|st):[A-Za-z0-9:_-]{1,80}$/.test(key)) return { ok: false, error: "bad_request" };
   // (the kept list leaves out the ones marked by itself; one taken back may not be on it: the whole list again, soon)
   if (req.undo) { const w = propKept_(UNSENT_KEPT); if (w) { w.redo = true; propKeep_(UNSENT_KEPT, w); } }
-  if (!req.undo) { invSentPut_([[key, key.slice(0, 2), String(req.inv || "").slice(0, 30), String(req.job || "").slice(0, 80), "marked", user.name]]); return { ok: true, key: key }; }
+  // (day: the day it went out, not after today; none: now. more: others marked with it, [[key, invoice #]])
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day || "")) && Date.parse(req.day + "T17:00:00Z") < Date.now() ? req.day + "T17:00:00.000Z" : "";
+  if (!req.undo) {
+    const more = (Array.isArray(req.more) ? req.more : []).filter(function (x) { return Array.isArray(x) && /^(hc|st):[A-Za-z0-9:_-]{1,80}$/.test(String(x[0] || "")); }).slice(0, 100);
+    invSentPut_([[key, String(req.inv || ""), String(req.job || "")]].concat(more).map(function (x) { return [String(x[0]), String(x[0]).slice(0, 2), String(x[1] || "").slice(0, 30), String(x[2] || "").slice(0, 80), "marked", user.name, day]; }));
+    return { ok: true, key: key };
+  }
   return withTabLock_(function () {
     const s = SpreadsheetApp.getActive().getSheetByName(INV_SENT_SHEET);
     if (!s || s.getLastRow() < 2) return { ok: true, key: key, undone: false };
@@ -18131,7 +18137,8 @@ function rbAttachPdf_(bytes, name, evId, calId, emails, read, out) {
   return { status: RB_PDF_ON + best.name, read: read, file: file.getId() };
 }
 /* ServiceTitan's PDF: ServiceTitan's API doesn't hand out an estimate's PDF, but every estimate email it sends is copied
-   (BCC, ServiceTitan › Settings › Invoicing › Email › Estimate) to this account, with the estimate # in its subject.
+   (BCC, ServiceTitan › Settings › Invoicing › Email › Estimate; the Invoice and Project Invoice ones too, for
+   projMailRead_) to this account, with the estimate # in its subject.
    Of the PDFs on those emails (the newest email first), only an Xactimate one (made by Xactimate: its file says so) goes
    on the event, not ServiceTitan's own estimate PDF. Looked for when it's booked, then once an hour for a month until
    one is on it. Gmail is read only for that: emails from ServiceTitan with the estimate # in the subject. */

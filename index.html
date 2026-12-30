@@ -4030,7 +4030,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .cal-editcard { width: min(520px, 100%); } .cal-rev { max-height: 50vh; overflow: auto; display: grid; gap: 6px; margin: 10px 0; } .cal-revrow { display: grid; gap: 2px; padding: 6px 8px; border-radius: 8px; background: #f8fafc; font-size: .85rem; }
 .cal-revrow.same { opacity: .6; } .cal-nowrite { font-size: .78rem; }
 @media (max-width: 760px) { .cal-seg { margin-left: 0; } .cal-label { flex-basis: 100%; order: -1; margin: 0 0 4px; } }
-.find-sent { white-space: nowrap; } @media (min-width: 561px) { .find-sent { padding-left: 28px !important; } } @media (max-width: 560px) { .find-sent small { display: inline; margin-left: 6px; } } .find-sent small { display: block; font-size: .76rem; } .find-ysent { color: #188038; } .find-nsent { color: #b06000; font-weight: 600; } :root[data-theme="dark"] .find-ysent { color: #81c995; } :root[data-theme="dark"] .find-nsent { color: #fdd663; }
+.find-sent { white-space: nowrap; } @media (min-width: 561px) { .find-sent { padding-left: 28px !important; } } @media (max-width: 560px) { .find-sent small { display: inline; margin-left: 6px; } } .find-sent small { display: block; font-size: .76rem; } .find-ysent { color: #188038; } .find-nsent { color: #b06000; font-weight: 600; } .find-nbtn { font: inherit; font-weight: 700; background: none; border: 0; border-bottom: 1px dotted currentColor; padding: 0; cursor: pointer; } :root[data-theme="dark"] .find-ysent { color: #81c995; } :root[data-theme="dark"] .find-nsent { color: #fdd663; }
 .find-stdot { margin-left: 6px; vertical-align: 1px; } .fv-chip.fv-all { font-weight: 800; color: var(--accent, #1d4ed8); border-color: var(--accent, #1d4ed8); }
 .find-owesbox { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 @media (min-width: 900px) { #findInv, #findEst { table-layout: fixed; width: 100%; } :is(#findInv, #findEst) col.c-day { width: 120px; } :is(#findInv, #findEst) col.c-num { width: 200px; }
@@ -16267,10 +16267,28 @@ const findFilesBusy = new Set();   // clients whose files are being read
 const FIND_SENT_API = 416;
 async function findSentLoad(key, d) {
   const l = k => ["hc", "st"].flatMap(s => ((d[s] && d[s][k]) || [])), was = titanF.sent[key];
-  const o = titanF.sent[key] = { at: d.at, busy: true, r: (was && was.r) || null };
+  const o = titanF.sent[key] = { at: d.at, busy: true, r: (was && was.r) || null, rows: l("inv") };
   try { const r = await api("finderSent", { to: ((d.st && d.st.contact) || (d.hc && d.hc.contact) || {}).email || "", inv: l("inv").map(x => [x[0], x[1], x[2]]), est: l("est").map(x => [x[0], x[1], x[7] || ""]) }, 120000); if (r && r.ok) o.r = r; else o.err = true; }
   catch (e) { o.err = true; }
   o.busy = false; if (titanOn() || view.tab === "calendar") renderTitan();
+}
+const FIND_MARK_API = 418, findSentKey = x => (x[0] === "st" ? `st:${x[1]}` : x[2] ? `hc:${x[2]}` : "");
+/** An invoice (and more of the client's) marked sent, the day it went out; or that taken back. */
+async function findMark(x, more, day, undo) {
+  const o = titanF.sent[titanF.sentKey], m = o && o.r && o.r.inv; if (!m || !findSentKey(x)) return;
+  const all = [x, ...more].filter(findSentKey), was = all.map(y => m[`${y[0]}|${y[1]}`]), at = `${day || lbToday()}T17:00:00Z`;
+  all.forEach(y => { m[`${y[0]}|${y[1]}`] = undo ? ["n", "", ""] : ["y", at, "m"]; }); renderTitan();
+  try { await api("invSentMark", { key: findSentKey(x), inv: x[2] || "", job: x[8] || "", day, undo: !!undo, more: more.filter(findSentKey).map(y => [findSentKey(y), y[2] || "", y[8] || ""]) }); toast(undo ? "Taken back: not sent" : `Marked sent${all.length > 1 ? `: ${all.length} invoices` : ""}`); }
+  catch (e) { all.forEach((y, i) => { m[`${y[0]}|${y[1]}`] = was[i]; }); renderTitan(); toast(errText(e, "It couldn't be saved")); }
+}
+function findMarkDlg(x) {
+  const o = titanF.sent[titanF.sentKey], m = (o && o.r && o.r.inv) || {}, rows = [...((o && o.rows) || [])].filter(y => y[1] !== x[1] && y[0] === x[0] && y[4] > 0 && findSentKey(y) && (m[`${y[0]}|${y[1]}`] || [])[0] === "n");
+  const day = h("input", { type: "date", id: "findMarkDay", value: lbToday(), max: lbToday() }), all = h("input", { type: "checkbox", id: "findMarkAll" });
+  const go = () => { const d = /^\d{4}-\d{2}-\d{2}$/.test(day.value) && day.value <= lbToday() ? day.value : lbToday(), more = all.checked ? rows : []; closeDialog(); findMark(x, more, d); };
+  openDialog(h("h3", { id: "dlgTitle", text: `Mark #${x[2] || ""} as sent` }), h("p", { class: "hint", text: "For one that went out with its project's invoice, by text, or in person." }),
+    h("label", { class: "field" }, h("span", { text: "Sent on" }), day),
+    rows.length ? h("label", { class: "check" }, all, h("span", { text: `Also the other ${rows.length} not sent: ${rows.map(y => `#${y[2]}`).slice(0, 6).join(", ")}${rows.length > 6 ? "…" : ""}` })) : null,
+    h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", text: "Cancel", onclick: () => closeDialog() }), h("button", { class: "btn primary", type: "button", id: "findMarkSave", text: "Mark sent", onclick: go }))));
 }
 /** Its Sent cell: Sent and the day under it ("by": the Hub first saw it sent that day), Not sent, or – (nothing to send, not known). */
 function findSentTd(kind, xs, none) {
@@ -16278,8 +16296,11 @@ function findSentTd(kind, xs, none) {
   if (none || !o) return td(h("span", { class: "meta", text: "–" }));
   if (!l.length) return td(h("span", { class: "meta", text: o.busy ? "…" : "–", title: o.err ? "It couldn't be read: Read again" : null }));
   const y = l.filter(a => a[0] === "y"), n = l.filter(a => a[0] === "n");
-  if (!y.length) return td(n.length ? h("span", { class: "find-nsent", text: "Not sent" }) : h("span", { class: "meta", text: "–" }));
+  // sold or declined with no email: said quietly (nothing left to send); an Admin marks an invoice sent another way
+  const can = kind === "inv" && isAdmin() && (!apiLevel || apiLevel >= FIND_MARK_API) && xs.length === 1;
+  if (!y.length) return td(n.length ? (kind === "est" && /[sd]/.test(xs[0][5]) ? h("span", { class: "meta", text: "Not emailed" }) : can ? h("button", { type: "button", class: "find-nsent find-nbtn", title: "Sent another way, or with the project's invoice? Mark it sent", onclick: e => { e.stopPropagation(); findMarkDlg(xs[0]); } }, "Not sent") : h("span", { class: "find-nsent", text: "Not sent" })) : h("span", { class: "meta", text: "–" }));
   const at = y.filter(a => a[1]).sort((a, b) => (a[1] < b[1] ? 1 : -1))[0], day = at ? lbDayKey(new Date(at[1])) : "", t = day ? lbDayText(day) + (day.slice(0, 4) !== lbToday().slice(0, 4) ? `, ${day.slice(0, 4)}` : "") : "";
+  if (can && at && at[2] === "m") return td(h("button", { type: "button", class: "find-ysent find-nbtn", title: "Marked sent by hand: tap to take it back", onclick: e => { e.stopPropagation(); findMark(xs[0], [], "", true); } }, "Sent"), h("small", { class: "meta", text: `${t} · marked` }));
   return td(h("b", { class: "find-ysent", text: n.length ? `${y.length} of ${l.length} sent` : "Sent" }),
     at ? h("small", { class: "meta", title: at[2] === "s" ? "The Hub first saw it sent then: it went out that day or before" : at[2] === "m" ? "Marked sent by hand" : at[2] === "p" ? `Emailed with the project's invoice, ${lbDayText(day)} · ${fmtTime(new Date(at[1]))}` : `${lbDayText(day)} · ${fmtTime(new Date(at[1]))}`, text: at[2] === "s" ? `by ${t}` : at[2] === "p" ? `${t} · project` : t }) : h("small", { class: "meta", title: "Sent before the Hub started keeping when", text: "no date" }));
 }
@@ -38170,7 +38191,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 815;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 816;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
