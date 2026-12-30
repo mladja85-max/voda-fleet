@@ -3835,7 +3835,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-pdfk { flex: none; font-size: .7rem; padding: 3px 6px; border-radius: 5px; background: #b91c1c; color: #fff; } .jp-pdfw { display: block; font-weight: 400; font-size: .8rem; color: var(--muted); }
 .jp-pdfn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .jp-pdf small { flex: none; }
 .jp-allfiles { justify-self: start; } .jp-estlink { margin-left: auto; font-size: 12px; font-weight: 400; } .jp-fdays { display: grid; gap: 14px; }
-.jp-toprow { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; } .jp-pays { align-content: start; }
+.jp-toprow { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; } .jp-pays { align-content: start; } .jp-payw { display: grid; gap: 8px; } .jp-topl { display: grid; gap: 14px; min-width: 0; align-content: start; } .jp-pthis { font-size: 14px; } .jp-pproj { gap: 3px; } .jp-pproj .jp-pthis { font-weight: 700; } .jp-pproj .jp-prow:not(.jp-pthis) { font-size: 13px; }
 .jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; } .jp-txt { appearance: none; border: 0; background: none; padding: 0; margin: 0; color: #5f6368; display: grid; cursor: pointer; border-radius: 6px; } .jp-txt:hover { color: #1d4ed8; } .ch-acts .jp-txt .ce-ico { width: 16px; height: 16px; } .jp-txt:focus-visible { outline: 2px solid #1a56db; outline-offset: 2px; }
 /* (the phone icon red, the message icon blue, both filled in) */
 .jp-tel .jp-call svg, .ch-acts .jp-call svg, .jp-tel .jp-txt svg, .ch-acts .jp-txt svg, .jp-tel .jp-call path, .ch-acts .jp-call path, .jp-tel .jp-txt path, .ch-acts .jp-txt path { fill: currentColor; }
@@ -3938,7 +3938,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 :root[data-theme="dark"] .jp-yb-flag { background: rgba(217, 48, 37, .18); color: #f6aea9; } :root[data-theme="dark"] .jp-yb-flag.asb { background: rgba(249, 171, 0, .16); color: #fdd663; }
 .jp-pamt { font-variant-numeric: tabular-nums; } .jp-pdue { font-size: 12.5px; color: #3c4043; } .jp-pdue .jp-due { color: #c5221f; } .jp-pay small { overflow-wrap: anywhere; }
 @media (max-width: 900px) { .jp-whorow { grid-template-columns: 1fr; } }
-@media (max-width: 1250px) { .jp-toprow { grid-template-columns: 1fr; } }
+@media (max-width: 1250px) { .jp-toprow { grid-template-columns: 1fr; } .jp-toprow2 > .jp-topl { display: contents; } .jp-toprow2 #jpSteps { order: 1; } .jp-toprow2 > .jp-payw { order: 2; } .jp-toprow2 > .jp-topl > :not(#jpSteps) { order: 3; } }
 @media (max-width: 1100px) { .jp-grid { grid-template-columns: 270px minmax(0, 1fr); } }
 /* a phone: one column, in the order they read a job: the steps (schedule → on my way → start…, payments under them),
    customer, field tech status, summary, job type and tags, booked, the invoice, private notes, files, activity */
@@ -3946,6 +3946,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
   .jp-left, .jp-mid { display: contents; }
   .jp-left > *, .jp-mid > * { order: 7; }
   .jp-mid > .jp-toprow, .jp-mid > #jpSteps { order: 1; }
+  .jp-mid > .jp-toprow2 { display: contents; } .jp-toprow2 > .jp-payw { order: 1; } .jp-toprow2 > .jp-topl > :not(#jpSteps) { order: 6; }
   #jpCust { order: 2; } #jpTechs { order: 3; } #jpSummary { order: 4; } #jpTags { order: 5; } #jpBooked, #jpSalesCard { order: 6; }
   #jpNotes { order: 8; } #jpFiles { order: 9; } #jpAct { order: 10; }
 }
@@ -12244,6 +12245,22 @@ function jpTechWord(z, t) {
    their place, said so (else they're in the times' tips). On the way: about when he'll be there. The box is drawn again each minute by itself (the rest of the page isn't). ---- */
 const JP_TT_OFF = 15 * 60e3;
 let jpTechsNow = null;   // { z, addr }: the box on screen
+/** One name spelled two ways: a letter more or less, or two swapped ("Harry" and "Hary", "Dereck" and "Derek"); another
+ *  letter in its place isn't ("Jose", "Josh"). */
+function nameNear(a, b) {
+  if (Math.min(a.length, b.length) < 4 || a[0] !== b[0]) return false;
+  if (a.length === b.length) { const d = [...a].map((c, i) => i).filter(i => a[i] !== b[i]); return d.length === 2 && d[1] === d[0] + 1 && a[d[0]] === b[d[1]] && a[d[1]] === b[d[0]]; }
+  const [s, l] = a.length < b.length ? [a, b] : [b, a]; if (l.length - s.length !== 1) return false;
+  let i = 0; while (i < s.length && s[i] === l[i]) i++;
+  return s.slice(i) === l.slice(i + 1);
+}
+/** Which of these trucks ({ id, iv: [[from, to]] }) fits a tech's own times there best (from, to: his Arrive and Done; none:
+ *  the one there longest). One truck: two in a row at an address aren't one long visit. plus: id → minutes in its favour. */
+function truckFits(list, from, to, plus) {
+  const sum = (iv, a, z) => iv.reduce((t, x) => t + Math.max(0, Math.min(x[1], z) - Math.max(x[0], a)), 0);
+  const sc = x => { const all = sum(x.iv, -Infinity, Infinity), inn = from && to ? sum(x.iv, from, to) : 0; return (from && to ? inn - (all - inn) / 2 : all) + ((plus && plus(x.id)) || 0); };
+  return list.slice().sort((a, b) => sc(b) - sc(a))[0] || null;
+}
 /** The one of a visit's techs a truck's name is ("Alex", "Alex M.", "Alex Made"), or "": nobody's, or it can't be told
  *  (two with that first name). known: every technician's name seen, so "Alex" isn't taken for an Alexis. */
 function jpTechNamed(label, techs, known) {
@@ -12255,6 +12272,7 @@ function jpTechNamed(label, techs, known) {
   const lastOk = n => { if (w.length < 2) return true; const x = nm(n).split(" ").pop(), y = w[w.length - 1]; return x === y || ((x.length === 1 || y.length === 1) && x[0] === y[0]); };
   let hit = all.filter(n => nm(n).split(" ")[0] === w[0] && lastOk(n));
   if (!hit.length) hit = all.filter(n => near(nm(n).split(" ")[0], w[0]) && lastOk(n));
+  if (!hit.length) hit = all.filter(n => nameNear(nm(n).split(" ")[0], w[0]) && lastOk(n));
   return hit.length === 1 && techs.includes(hit[0]) ? hit[0] : "";
 }
 /** The trucks of a visit's techs: Map name → Set of truck ids (today: who's in which truck, as the Map has it; else each truck's driver). */
@@ -12291,7 +12309,11 @@ function jpTechsEl(z, addr, sib) {
   if (z.day < today && !off && gps && gps.res && gps.res.ok) {   // (today: as the Map tells it, fmapAuto)
     const site = [...new Set(jpGpsHits(gps).filter(x => ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day).map(x => String(x[0])))], names = z.techs.map(t => t[0]).concat(sib.flatMap(v => (v.techs || []).map(t => t[0])));
     const owned = new Set(names.flatMap(n => [...(own.get(n) || [])])), free = site.filter(id => !owned.has(id)), rode = site.filter(id => owned.has(id));
-    for (const [n] of z.techs) { const o = own.get(n); if (o && [...o].some(id => site.includes(id))) continue; if (free.length) own.set(n, new Set(free)); else if (!o && rode.length) own.set(n, new Set(rode.slice(0, 1))); }
+    for (const [n] of z.techs) { const o = own.get(n); if (o && [...o].some(id => site.includes(id))) continue; 
+      // (one truck: the one whose time there fits his own; someone with no truck: rather one another tech of the job came in)
+      const cand = (o ? free : free.concat(rode)).map(id => ({ id, iv: jpGpsHits(gps).filter(x => String(x[0]) === id && ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day).map(x => [x[1], x[2]]) }));
+      const tt = z.techs.find(t => t[0] === n), best = truckFits(cand, tt[3], tt[4], id => (rode.includes(id) ? 30 * 60e3 : 0));
+      if (best) own.set(n, new Set([best.id])); }
   }
   const siteOf = n => { if (z.day >= today || !gps || !gps.res || !gps.res.ok) return []; const o = own.get(n), at = new Set(jpGpsHits(gps).filter(x => ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day).map(x => String(x[0]))); return o ? [...o].filter(id => at.has(id)) : []; };
   const stay = n => {   // his truck at the address (or next door) that day: { in, out, there (still) }
@@ -14903,12 +14925,18 @@ function calJobDraw() {
     const paysOk = pays.filter(p => !jpPayFailed(p)), paysBad = pays.filter(jpPayFailed);
     const whys = [...new Set(paysBad.map(failWhy).filter(Boolean))];
     const payBox = est ? null : h("section", { class: "jp-card jp-pays" + payCls, id: "jpPays" }, h("h3", { class: "jp-h" }, calIco("a"), "Payments"),
+      V.length > 1 ? h("div", { class: "jp-prow jp-pthis" }, h("span", { text: "This visit" }), h("b", { text: money(z.cents || 0) })) : null,
       pays.length ? h("div", { class: "jp-plist" }, paysOk.map(payRow),
         h("div", { class: "jp-prow jp-pdue" }, h("span", { text: jpDueLater(z) ? `Left · ${jpLaterWord(z)}` : z.due > 0 ? "Still due" : "Paid in full" }), h("b", { class: jpDueNow(z) ? "jp-due" : "", text: z.due > 0 ? money(z.due) : "" })),
         paysBad.length ? h("details", { class: "jp-pfail", id: "jpPayFail" },
           h("summary", null, `${fmt(paysBad.length)} failed ${paysBad.length === 1 ? "try" : "tries"}`, whys.length === 1 ? h("span", { class: "meta", text: ` (${whys[0].toLowerCase()})` }) : null),
           h("div", { class: "jp-plist jp-bad" }, paysBad.map(failRow))) : null)
       : h("p", { class: "meta", text: d.paysErr ? `They couldn't be read (${titanErr({ error: d.paysErr })}).` : !z.inv ? "No invoice yet." : jpDueLater(z) ? `Nothing due yet · ${money(z.due)} ${/cancel/i.test(String(z.st || "")) ? "on the invoice, job canceled" : "will be due once the job is done"}` : z.due > 0 ? `None yet · ${money(z.due)} due` : z.cents ? "Paid (how isn't listed)." : "None." }));
+    // under it, on every visit of a project: the whole project's, all its visits together
+    const projBox = est || V.length < 2 ? null : (() => { const now = V.reduce((t, x) => t + jpDueNow(x), 0), later = V.reduce((t, x) => t + jpDueLater(x), 0), tot = P.cents || 0, left = Math.max(P.due || 0, now + later), owed = Math.max(0, left - later), paid = Math.max(0, tot - left);
+      const row = (t, v, cls) => h("div", { class: "jp-prow" + (cls ? ` ${cls}` : "") }, h("span", { text: t }), h("b", { text: v }));
+      return h("section", { class: "jp-card jp-pays jp-pproj" + (owed > 0 ? " owed" : later > 0 ? " later" : tot ? " paid" : ""), id: "jpPaysAll" }, h("div", { class: "jp-prow jp-pthis" }, h("span", null, "Total project", h("small", { class: "meta", text: ` · ${V.length} visits` })), h("b", { text: money(tot) })),
+        tot ? [row("Paid", money(paid)), later > 0 ? row("Due once the work is done", money(later)) : null, owed > 0 ? row("Due", money(owed), "jp-pdue") : later > 0 ? null : row("Paid in full", "", "jp-pdue")] : null); })();
     // who booked it, when, and for how much (the amount quoted in the summary, or the line items put on before the first
     // appointment); the total now beside it
     // who booked this visit and when (each visit of a project: its own); the sold estimate: this visit's own, else the
@@ -15025,8 +15053,8 @@ function calJobDraw() {
     const hk = hnOn() ? hnKeys(d, ev, V, est, estOpt, EF, PD) : null;
     const hub = hk ? hnEl(hnPage(hk, `${word} #${(!est && V.length > 1 && z && (z.num || z.invNum)) || num || "–"}`, d.client || ev[6] || "", !est)) : null;
     body = h("div", { class: "jp-body" }, tabs, optTabs, efCard,
-      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? h("div", { class: "jp-toprow" }, steps, payBox) : steps, est ? estPdfEl(d) : null, est ? hub : null,
-        EO ? null : bookCard, ...[].concat(work), prod, est ? null : hub, EO || actEl ? null : notes,
+      h("div", { class: "jp-grid" }, h("div", { class: "jp-left" }, cust, EO ? null : who, EO ? null : jpGpsEl(addr), summary, tags, files), h("div", { class: "jp-mid" }, payBox ? (projBox ? h("div", { class: "jp-toprow jp-toprow2" }, h("div", { class: "jp-topl" }, steps, EO ? null : bookCard), h("div", { class: "jp-payw" }, payBox, projBox)) : h("div", { class: "jp-toprow" }, steps, payBox)) : steps, est ? estPdfEl(d) : null, est ? hub : null,
+        EO || projBox ? null : bookCard, ...[].concat(work), prod, est ? null : hub, EO || actEl ? null : notes,
         // an estimate by itself: only what happened to the estimate (not the job's history)
         actEl)));
   }
@@ -17278,7 +17306,7 @@ function titanFix(d, g, today) {
     for (const job of new Set(rows.map(x => x[2]))) {
       const st = g.stays[`${day}|${job}`]; if (!st) continue;
       // his own truck wasn't there, another one was, and nobody in it had a job there: he came in that one
-      const inIt = tr.some(t => st[t]) ? tr : Object.keys(st).filter(t => !((g.swap || {})[day] || {})[t] && !Object.entries(crew[day]).some(([n, ts]) => ts.includes(t) && (by.get(`${n}|${day}`) || []).some(x => (g.stays[`${day}|${x[2]}`] || {})[t])));
+      const inIt = tr.some(t => st[t]) ? tr : (l => { const mine = rows.filter(x => x[2] === job), at = Math.min(...mine.map(x => x[7]).filter(v => v != null)), dn = Math.max(...mine.map(x => x[9]).filter(v => v != null)), b = truckFits(l.map(t => ({ id: t, iv: st[t] })), isFinite(at) ? at : 0, isFinite(dn) ? dn : 0); return b ? [b.id] : []; })(Object.keys(st).filter(t => !((g.swap || {})[day] || {})[t] && !Object.entries(crew[day]).some(([n, ts]) => ts.includes(t) && (by.get(`${n}|${day}`) || []).some(x => (g.stays[`${day}|${x[2]}`] || {})[t]))));
       const iv = inIt.flatMap(t => st[t] || []).map(x => x.slice()).sort((a, b) => a[0] - b[0]).reduce((l, x) => { const p = l[l.length - 1]; if (p && x[0] <= p[1]) p[1] = Math.max(p[1], x[1]); else l.push(x); return l; }, []);
       if (!iv.length) continue;
       // (jobs whose truck time runs over each other: at one address, or next door: looked at as one)
@@ -19065,8 +19093,11 @@ function fmapAuto(d) {
 const FMAP_AUTO_M = 150;
 const fmapM = (a, b, c, d) => { const r = x => x * Math.PI / 180, R = 6371000, dl = r(c - a), dn = r(d - b);
   const q = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(q)); };
-const fmapHit = (emp, who) => { const a = String(emp || "").toLowerCase().replace(/\s+/g, " ").trim(), b = String(who || "").toLowerCase().replace(/\s+/g, " ").trim();
-  return !!a && !!b && (a === b || (b.length >= 3 && a.startsWith(b)) || (a.length >= 3 && b.startsWith(a))); };
+const fmapHit = (emp, who) => { const nm = v => String(v || "").toLowerCase().replace(/\./g, "").replace(/\s+/g, " ").trim(), a = nm(emp), b = nm(who);
+  if (!a || !b) return false;
+  if (a === b || (b.length >= 3 && a.startsWith(b)) || (a.length >= 3 && b.startsWith(a))) return true;
+  const p = a.split(" "), q = b.split(" "), x = p[p.length - 1], y = q[q.length - 1];   // ("Harry M." is Hary Made)
+  return p.length > 1 && q.length > 1 && nameNear(p[0], q[0]) && (x.startsWith(y) || y.startsWith(x)); };
 /** "910 M Street Northwest Apt 810, Washington…" → "910 m st nw" (number, street, its kind and quarter; no unit). */
 const fmapStreet = a => { const W = { street: "st", avenue: "ave", road: "rd", drive: "dr", boulevard: "blvd", place: "pl", court: "ct", lane: "ln", terrace: "ter", parkway: "pkwy", highway: "hwy", circle: "cir",
   northwest: "nw", northeast: "ne", southwest: "sw", southeast: "se", north: "n", south: "s", east: "e", west: "w" };
@@ -38113,7 +38144,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 810;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 811;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
