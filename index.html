@@ -14359,7 +14359,7 @@ function calActEl(sys, job, notes, est, visits) {
       : h("ol", { class: "jp-act-list", id: "jpActList" }, shown.map(x => h("li", { class: `jp-act-i k-${x[3]}` },
           h("span", { class: "jp-act-av", "aria-hidden": "true", text: x[1] ? x[1].split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase() : "·" }),
           x[3] === "n" ? h("div", { class: "jp-act-note" }, h("div", { class: "jp-act-nh" }, h("b", { text: x[1] || (x[0] ? "Office" : "Note") }), h("small", { class: "meta", title: x[0] ? null : "Housecall Pro sends only the note's words, not who wrote it or when", text: x[0] ? ` · ${when(x[0])}` : " · Housecall Pro doesn't say who or when" }),
-              x[4] && vs.length > 1 ? h("span", { class: "jp-act-vis", text: `Visit ${x[4].n} · #${x[4].num || "–"}` }) : null),
+              x[4] && vs.length > 1 ? h("span", { class: "jp-act-vis", text: `${x[4].n ? `Visit ${x[4].n}` : "Estimate visit"} · #${x[4].num || "–"}` }) : null),
             h("div", { class: "jp-act-ntext", text: x[2] }))
           : h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }))))),
     on === "n" && notesBusy ? h("p", { class: "meta", text: "Reading the other visits' notes…" }) : null,
@@ -14865,13 +14865,15 @@ function calJobDraw() {
       h("span", { class: "jp-tnum" }, `#${efNum}`, " ", h("i", { class: "jp-pill ok jp-epill", text: (EF.ests || []).some(e => e.st === "s") ? "Sold" : "Estimate" }))) : null;
     const efCard = back ? jpEstWhoEl(EF) : null;
     // the visit that was only there to make the estimate (the estimate's own job, no money, no line items): a job of the
-    // project like the others, with its tab (as ServiceTitan: its jobs, and the estimate); no Production for it
+    // project with a tab of its own, "Estimate visit", beside the estimate; not numbered: Visit 1 is where the work starts
+    // (Dec 30, 2026); no Production for it
     const estVisit = x => !!(EF && !(x && x.part) && EF.how !== "opp" && x && String(x.job || "") === String(EF.job) && !(x.cents || 0) && !(x.lines || []).some(l => Number(l && l[4]) || 0));
-    const shownV = list => list.map((x, i) => [x, i, i + 1]);
-    const tabs = back ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, shownV(PV).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab", "aria-selected": "false", "data-i": i,
-        onclick: () => { calJob.vi[back.key] = i; const b = back; calJob.back = null; calJob.ev = b.ev; calJobOpen(b.ev); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st)))))
-      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, jpHcpTabs(d, ev), jpStCopyTab(ev), shownV(V).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
-      onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `Visit ${n} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
+    const shownV = list => { let n = 0; const l = list.map((x, i) => [x, i, estVisit(x) ? 0 : ++n]); return l.filter(a => !a[2]).concat(l.filter(a => a[2])); };   // [visit, where it is, its number (0: the estimate's)]
+    const vName = n => (n ? `Visit ${n}` : "Estimate visit"), realV = V.filter(x => !estVisit(x)).length, multi = !est && (realV > 1 || (realV > 0 && estVisit(z)));   // multi: the project's total beside this visit's
+    const tabs = back ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, shownV(PV).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (n ? "" : " jp-etab"), "aria-selected": "false", "data-i": i,
+        onclick: () => { calJob.vi[back.key] = i; const b = back; calJob.back = null; calJob.ev = b.ev; calJobOpen(b.ev); } }, h("span", { class: "jp-tday", text: `${vName(n)} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st)))))
+      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, jpHcpTabs(d, ev), jpStCopyTab(ev), shownV(V).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : "") + (n ? "" : " jp-etab"), "aria-selected": String(i === vi), "data-i": i,
+      onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `${vName(n)} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
     const ybOn = ybShowFor(d.bu || ev[15], [d.type, ev[7]], d.summary, ev[16], d.lines, d.options);   // (Cleaning: none, unless it speaks of insulation, abatement…)
@@ -14925,7 +14927,7 @@ function calJobDraw() {
     const paysOk = pays.filter(p => !jpPayFailed(p)), paysBad = pays.filter(jpPayFailed);
     const whys = [...new Set(paysBad.map(failWhy).filter(Boolean))];
     const payBox = est ? null : h("section", { class: "jp-card jp-pays" + payCls, id: "jpPays" }, h("h3", { class: "jp-h" }, calIco("a"), "Payments"),
-      V.length > 1 ? h("div", { class: "jp-prow jp-pthis" }, h("span", { text: "This visit" }), h("b", { text: money(z.cents || 0) })) : null,
+      multi ? h("div", { class: "jp-prow jp-pthis" }, h("span", { text: "This visit" }), h("b", { text: money(z.cents || 0) })) : null,
       pays.length ? h("div", { class: "jp-plist" }, paysOk.map(payRow),
         h("div", { class: "jp-prow jp-pdue" }, h("span", { text: jpDueLater(z) ? `Left · ${jpLaterWord(z)}` : z.due > 0 ? "Still due" : "Paid in full" }), h("b", { class: jpDueNow(z) ? "jp-due" : "", text: z.due > 0 ? money(z.due) : "" })),
         paysBad.length ? h("details", { class: "jp-pfail", id: "jpPayFail" },
@@ -14933,9 +14935,9 @@ function calJobDraw() {
           h("div", { class: "jp-plist jp-bad" }, paysBad.map(failRow))) : null)
       : h("p", { class: "meta", text: d.paysErr ? `They couldn't be read (${titanErr({ error: d.paysErr })}).` : !z.inv ? "No invoice yet." : jpDueLater(z) ? `Nothing due yet · ${money(z.due)} ${/cancel/i.test(String(z.st || "")) ? "on the invoice, job canceled" : "will be due once the job is done"}` : z.due > 0 ? `None yet · ${money(z.due)} due` : z.cents ? "Paid (how isn't listed)." : "None." }));
     // under it, on every visit of a project: the whole project's, all its visits together
-    const projBox = est || V.length < 2 ? null : (() => { const now = V.reduce((t, x) => t + jpDueNow(x), 0), later = V.reduce((t, x) => t + jpDueLater(x), 0), tot = P.cents || 0, left = Math.max(P.due || 0, now + later), owed = Math.max(0, left - later), paid = Math.max(0, tot - left);
+    const projBox = !multi ? null : (() => { const now = V.reduce((t, x) => t + jpDueNow(x), 0), later = V.reduce((t, x) => t + jpDueLater(x), 0), tot = P.cents || 0, left = Math.max(P.due || 0, now + later), owed = Math.max(0, left - later), paid = Math.max(0, tot - left);
       const row = (t, v, cls) => h("div", { class: "jp-prow" + (cls ? ` ${cls}` : "") }, h("span", { text: t }), h("b", { text: v }));
-      return h("section", { class: "jp-card jp-pays jp-pproj" + (owed > 0 ? " owed" : later > 0 ? " later" : tot ? " paid" : ""), id: "jpPaysAll" }, h("div", { class: "jp-prow jp-pthis" }, h("span", null, "Total project", h("small", { class: "meta", text: ` · ${V.length} visits` })), h("b", { text: money(tot) })),
+      return h("section", { class: "jp-card jp-pays jp-pproj" + (owed > 0 ? " owed" : later > 0 ? " later" : tot ? " paid" : ""), id: "jpPaysAll" }, h("div", { class: "jp-prow jp-pthis" }, h("span", null, "Total project", h("small", { class: "meta", text: ` · ${realV} visit${realV === 1 ? "" : "s"}` })), h("b", { text: money(tot) })),
         tot ? [row("Paid", money(paid)), later > 0 ? row("Due once the work is done", money(later)) : null, owed > 0 ? row("Due", money(owed), "jp-pdue") : later > 0 ? null : row("Paid in full", "", "jp-pdue")] : null); })();
     // who booked it, when, and for how much (the amount quoted in the summary, or the line items put on before the first
     // appointment); the total now beside it
@@ -14992,14 +14994,14 @@ function calJobDraw() {
     // beside Booked (its empty space): the technician's sales on the visit and every visit to the address in 2 years
     // Booked by… a fold (closed: this visit's amount and the project's total up to it beside it; booked → now is inside), then Sale to check + previous services under it, a fold too
     let bookBox = null;
-    if (bookBox0 || (V.length > 1 && !est)) {   // (a visit with no booking known: its amounts on a line of their own)
+    if (bookBox0 || multi) {   // (a visit with no booking known: its amounts on a line of their own)
       const amt = (w, c) => h("span", { class: "jp-vt" }, `${w} `, h("b", { text: money(c) })), one = z.cents || sub;
       // the project's total up to this visit's day: this visit and the ones before it (the visits are in order of day)
       const soFar = V.slice(0, vi + 1).reduce((t, x) => t + (x.cents || 0), 0);
       const bkRight = est ? (bk && bk.cents != null ? (onTab && estOpt && estOpt.st === "s" ? amt("Sold", bk.cents) : money(bk.cents)) : "")
-        : V.length > 1 ? [amt("This visit", one), " · ", amt("Project total so far", soFar)]
+        : multi ? [amt("This visit", one), " · ", amt("Project total so far", soFar)]
         : one ? amt("This visit", one) : bk && bk.cents != null ? amt("Booked", bk.cents) : "";
-      bookBox = !bookBox0 ? h("section", { class: "jp-card jp-booked jp-folds", id: "jpBooked" }, h("div", { class: "jp-sec", id: "jpVisitSum", "data-fold": "booked" }, h("div", { class: "jp-sec-sum jp-sec-flat" }, h("span", { class: "jp-sec-t", text: `Visit ${vi + 1} of ${V.length}` }), h("span", { class: "jp-sec-r" }, ...[].concat(bkRight)))))
+      bookBox = !bookBox0 ? h("section", { class: "jp-card jp-booked jp-folds", id: "jpBooked" }, h("div", { class: "jp-sec", id: "jpVisitSum", "data-fold": "booked" }, h("div", { class: "jp-sec-sum jp-sec-flat" }, h("span", { class: "jp-sec-t", text: estVisit(z) ? "Estimate visit" : `Visit ${shownV(V).find(a => a[1] === vi)[2]} of ${realV}` }), h("span", { class: "jp-sec-r" }, ...[].concat(bkRight)))))
         : h("section", { class: "jp-card jp-booked jp-folds" + (bkVs ? " jp-bk-one" : ""), id: "jpBooked" },
         jpFold("booked", "jpBookedF", [calIco("u"), " ", bkWho], bkRight, [...bookBox0.children].slice(1)));
     }
@@ -15024,8 +15026,8 @@ function calJobDraw() {
             `This visit's invoice is $0 · ${money(V[mi].cents)} is on #${V[mi].num || V[mi].invNum || "–"} (${mmddyy(V[mi].day)}) ›`) : null,
           h("h4", { class: "jp-sub", text: "Line items" }), linesEl(ls, saleFor),
           h("div", { class: "jp-sums" }, money3("Subtotal", money(sub)), z.cents && Math.abs(z.cents - sub) > 1 ? money3("Tax & discounts", money(z.cents - sub)) : null, money3("Total", money(z.cents || sub), "jp-tot"), z.inv ? (jpDueLater(z) ? money3("Due once the job is done", money(z.due)) : money3("Amount due", money(z.due), z.due > 0 ? "jp-due" : "")) : null)),
-        V.length > 1 ? h("p", { class: "meta jp-proj", text: (() => { const now = V.reduce((t, x) => t + jpDueNow(x), 0), later = V.reduce((t, x) => t + jpDueLater(x), 0), rest = Math.max(0, (P.due || 0) - now - later);
-          return `All ${V.length} visits: ${money(P.cents)}${now + rest ? ` · due ${money(now + rest)}` : ""}${later ? ` · ${money(later)} once the work is done` : ""}`; })() }) : null];
+        multi && realV > 1 ? h("p", { class: "meta jp-proj", text: (() => { const now = V.reduce((t, x) => t + jpDueNow(x), 0), later = V.reduce((t, x) => t + jpDueLater(x), 0), rest = Math.max(0, (P.due || 0) - now - later);
+          return `All ${realV} visits: ${money(P.cents)}${now + rest ? ` · due ${money(now + rest)}` : ""}${later ? ` · ${money(later)} once the work is done` : ""}`; })() }) : null];
     const notes = h("section", { class: "jp-card", id: "jpNotes" }, h("h3", { class: "jp-h", text: "Private notes" }),
       (d.notes || []).length ? d.notes.map(n => { const t = calNoteAt(n[1]); return h("div", { class: "jp-note" }, n[0] || t ? h("small", { class: "meta" }, n[0] ? h("b", { class: "jp-note-by", text: n[0] }) : null, n[0] && t ? " · " : "", t ? `${lbDayText(calDayOf(t.toISOString()))} · ${fmtTime(t)}` : "") : null, h("div", { text: n[2] })); })
         : h("p", { class: "meta", text: "No notes." }));
@@ -38144,7 +38146,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 811;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 812;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
