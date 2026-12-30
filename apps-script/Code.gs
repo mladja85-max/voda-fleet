@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 418;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 419;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8397,7 +8397,7 @@ function calJob_(req) {
   // est: the estimate(s) to show (by id), when it isn't on the job (an estimate made at the address, sold, the job made from it)
   const estIds = sys === "st" && kind === "e" ? String(req.est || "").split(",").filter(function (x) { return /^\d{1,15}$/.test(x); }).slice(0, 5) : [];
   const loc = !!req.loc && estIds.length > 0;   // an estimate with no job at all (made at the address): the estimate by itself
-  const cache = CacheService.getScriptCache(), ck = "cjob11_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "") + (req.twin ? "_t" : "");
+  const cache = CacheService.getScriptCache(), ck = "cjob12_" + sys + kind + "_" + id + (estIds.length ? "_" + estIds.join("-") : "") + (loc ? "_l" : "") + (req.twin ? "_t" : "");
   if (!req.fresh) { const c = pickCacheGet_(cache, ck); if (c && c.ok) return c; }   // (a big job's page is over 100 KB: zipped, in parts)
   const tz = Session.getScriptTimeZone();
   // ServiceTitan's copy of a Housecall Pro job (the import made each segment a job of its own, without its line items,
@@ -8413,7 +8413,7 @@ function calJob_(req) {
   else if (loc) out = calStLocEst_(estIds, tz);
   else out = calStJob_(id, tz, !!req.fresh, kind === "e", estIds);
   if (out && out.ok && !(sys === "hc" && kind === "e")) { try { calPays_(out, tz); } catch (e) { out.paysErr = "read"; } }
-  if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); pickCachePut_(cache, out, ck, FIND_KEEP_S); }
+  if (out && out.ok) { out.kind = kind; out.at = new Date().toISOString(); if (!(out.options || []).some(function (o) { return o && o.linesErr; })) pickCachePut_(cache, out, ck, FIND_KEEP_S); }
   return out;
 }
 /** The Housecall Pro job a ServiceTitan job is the import's copy of (its id), or "": found by its number among Housecall
@@ -9774,6 +9774,30 @@ function hcEstFiles_(e, tz) {
   const on = {}; (Array.isArray(e.options) ? e.options : []).forEach(function (o) { ((o && o.attachments) || []).forEach(function (a) { if (a) on[String(a.id || a.url)] = 1; }); });
   return hcFiles_((Array.isArray(e.attachments) ? e.attachments : []).filter(function (a) { return a && !on[String(a.id || a.url)]; }), "estimate #" + String(e.estimate_number || ""), tz);
 }
+/** Every line item of these options of a Housecall Pro estimate: { option id: { lines, err } }. Housecall Pro gives them a
+ *  page at a time, 10 unless more are asked for (an estimate of 13 lines showed 10): 100 at a time here, and every page.
+ *  err: some couldn't be read. */
+function hcOptLines_(id, opts) {
+  const at = function (o, page) { return { path: "/estimates/" + encodeURIComponent(id) + "/options/" + encodeURIComponent(o.id) + "/line_items", query: { page: page, page_size: 100 } }; };
+  const listOf = function (d) { return (Array.isArray(d) ? d : Array.isArray(d && d.data) ? d.data : Array.isArray(d && d.line_items) ? d.line_items : []).filter(Boolean); };
+  const out = {}, want = [], first = hcpGetAll_(opts.map(function (o) { return at(o, 1); }));
+  opts.forEach(function (o, i) {
+    const g = first[i], bad = !g || !!g.error, d = bad ? {} : g.data || {}, x = out[o.id] = { all: listOf(d), n: Number(d.total_items || d.total_count) || 0, err: bad };
+    for (let p = 2; p <= Math.min(Number(d.total_pages) || 1, 20); p++) want.push([x, at(o, p)]);
+  });
+  if (want.length) hcpGetAll_(want.map(function (w) { return w[1]; })).forEach(function (g, i) { if (!g || g.error) want[i][0].err = true; else Array.prototype.push.apply(want[i][0].all, listOf(g.data)); });
+  opts.forEach(function (o) {
+    const x = out[o.id], seen = {}, all = x.all.filter(function (l) { const k = String(l.id || ""); if (k && seen[k]) return false; seen[k] = 1; return true; });
+    out[o.id] = { lines: findHcLines_(hcLineOrder_(all)), err: x.err || all.length < x.n };
+  });
+  return out;
+}
+/** Line items in the order they have in Housecall Pro, when it says it for every one of them (order_index); else as they came. */
+function hcLineOrder_(list) {
+  const n = list.map(function (l) { return l && l.order_index !== null && l.order_index !== undefined && l.order_index !== "" ? Number(l.order_index) : NaN; });
+  if (n.some(isNaN)) return list;
+  return list.map(function (l, i) { return [l, n[i], i]; }).sort(function (a, b) { return a[1] - b[1] || a[2] - b[2]; }).map(function (x) { return x[0]; });
+}
 /** A Housecall Pro estimate: its options (name, total, approved/declined, line items), the visit, the client. */
 function calHcEstimate_(id, tz) {
   if (!hcpKey_()) return { ok: false, error: "no_key" };
@@ -9782,13 +9806,14 @@ function calHcEstimate_(id, tz) {
   if (r.error) return { ok: false, error: r.error };
   const e = r.data || {}, cu = e.customer || {}, a = e.address || {}, sc = e.schedule || {}, wt = e.work_timestamps || {};
   const opts = Array.isArray(e.options) ? e.options.filter(Boolean) : [];
-  const need = opts.filter(function (o) { return !Array.isArray(o.line_items) && o.id; });
-  const got = need.length ? hcpGetAll_(need.map(function (o) { return { path: "/estimates/" + encodeURIComponent(id) + "/options/" + encodeURIComponent(o.id) + "/line_items", query: {} }; })) : [];
+  // (10 or more lines given with the option: the first page only, maybe: read by themselves too)
+  const need = opts.filter(function (o) { return o.id && (!Array.isArray(o.line_items) || o.line_items.length >= 10); });
+  const got = need.length ? hcOptLines_(id, need) : {};
   const options = opts.map(function (o) {
-    const i = need.indexOf(o), lines = Array.isArray(o.line_items) ? findHcLines_(o.line_items) : i > -1 && got[i] && !got[i].error ? findHcLines_(got[i].data) : [];
+    const g = got[o.id] || null, own = Array.isArray(o.line_items) ? findHcLines_(hcLineOrder_(o.line_items)) : [], lines = g && g.lines.length >= own.length ? g.lines : own;
     const st = String(o.approval_status || "").toLowerCase();
     return { name: stText_(o.name).slice(0, 120) || "Option", num: String(o.option_number || ""), cents: Math.round(Number(o.total_amount) || 0),
-      st: /approved/.test(st) && !/not|un/.test(st) ? "s" : /declin/.test(st) ? "d" : "o", lines: lines, msg: hcOptText_(o).slice(0, 2000),
+      st: /approved/.test(st) && !/not|un/.test(st) ? "s" : /declin/.test(st) ? "d" : "o", lines: lines, linesErr: g && g.err ? "read" : "", msg: hcOptText_(o).slice(0, 2000),
       files: hcFiles_(o.attachments, "estimate #" + String(o.option_number || e.estimate_number || ""), tz), tags: calHcTags_(o.tags) };
   });
   const techs = (Array.isArray(e.assigned_employees) ? e.assigned_employees : []).map(function (x) { return [[x.first_name, x.last_name].filter(Boolean).join(" "), null]; }).filter(function (t) { return t[0]; });
