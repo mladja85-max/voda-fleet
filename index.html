@@ -11974,8 +11974,8 @@ async function ybAuto(addr) {
   try {
     const r = await api("yearBuiltAuto", { address: addr }, 60000);
     if (r.year) { yb.map.set(k, { year: r.year, by: r.by || "", at: r.at || "" }); yb.auto.set(k, {}); }
-    else yb.auto.set(k, { why: r.why || "not found" });
-  } catch (e) { yb.auto.set(k, { why: `couldn't look it up (${errText(e, "try again")})` }); }
+    else yb.auto.set(k, { why: r.why || "not found", err: !!r.err });
+  } catch (e) { yb.auto.set(k, { why: `couldn't look it up (${errText(e, "try again")})`, err: true }); }
   if ($("jobPg")) calJobDraw();
 }
 const ybKey = a => String(a || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 160);
@@ -12139,7 +12139,7 @@ function jpYearEl(addr, com, texts, note) {
       !yb.map ? h("span", { class: "meta", text: "Year built…" })
         : y ? h("button", { type: "button", class: "jp-yb-yr", title: `${src ? `From ${src}` : got.by ? `By ${got.by}` : ""}${got.at ? ` · ${fmtWhen(got.at)}` : ""} · tap to change`, onclick: () => { yb.edit = k; calJobDraw(); } }, `Built ${y}`)
         : au && au.busy ? h("span", { class: "meta", id: "jpYbBusy", text: "Year built: looking up…" })
-        : h("button", { type: "button", class: "jp-yb-add", title: au && au.why ? `County records: ${au.why}. Type it if you know it.` : "Type the year the house was built", onclick: () => { yb.edit = k; calJobDraw(); } }, au && au.why ? "Year built: not found" : "＋ Year built"),
+        : h("button", { type: "button", class: "jp-yb-add", title: au && au.why ? `County records: ${au.why}. Type it if you know it.` : "Type the year the house was built", onclick: () => { yb.edit = k; calJobDraw(); } }, au && au.why ? (au.err ? "Year built: records didn't answer" : "Year built: not found") : "＋ Year built"),
       yb.map && !y && !(au && au.busy) ? look : null);
   }
   const mu = ybMulti(addr, texts);
@@ -12271,6 +12271,12 @@ function jpTechsEl(z, addr, sib) {
   const began = z.day < today || (isToday && (!!z.arr || (!!start && d0.getHours() * 60 + d0.getMinutes() >= (Number(start[1]) % 12 + (start[3] === "PM" ? 12 : 0)) * 60 + Number(start[2]))));
   const own = jpTechTrucks(z), gps = jpGps[String(addr || "").replace(/\s+/g, " ").trim().toLowerCase()], mine = new Set((z.aps || []).map(a => `st-${z.job}a${a}`));
   const states = isToday && z.aps ? calLateStates() : [];
+  if (z.day < today && !off && gps && gps.res && gps.res.ok) {   // (today: as the Map tells it, fmapAuto)
+    const site = [...new Set(jpGpsHits(gps).filter(x => ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day).map(x => String(x[0])))], names = z.techs.map(t => t[0]).concat(sib.flatMap(v => (v.techs || []).map(t => t[0])));
+    const owned = new Set(names.flatMap(n => [...(own.get(n) || [])])), free = site.filter(id => !owned.has(id)), rode = site.filter(id => owned.has(id));
+    for (const [n] of z.techs) { const o = own.get(n); if (o && [...o].some(id => site.includes(id))) continue; if (free.length) own.set(n, new Set(free)); else if (!o && rode.length) own.set(n, new Set(rode.slice(0, 1))); }
+  }
+  const siteOf = n => { if (z.day >= today || !gps || !gps.res || !gps.res.ok) return []; const o = own.get(n), at = new Set(jpGpsHits(gps).filter(x => ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day).map(x => String(x[0]))); return o ? [...o].filter(id => at.has(id)) : []; };
   const stay = n => {   // his truck at the address (or next door) that day: { in, out, there (still) }
     const ids = own.get(n), hits = !ids || !gps || !gps.res || !gps.res.ok ? [] : jpGpsHits(gps).filter(x => ids.has(String(x[0])) && ghBand(x[3]) <= 1 && ghDayOf(x[1]) === z.day);
     // today: also as the Map has it now (his truck gone from the job: left, at once, not only once its GPS is 15 minutes old)
@@ -12329,7 +12335,7 @@ function jpTechsEl(z, addr, sib) {
       const total = byTruck ? trk : tapped, still = !!total && isToday && !off && (byTruck ? !!s && s.there && (!dn || !(amb || sib.length)) : !dn && !over && on);
       if (total) { crew.n++; crew.min += total; crew.on = crew.on || still; }
       // the truck the Hub follows for him today (a wrong one is seen at once: changed on the Map)
-      const rides = isToday && !off && states.length ? (l => { const m = l.filter(id => states.some(y => String(y.t.id) === id && (y.visits || []).some(v => mine.has(v.a.id)))); return m.length ? m : l; })([...(own.get(n) || [])]).map(id => trucks.find(q => String(q.id) === id)).filter(Boolean).map(q => (q.unit ? `${q.unit}'s truck` : String(q.plate || ""))).filter(Boolean).slice(0, 2).join(", ") : "";
+      const rides = !off && (isToday ? states.length : siteOf(n).length) ? (l => { if (!isToday) return siteOf(n); const m = l.filter(id => states.some(y => String(y.t.id) === id && (y.visits || []).some(v => mine.has(v.a.id)))); return m.length ? m : l; })([...(own.get(n) || [])]).map(id => trucks.find(q => String(q.id) === id)).filter(Boolean).map(q => (q.unit ? `${q.unit}'s truck` : String(q.plate || ""))).filter(Boolean).slice(0, 2).join(", ") : "";
       const gpsIn = `When his truck got to the address (its GPS). Arrive in ServiceTitan: ${arr ? T(arr) : "not tapped"}`, gpsOut = `When his truck left the address (its GPS). Done in ServiceTitan: ${dn ? T(dn) : "not tapped"}`, byTap = "The truck's GPS can't tell here: as tapped in ServiceTitan";
       const cIn = s ? (s.in ? cell("Arrived", T(s.in), "", gpsIn) : cell("Arrived", "There now", "", gpsIn))
         : arr ? cell("Arrived", T(arr), "tapped", byTap)
@@ -12340,7 +12346,7 @@ function jpTechsEl(z, addr, sib) {
       const cOut = gone ? cell("Left", T(s.out), "", gpsOut) : s ? cell("Left", no("Still there"), "", gpsOut) : dn ? cell("Left", T(dn), "tapped", byTap) : cell("Left", none());
       const cJob = cell("On job", total ? h("b", { text: findVisitTime(total) }) : none(), [byTruck ? "by truck" : "", still ? "so far" : ""].filter(Boolean).join(", "),
         byTruck ? `His truck's time at the address. Tapped: ${tapped ? findVisitTime(tapped) : arr && dn ? "Arrive and Done at the same time" : "not both"}` : total ? "Arrive to Done, as tapped" : "");
-      return h("div", { class: "jp-tp", "data-tech": n }, h("div", { class: "jp-tp-h" }, dot(n), h("b", { text: n }), rides ? h("span", { class: "jp-tt-trk", title: "His truck today, as the Hub has it (its GPS is the one followed). In another one: change it on the Map, Who is driving?", text: `(${rides})` }) : null,
+      return h("div", { class: "jp-tp", "data-tech": n }, h("div", { class: "jp-tp-h" }, dot(n), h("b", { text: n }), rides ? h("span", { class: "jp-tt-trk", title: isToday ? "His truck today: the one its GPS puts at his job, else his usual one (or the one set on the Map, Who is driving?)" : "The truck that was at the address that day (its GPS)", text: `(${rides})` }) : null,
         word && h("span", { class: "jp-tt-st " + (word === "Working" || word === "On job" ? "w" : word === "On the way" ? "o" : word === "Late" ? "l" : ""), title: s ? `From his truck. His last tap in ServiceTitan: ${tap}` : "His last tap in ServiceTitan", text: word })), h("div", { class: "jp-tp-g" }, cIn, cOut, cJob));
     }), crew.n > 1 ? h("div", { class: "jp-tt-tot", id: "jpTechsTot" }, h("b", { text: "Total" }), h("b", null, findVisitTime(crew.min), crew.on ? h("small", { text: "so far" }) : null)) : null);
 }
@@ -17254,10 +17260,11 @@ function titanFix(d, g, today) {
   };
   for (const [k, rows] of by) {
     const day = k.slice(-10), who = k.slice(0, -11), tr = trucksOf(who, day), grp = new Map();
-    if (!tr.length) continue;
     for (const job of new Set(rows.map(x => x[2]))) {
       const st = g.stays[`${day}|${job}`]; if (!st) continue;
-      const iv = tr.flatMap(t => st[t] || []).map(x => x.slice()).sort((a, b) => a[0] - b[0]).reduce((l, x) => { const p = l[l.length - 1]; if (p && x[0] <= p[1]) p[1] = Math.max(p[1], x[1]); else l.push(x); return l; }, []);
+      // his own truck wasn't there, another one was, and nobody in it had a job there: he came in that one
+      const inIt = tr.some(t => st[t]) ? tr : Object.keys(st).filter(t => !((g.swap || {})[day] || {})[t] && !Object.entries(crew[day]).some(([n, ts]) => ts.includes(t) && (by.get(`${n}|${day}`) || []).some(x => (g.stays[`${day}|${x[2]}`] || {})[t])));
+      const iv = inIt.flatMap(t => st[t] || []).map(x => x.slice()).sort((a, b) => a[0] - b[0]).reduce((l, x) => { const p = l[l.length - 1]; if (p && x[0] <= p[1]) p[1] = Math.max(p[1], x[1]); else l.push(x); return l; }, []);
       if (!iv.length) continue;
       // (jobs whose truck time runs over each other: at one address, or next door: looked at as one)
       const over = [...grp.entries()].filter(([, q]) => q.iv.some(([a, b]) => iv.some(([p, z]) => Math.min(b, z) - Math.max(a, p) > 1))), one = { iv, jobs: [[job, rows.filter(x => x[2] === job)]] };
@@ -18993,8 +19000,51 @@ function fmapPeople(d) {
   const person = Object.assign({}, d.usual), crew = {}, swap = d.swap || {}, ps = x => (x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []);
   Object.keys(swap).forEach(tid => ps(swap[tid]).forEach(p => Object.keys(person).forEach(q => { if (q !== tid && !swap[q] && fmapHit(person[q], p)) delete person[q]; })));
   Object.keys(swap).forEach(tid => { const l = ps(swap[tid]); crew[tid] = l; if (l.length) person[tid] = l.join(", "); else delete person[tid]; });
-  return Object.assign(d, { person, crew });
+  return fmapAuto(Object.assign(d, { person, crew, auto: {} }));
 }
+/** Who's in which truck by the GPS itself: a truck at a visit's address that none of the people in it have a visit at is
+ *  the one its assigned tech came in, when his own isn't there (nor out on the road without him): he's in it that day, in
+ *  place of its usual driver, with nothing set by hand. Someone assigned with no truck of his own rode in the one that's
+ *  there. Who's assigned never changes, and a truck set by hand that day stays as set. d.auto: { truck: [names] }. */
+function fmapAuto(d) {
+  const ap = (d.appts || []).filter(a => a.lat != null && (a.who || []).length), swap = d.swap || {}, now = Date.now();
+  if (!ap.length || (!d.stops && !d.live)) return d;
+  const ids = [...new Set([...(d.live || []).map(x => String(x[0])), ...Object.keys(d.stops || {}), ...Object.keys(d.person)])];
+  const crew0 = {}; ids.forEach(o => { crew0[o] = fmapCrewOf(d, o).flatMap(p => String(p).split(/\s*,\s*/)).filter(Boolean); });
+  const shop = (la, ln) => !!d.shop && fmapM(la, ln, d.shop.lat, d.shop.lng) <= (d.shop.radius || 150) + 50;
+  const live = o => (d.past ? null : (d.live || []).find(x => String(x[0]) === o)), stops = o => (d.stops || {})[o] || [];
+  const near = (la, ln, a) => fmapM(la, ln, a.lat, a.lng) <= FMAP_AUTO_M, same = (s, a) => !!s && !!fmapStreet(s) && fmapStreet(s) === fmapStreet(a.addr);
+  // when a truck was at a visit: [from, to], or null
+  const at = (o, a) => { const l = live(o), hit = stops(o).filter(x => near(x[2], x[3], a) || same(x[4], a)), on = l && l[6] && /park|idl/i.test(l[3] || "") && near(l[1], l[2], a);
+    if (!hit.length && !on) return null;
+    const f = hit.map(x => x[0]).concat(on ? [Date.parse(l[4] || "") || now] : []), z = hit.map(x => Math.min(x[1], now)).concat(on ? [now] : []); return [Math.min(...f), Math.max(...z)]; };
+  const his = (p, a) => (a.who || []).some(w => fmapHit(w, p)), trucksOf = w => ids.filter(o => crew0[o].some(p => fmapHit(w, p)));
+  const known = (o, a) => ap.some(b => (b === a || fmapM(a.lat, a.lng, b.lat, b.lng) <= FMAP_AUTO_M * 2) && crew0[o].some(p => his(p, b)));   // (its own people have a visit there)
+  // his own truck out with him then: moving, or stopped away from the shop, not where someone else's visit is
+  const out = (o, iv, w) => { const l = live(o); if (l && l[6] && /driv/i.test(l[3] || "") && iv[1] >= now - 6e5) return true;
+    return stops(o).some((x, i) => i > 0 && x[0] < iv[1] && Math.min(x[1], now) > iv[0] && !shop(x[2], x[3]) && !ap.some(b => near(x[2], x[3], b) && !(b.who || []).some(q => fmapHit(q, w)))); };
+  const auto = {}, put = (o, w) => { const l = auto[o] || (auto[o] = []); if (!l.includes(w)) l.push(w); };
+  for (const a of ap) {
+    if (shop(a.lat, a.lng)) continue;
+    const there = ids.map(o => [o, at(o, a)]).filter(x => x[1]);
+    if (!there.length) continue;
+    const free = there.filter(([o]) => !swap[o] && !known(o, a));
+    for (const w of a.who) {
+      const own = trucksOf(w);
+      if (own.some(o => there.some(x => x[0] === o))) continue;
+      const mine = free.filter(([, iv]) => !own.some(o => out(o, iv, w)));
+      if (mine.length) mine.forEach(([o]) => put(o, w));
+      else if (!own.length && !free.length) there.filter(([o]) => !swap[o] && crew0[o].some(p => his(p, a))).slice(0, 1).forEach(([o]) => put(o, w));
+    }
+  }
+  Object.keys(auto).forEach(o => {   // (its usual driver stays in it only when he has a visit it went to)
+    const stay = crew0[o].filter(p => ap.some(a => his(p, a) && at(o, a)));
+    d.crew[o] = [...new Set(stay.concat(auto[o]))]; d.person[o] = d.crew[o].join(", ");
+  });
+  d.auto = auto;
+  return d;
+}
+const FMAP_AUTO_M = 150;
 const fmapM = (a, b, c, d) => { const r = x => x * Math.PI / 180, R = 6371000, dl = r(c - a), dn = r(d - b);
   const q = Math.sin(dl / 2) ** 2 + Math.cos(r(a)) * Math.cos(r(c)) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(q)); };
 const fmapHit = (emp, who) => { const a = String(emp || "").toLowerCase().replace(/\s+/g, " ").trim(), b = String(who || "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -19603,6 +19653,7 @@ function renderFmap() {
         on && ap && ap.job ? h("a", { class: "fmap-job", href: titanJobUrl(ap.job), target: titanTarget(), rel: "noopener noreferrer", onclick: e => e.stopPropagation(), text: `Job #${ap.n || ap.job} · ${ap.addr || ""} ↗` }) : null,
         on && x.mine.length > 1 && !past ? h("small", { class: "meta fmap-day", text: `Today: ${x.mine.map(a => `${fmapT(a.time)} ${a.client || ""}`.trim()).join(" · ")}` }) : null,
         sw && !on && !(fmapPs(sw).length === 1 && fmapHit(fmapPs(sw)[0], x.t.driver)) ? h("small", { class: "fmap-swapped", text: fmapPs(sw).length ? `${fmapPs(sw).join(" + ")} in it ${past ? "that day" : "today"} (usually ${x.t.driver || "no one"})` : `Nobody in it ${past ? "that day" : "today"}` }) : null,
+        !sw && ((fmap.data || {}).auto || {})[x.t.id] ? h("small", { class: "fmap-swapped", title: "Its GPS was at his job, and his own truck wasn't", text: `${fmapCrewOf(fmap.data, x.t.id).join(" + ")} in it ${past ? "that day" : "today"}, by GPS (usually ${x.t.driver || "no one"})` }) : null,
         fmapMoved(x.t) ? h("small", { class: "fmap-swapped", text: `${x.t.driver} is in ${fmapMoved(x.t)} ${past ? "that day" : "today"}` }) : null,
         on && (!apiLevel || apiLevel >= FMAP_SWAP_API) ? fmapCrewEl(x, "fmapCrewRow") : null);
     })));
@@ -19641,7 +19692,7 @@ function fmapWhoEl(list) {
   const crew = t => (d.crew && d.crew[t.id] ? d.crew[t.id] : d.person && d.person[t.id] ? [d.person[t.id]] : []).map(full), usual = t => full((d.usual || {})[t.id] || "");
   // only its usual driver in it: as usual (nothing kept for that day)
   const set = (t, ps) => { const id = String(t.id), u = usual(t), else1 = Object.keys(d.swap || {}).some(k => k !== id && fmapPs(d.swap[k]).some(p => fmapHit(p, u)));
-    fmapSwap(id, ps.length === 1 && u && ps[0] === u && !else1 ? null : ps); };
+    fmapSwap(id, ps.length === 1 && u && ps[0] === u && !else1 && !(d.auto || {})[id] ? null : ps); };
   // the trucks by their own names (its card's driver), the same whoever is in it today: who's in which is the Techs column
   const own = x => String(x.t.driver || x.t.unit || "").trim() || label(x.t);
   const trucksCol = list.slice().sort((a, b) => own(a).localeCompare(own(b), "en", { numeric: true }) || String(a.t.plate || "").localeCompare(String(b.t.plate || ""), "en", { numeric: true })).map(x => h("button", { type: "button", class: "fmap-fol-i" + (String(x.t.id) === fmap.asg ? " on" : ""), "data-id": x.t.id,
@@ -19654,7 +19705,7 @@ function fmapWhoEl(list) {
   const diffCol = diff.map(x => { const u = usual(x.t), ps = crew(x.t), o = u && !ps.includes(u) ? truckOf(u) : null;
     return h("button", { type: "button", class: "fmap-df", "data-diff": x.t.id, title: "Change who's in it", onclick: () => { if (fmap.asg !== String(x.t.id)) go(String(x.t.id)); } },
       h("span", null, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }), h("b", { text: names1(ps) })),
-      h("small", { text: `${fmapTruck(x.t)}${u && !ps.includes(u) ? ` · ${u} ${o ? `is in ${allOf(u).map(tagOf).join(", ") || tagOf(o)}` : "isn't in a truck"}` : ""}${ps.filter(n => allOf(n).length > 1).map(n => ` · ${n.split(" ")[0]} also in ${allOf(n).filter(y => y !== x).map(tagOf).join(", ")}`).join("")}` })); });
+      h("small", { text: `${fmapTruck(x.t)}${u && !ps.includes(u) ? ` · ${u} ${o ? `is in ${allOf(u).map(tagOf).join(", ") || tagOf(o)}` : "isn't in a truck"}` : ""}${(d.auto || {})[x.t.id] && !(d.swap || {})[x.t.id] ? " · by GPS" : ""}${ps.filter(n => allOf(n).length > 1).map(n => ` · ${n.split(" ")[0]} also in ${allOf(n).filter(y => y !== x).map(tagOf).join(", ")}`).join("")}` })); });
   const past = !!fmap.day, day = fmap.day || lbToday(), y1 = lbAddDays(day, -1), prev = new Date(y1 + "T12:00:00").getDay() === 0 ? lbAddDays(y1, -1) : y1;
   const copyTxt = fmap.copying ? "Saving…" : fmap.copyAsk ? "Replace the changes made here?" : !past && prev === y1 ? "Same as yesterday" : `Same as ${lbDayText(prev)}`;
   const q = past ? "Who was driving?" : "Who is driving?";
@@ -38044,7 +38095,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 805;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 806;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

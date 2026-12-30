@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 409;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 410;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8865,7 +8865,10 @@ function ybSheet_(create) {
    Falls Church have no free records with the year: said so by name. Matched on the house number, the street's first word and the ZIP (DC: the quadrant). Only the address is
    sent, to the state's or county's own servers. Not found: tried again after 6 hours. ---- */
 const YB_SRC = {
-  md: { name: "Maryland SDAT records", url: "https://geodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query" },
+  // (moved from geodata.md.gov: the old address is asked only when the new one doesn't answer)
+  md: { name: "Maryland SDAT records", urls: ["https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query", "https://geodata.md.gov/imap/rest/services/PlanningCadastre/MD_PropertyData/MapServer/0/query"] },
+  // the same records on Maryland's open data site: asked when the ones above don't answer or have no year
+  mdOpen: { url: "https://opendata.maryland.gov/resource/ed4q-f8tm.json" },
   dcAddr: { url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Location/MapServer/0/query" },
   dcCama: { name: "DC tax records", url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/25/query" },
   ffxAddr: { url: "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/1/query" },
@@ -9033,6 +9036,27 @@ function ybAlexandria_(a) {
 /** Maryland (SDAT): the street address's fields, then the premise address's (some counties fill only those), then,
  *  with no ZIP that matches, the number and the street's whole name across the state (one year only, never a guess). */
 function ybMaryland_(a) {
+  let r = null;
+  for (let i = 0; i < YB_SRC.md.urls.length; i++) { r = ybMdAt_(YB_SRC.md.urls[i], a); if (!r.error) break; }
+  if (r.year) return r;
+  const o = ybMdOpen_(a);
+  return o.year ? o : r;
+}
+/** Maryland's open data site: the rows whose street address starts with the number and the street's first word, in that
+ *  ZIP; the year read from whichever field is the year built. → { year, src } */
+function ybMdOpen_(a) {
+  if (!a.zip) return { year: 0 };
+  try {
+    const w = "starts_with(upper(mdp_street_address_mdp_field_address), " + ybSql_(a.num + " " + a.word) + ") AND mdp_street_address_zip_code_mdp_field_zipcode = " + ybSql_(a.zip);
+    const res = UrlFetchApp.fetch(YB_SRC.mdOpen.url + "?$limit=25&$where=" + encodeURIComponent(w), { muteHttpExceptions: true, headers: { Accept: "application/json" } });
+    if (res.getResponseCode() !== 200) return { year: 0 };
+    const ys = [];
+    JSON.parse(res.getContentText()).forEach(function (x) { Object.keys(x).forEach(function (k) { if (/yearblt/i.test(k)) ys.push(x[k]); }); });
+    return { year: ybPick_(ys), src: YB_SRC.md.name };
+  } catch (e) { return { year: 0 }; }
+}
+/** The state's parcel points at one address (url). */
+function ybMdAt_(url, a) {
   const f = "ACCTID,YEARBLT,ADDRESS,CITY,ZIPCODE,PREMZIP,PREMCITY", st = "UPPER(STRTNAM) LIKE " + ybSql_(a.word + "%"), pst = "UPPER(PREMSNAM) LIKE " + ybSql_(a.word + "%");
   const nums = [String(a.num)]; if (String(a.num).length < 5) nums.push(("00000" + a.num).slice(-5));
   const wheres = [];
@@ -9040,10 +9064,10 @@ function ybMaryland_(a) {
     wheres.push("STRTNUM = " + a.num + " AND ZIPCODE = " + ybSql_(a.zip) + " AND " + st, "STRTNUM = " + a.num + " AND PREMZIP = " + ybSql_(a.zip) + " AND " + st);
     wheres.push("PREMSNUM IN (" + nums.map(ybSql_).join(",") + ") AND PREMZIP = " + ybSql_(a.zip) + " AND " + pst, "PREMSNUM IN (" + nums.map(ybSql_).join(",") + ") AND ZIPCODE = " + ybSql_(a.zip) + " AND " + pst);
   }
-  const r = ybTry_(YB_SRC.md.url, wheres.length ? wheres : ["1=0"], f);
-  if (!r.error && r.rows.length) return { year: ybPick_(r.rows.map(function (x) { return x.YEARBLT; })), src: YB_SRC.md.name };
+  const r = ybTry_(url, wheres.length ? wheres : ["1=0"], f);
+  if (!r.error && r.rows.length) { const y = ybPick_(r.rows.map(function (x) { return x.YEARBLT; })); return { year: y, src: YB_SRC.md.name, why: y ? "" : "Maryland SDAT records have no year built for it" }; }
   if (!a.street) return r.error ? { error: r.error } : { year: 0, why: "not in Maryland SDAT records" };
-  const any = ybTry_(YB_SRC.md.url, ["STRTNUM = " + a.num + " AND UPPER(STRTNAM) = " + ybSql_(a.street), "PREMSNUM IN (" + nums.map(ybSql_).join(",") + ") AND UPPER(PREMSNAM) = " + ybSql_(a.street)], f);
+  const any = ybTry_(url, ["STRTNUM = " + a.num + " AND UPPER(STRTNAM) = " + ybSql_(a.street), "PREMSNUM IN (" + nums.map(ybSql_).join(",") + ") AND UPPER(PREMSNAM) = " + ybSql_(a.street)], f);
   if (any.error) return r.error ? { error: r.error } : { error: any.error };
   const ys = any.rows.map(function (x) { return Math.round(Number(x.YEARBLT) || 0); }).filter(function (v) { return v >= 1700; }).filter(function (v, i, l) { return l.indexOf(v) === i; });
   if (ys.length === 1) return { year: ys[0], src: YB_SRC.md.name };
@@ -9115,7 +9139,7 @@ function yearBuiltAuto_(req) {
   const miss = cache.get(ck);
   if (miss && !req.fresh) return { ok: true, key: key, year: 0, why: miss };
   const r = ybLookup_(addr);
-  if (r.error) return { ok: true, key: key, year: 0, why: "the records couldn't be read (" + r.error + ")" };
+  if (r.error) return { ok: true, key: key, year: 0, err: 1, why: "the records couldn't be read (" + r.error + ")" };
   if (!r.year) { try { cache.put(ck, r.why || "not found", 21600); } catch (e) { /* only a speed-up */ } return { ok: true, key: key, year: 0, why: r.why || "not found in " + (r.src || "the records") }; }
   return withTabLock_(function () {
     const again = yearBuilt_().list.filter(function (x) { return x[0] === key; })[0];
