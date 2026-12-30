@@ -8871,10 +8871,12 @@ const YB_SRC = {
   mdOpen: { url: "https://opendata.maryland.gov/resource/ed4q-f8tm.json" },
   dcAddr: { url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Location/MapServer/0/query" },
   dcCondo: { name: "DC tax records", url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/24/query" },
+  dcComm: { url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/23/query" },
   dcUnits: { url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land_WebMercator/FeatureServer/68/query" },
   dcCama: { name: "DC tax records", url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/25/query" },
   // (Fairfax County: each table is a service of its own now; the older copies are asked when those don't answer)
   ffxAddr: { url: ["https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/Tax_Administration_Real_Estate_Legal_Data/FeatureServer/0/query", "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/1/query"] },
+  ffxComm: { url: ["https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/Tax_Administration_Real_Estate_Commercial_Data/FeatureServer/0/query", "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A5/FeatureServer/2/query"] },   // (offices, stores, office condos)
   ffxDwel: { name: "Fairfax County records", url: ["https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0/query", "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/2/query"] },
   // (the City of Fairfax: its copy on ArcGIS Online first, of Feb 2025: the city's own server doesn't answer Google's)
   cof: { name: "City of Fairfax records", copy: "https://services2.arcgis.com/DANcyjLcCCpGk8Ri/arcgis/rest/services/GISCAMA/FeatureServer/0/query", table: "https://cofgis.fairfaxva.gov/server/rest/services/Hosted/PropertyOwners/FeatureServer/0/query", url: "https://cofgis.fairfaxva.gov/server/rest/services/PropertyOwners/MapServer/find" },
@@ -9112,7 +9114,10 @@ function ybDcCondo_(a, pts, ssl) {
   const has = function (list) {
     if (!list.length) return 0;
     const c = ybQuery_(YB_SRC.dcCondo.url, "SSL IN (" + list.slice(0, 60).map(ybSql_).join(",") + ")", "SSL,AYB,EYB", 100);
-    return c.error ? 0 : ybPick_(c.rows.map(function (x) { return x.AYB || x.EYB; }));
+    const y = c.error ? 0 : ybPick_(c.rows.map(function (x) { return x.AYB || x.EYB; }));
+    if (y) return y;
+    const m = ybQuery_(YB_SRC.dcComm.url, "SSL IN (" + list.slice(0, 60).map(ybSql_).join(",") + ")", "SSL,AYB,EYB", 100);   // (a commercial building)
+    return m.error ? 0 : ybPick_(m.rows.map(function (x) { return x.AYB || x.EYB; }));
   };
   const own = has(ssl); if (own) return own;
   const ids = pts.map(function (x) { return Number(x.MAR_ID || x.ADDRESS_ID || 0); }).filter(function (x, i, l) { return x && l.indexOf(x) === i; }).slice(0, 5);
@@ -9232,14 +9237,18 @@ function ybFairfax_(a) {
   const like = "UPPER(%F) LIKE " + ybSql_(a.word + "%");
   {
     const st = like.replace("%F", "ADRSTR"), z = a.zip ? " AND ZIP1 = " + ybSql_(a.zip) : "", zn = a.zip ? " AND ZIP1 = " + Number(a.zip) : "";
-    const r = ybTry_(YB_SRC.ffxAddr.url, ["ADRNO = " + a.num + z + " AND " + st, "ADRNO = " + a.num + zn + " AND " + st, "ADRNO = " + ybSql_(a.num) + z + " AND " + st], "PARID,ADRSTR,ZIP1");
+    const r = ybTry_(YB_SRC.ffxAddr.url, ["ADRNO = " + a.num + z + " AND " + st, "ADRNO = " + a.num + zn + " AND " + st, "ADRNO = " + ybSql_(a.num) + z + " AND " + st], "PARID,ADRSTR,ZIP1", 100);
     if (r.error) { const x = YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : {}; return x.year ? x : { error: "Fairfax County: " + r.error }; }
-    const ids = r.rows.map(function (x) { return String(x.PARID || "").trim(); }).filter(Boolean).slice(0, 10);
+    const ids = r.rows.map(function (x) { return String(x.PARID || "").trim(); }).filter(Boolean).slice(0, 60);
     if (!ids.length) return YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : { year: 0, why: "not in Fairfax County records" };
-    const d = ybQuery_(YB_SRC.ffxDwel.url, "PARID IN (" + ids.map(ybSql_).join(",") + ")", "PARID,YRBLT");
+    const d = ybQuery_(YB_SRC.ffxDwel.url, "PARID IN (" + ids.map(ybSql_).join(",") + ")", "PARID,YRBLT", 100);
     if (d.error) { const x = YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : {}; return x.year ? x : { error: d.error }; }
-    const y = ybPick_(d.rows.map(function (x) { return x.YRBLT; }));
-    return !y && YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : { year: y, src: YB_SRC.ffxDwel.name };
+    let y = ybPick_(d.rows.map(function (x) { return x.YRBLT; }));
+    if (!y) {   // not a home: the commercial buildings' table
+      const m = ybQuery_(YB_SRC.ffxComm.url, "PARID IN (" + ids.map(ybSql_).join(",") + ")", "PARID,YRBLT", 100);
+      if (!m.error) y = ybPick_(m.rows.map(function (x) { return x.YRBLT; }));
+    }
+    return !y && YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : { year: y, src: YB_SRC.ffxDwel.name, why: y ? "" : "Fairfax County has the address, but no year built for it" };
   }
 }
 /** { address } → the year from the Year built tab, else looked up and kept: { ok, key, year, by, at, src } (year 0: not
