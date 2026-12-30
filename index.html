@@ -3830,7 +3830,8 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-field { display: grid; gap: 2px; } .jp-field small { font-size: 11px; color: #5f6368; } .jp-pre { white-space: pre-line; font-size: 12px; }
 .jp-fhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; } .jp-fday { display: grid; gap: 6px; } .jp-fdh { font-size: 12px; border-bottom: 1px solid #f1f3f4; padding-bottom: 3px; }
 .jp-pdfs { display: grid; gap: 6px; } .jp-pdf { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; } .jp-pdf:hover { background: var(--accent-soft); }
-.jp-pdfk { flex: none; font-size: .7rem; padding: 3px 6px; border-radius: 5px; background: #b91c1c; color: #fff; } .jp-pdfn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .jp-pdf small { flex: none; }
+.jp-pdfk { flex: none; font-size: .7rem; padding: 3px 6px; border-radius: 5px; background: #b91c1c; color: #fff; } .jp-pdfw { display: block; font-weight: 400; font-size: .8rem; color: var(--muted); }
+.jp-pdfn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .jp-pdf small { flex: none; }
 .jp-allfiles { justify-self: start; } .jp-estlink { margin-left: auto; font-size: 12px; font-weight: 400; } .jp-fdays { display: grid; gap: 14px; }
 .jp-toprow { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; } .jp-pays { align-content: start; }
 .jp-fkinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin: 4px 0 10px; } .jp-txt { appearance: none; border: 0; background: none; padding: 0; margin: 0; color: #5f6368; display: grid; cursor: pointer; border-radius: 6px; } .jp-txt:hover { color: #1d4ed8; } .ch-acts .jp-txt .ce-ico { width: 16px; height: 16px; } .jp-txt:focus-visible { outline: 2px solid #1a56db; outline-offset: 2px; }
@@ -12846,6 +12847,12 @@ function estMailNow(d, ids, r) {
   if (d.job) for (const w of Object.values(titanCal.data)) (w.ev || []).forEach(e => { if (e[0] === "st" && String(e[2]) === String(d.job) && e[22] === "n") e[22] = "y"; });
 }
 const EST_MAIL_API = 395, estPdfs = new Map();   // the estimates' ids → { at, list } or { busy } or { err }
+const estPdfFile = f => ["mail", `${f.m}_${f.i}`, f.name, "pdf", "", f.at ? calDayOf(f.at) : "", "sent to the client", "", ""];
+/** The PDFs attached to the estimate (Xactimate's…), from its emails: among the page's Docs. ServiceTitan's own aren't. */
+function estOwnPdfs(d) {
+  const ids = d.sys === "st" ? (d.options || []).map(o => String(o.id || "")).filter(x => /^\d{6,15}$/.test(x)).slice(0, 5) : [], x = ids.length ? estPdfs.get(ids.join("-")) : null;
+  return x ? x.list.filter(f => f.k === "own").map(estPdfFile) : [];
+}
 function estPdfEl(d) {
   const ids = d.sys === "st" ? (d.options || []).map(o => String(o.id || "")).filter(x => /^\d{6,15}$/.test(x)).slice(0, 5) : [];
   if (!ids.length || (apiLevel && apiLevel < EST_MAIL_API)) return null;
@@ -12853,13 +12860,13 @@ function estPdfEl(d) {
   if (!had || (!had.busy && had.for !== at)) {
     estPdfs.set(k, { busy: true, for: at, list: (had && had.list) || [] });
     api("estPdfs", { ids, job: d.job ? String(d.jobNum || d.num || "") : "", to: d.email || "", names: d.options.map(o => String(o.name || "").slice(0, 160)), fresh: !!had }, 90000)
-      .then(r => { estPdfs.set(k, { for: at, list: r.list || [], mails: r.mails || 0 }); estMailNow(d, ids, r); estOrdAuto(d, r.list || []); }).catch(e => estPdfs.set(k, { for: at, list: (had && had.list) || [], err: e && e.error === "no_gmail" ? "The Hub can't read ServiceTitan's emails yet (in the script editor: run rebuildCalendarSetup once)." : titanDayErr(e) }))
+      .then(r => { estPdfs.set(k, { for: at, list: r.list || [], mails: r.mails || 0 }); estMailNow(d, ids, r); estOrdAuto(d, (r.list || []).filter(f => f.k !== "own")); }).catch(e => estPdfs.set(k, { for: at, list: (had && had.list) || [], err: e && e.error === "no_gmail" ? "The Hub can't read ServiceTitan's emails yet (in the script editor: run rebuildCalendarSetup once)." : titanDayErr(e) }))
       .then(() => { if ($("jobPg")) calJobDraw(); });
   }
-  const x = estPdfs.get(k), fs = x.list.map(f => ["mail", `${f.m}_${f.i}`, f.name, "pdf", "", f.at ? calDayOf(f.at) : "", "sent to the client", "", ""]);
+  const x = estPdfs.get(k), fs = x.list.map(estPdfFile), two = x.list.some(f => f.k === "own") && x.list.some(f => f.k === "st");
   if (!fs.length && !x.busy && !x.err && d.estSent === "n") return null;   // (not sent yet: no email to have it)
   return h("section", { class: "jp-card", id: "jpEstPdfs" }, h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `PDF${fs.length > 1 ? "s" : ""} emailed to the client` })),
-    fs.length ? h("div", { class: "jp-pdfs" }, fs.map((f, i) => h("button", { type: "button", class: "jp-pdf", onclick: () => findView(fs, i) }, h("b", { class: "jp-pdfk", text: "PDF" }), h("span", { class: "jp-pdfn", text: f[2] }), h("small", { class: "meta", text: jpWhen(x.list[i].at) }))))
+    fs.length ? h("div", { class: "jp-pdfs" }, fs.map((f, i) => h("button", { type: "button", class: "jp-pdf", onclick: () => findView(fs, i) }, h("b", { class: "jp-pdfk", text: "PDF" }), h("span", { class: "jp-pdfn" }, f[2], two || x.list[i].k === "own" ? h("small", { class: "jp-pdfw", text: x.list[i].k === "own" ? "Your attached PDF · also in Docs" : "ServiceTitan's estimate" }) : null), h("small", { class: "meta", text: jpWhen(x.list[i].at) }))))
       : h("p", { class: "meta" + (x.busy ? " loading" : ""), text: x.busy ? "Looking for its PDF…" : x.err || (x.mails ? "The email had no PDF on it." : "No email with a PDF found for it. One uploaded in ServiceTitan shows here once the estimate is emailed with it.") }));
 }
 /** The files of a Housecall Pro estimate's option (and any on the estimate itself), or null: not one (or an older script). */
@@ -12883,7 +12890,7 @@ function calJobFiles(d, z, V, key, own) {
   const vDays = v => new Set([v.day, ...(v.days || [])].filter(Boolean));
   const visitOf = f => V.find(v => v.part && String(v.job || "") === String(f[7] || "") && v.day === f[5]) || V.filter(v => String(v.job || "") === String(f[7] || "")).pop() || V.find(v => vDays(v).has(f[5])) || null;
   const mine = own ? own : proj.filter(f => visitOf(f) === z);
-  const whole = !own && (!!calJob.allFiles && calJob.allFiles.has(key)) || (!!d.estOnly && !d.job && !!d.project), every = whole ? proj : mine;   // (an estimate on a project: all of the project's)
+  const whole = !own && (!!calJob.allFiles && calJob.allFiles.has(key)) || (!!d.estOnly && !d.job && !!d.project), every = (whole ? proj : mine).concat(own ? [] : estOwnPdfs(d));   // (an estimate on a project: all of the project's)
   // Photos / Videos / Documents (and All): by its kind, else its name's ending
   const kindOf = f => f[3] === "img" || (f[3] === "file" && /\.(jpe?g|png|heic|heif|gif|webp|bmp)$/i.test(f[2] || "")) ? "p"
     : f[3] === "vid" || (f[3] === "file" && /\.(mp4|mov|m4v|avi|3gp|webm|mkv)$/i.test(f[2] || "")) ? "v" : "d";
@@ -13050,8 +13057,8 @@ async function jpFilesFast(files, d) {
   jpDls.push(dl);
   const queue = [];
   // videos: one after another, each in pieces (any size); the rest: a few to an ask
-  const pieces = !apiLevel || apiLevel >= PIECE_API, vids = pieces ? files.filter(f => f[3] === "vid") : [];
-  const all = files.filter(f => !vids.includes(f)).map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]);
+  const pieces = !apiLevel || apiLevel >= PIECE_API, vids = pieces ? files.filter(f => f[3] === "vid") : [], mails = files.filter(f => f[0] === "mail");
+  const all = files.filter(f => !vids.includes(f) && !mails.includes(f)).map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]);
   for (let i = 0; i < all.length; i += DL_CHUNK) queue.push(all.slice(i, i + DL_CHUNK));
   jpDlDraw(); if ($("jobPg") && calJob.key === key) calJobDraw();
   let fails = 0;
@@ -13075,6 +13082,14 @@ async function jpFilesFast(files, d) {
       jpDlDraw(); jpDlButtons(dl);
     }
   };
+  const mail = async () => {   // the estimate's PDFs, from its emails
+    for (const f of mails) {
+      if (dl.stop) break;
+      const [m, i] = f[1].split("_");
+      try { const r = await api("estPdf", { m, i: Number(i) }, 120000); await jpDlSave(r.name || f[2], r.mime, r.data); dl.got++; } catch (e) { dl.skipped++; }
+      jpDlDraw(); jpDlButtons(dl);
+    }
+  };
   const big = async () => {
     while (vids.length && !dl.stop) {
       const f = vids.shift(), mb = n => Math.max(1, Math.round(n / 1048576));
@@ -13087,7 +13102,7 @@ async function jpFilesFast(files, d) {
       jpDlDraw(); jpDlButtons(dl);
     }
   };
-  await Promise.all([big()].concat(Array.from({ length: Math.min(DL_PAR, queue.length) }, worker)));
+  await Promise.all([big(), mail()].concat(Array.from({ length: Math.min(DL_PAR, queue.length) }, worker)));
   await big();   // (ones found too big meanwhile)
   dl.done = true; dl.doneAt = Date.now();
   if (!dl.err) toast(`${dl.got} file${dl.got === 1 ? "" : "s"} downloaded${jpDlMiss(dl)}`);
@@ -13097,7 +13112,7 @@ async function jpFilesFast(files, d) {
 /** The files downloaded, each as itself (not zipped), read 30 MB at a time. An older script: in a zip. */
 async function jpFilesZip(files, d) {
   if (calJob.zipBusy || !files.length) return;
-  let rest = files.map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]), part = 0, got = 0, skipped = 0;
+  let rest = files.filter(f => f[0] !== "mail").map(f => [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]), part = 0, got = 0, skipped = 0;
   const base = `${String((d && d.client) || "files").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60)} - #${(d && (d.jobNum || d.num)) || ""} - files`;
   try {
     while (rest.length) {
@@ -38029,7 +38044,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 803;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 804;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));

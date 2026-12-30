@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 408;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 409;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -17864,6 +17864,11 @@ function rbXact_(bytes) {
   const txt = n <= 4e6 ? part(0, n) : part(0, 2e6) + part(n - 2e6, n);
   return /Xactimate/i.test(txt);
 }
+/** Made by ServiceTitan (its own estimate PDF): the file's information holds the day it was made and nothing else. */
+function stOwnPdf_(bytes) {
+  const n = bytes.length, txt = Utilities.newBlob(n <= 4e6 ? bytes : bytes.slice(n - 2e6, n)).getDataAsString("ISO-8859-1");
+  return /<<\s*\/Type\s*\/Info\s*\/CreationDate\s*\([^)]*\)\s*>>/.test(txt);
+}
 /** The Xactimate PDF emailed for this ServiceTitan estimate (its job #, num), onto its event: { status, file }. */
 function rbStPdf_(num, evId, out, calId) {
   num = String(num || "").replace(/\D/g, "");
@@ -17890,7 +17895,8 @@ function rbStPdf_(num, evId, out, calId) {
 /* The same emails, for the estimate's page: ServiceTitan's API gives a job's files only, not an estimate's own (its
    Documents), so the page shows the PDFs from the copies of the emails it was sent with. Only emails from ServiceTitan
    are looked at. { ids: [estimate ids], job: its job's number, to: the client's email, names: [the estimates' names] }
-   → { list: [{ m (the email), i (which attachment), name, at, size }], sent: { estimate id: when } }, the newest email
+   → { list: [{ m (the email), i (which attachment), name, at, size, k ("own": one attached to it, as Xactimate's; "st":
+   the PDF ServiceTitan makes) }], sent: { estimate id: when } }, the newest email
    first, each file once. An email that says the estimate's number (or the job's, when it has one estimate) means it was
    sent: known at once, not when the report is read next (estMailed_). */
 const EST_PDF_KEEP_S = 600, stMailFrom_ = m => /@([a-z0-9-]+\.)*onservicetitan\.com>?\s*$/i.test(String(m.getFrom() || "").trim());
@@ -17901,7 +17907,7 @@ function estPdfs_(req) {
   const plain = function (v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
   const names = (Array.isArray(req.names) ? req.names : []).map(plain).filter(function (x) { return x.length >= 12; }).slice(0, 5);
   if (!ids.length) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "estpdf1_" + ids.join("-");
+  const cache = CacheService.getScriptCache(), ck = "estpdf2_" + ids.join("-");
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const seen = {}, msgs = [], look = function (q, fits) {
     GmailApp.search("from:onservicetitan.com has:attachment newer_than:" + RB_ST_MAIL_DAYS + "d " + q, 0, 20).forEach(function (t) {
@@ -17922,11 +17928,18 @@ function estPdfs_(req) {
   msgs.sort(function (a, b) { return b.getDate().getTime() - a.getDate().getTime(); });
   const once = {}, list = [];
   msgs.forEach(function (m) {
+    const own = [];   // this email's that aren't ServiceTitan's own
+    let st = false;
     m.getAttachments({ includeInlineImages: false }).forEach(function (a, i) {
       const name = String(a.getName() || "Estimate.pdf"), k = name + "|" + a.getSize();
       if (!(/pdf/i.test(String(a.getContentType() || "")) || /\.pdf$/i.test(name)) || once[k] || list.length >= 12) return;
-      once[k] = 1; list.push({ m: m.getId(), i: i, name: name.slice(0, 160), at: m.getDate().toISOString(), size: a.getSize() });
+      const x = { m: m.getId(), i: i, name: name.slice(0, 160), at: m.getDate().toISOString(), size: a.getSize(), k: "own" };
+      let xact = false;
+      try { if (x.size <= RB_PDF_MAX) { const b = a.getBytes(); xact = rbXact_(b); if (!xact && stOwnPdf_(b)) x.k = "st"; } } catch (e) { /* told by the others */ }
+      if (x.k === "st") st = true; else if (!xact) own.push(x);
+      once[k] = 1; list.push(x);
     });
+    if (!st && own.length) own[0].k = "st";   // (none has ServiceTitan's mark: its own comes first)
   });
   const sent = {};
   msgs.forEach(function (m) {   // (the newest first: the first time it was sent stays)
