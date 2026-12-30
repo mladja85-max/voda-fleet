@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 414;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 415;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -15357,7 +15357,7 @@ function estSyncHcp_(req, user) {
    counts before its estimate is built: in ServiceTitan booking an estimate makes a job (its Job type says Estimate),
    open at $0 until estimates are built on it; a job whose type is changed away from Estimate, with none built, drops off. */
 const EST_ST_SHEET = "Estimates ST", EST_ST_AT = "EST_ST_AT", EST_ST_EVERY_S = 120;
-const EST_ST_V = "3", EST_ST_VER = "EST_ST_VER";   // a new way of reading: everything read again once (estimate visits came with "2"; who made each, from the report, with "3")
+const EST_ST_V = "4", EST_ST_VER = "EST_ST_VER";   // a new way of reading: everything read again once (estimate visits came with "2"; who made each, from the report, with "3", from the estimate itself with "4")
 function estStSheet_(create) {
   const ss = SpreadsheetApp.getActive();
   let s = ss.getSheetByName(EST_ST_SHEET);
@@ -15702,7 +15702,7 @@ function estWhoApply_(r, who, roster) {
   let by = "";
   for (let i = 0; i < order.length && !by; i++) { const w = who[idOf(order[i])]; if (w && w.by) by = w.by; }
   const p = by ? estPerson_(by, roster || []) : null;
-  r[21] = p ? String(p.name) : by;
+  r[21] = p ? String(p.name) : by || String(r[21] || "");   // (the report doesn't say: as it was, ServiceTitan's own word on who made it)
   return r;
 }
 /** Who an estimate is with (the people the app counts it for): the people assigned to do it. A ServiceTitan one: the
@@ -15847,6 +15847,10 @@ function estSyncSt_(force) {
   if (!cr.error) cr.list.forEach(function (c) { if (c && c.id != null) cust[String(c.id)] = c; });
   const lr = titanBatch_("/crm/v2/tenant/{tenant}/locations", "ids", pick(function (e, j) { return e.locationId || j.locationId; }), k);
   if (!lr.error) lr.list.forEach(function (x) { if (x && x.id != null) loc[String(x.id)] = x; });
+  // who made each one, as ServiceTitan's estimate says it (the report may not have it: one made on a project, with no visit)
+  let ppl = {};
+  if (left.some(function (rid) { return groups[rid].list.length; })) { try { ppl = titanPeople_(k, false) || {}; } catch (e) { ppl = {}; } }
+  const maker = function (e) { const v = e.createdById != null ? e.createdById : e.createdBy, n = v == null || v === "" ? "" : ppl["u" + v] || ppl[String(v)] || ""; return stText_(n).slice(0, 60); };
   // the rows
   const at = new Date(now).toISOString(), rows = {};
   left.forEach(function (rid) {
@@ -15882,7 +15886,7 @@ function estSyncSt_(force) {
       dept, dept === "r" ? (kk === "w" ? "water" : kk === "m" ? "mold" : kk === "f" ? "fire" : "") : "", jt, status, status === "approved" ? "client" : "", decided, total / 100, approved / 100,
       JSON.stringify(list), String(j.jobStatus || (was ? was[15] : "") || "").slice(0, 30), emps, "", list.map(function (o) { return String(o[9] || ""); }).sort().pop() || "", at,
       // its estimates' statuses (Open, Sold: sent, as every built one counts); none built yet: not sent (scheduled, done)
-      "", "", "", "", "", text, "", list.length ? list.map(function (o) { return o[3]; }).join(", ") : /complete/i.test(String(j.jobStatus || "")) ? "completed" : "scheduled", sched,
+      "", g.list.map(maker).filter(Boolean)[0] || (was ? String(was[21] || "") : ""), "", "", "", text, "", list.length ? list.map(function (o) { return o[3]; }).join(", ") : /complete/i.test(String(j.jobStatus || "")) ? "completed" : "scheduled", sched,
       l ? [street, a.city, [a.state, a.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") : was ? String(was[29] || "") : "", l ? String(a.state || "").trim().slice(0, 20) : was ? String(was[30] || "") : "", ""];
   });
   const roster = estRoster_(), whoMap = who.map || {};
