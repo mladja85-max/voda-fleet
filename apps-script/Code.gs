@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 413;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 414;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -606,10 +606,10 @@ function doPost(e) {
         if (!canJobProd_(user) && user.role !== "admin") return json_({ ok: false, error: "not_allowed" });
         return json_(prodRecs_(req));
       case "calSales":    // Calendar › a job's page: each add-on checked against every visit on record at the address (a technician's sale or not)
-        if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });
+        if (!canCal_(user) || !canJobProd_(user)) return json_({ ok: false, error: "not_allowed" });   // (sales: with Production, only whoever has it)
         return json_(calSales_(req));
       case "techSaleSet": // Calendar › a job's page: an Admin approves a technician's sale (and its amount), or takes it back
-        if (!canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
+        if (!canCalFull_(user) || !canJobProd_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(techSaleSet_(req, user));
       case "yearBuilt":   // Calendar › a job's page: the year each address was built (as typed, one row per address)
         if (!canCal_(user)) return json_({ ok: false, error: "not_allowed" });

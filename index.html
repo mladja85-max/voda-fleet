@@ -12474,7 +12474,7 @@ async function calJobOpen(ev, fresh) {
 /* ---- Production on a job's page: each technician on the visit, their Leaderboard card for its day (Jobs, Work day,
    Revenue, # of techs, + Sale, + Help), the same numbers as Leaderboard › Production, saved as they're typed. Only who the
    owner of Settings switched on (Users › Production on job pages). ---- */
-const JOB_PROD = "jobprod", JOB_PROD_API = 286;
+const JOB_PROD = "jobprod", JOB_PROD_API = 286;   // (a job page's Production and its technicians' sales: only whoever the owner of Settings switched on)
 const jobProdOn = () => !!session && userAccess().includes(JOB_PROD) && (!apiLevel || apiLevel >= JOB_PROD_API);
 const JP_NOT_TECH = /^imported default/i;   // ServiceTitan's placeholder on imported Housecall Pro jobs: not a technician
 /* Production records: Save (or leaving the job with numbers typed) keeps what was typed with the invoice as it was then;
@@ -14156,7 +14156,7 @@ async function calSalesLoad(job, fresh) {
 }
 /** This visit's sales check (read when first needed): { ok, lines, past, … } or null (not yet / not a ServiceTitan job). */
 function calSalesOf(z, est) {
-  if (!z || z.sys !== "st" || !z.job || est || (apiLevel && apiLevel < SALE_API)) return null;
+  if (!jobProdOn() || !z || z.sys !== "st" || !z.job || est || (apiLevel && apiLevel < SALE_API)) return null;
   const d = calJob.sales[z.job];
   if (!d && !calJob.salesErr[z.job] && !calJob.salesBusy.has(z.job)) setTimeout(() => calSalesLoad(z.job), 0);
   return d || null;
@@ -14842,7 +14842,7 @@ function calJobDraw() {
     const cur = calJob.moneyFirst === key && mHas && !(V[cur0].cents || 0) ? mi : cur0;
     const vi = Math.min(V.length - 1, calJob.vi[key] == null ? cur : calJob.vi[key]), z = V[vi];
     // technicians' sales: ServiceTitan's Cleaning jobs (Restoration and Repairs aren't checked: the page as it was)
-    const saleOn = !!(z && z.sys === "st" && z.job && !est && !(apiLevel && apiLevel < SALE_API) && !/restor|reconstr|repair|water|mold/i.test(d.bu || "")), sd = saleOn ? calSalesOf(z, est) : null, salePan = saleOn ? salePanelEl(sd, z) : null;
+    const saleOn = jobProdOn() && !!(z && z.sys === "st" && z.job && !est && !(apiLevel && apiLevel < SALE_API) && !/restor|reconstr|repair|water|mold/i.test(d.bu || "")), sd = saleOn ? calSalesOf(z, est) : null, salePan = saleOn ? salePanelEl(sd, z) : null;
     // a visit picked: the title and "Open in …" are that visit's job (not the one opened from the Calendar)
     if (V.length > 1 && z && z.job && !est) {
       title.firstChild.textContent = `${word.toUpperCase()} #${z.num || z.invNum || num}`;
@@ -18433,7 +18433,7 @@ async function openUsers(opts = {}) {
     const jp = apiLevel < JOB_PROD_API || !owner || u.status === "invited" ? null
       : session.id === owner ? h("button", { class: "chip-btn sm", type: "button", "data-acc": JOB_PROD, id: "jp-" + (u.username || u.id), "aria-pressed": String(hasJp),
           title: hasJp ? "Tap to take it away" : "Tap to let them type Production (the Leaderboard's Jobs, Work day, Revenue, # of techs, sales, help) on each job's page",
-          onclick: () => call("setDocs", { id: u.id, flag: JOB_PROD, on: !hasJp }, `${me ? "You" : u.name} ${hasJp ? "no longer type" + (me ? "" : "s") : "now type" + (me ? "" : "s")} Production on job pages`) }, "Production on job pages")
+          onclick: () => call("setDocs", { id: u.id, flag: JOB_PROD, on: !hasJp }, `${me ? "You" : u.name} ${hasJp ? "no longer type" + (me ? "" : "s") : "now type" + (me ? "" : "s")} Production and sales on job pages`) }, "Production & sales on job pages")
       : hasJp ? h("span", { class: "user-meta", text: "Types Production on job pages" }) : null;
     const hasVen = Array.isArray(u.access) && u.access.includes("vendors");
     const dv = u.role !== "admin" || apiLevel < VEN_API || !owner || u.status === "invited" ? null
