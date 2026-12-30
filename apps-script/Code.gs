@@ -12666,7 +12666,8 @@ function invSentPut_(rows) {
 /* ---- A project's invoice emailed from ServiceTitan (project › Invoice › Mail) sends every invoice of the project in one,
    but ServiceTitan leaves each one's Sent Status "not sent", says it only in the project's History, and doesn't give that
    History to other apps. So it's read from the copies of its emails: the project by its number (or a job's) in the email,
-   else the client it greets whose email it went to, when they have one project it can be. Every invoice of the project
+   else the client it greets whose email it went to, when they have one project it can be, or one at the address it says
+   ({ServiceLocation} in its subject, ServiceTitan › Settings › Invoicing › Email › Project). Every invoice of the project
    whose job was there by then is kept as sent, that day ("proj"). Read with the estimates' report every 10 minutes in the
    day, and when a client's page opens; each email once, noted on the "Project invoice emails" tab (one whose project
    can't be told: said there, nothing marked). ---- */
@@ -12710,25 +12711,36 @@ function projOfMail_(m, k) {
     if (ids.length === 1) return jobsOf(ids[0]);
     if (ids.length > 1) return { why: "more than one project's number in it" };
   }
-  // no number: the client it greets ("Hello Alex Made,"), when it went to an email of theirs
+  // no number: the client it greets ("Hello Alex Made,"), when it went to an email of theirs; and the address it says
+  const sentAt = m.getDate().getTime(), houses = [], proj = function (j) { return j && j.projectId && String(j.projectId) !== "0" && Date.parse(j.createdOn || "") <= sentAt; };
+  body.replace(/(^|[^\w-])(?=\d{1,6}[a-z]?\s+[a-z0-9])/gi, function (s, p, at) { const h = fxHouse_(body.slice(at + s.length, at + s.length + 80).split("\n")[0]); if (h && !houses.some(function (x) { return x.n === h.n && x.name === h.name; })) houses.push(h); return s; });
+  const at = function (street) { const h = fxHouse_(street); return houses.some(function (x) { return fxHouseIs_(Object.assign({}, x, { end: false }), h); }); }, LOC = "/crm/v2/tenant/{tenant}/locations";
   const g = /(?:^|\n)\s*(?:hello|hi|dear)[ ,]+([^\n,!:]{3,80})/i.exec(body), plain = function (v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
-  const to = (String(m.getTo() || "") + "," + String(m.getCc() || "")).toLowerCase().match(/[^\s<>,;"]+@[^\s<>,;"]+/g) || [];
-  if (!g || !to.length) return { why: "no project number, no client's name in it" };
-  const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { name: g[1].trim(), pageSize: 25, active: "Any" }, k, 1); if (cr.error) return cr;
-  const who = [];
-  const same = cr.list.filter(function (c) { return c && c.id != null && plain(c.name) === plain(g[1]); }).slice(0, 8);
-  for (let i = 0; i < same.length; i++) {
-    const ct = titanAll_("/crm/v2/tenant/{tenant}/customers/" + same[i].id + "/contacts", { pageSize: 50 }, k, 1); if (ct.error) return ct;
-    if (ct.list.some(function (x) { return x && to.indexOf(String(x.value || "").trim().toLowerCase()) > -1; })) who.push(String(same[i].id));
+  const to = (String(m.getTo() || "") + "," + String(m.getCc() || "")).toLowerCase().match(/[^\s<>,;"]+@[^\s<>,;"]+/g) || [], who = [];
+  let named = [];
+  if (g) {
+    const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { name: g[1].trim(), pageSize: 25, active: "Any" }, k, 1); if (cr.error) return cr;
+    named = cr.list.filter(function (c) { return c && c.id != null && plain(c.name) === plain(g[1]); }).slice(0, 8).map(function (c) { return String(c.id); });
+    for (let i = 0; i < named.length && to.length; i++) {
+      const ct = titanAll_("/crm/v2/tenant/{tenant}/customers/" + named[i] + "/contacts", { pageSize: 50 }, k, 1); if (ct.error) return ct;
+      if (ct.list.some(function (x) { return x && to.indexOf(String(x.value || "").trim().toLowerCase()) > -1; })) who.push(named[i]);
+    }
   }
-  if (!who.length) return { why: "no client with that name and email" };
-  const by = {};
-  for (let i = 0; i < who.length; i++) {
-    const jr = titanAll_(JOBS, { customerId: who[i], pageSize: 100, sort: "-CreatedOn" }, k, 2); if (jr.error) return jr;
-    jr.list.forEach(function (j) { if (j && j.projectId && String(j.projectId) !== "0" && Date.parse(j.createdOn || "") <= m.getDate().getTime()) by[String(j.projectId)] = true; });
+  // sent to someone else (an adjuster, a manager): the client by name alone counts only with the address
+  const ask = who.length ? who : houses.length ? named : [], by = {};
+  if (!ask.length) return { why: g ? "no client with that name and email" : "no project number, no client's name in it" };
+  for (let i = 0; i < ask.length; i++) {
+    const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { customerId: ask[i], pageSize: 100, sort: "-CreatedOn" }, k, 2); if (jr.error) return jr;
+    jr.list.filter(proj).forEach(function (j) { (by[String(j.projectId)] = by[String(j.projectId)] || []).push(String(j.locationId || "")); });
   }
-  const ids = Object.keys(by);
-  return ids.length === 1 ? jobsOf(ids[0]) : { why: ids.length ? "the client has " + ids.length + " projects, and it doesn't say which" : "the client has no project" };
+  let ids = Object.keys(by);
+  if (houses.length && ids.length && (ids.length > 1 || !who.length)) {   // which of them: at the address it says
+    const lr = titanBatch_(LOC, "ids", ids.reduce(function (l, p) { return l.concat(by[p]); }, []), k); if (lr.error) return lr;
+    const here = {}; lr.list.forEach(function (l) { if (l && l.id != null && at(l.address && l.address.street)) here[String(l.id)] = true; });
+    const there = ids.filter(function (p) { return by[p].some(function (l) { return here[l]; }); });
+    if (there.length || !who.length) ids = there;
+  }
+  return ids.length === 1 ? jobsOf(ids[0]) : { why: ids.length ? "the client has " + ids.length + " projects" + (houses.length ? " at that address" : "") + ", and it doesn't say which" : "the client has no project" + (houses.length ? " at that address" : "") };
 }
 /** Admins: an invoice sent another way (by text, in person) marked sent, or (undo) that taken back: { key, inv, job, undo }.
  *  Only a mark is taken back, never one seen sent. */
