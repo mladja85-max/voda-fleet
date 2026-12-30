@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 417;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 418;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -12666,7 +12666,8 @@ function invSentPut_(rows) {
 /* ---- A project's invoice emailed from ServiceTitan (project › Invoice › Mail) sends every invoice of the project in one,
    but ServiceTitan leaves each one's Sent Status "not sent", says it only in the project's History, and doesn't give that
    History to other apps. So it's read from the copies of its emails: the project by its number (or a job's) in the email,
-   else the client it greets whose email it went to, when they have one project it can be. Every invoice of the project
+   else the client it greets whose email it went to, when they have one project it can be, or one at the address it says
+   ({ServiceLocation} in its subject, ServiceTitan › Settings › Invoicing › Email › Project). Every invoice of the project
    whose job was there by then is kept as sent, that day ("proj"). Read with the estimates' report every 10 minutes in the
    day, and when a client's page opens; each email once, noted on the "Project invoice emails" tab (one whose project
    can't be told: said there, nothing marked). ---- */
@@ -12710,25 +12711,36 @@ function projOfMail_(m, k) {
     if (ids.length === 1) return jobsOf(ids[0]);
     if (ids.length > 1) return { why: "more than one project's number in it" };
   }
-  // no number: the client it greets ("Hello Alex Made,"), when it went to an email of theirs
+  // no number: the client it greets ("Hello Alex Made,"), when it went to an email of theirs; and the address it says
+  const sentAt = m.getDate().getTime(), houses = [], proj = function (j) { return j && j.projectId && String(j.projectId) !== "0" && Date.parse(j.createdOn || "") <= sentAt; };
+  body.replace(/(^|[^\w-])(?=\d{1,6}[a-z]?\s+[a-z0-9])/gi, function (s, p, at) { const h = fxHouse_(body.slice(at + s.length, at + s.length + 80).replace(/\s+/g, " ")); if (h && !houses.some(function (x) { return x.n === h.n && x.name === h.name; })) houses.push(h); return s; });
+  const at = function (street) { const h = fxHouse_(street); return houses.some(function (x) { return fxHouseIs_(Object.assign({}, x, { end: false }), h); }); }, LOC = "/crm/v2/tenant/{tenant}/locations";
   const g = /(?:^|\n)\s*(?:hello|hi|dear)[ ,]+([^\n,!:]{3,80})/i.exec(body), plain = function (v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
-  const to = (String(m.getTo() || "") + "," + String(m.getCc() || "")).toLowerCase().match(/[^\s<>,;"]+@[^\s<>,;"]+/g) || [];
-  if (!g || !to.length) return { why: "no project number, no client's name in it" };
-  const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { name: g[1].trim(), pageSize: 25, active: "Any" }, k, 1); if (cr.error) return cr;
-  const who = [];
-  const same = cr.list.filter(function (c) { return c && c.id != null && plain(c.name) === plain(g[1]); }).slice(0, 8);
-  for (let i = 0; i < same.length; i++) {
-    const ct = titanAll_("/crm/v2/tenant/{tenant}/customers/" + same[i].id + "/contacts", { pageSize: 50 }, k, 1); if (ct.error) return ct;
-    if (ct.list.some(function (x) { return x && to.indexOf(String(x.value || "").trim().toLowerCase()) > -1; })) who.push(String(same[i].id));
+  const to = (String(m.getTo() || "") + "," + String(m.getCc() || "")).toLowerCase().match(/[^\s<>,;"]+@[^\s<>,;"]+/g) || [], who = [];
+  let named = [];
+  if (g) {
+    const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { name: g[1].trim(), pageSize: 25, active: "Any" }, k, 1); if (cr.error) return cr;
+    named = cr.list.filter(function (c) { return c && c.id != null && plain(c.name) === plain(g[1]); }).slice(0, 8).map(function (c) { return String(c.id); });
+    for (let i = 0; i < named.length && to.length; i++) {
+      const ct = titanAll_("/crm/v2/tenant/{tenant}/customers/" + named[i] + "/contacts", { pageSize: 50 }, k, 1); if (ct.error) return ct;
+      if (ct.list.some(function (x) { return x && to.indexOf(String(x.value || "").trim().toLowerCase()) > -1; })) who.push(named[i]);
+    }
   }
-  if (!who.length) return { why: "no client with that name and email" };
-  const by = {};
-  for (let i = 0; i < who.length; i++) {
-    const jr = titanAll_(JOBS, { customerId: who[i], pageSize: 100, sort: "-CreatedOn" }, k, 2); if (jr.error) return jr;
-    jr.list.forEach(function (j) { if (j && j.projectId && String(j.projectId) !== "0" && Date.parse(j.createdOn || "") <= m.getDate().getTime()) by[String(j.projectId)] = true; });
+  // sent to someone else (an adjuster, a manager): the client by name alone counts only with the address
+  const ask = who.length ? who : houses.length ? named : [], by = {};
+  if (!ask.length) return { why: g ? "no client with that name and email" : "no project number, no client's name in it" };
+  for (let i = 0; i < ask.length; i++) {
+    const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { customerId: ask[i], pageSize: 100, sort: "-CreatedOn" }, k, 2); if (jr.error) return jr;
+    jr.list.filter(proj).forEach(function (j) { (by[String(j.projectId)] = by[String(j.projectId)] || []).push(String(j.locationId || "")); });
   }
-  const ids = Object.keys(by);
-  return ids.length === 1 ? jobsOf(ids[0]) : { why: ids.length ? "the client has " + ids.length + " projects, and it doesn't say which" : "the client has no project" };
+  let ids = Object.keys(by);
+  if (houses.length && ids.length && (ids.length > 1 || !who.length)) {   // which of them: at the address it says
+    const lr = titanBatch_(LOC, "ids", ids.reduce(function (l, p) { return l.concat(by[p]); }, []), k); if (lr.error) return lr;
+    const here = {}; lr.list.forEach(function (l) { if (l && l.id != null && at(l.address && l.address.street)) here[String(l.id)] = true; });
+    const there = ids.filter(function (p) { return by[p].some(function (l) { return here[l]; }); });
+    if (there.length || !who.length) ids = there;
+  }
+  return ids.length === 1 ? jobsOf(ids[0]) : { why: ids.length ? "the client has " + ids.length + " projects" + (houses.length ? " at that address" : "") + ", and it doesn't say which" : "the client has no project" + (houses.length ? " at that address" : "") };
 }
 /** Admins: an invoice sent another way (by text, in person) marked sent, or (undo) that taken back: { key, inv, job, undo }.
  *  Only a mark is taken back, never one seen sent. */
@@ -12737,7 +12749,13 @@ function invSentMark_(req, user) {
   if (!/^(hc|st):[A-Za-z0-9:_-]{1,80}$/.test(key)) return { ok: false, error: "bad_request" };
   // (the kept list leaves out the ones marked by itself; one taken back may not be on it: the whole list again, soon)
   if (req.undo) { const w = propKept_(UNSENT_KEPT); if (w) { w.redo = true; propKeep_(UNSENT_KEPT, w); } }
-  if (!req.undo) { invSentPut_([[key, key.slice(0, 2), String(req.inv || "").slice(0, 30), String(req.job || "").slice(0, 80), "marked", user.name]]); return { ok: true, key: key }; }
+  // (day: the day it went out, not after today; none: now. more: others marked with it, [[key, invoice #]])
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.day || "")) && Date.parse(req.day + "T17:00:00Z") < Date.now() ? req.day + "T17:00:00.000Z" : "";
+  if (!req.undo) {
+    const more = (Array.isArray(req.more) ? req.more : []).filter(function (x) { return Array.isArray(x) && /^(hc|st):[A-Za-z0-9:_-]{1,80}$/.test(String(x[0] || "")); }).slice(0, 100);
+    invSentPut_([[key, String(req.inv || ""), String(req.job || "")]].concat(more).map(function (x) { return [String(x[0]), String(x[0]).slice(0, 2), String(x[1] || "").slice(0, 30), String(x[2] || "").slice(0, 80), "marked", user.name, day]; }));
+    return { ok: true, key: key };
+  }
   return withTabLock_(function () {
     const s = SpreadsheetApp.getActive().getSheetByName(INV_SENT_SHEET);
     if (!s || s.getLastRow() < 2) return { ok: true, key: key, undone: false };
@@ -18131,7 +18149,8 @@ function rbAttachPdf_(bytes, name, evId, calId, emails, read, out) {
   return { status: RB_PDF_ON + best.name, read: read, file: file.getId() };
 }
 /* ServiceTitan's PDF: ServiceTitan's API doesn't hand out an estimate's PDF, but every estimate email it sends is copied
-   (BCC, ServiceTitan › Settings › Invoicing › Email › Estimate) to this account, with the estimate # in its subject.
+   (BCC, ServiceTitan › Settings › Invoicing › Email › Estimate; the Invoice and Project Invoice ones too, for
+   projMailRead_) to this account, with the estimate # in its subject.
    Of the PDFs on those emails (the newest email first), only an Xactimate one (made by Xactimate: its file says so) goes
    on the event, not ServiceTitan's own estimate PDF. Looked for when it's booked, then once an hour for a month until
    one is on it. Gmail is read only for that: emails from ServiceTitan with the estimate # in the subject. */
