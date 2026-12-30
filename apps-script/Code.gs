@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 416;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 417;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -7316,16 +7316,17 @@ function finderClient_(req) {
 /** A client's page › Sent: { to: their email, inv: [[sys, id, #]], est: [[sys, id, job id]] } → { ok, inv: { "st|31":
  *  [state, when, how] }, est: … }. state: "y" sent, "n" not, "" not known. how: "e" its own time (the copy of
  *  ServiceTitan's email, Housecall Pro's sent_at, the report), "s" the Hub first saw it sent then (sent by that day),
- *  "m" marked sent by hand, "" no time (sent before the Hub kept it). Read behind the page. */
+ *  "m" marked sent by hand, "p" with its project's invoice, "" no time (sent before the Hub kept it). Read behind the page. */
 function finderSent_(req) {
   const rows = function (l) { return (Array.isArray(l) ? l : []).filter(function (x) { return Array.isArray(x) && (x[0] === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(String(x[1] || "")) && (x[0] === "st" || x[0] === "hc"); }).slice(0, 200); };
   const inv = rows(req.inv), est = rows(req.est), out = { ok: true, at: new Date().toISOString(), inv: {}, est: {} }, tz = Session.getScriptTimeZone();
   const st = function (l) { return l.filter(function (x) { return x[0] === "st"; }); }, hc = function (l) { return l.filter(function (x) { return x[0] === "hc"; }); };
   const dayOf = function (v) { const d = new Date(v); return isNaN(d) ? "" : Utilities.formatDate(d, tz, "yyyy-MM-dd"); };
+  if (st(inv).length) { try { const k = titanKeys_(); if (!k.missing.length) projMailRead_(k); } catch (e) { /* no Gmail, or the next time */ } }
   // what the Hub kept of invoices seen sent: when (on the tab's first day: sent before it, no time)
   const seen = {}; let first = "";
   try { pcRows_(INV_SENT_SHEET, 6).forEach(function (r) { const k = String(r[0] || ""), at = r[4] instanceof Date ? r[4].toISOString() : String(r[4] || ""); if (!k) return; seen[k] = { at: at, how: String(r[5] || "seen") }; if (at && (!first || at < first)) first = at; }); } catch (e) { /* none kept */ }
-  const kept = function (k) { const x = seen[k]; return !x ? null : x.how === "marked" ? ["y", x.at, "m"] : dayOf(x.at) > dayOf(first) ? ["y", x.at, "s"] : ["y", "", ""]; };
+  const kept = function (k) { const x = seen[k]; return !x ? null : x.how === "marked" ? ["y", x.at, "m"] : x.how === "proj" ? ["y", x.at, "p"] : dayOf(x.at) > dayOf(first) ? ["y", x.at, "s"] : ["y", "", ""]; };
   const sti = st(inv), add = [];
   if (sti.length) {
     const k = titanKeys_(), r = k.missing.length ? { error: "st_no_keys" } : titanBatch_("/accounting/v2/tenant/{tenant}/invoices", "ids", sti.map(function (x) { return x[1]; }), k), by = {};
@@ -12644,14 +12645,15 @@ function invSentKept_() {
   s.getRange(2, 1, s.getLastRow() - 1, 6).getValues().forEach(function (r) { if (r[0]) out[String(r[0])] = String(r[5] || "seen"); });
   return out;
 }
-/** Keeps the ones not kept yet: [[key, system, invoice #, job id, how ("seen" | "marked"), by]]; how many were new. */
+/** Keeps the ones not kept yet: [[key, system, invoice #, job id, how ("seen" | "marked" | "proj": with its project's
+ *  invoice), by, when (none: now)]]; how many were new. */
 function invSentPut_(rows) {
   rows = (rows || []).filter(function (r) { return r && r[0]; });
   if (!rows.length) return 0;
   try {
     return withTabLock_(function () {
       const had = invSentKept_(), now = new Date().toISOString(), add = [];
-      rows.forEach(function (r) { if (!had[r[0]]) { had[r[0]] = r[4]; add.push([String(r[0]), String(r[1] || ""), String(r[2] || ""), String(r[3] || ""), now, String(r[4] || "seen"), String(r[5] || "")]); } });
+      rows.forEach(function (r) { if (!had[r[0]]) { had[r[0]] = r[4]; add.push([String(r[0]), String(r[1] || ""), String(r[2] || ""), String(r[3] || ""), String(r[6] || "") || now, String(r[4] || "seen"), String(r[5] || "")]); } });
       if (add.length) {
         const s = pcSheet_(INV_SENT_SHEET, INV_SENT_COLS), at = Math.max(s.getLastRow(), 1) + 1;
         appendRows_(s, INV_SENT_COLS.length, add);
@@ -12660,6 +12662,73 @@ function invSentPut_(rows) {
       return add.length;
     });
   } catch (e) { return 0; }   // kept next time
+}
+/* ---- A project's invoice emailed from ServiceTitan (project › Invoice › Mail) sends every invoice of the project in one,
+   but ServiceTitan leaves each one's Sent Status "not sent", says it only in the project's History, and doesn't give that
+   History to other apps. So it's read from the copies of its emails: the project by its number (or a job's) in the email,
+   else the client it greets whose email it went to, when they have one project it can be. Every invoice of the project
+   whose job was there by then is kept as sent, that day ("proj"). Read with the estimates' report every 10 minutes in the
+   day, and when a client's page opens; each email once, noted on the "Project invoice emails" tab (one whose project
+   can't be told: said there, nothing marked). ---- */
+const PROJ_MAIL_SHEET = "Project invoice emails", PROJ_MAIL_COLS = ["Email id", "Sent", "To", "Project", "Invoices", "Note"];
+function projMailRead_(k) {
+  const cache = CacheService.getScriptCache();
+  if (cache.get("projmail")) return 0;
+  cache.put("projmail", "1", 120);
+  const done = {}; pcRows_(PROJ_MAIL_SHEET, PROJ_MAIL_COLS.length).forEach(function (r) { if (r[0]) done[String(r[0])] = true; });
+  const msgs = [], from = stFrom_().replace(/-/g, "/");
+  GmailApp.search('from:onservicetitan.com "project invoice" ' + (Object.keys(done).length ? "newer_than:4d" : "after:" + from), 0, 100).forEach(function (t) {
+    t.getMessages().forEach(function (m) { if (!done[m.getId()] && stMailFrom_(m) && /project invoice/i.test(String(m.getSubject() || "") + "\n" + String(m.getPlainBody() || ""))) { done[m.getId()] = true; msgs.push(m); } });
+  });
+  msgs.sort(function (a, b) { return a.getDate().getTime() - b.getDate().getTime(); });
+  const rows = [], sent = [];
+  msgs.slice(0, 25).forEach(function (m) {   // (more: the next time)
+    const at = m.getDate().toISOString(), to = String(m.getTo() || "").slice(0, 200), p = projOfMail_(m, k);
+    if (p.error) return;   // (ServiceTitan couldn't be asked: the next time)
+    let n = 0;
+    (p.jobs || []).forEach(function (j) {
+      if (!j || j.invoiceId == null || String(j.invoiceId) === "0" || /cancel/i.test(String(j.jobStatus || "")) || !(Date.parse(j.createdOn || "") <= m.getDate().getTime())) return;
+      sent.push([invSentSt_(j.invoiceId), "st", String(j.jobNumber || ""), String(j.id), "proj", "", at]); n++;
+    });
+    rows.push([m.getId(), at, to, p.id || "", n, p.why || ""]);
+  });
+  if (sent.length) invSentPut_(sent);
+  if (rows.length) withTabLock_(function () { appendRows_(pcSheet_(PROJ_MAIL_SHEET, PROJ_MAIL_COLS), PROJ_MAIL_COLS.length, rows); });
+  return sent.length;
+}
+/** Which project an email is about: { id, jobs } | { why } (it can't be told) | { error }. */
+function projOfMail_(m, k) {
+  const JOBS = "/jpm/v2/tenant/{tenant}/jobs", body = String(m.getSubject() || "") + "\n" + String(m.getPlainBody() || "");
+  const files = m.getAttachments({ includeInlineImages: false }).map(function (a) { return String(a.getName() || ""); }).join("\n"), all = body + "\n" + files;
+  const jobsOf = function (id) { const r = titanAll_(JOBS, { projectId: id, pageSize: 100 }, k, 2); return r.error ? r : { id: id, jobs: r.list.filter(function (j) { return j && String(j.projectId || "") === id; }) }; };
+  const nums = (all.match(/(^|\D)\d{8,9}(?!\d)/g) || []).map(function (x) { return x.replace(/\D/g, ""); }).filter(function (x, i, a) { return a.indexOf(x) === i; }).slice(0, 20);
+  if (nums.length) {
+    const pr = titanBatch_("/jpm/v2/tenant/{tenant}/projects", "ids", nums, k); if (pr.error) return pr;
+    let ids = pr.list.filter(function (p) { return p && nums.indexOf(String(p.id)) > -1; }).map(function (p) { return String(p.id); });
+    if (!ids.length) { const jr = titanBatch_(JOBS, "ids", nums, k); if (jr.error) return jr; ids = jr.list.filter(function (j) { return j && nums.indexOf(String(j.id)) > -1 && j.projectId; }).map(function (j) { return String(j.projectId); }); }
+    ids = ids.filter(function (x, i, a) { return a.indexOf(x) === i; });
+    if (ids.length === 1) return jobsOf(ids[0]);
+    if (ids.length > 1) return { why: "more than one project's number in it" };
+  }
+  // no number: the client it greets ("Hello Alex Made,"), when it went to an email of theirs
+  const g = /(?:^|\n)\s*(?:hello|hi|dear)[ ,]+([^\n,!:]{3,80})/i.exec(body), plain = function (v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
+  const to = (String(m.getTo() || "") + "," + String(m.getCc() || "")).toLowerCase().match(/[^\s<>,;"]+@[^\s<>,;"]+/g) || [];
+  if (!g || !to.length) return { why: "no project number, no client's name in it" };
+  const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { name: g[1].trim(), pageSize: 25, active: "Any" }, k, 1); if (cr.error) return cr;
+  const who = [];
+  const same = cr.list.filter(function (c) { return c && c.id != null && plain(c.name) === plain(g[1]); }).slice(0, 8);
+  for (let i = 0; i < same.length; i++) {
+    const ct = titanAll_("/crm/v2/tenant/{tenant}/customers/" + same[i].id + "/contacts", { pageSize: 50 }, k, 1); if (ct.error) return ct;
+    if (ct.list.some(function (x) { return x && to.indexOf(String(x.value || "").trim().toLowerCase()) > -1; })) who.push(String(same[i].id));
+  }
+  if (!who.length) return { why: "no client with that name and email" };
+  const by = {};
+  for (let i = 0; i < who.length; i++) {
+    const jr = titanAll_(JOBS, { customerId: who[i], pageSize: 100, sort: "-CreatedOn" }, k, 2); if (jr.error) return jr;
+    jr.list.forEach(function (j) { if (j && j.projectId && String(j.projectId) !== "0" && Date.parse(j.createdOn || "") <= m.getDate().getTime()) by[String(j.projectId)] = true; });
+  }
+  const ids = Object.keys(by);
+  return ids.length === 1 ? jobsOf(ids[0]) : { why: ids.length ? "the client has " + ids.length + " projects, and it doesn't say which" : "the client has no project" };
 }
 /** Admins: an invoice sent another way (by text, in person) marked sent, or (undo) that taken back: { key, inv, job, undo }.
  *  Only a mark is taken back, never one seen sent. */
@@ -15472,6 +15541,7 @@ function estWhoTick() {
   const k = titanKeys_();
   if (k.missing.length) return;
   try { estWhoRead_(k, stFrom_(), false); } catch (e) { /* the next time */ }
+  try { projMailRead_(k); } catch (e) { /* the next time */ }   // the projects' invoices emailed: their invoices are sent
   try { kpiAuto_(k); } catch (e) { /* the next time */ }   // Office › KPI: what its people did in ServiceTitan
 }
 const EST_WHO_COLS = ["Estimate id", "Created by", "Sold by", "Lead generated by", "Email sent", "Viewed online", "Created on", "Email opened", "Emailed at", "Opened at", "Viewed at"];
