@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 412;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 413;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8871,12 +8871,15 @@ const YB_SRC = {
   mdOpen: { url: "https://opendata.maryland.gov/resource/ed4q-f8tm.json" },
   dcAddr: { url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Location/MapServer/0/query" },
   dcCondo: { name: "DC tax records", url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/24/query" },
+  dcComm: { url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/23/query" },
   dcUnits: { url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land_WebMercator/FeatureServer/68/query" },
   dcCama: { name: "DC tax records", url: "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land/MapServer/25/query" },
   // (Fairfax County: each table is a service of its own now; the older copies are asked when those don't answer)
   ffxAddr: { url: ["https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/Tax_Administration_Real_Estate_Legal_Data/FeatureServer/0/query", "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/1/query"] },
+  ffxComm: { url: ["https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/Tax_Administration_Real_Estate_Commercial_Data/FeatureServer/0/query", "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A5/FeatureServer/2/query"] },   // (offices, stores, office condos)
   ffxDwel: { name: "Fairfax County records", url: ["https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/Tax_Administration_Real_Estate_Dwelling_Data/FeatureServer/0/query", "https://services1.arcgis.com/ioennV6PpG5Xodq0/ArcGIS/rest/services/OpenData_A7/FeatureServer/2/query"] },
-  cof: { name: "City of Fairfax records", table: "https://cofgis.fairfaxva.gov/server/rest/services/Hosted/PropertyOwners/FeatureServer/0/query", url: "https://cofgis.fairfaxva.gov/server/rest/services/PropertyOwners/MapServer/find" },
+  // (the City of Fairfax: its copy on ArcGIS Online first, of Feb 2025: the city's own server doesn't answer Google's)
+  cof: { name: "City of Fairfax records", copy: "https://services2.arcgis.com/DANcyjLcCCpGk8Ri/arcgis/rest/services/GISCAMA/FeatureServer/0/query", table: "https://cofgis.fairfaxva.gov/server/rest/services/Hosted/PropertyOwners/FeatureServer/0/query", url: "https://cofgis.fairfaxva.gov/server/rest/services/PropertyOwners/MapServer/find" },
   arlAddr: { url: "https://datahub-v2.arlingtonva.us/api/RealEstate/PropertyAddress" },
   arlDwel: { name: "Arlington County records", url: "https://datahub-v2.arlingtonva.us/api/RealEstate/ImprovementDwelling" },
   loud: { name: "Loudoun County records", url: "https://logis.loudoun.gov/gis/rest/services/Projects/BuildOut_LandUse/MapServer/0/query" },
@@ -8902,6 +8905,8 @@ const YB_DIRS = { N: 1, S: 1, E: 1, W: 1, NE: 1, NW: 1, SE: 1, SW: 1, NORTH: 1, 
 const YB_TYPES = {};
 "ST STREET RD ROAD DR DRIVE AVE AV AVENUE LN LANE CT COURT PL PLACE WAY TER TERRACE CIR CIRCLE BLVD BOULEVARD PKWY PARKWAY HWY HIGHWAY TRL TRAIL LOOP RUN PIKE SQ SQUARE ROW CV COVE XING CRES CRESCENT PATH WALK PLZ PLAZA GRN GLN HL HOLW KNL LNDG MDWS PT RDG VW".split(" ").forEach(function (t) { YB_TYPES[t] = 1; });
 const YB_QUAD = { NORTHEAST: "NE", NORTHWEST: "NW", SOUTHEAST: "SE", SOUTHWEST: "SW", NE: "NE", NW: "NW", SE: "SE", SW: "SW" };
+/** Street names' first words the records may write the other way ("Mount" or "Mt"): taken with the word after them. */
+const YB_SAME = { MOUNT: "MT", MT: "MOUNT", SAINT: "ST", ST: "SAINT", FORT: "FT", FT: "FORT" };
 /** "1127 Artic Quill Road, Herndon VA 20170" → { num: 1127, word: "ARTIC", zip: "20170", state: "VA", quad: "" } or null. */
 function ybParse_(addr) {
   const t = String(addr || "").toUpperCase().replace(/[.,#]/g, " ").replace(/\s+/g, " ").trim();
@@ -8911,7 +8916,9 @@ function ybParse_(addr) {
   const words = m[2].split(" ").filter(Boolean);
   let i = 0;
   while (i < words.length - 1 && YB_DIRS[words[i]]) i++;   // "N Glebe Rd": Glebe
-  const word = (words[i] || "").replace(/[^A-Z0-9]/g, " ").trim().split(" ")[0] || "";
+  let word = (words[i] || "").replace(/[^A-Z0-9]/g, " ").trim().split(" ")[0] || "";
+  const after = (words[i + 1] || "").replace(/[^A-Z0-9]/g, "");
+  if (YB_SAME[word] && after && !YB_TYPES[after] && !YB_QUAD[after]) word += " " + after;
   let quad = "";
   for (let j = i + 1; j < words.length; j++) if (YB_QUAD[words[j]]) { quad = YB_QUAD[words[j]]; break; }
   if (!word) return null;
@@ -8960,15 +8967,20 @@ function ybPick_(ys) {
   const ks = Object.keys(n).map(Number).sort(function (a, b) { return n[b] - n[a] || a - b; });
   return ks.length ? ks[0] : 0;
 }
-/** The City of Fairfax: its property table (the house number, the street in "description", the ZIP; only the address and
- *  the year are asked for, never the owner); when that doesn't answer, its owners map. */
+/** The City of Fairfax: its property table (the house number, the street, the ZIP; only the address and the year are asked
+ *  for, never the owner): the copy on ArcGIS Online, then the city's server, then its owners map. */
 function ybCityFairfax_(a) {
-  const w = "streetnumber = " + ybSql_(a.num) + " AND UPPER(description) LIKE " + ybSql_(a.word + "%");
-  const t = ybQuery_(YB_SRC.cof.table, w, "streetnumber,description,situszip,yearbuilt");
-  if (t.error) return ybCityFind_(a);
-  const rows = t.rows.filter(function (x) { return !a.zip || !String(x.situszip || "").trim() || String(x.situszip).trim().slice(0, 5) === a.zip; });
-  const y = ybPick_(rows.map(function (x) { return x.yearbuilt; }));
-  return { year: y, src: YB_SRC.cof.name, why: y ? "" : rows.length ? "City of Fairfax records have no year built for it" : "not in City of Fairfax records" };
+  const at = function (url, num, st, zip, yr) {
+    const t = ybQuery_(url, num + " = " + ybSql_(a.num) + " AND UPPER(" + st + ") LIKE " + ybSql_(a.word + "%"), [num, st, zip, yr].join(","));
+    if (t.error) return t;
+    const rows = t.rows.filter(function (x) { const z = String(x[zip] || "").trim(); return !a.zip || !z || z.slice(0, 5) === a.zip; }), y = ybPick_(rows.map(function (x) { return x[yr]; }));
+    return { year: y, src: YB_SRC.cof.name, why: y ? "" : rows.length ? "City of Fairfax records have no year built for it" : "not in City of Fairfax records" };
+  };
+  const one = at(YB_SRC.cof.copy, "StreetNumb", "Descriptio", "SitusZip", "YearBuilt");
+  if (one.year) return one;
+  const two = at(YB_SRC.cof.table, "streetnumber", "description", "situszip", "yearbuilt");
+  if (!two.error) return two;
+  return one.error ? ybCityFind_(a) : one;
 }
 /** The City of Fairfax's property owners map: found by the address's text (its "find", on every layer), the year
  *  read from whichever field is the year built (its name isn't fixed: Year Built, YEAR_BUILT, YRBLT…). */
@@ -8980,7 +8992,7 @@ function ybCityFind_(a) {
     if (r.getResponseCode() !== 200) return { error: "http_" + r.getResponseCode() };
     const d = JSON.parse(r.getContentText());
     if (d.error) return { error: String(d.error.message || "error").slice(0, 80) };
-    const start = new RegExp("^0*" + a.num + "\\s+" + a.word.replace(/[^A-Z0-9]/g, "") + "\\b", "i"), ys = [];
+    const start = new RegExp("^0*" + a.num + "\\s+" + a.word.replace(/[^A-Z0-9 ]/g, "") + "\\b", "i"), ys = [];
     (d.results || []).forEach(function (x) {
       const at = x.attributes || {};
       if (!start.test(String(x.value || "").toUpperCase().replace(/\s+/g, " ").trim())) return;   // the address itself, not a street that only mentions it
@@ -9017,7 +9029,8 @@ function ybArlington_(a) {
 /** The address "1234 N Made St…" begins with its number and has the street's word: the rows that do. */
 function ybSameAddr_(a, text) {
   const t = String(text || "").toUpperCase().replace(/[.,#]/g, " ").replace(/\s+/g, " ").trim().split(" ");
-  return Number(t[0]) === a.num && t.slice(1, 4).indexOf(a.word) > -1;
+  const n = a.word.split(" ").length;
+  return Number(t[0]) === a.num && [1, 2, 3].some(function (k) { return t.slice(k, k + n).join(" ") === a.word; });
 }
 /** Loudoun County: its land-use layer's structures (LU_ADDRESS, LU_DEMOG_YEAR_BUILT; as of mid-2016, so a house built
  *  since isn't in it, and needs no test anyway). Two houses with this address in different towns: not guessed. */
@@ -9038,7 +9051,11 @@ function ybAlexandria_(a) {
   if (p.error) return { error: p.error };
   const hits = p.rows.filter(function (x) { return ybSameAddr_(a, x.ADDRESS_GIS); });
   const places = hits.map(function (x) { return String(x.ADDRESS_GIS || "").toUpperCase().trim(); }).filter(function (x, i, l) { return l.indexOf(x) === i; });
-  if (!places.length) return { year: 0, why: "not in City of Alexandria records" };
+  if (!places.length) {   // (a building with several numbers is kept under one of them: the ones close by are named, never taken)
+    const s = String(a.num), n = s.length > 2 ? ybQuery_(YB_SRC.alxParcel.url, "UPPER(ADDRESS_GIS) LIKE " + ybSql_(s.slice(0, -2) + "__ %" + a.word + "%"), "ADDRESS_GIS", 200) : { rows: [] };
+    const by = (n.rows || []).map(function (x) { return parseInt(x.ADDRESS_GIS, 10) || 0; }).filter(function (v, i, l) { return Math.abs(v - a.num) <= 12 && v % 2 === a.num % 2 && l.indexOf(v) === i; }).sort(function (x, y) { return x - y; });
+    return { year: 0, why: "not in City of Alexandria records" + (by.length ? " under " + a.num + " (close by they have " + by.join(", ") + ")" : "") };
+  }
   if (places.length > 1) return { year: 0, why: "more than one Alexandria address matches (" + places.slice(0, 3).join(", ") + ")" };
   const g = ybPost_(YB_SRC.alxParcel.url, { where: "UPPER(ADDRESS_GIS) = " + ybSql_(places[0]), outFields: "ADDRESS_GIS", returnGeometry: "true", outSR: "4326" });
   if (g.error) return { error: g.error };
@@ -9097,7 +9114,10 @@ function ybDcCondo_(a, pts, ssl) {
   const has = function (list) {
     if (!list.length) return 0;
     const c = ybQuery_(YB_SRC.dcCondo.url, "SSL IN (" + list.slice(0, 60).map(ybSql_).join(",") + ")", "SSL,AYB,EYB", 100);
-    return c.error ? 0 : ybPick_(c.rows.map(function (x) { return x.AYB || x.EYB; }));
+    const y = c.error ? 0 : ybPick_(c.rows.map(function (x) { return x.AYB || x.EYB; }));
+    if (y) return y;
+    const m = ybQuery_(YB_SRC.dcComm.url, "SSL IN (" + list.slice(0, 60).map(ybSql_).join(",") + ")", "SSL,AYB,EYB", 100);   // (a commercial building)
+    return m.error ? 0 : ybPick_(m.rows.map(function (x) { return x.AYB || x.EYB; }));
   };
   const own = has(ssl); if (own) return own;
   const ids = pts.map(function (x) { return Number(x.MAR_ID || x.ADDRESS_ID || 0); }).filter(function (x, i, l) { return x && l.indexOf(x) === i; }).slice(0, 5);
@@ -9147,7 +9167,13 @@ function ybAround_(a) {
  *  away has this number): that one's year. The street is right and has no such number: the numbers with the same digits
  *  are offered, never taken (it could be another house). */
 function ybLookup_(addr) {
-  const r = ybFind_(addr);
+  let r = ybFind_(addr);
+  const p = ybParse_(addr), two = p ? p.word.split(" ") : [];
+  if (!r.year && !r.error && two.length === 2 && YB_SAME[two[0]]) {   // "Mount Vernon": "Mt Vernon"
+    const o = ybFind_(addr, YB_SAME[two[0]] + " " + two[1]);
+    if (o.year) return o;
+    if (!o.error && (!/^(not in|address not found)/.test(o.why || "") || /close by/.test(o.why))) r = o;
+  }
   if (r.year || r.error || !/^(not in (Maryland|Fairfax County)|address not found)/.test(r.why || "")) return r;
   const a = ybParse_(addr); if (!a.zip) return r;
   const near = ybAround_(a), on = near.on();
@@ -9211,14 +9237,18 @@ function ybFairfax_(a) {
   const like = "UPPER(%F) LIKE " + ybSql_(a.word + "%");
   {
     const st = like.replace("%F", "ADRSTR"), z = a.zip ? " AND ZIP1 = " + ybSql_(a.zip) : "", zn = a.zip ? " AND ZIP1 = " + Number(a.zip) : "";
-    const r = ybTry_(YB_SRC.ffxAddr.url, ["ADRNO = " + a.num + z + " AND " + st, "ADRNO = " + a.num + zn + " AND " + st, "ADRNO = " + ybSql_(a.num) + z + " AND " + st], "PARID,ADRSTR,ZIP1");
-    if (r.error) { const x = YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : {}; return x.year ? x : { error: r.error }; }
-    const ids = r.rows.map(function (x) { return String(x.PARID || "").trim(); }).filter(Boolean).slice(0, 10);
+    const r = ybTry_(YB_SRC.ffxAddr.url, ["ADRNO = " + a.num + z + " AND " + st, "ADRNO = " + a.num + zn + " AND " + st, "ADRNO = " + ybSql_(a.num) + z + " AND " + st], "PARID,ADRSTR,ZIP1", 100);
+    if (r.error) { const x = YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : {}; return x.year ? x : { error: "Fairfax County: " + r.error }; }
+    const ids = r.rows.map(function (x) { return String(x.PARID || "").trim(); }).filter(Boolean).slice(0, 60);
     if (!ids.length) return YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : { year: 0, why: "not in Fairfax County records" };
-    const d = ybQuery_(YB_SRC.ffxDwel.url, "PARID IN (" + ids.map(ybSql_).join(",") + ")", "PARID,YRBLT");
+    const d = ybQuery_(YB_SRC.ffxDwel.url, "PARID IN (" + ids.map(ybSql_).join(",") + ")", "PARID,YRBLT", 100);
     if (d.error) { const x = YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : {}; return x.year ? x : { error: d.error }; }
-    const y = ybPick_(d.rows.map(function (x) { return x.YRBLT; }));
-    return !y && YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : { year: y, src: YB_SRC.ffxDwel.name };
+    let y = ybPick_(d.rows.map(function (x) { return x.YRBLT; }));
+    if (!y) {   // not a home: the commercial buildings' table
+      const m = ybQuery_(YB_SRC.ffxComm.url, "PARID IN (" + ids.map(ybSql_).join(",") + ")", "PARID,YRBLT", 100);
+      if (!m.error) y = ybPick_(m.rows.map(function (x) { return x.YRBLT; }));
+    }
+    return !y && YB_COF_ZIPS[a.zip] ? ybCityFairfax_(a) : { year: y, src: YB_SRC.ffxDwel.name, why: y ? "" : "Fairfax County has the address, but no year built for it" };
   }
 }
 /** { address } → the year from the Year built tab, else looked up and kept: { ok, key, year, by, at, src } (year 0: not
