@@ -2025,6 +2025,7 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .dash-date { display: inline-flex; align-items: center; gap: 5px; }
 .dash-date span { font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .dash-date input { padding: 4px 6px; font-size: .86rem; }
+.dash-fd { display: inline-flex; align-items: center; gap: 6px; } .dash-fd em { font-style: normal; font-size: .78rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); } #dashFutRange { align-items: center; }
 .dash-day { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); cursor: pointer; }
 .dash-day strong { font-size: .84rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dash-day-ic { display: inline-flex; width: 15px; height: 15px; color: var(--accent); } .dash-day-ic svg { width: 100%; height: 100%; }
@@ -2105,7 +2106,7 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 .dash-ar-top > b, .dash-ar-top .rev-ar-col > b { grid-row: 2; font-family: var(--font-display); font-size: clamp(2rem, 3.2vw, 2.7rem); font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
 .dash-ar-top > b { grid-column: 1; color: var(--due); } .dash-ar-top .rev-ar-col > b { grid-column: 2; text-align: right; color: var(--accent); }
 .dash-k-s { display: none; }
-@media (max-width: 1599px) { .dash-k-l { display: none; } .dash-k-s { display: inline; } .dash .dash-range .dash-date > span { display: none; } .dash .dash-date input { font-size: .92rem; padding: 6px 6px; } }
+@media (max-width: 1599px) { .dash-k-l { display: none; } .dash-k-s { display: inline; } .dash .dash-range .dash-date > span, .dash-fd em { display: none; } .dash .dash-date input { font-size: .92rem; padding: 6px 6px; } }
 .dash-ar-top > .rev-ar-pct { grid-row: 3; grid-column: 1; } .dash-ar-top .rev-ar-col > .rev-ar-pct { grid-row: 3; grid-column: 2; text-align: right; }
 /* the period (as on Operations): in the middle, between what's owed and what's collected; on a narrower card, a row of its own under the amounts */
 .dash-ar { container-type: inline-size; }
@@ -2124,6 +2125,7 @@ dialog#dlg:has(.ven-dlg) { width: min(1240px, calc(100% - 24px)); }   /* Vendor 
 @media (max-width: 560px) {
   .dash-card { padding: 14px 12px 10px; }
   .dash-head { min-height: 0; }
+  .dash-fd { flex: 1 1 0; min-width: 0; } .dash-fd .dash-day { flex: 1; justify-content: center; min-width: 0; }
   .dash-range { flex-wrap: nowrap; width: 100%; } .dash-date { flex: 1 1 0; min-width: 0; } .dash-date input { width: 100%; min-width: 0; box-sizing: border-box; }
   .dash-dep { padding: 7px 8px; } .dash-dep b { font-size: .98rem; }
   .dash .dash-bk-row { grid-template-columns: minmax(0, 1fr) auto auto; font-size: 1rem; } .dash .dash-bk-by { display: none; }
@@ -25961,15 +25963,17 @@ function dashCalIc() {
   cal.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
   return cal;
 }
+/** A day in words with the browser's date box over it: a tap anywhere on it opens the calendar (where the browser can; else
+ *  its own way). */
+const lbPickOpen = e => { try { e.currentTarget.showPicker(); } catch (x) { /* the browser's own way */ } };
+function dashDayBox(id, day, label, lo, hi, onpick, text) {
+  return h("span", { class: "dash-day" }, h("strong", { text: text || lbDayText(day) }), dashCalIc(),
+    lbDateInput({ id, class: "dash-day-in", value: day, min: lo, max: hi, "aria-label": label, title: label, onclick: lbPickOpen }, v => onpick(v), lo, hi));
+}
 function dashDayStep(id, day, today, lo, onpick) {
-  const cal = dashCalIc();
-  const pick = lbDateInput({ id: id + "In", class: "dash-day-in", value: day, min: lo, max: today, "aria-label": "Pick a day", title: "Pick a day",
-    // a tap anywhere on it: the calendar (where the browser can open it; else its own does)
-    onclick: e => { try { e.currentTarget.showPicker(); } catch (x) { /* the browser's own way */ } } }, v => onpick(v), lo, today);
   return h("div", { class: "dash-step", id },
     h("button", { class: "btn small", type: "button", "aria-label": "The day before", disabled: day <= lo, onclick: () => onpick(lbAddDays(day, -1)) }, "‹"),
-    h("span", { class: "dash-day" },
-      h("strong", { text: day === today ? `Today, ${lbDayText(day)}` : `${lbDayText(day)}${day.slice(0, 4) !== today.slice(0, 4) ? `, ${day.slice(0, 4)}` : ""}` }), cal, pick),
+    dashDayBox(id + "In", day, "Pick a day", lo, today, onpick, day === today ? `Today, ${lbDayText(day)}` : `${lbDayText(day)}${day.slice(0, 4) !== today.slice(0, 4) ? `, ${day.slice(0, 4)}` : ""}`),
     h("button", { class: "btn small", type: "button", "aria-label": "The day after", disabled: day >= today, onclick: () => onpick(lbAddDays(day, 1)) }, "›"));
 }
 /** A list of jobs: rows [{ day, id, inv, client, dep, cents, status, later (a later visit), by, x (canceled) }]; o.by:
@@ -26009,7 +26013,8 @@ function dashFutEl() {
   const len = revLen(from, to);
   const pick = (a, b) => { if (a > b) [a, b] = [b, a]; dashSt.fFrom = a; dashSt.fTo = b; dashRedraw(); };
   const step = k => { let a = lbAddDays(from, k * len), b = lbAddDays(to, k * len); if (a < tom) { a = tom; b = lbAddDays(tom, len - 1); } pick(a, b); };
-  const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate dash-date" }, h("span", { text: label }), lbDateInput({ id, value, min: tom, max: far, "aria-label": label }, onpick, tom, far));
+  // each day as Daily revenue's: a tap anywhere on it opens the calendar
+  const dateBox = (id, value, label, onpick) => h("span", { class: "dash-fd" }, h("em", { text: label }), dashDayBox(id, value, `${label}: ${lbDayText(value)}, ${value.slice(0, 4)}`, tom, far, onpick));
   const ctrl = h("div", { class: "dash-range", id: "dashFutRange" },
     h("button", { class: "btn small", type: "button", id: "dashFutPrev", "aria-label": "Earlier", disabled: from <= tom, onclick: () => step(-1) }, "‹"),
     dateBox("dashFutFrom", from, "From", v => pick(v, v > to ? lbAddDays(v, len - 1) : to)),
@@ -26690,7 +26695,7 @@ function revBkDraw(when) {
       redraw();
     };
     const far = lbAddDays(x.from, 730);
-    const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }), lbDateInput({ id, value, min: x.from, max: far, "aria-label": label }, onpick, x.from, far));
+    const dateBox = (id, value, label, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: label }), lbDateInput({ id, value, min: x.from, max: far, "aria-label": label, onclick: lbPickOpen }, onpick, x.from, far));
     const pick = (a, b) => { if (a > b) [a, b] = [b, a]; revBkView.from = a; revBkView.to = b; redraw(); };
     const prev = h("button", { class: "btn small", type: "button", id: "revBkPrev", "aria-label": "Earlier", disabled: per.per === "all" || (per.per === "dates" ? per.from <= x.from : per.off <= 0), onclick: () => step(-1) }, "‹");
     const next = h("button", { class: "btn small", type: "button", id: "revBkNext", "aria-label": "Later", disabled: per.per === "all", onclick: () => step(1) }, "›");
@@ -38024,7 +38029,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 802;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 803;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
