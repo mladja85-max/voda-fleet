@@ -12713,7 +12713,7 @@ function projOfMail_(m, k) {
   }
   // no number: the client it greets ("Hello Alex Made,"), when it went to an email of theirs; and the address it says
   const sentAt = m.getDate().getTime(), houses = [], proj = function (j) { return j && j.projectId && String(j.projectId) !== "0" && Date.parse(j.createdOn || "") <= sentAt; };
-  body.replace(/(^|[^\w-])(?=\d{1,6}[a-z]?\s+[a-z0-9])/gi, function (s, p, at) { const h = fxHouse_(body.slice(at + s.length, at + s.length + 80).split("\n")[0]); if (h && !houses.some(function (x) { return x.n === h.n && x.name === h.name; })) houses.push(h); return s; });
+  body.replace(/(^|[^\w-])(?=\d{1,6}[a-z]?\s+[a-z0-9])/gi, function (s, p, at) { const h = fxHouse_(body.slice(at + s.length, at + s.length + 80).replace(/\s+/g, " ")); if (h && !houses.some(function (x) { return x.n === h.n && x.name === h.name; })) houses.push(h); return s; });
   const at = function (street) { const h = fxHouse_(street); return houses.some(function (x) { return fxHouseIs_(Object.assign({}, x, { end: false }), h); }); }, LOC = "/crm/v2/tenant/{tenant}/locations";
   const g = /(?:^|\n)\s*(?:hello|hi|dear)[ ,]+([^\n,!:]{3,80})/i.exec(body), plain = function (v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
   const to = (String(m.getTo() || "") + "," + String(m.getCc() || "")).toLowerCase().match(/[^\s<>,;"]+@[^\s<>,;"]+/g) || [], who = [];
