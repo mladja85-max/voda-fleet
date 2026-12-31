@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 420;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 421;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -608,6 +608,21 @@ function doPost(e) {
       case "bdm":         // BDM (business development): ServiceTitan's leads in some days, by their kind (tag), won or not
         if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(bdm_(req));
+      case "bdmPlan":     // the BDM's own schedule (a contact on a day and an hour) and the notes on what happened
+        if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(bdmPlan_());
+      case "bdmPlanSave":
+        if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return bdmPlanSave_(req, user); }));
+      case "bdmPlanDel":
+        if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return bdmRowDel_(BDM_PLAN_SHEET, String(req.id || ""), null); }));
+      case "bdmNoteSave":
+        if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return bdmNoteSave_(req, user); }));
+      case "bdmNoteDel":    // whoever wrote it, or an Admin
+        if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withTabLock_(function () { return bdmRowDel_(BDM_NOTE_SHEET, String(req.id || ""), user); }));
       case "prodRecSave": // a job's page › Production: what was typed for its technicians, kept with the invoice as it was then
         if (!canJobProd_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return prodRecSave_(req, user); }));
@@ -9595,7 +9610,7 @@ function calSalesRead_(job) {
     more: past.length > SALE_PAST_MAX ? past.length - SALE_PAST_MAX : 0, years: SALE_YEARS || "all", read: read };
 }
 /* ---------- BDM (business development): ServiceTitan's leads (Follow Up › Leads) created in some days. Each lead's
-   kind is its tags (Carrie tags them: Plumber, Roofer, Condominium…). Won: Converted (a job booked from it); its money:
+   kind is its tags (the BDM tags them: Plumber, Roofer, Condominium…). Won: Converted (a job booked from it); its money:
    the customer's invoices from that job's day for 12 months. ---------- */
 const BDM_MAX = 5000, BDM_DAYS = 400, BDM_WON_MONTHS = 12;
 const BDM_NOTES_KEEP_S = 21600;   // each lead's notes kept 6 hours (read again sooner when the lead changes, or on Read again when it's active)
@@ -9607,7 +9622,7 @@ function bdm_(req) {
   const from = String(req.from || ""), to0 = String(req.to || "");
   if (!okDay(from) || !okDay(to0) || to0 < from || (Date.parse(to0) - Date.parse(from)) / 864e5 > BDM_DAYS) return { ok: false, error: "bad_request" };
   const to = to0 > today ? today : to0;
-  const cache = CacheService.getScriptCache(), ck = "bdm4_" + from + "_" + to;
+  const cache = CacheService.getScriptCache(), ck = "bdm5_" + from + "_" + to;
   if (!req.fresh) { const c = bdmCacheGet_(cache, ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const k = titanKeys_();
   if (k.missing.length) return { ok: false, error: "st_no_keys" };
@@ -9637,10 +9652,10 @@ function bdm_(req) {
   raw.forEach(function (x) { const v = keptN[nKey(x)]; if (typeof v === "string" && !(req.fresh && active(x))) { try { notesOf[x.id] = JSON.parse(v); } catch (e) { /* read it */ } } });
   raw.forEach(function (x) { if (!notesOf[x.id]) reqs.push({ sys: "st", path: "/crm/v2/tenant/{tenant}/leads/" + x.id + "/notes", query: { pageSize: 50, page: 1 } }); });
   fetchMix_(reqs, k);
-  const cust = {}, ctag = {};   // (a lead's page can't be tagged: Carrie tags the customer — Edit Customer › Tags)
+  const cust = {}, ctag = {}, cadr = {};   // (a lead's page can't be tagged: the BDM tags the customer — Edit Customer › Tags)
   for (let i = 0; i < custIds.length; i += 50) {
     const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { ids: custIds.slice(i, i + 50).join(","), pageSize: 50, active: "Any" }, k, 1);
-    if (!cr.error) cr.list.forEach(function (c) { if (c && c.id != null) { cust[String(c.id)] = stText_(c.name).slice(0, 80); ctag[String(c.id)] = Array.isArray(c.tagTypeIds) ? c.tagTypeIds : []; } });
+    if (!cr.error) cr.list.forEach(function (c) { if (c && c.id != null) { cust[String(c.id)] = stText_(c.name).slice(0, 80); const ca = c.address || {}; if (ca.street) cadr[String(c.id)] = calAddr_(ca.street, ca.unit, ca.city, ca.state, ca.zip); ctag[String(c.id)] = Array.isArray(c.tagTypeIds) ? c.tagTypeIds : []; } });
   }
   // won: the job booked from it (the customer's first job made on or after the lead), and the money it brought in
   const won = raw.filter(function (x) { return /convert/i.test(String(x.status || "")) && x.customerId != null; });
@@ -9671,7 +9686,7 @@ function bdm_(req) {
     // its kind: the lead's tags and its customer's tags (the lead page has no way to tag it)
     const tags = (Array.isArray(x.tagTypeIds) ? x.tagTypeIds : []).concat(ctag[String(x.customerId)] || []).map(function (t) { return mkt.tag[String(t)] || ""; })
       .filter(function (t, i, a) { return t && a.indexOf(t) === i; });
-    const out = { id: String(x.id), st: st, day: findDay_(x.createdOn, tz), by: who(x.createdById), cust: cust[String(x.customerId)] || stText_(x.summary || "").slice(0, 60),
+    const out = { id: String(x.id), st: st, day: findDay_(x.createdOn, tz), by: who(x.createdById), cust: cust[String(x.customerId)] || stText_(x.summary || "").slice(0, 60), addr: cadr[String(x.customerId)] || "",
       camp: mkt.camp[String(x.campaignId)] || "", bu: (names.bu || {})[String(x.businessUnitId)] || "", jt: (names.jt || {})[String(x.jobTypeId)] || "",
       tags: tags, fu: findDay_(x.followUpDate, tz), notes: nAll, sum: stText_(x.summary || "").slice(0, 500), last: notes && notes[0] ? [findDay_(notes[0][0], tz), notes[0][1], notes[0][2].slice(0, 160)] : null, job: null, cents: 0,
       // (sum: its Call Summary — a meeting's day and time)
@@ -9693,6 +9708,50 @@ function bdm_(req) {
   const res = { ok: true, from: from, to: to, at: new Date().toISOString(), leads: leads, more: more, seen: raw[0] ? Object.keys(raw[0]).slice(0, 40) : [] };
   try { bdmCachePut_(cache, ck, JSON.stringify(res), 600); } catch (e) { /* only a speed-up */ }
   return res;
+}
+/* ---- the BDM's schedule: ServiceTitan's leads have no time, so a contact's day and hour are kept here (the "BDM
+   schedule" tab), with what the visit is about; what happened at a meeting on the "BDM notes" tab. Nothing is written to
+   ServiceTitan. ---- */
+const BDM_PLAN_SHEET = "BDM schedule", BDM_PLAN_COLS = ["Id", "Lead", "Name", "Day", "Start (minutes)", "Minutes", "Description", "From", "By", "Changed at", "Visit or call"];
+const BDM_NOTE_SHEET = "BDM notes", BDM_NOTE_COLS = ["Id", "Lead", "Name", "Note", "By", "By (login id)", "At"];
+const bdmTxt_ = function (v, n) { return String(v == null ? "" : v).replace(/\r/g, "").replace(/[\u0000-\u0008\u000b-\u001f]/g, " ").trim().slice(0, n); };
+/** { ok, list (a year back and all to come), notes (the newest first, 3,000 at most) } */
+function bdmPlan_() {
+  const tz = Session.getScriptTimeZone(), from = tmAddDays_(Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), -370), s = function (v) { return v instanceof Date ? pcDay_(v, tz) : String(v == null ? "" : v); };
+  const list = pcRows_(BDM_PLAN_SHEET, BDM_PLAN_COLS.length).filter(function (r) { return r[0] && s(r[3]) >= from; })
+    .map(function (r) { return { id: s(r[0]), l: s(r[1]), n: s(r[2]), d: s(r[3]), t: Number(r[4]) || 0, m: Number(r[5]) || 30, x: s(r[6]), src: s(r[7]), by: s(r[8]), k: s(r[10]) === "Call" ? "c" : "v" }; });
+  const notes = pcRows_(BDM_NOTE_SHEET, BDM_NOTE_COLS.length).filter(function (r) { return r[0]; }).slice(-3000).reverse()
+    .map(function (r) { return { id: s(r[0]), l: s(r[1]), x: s(r[3]), by: s(r[4]), u: s(r[5]), at: r[6] instanceof Date ? r[6].toISOString() : s(r[6]) }; });
+  return { ok: true, list: list, notes: notes };
+}
+/** { p: one } or { ps: several (60 at most) }: all of them, or none when one isn't right. */
+function bdmPlanSave_(req, user) {
+  const now = tmNow_().toISOString(), list = Array.isArray(req.ps) ? req.ps : [req.p || {}];
+  if (!list.length || list.length > 60) return { ok: false, error: "bad_request" };
+  const rows = [];
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i] || {}, id = String(p.id || ""), t = Number(p.t), m = Number(p.m), d = String(p.d || "");
+    if (!/^b[a-z0-9]{6,30}$/.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T12:00:00Z")) || !(t >= 0 && t < 1440 && t % 1 === 0) || !(m >= 5 && m <= 1440 && m % 1 === 0) || (p.l && !/^\d{1,15}$/.test(String(p.l))) || (!p.l && !bdmTxt_(p.n, 80))) return { ok: false, error: "bad_request" };
+    rows.push([id, String(p.l || ""), bdmTxt_(p.n, 80), d, String(t), String(m), bdmTxt_(p.x, 1000), /^[vfm]\|\d{4}-\d{2}-\d{2}$/.test(String(p.src || "")) ? String(p.src) : "", String(user.name || ""), now, p.k === "c" ? "Call" : "Visit"]);
+  }
+  pcUpsert_(BDM_PLAN_SHEET, BDM_PLAN_COLS, rows);
+  return { ok: true, n: rows.length };
+}
+function bdmNoteSave_(req, user) {
+  const l = String(req.l || ""), x = bdmTxt_(req.x, 2000);
+  if (!/^\d{1,15}$/.test(l) || !x) return { ok: false, error: "bad_request" };
+  const n = { id: "n" + Utilities.getUuid().replace(/-/g, "").slice(0, 16), l: l, x: x, by: String(user.name || ""), u: String(user.id || ""), at: tmNow_().toISOString() };
+  pcUpsert_(BDM_NOTE_SHEET, BDM_NOTE_COLS, [[n.id, l, bdmTxt_(req.n, 80), x, n.by, n.u, n.at]]);
+  return { ok: true, note: n };
+}
+/** One taken off its tab by its id (gone already: fine). user: only whoever wrote it, or an Admin. */
+function bdmRowDel_(name, id, user) {
+  if (!/^[a-z0-9]{6,40}$/.test(id)) return { ok: false, error: "bad_request" };
+  const rows = pcRows_(name, name === BDM_NOTE_SHEET ? BDM_NOTE_COLS.length : BDM_PLAN_COLS.length), i = rows.findIndex(function (r) { return String(r[0]) === id; });
+  if (i < 0) return { ok: true, id: id };
+  if (user && user.role !== "admin" && String(rows[i][5]) !== String(user.id)) return { ok: false, error: "not_allowed" };
+  SpreadsheetApp.getActive().getSheetByName(name).deleteRow(i + 2);
+  return { ok: true, id: id };
 }
 /** The leads with their notes can be more than one cache entry holds (100 KB): kept in parts (90 KB each, 20 at most). */
 function bdmCachePut_(cache, ck, t, secs) {
