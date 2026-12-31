@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 421;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 422;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -9724,14 +9724,14 @@ function bdmPlan_() {
     .map(function (r) { return { id: s(r[0]), l: s(r[1]), x: s(r[3]), by: s(r[4]), u: s(r[5]), at: r[6] instanceof Date ? r[6].toISOString() : s(r[6]) }; });
   return { ok: true, list: list, notes: notes };
 }
-/** { p: one } or { ps: several (60 at most) }: all of them, or none when one isn't right. */
+/** { p: one } or { ps: several (200 at most) }: all of them, or none when one isn't right. */
 function bdmPlanSave_(req, user) {
   const now = tmNow_().toISOString(), list = Array.isArray(req.ps) ? req.ps : [req.p || {}];
-  if (!list.length || list.length > 60) return { ok: false, error: "bad_request" };
+  if (!list.length || list.length > 200) return { ok: false, error: "bad_request" };
   const rows = [];
   for (let i = 0; i < list.length; i++) {
     const p = list[i] || {}, id = String(p.id || ""), t = Number(p.t), m = Number(p.m), d = String(p.d || "");
-    if (!/^b[a-z0-9]{6,30}$/.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T12:00:00Z")) || !(t >= 0 && t < 1440 && t % 1 === 0) || !(m >= 5 && m <= 1440 && m % 1 === 0) || (p.l && !/^\d{1,15}$/.test(String(p.l))) || (!p.l && !bdmTxt_(p.n, 80))) return { ok: false, error: "bad_request" };
+    if (!/^b[a-z0-9]{6,30}$/.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(Date.parse(d + "T12:00:00Z")) || !(t >= 0 && t < 1440 && t % 1 === 0) || !(m >= 1 && m <= 1440 && m % 1 === 0) || (p.l && !/^\d{1,15}$/.test(String(p.l))) || (!p.l && !bdmTxt_(p.n, 80))) return { ok: false, error: "bad_request" };
     rows.push([id, String(p.l || ""), bdmTxt_(p.n, 80), d, String(t), String(m), bdmTxt_(p.x, 1000), /^[vfm]\|\d{4}-\d{2}-\d{2}$/.test(String(p.src || "")) ? String(p.src) : "", String(user.name || ""), now, p.k === "c" ? "Call" : "Visit"]);
   }
   pcUpsert_(BDM_PLAN_SHEET, BDM_PLAN_COLS, rows);

@@ -3600,6 +3600,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .bdmp-spot { position: absolute; left: 2px; right: 2px; z-index: 5; pointer-events: none; border: 2px dashed #1a73e8; background: rgba(26, 115, 232, .16); border-radius: 4px; font-size: .68rem; font-weight: 700; color: #1a73e8; padding: 1px 4px; overflow: hidden; } .bdmp-spot.c { border-color: #0b8043; background: rgba(11, 128, 67, .16); color: #0b8043; } .bdmp-ghost { position: fixed; left: 0; top: 0; z-index: 9999; pointer-events: none; background: #334155; color: #fff; border-radius: 5px; padding: 5px 9px; font-size: .78rem; box-shadow: 0 6px 18px rgba(0,0,0,.3); } .bdmp-ghost b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bdmp-dragging, .bdmp-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; } .bdmc-f.c .cal-opn { background: #0b8043; } .bdmc-f.c.on { background: #0b8043; border-color: #0b8043; } .bdmc-f.c.on .cal-opn { background: #fff; color: #0b8043; }
 .bdmg { display: grid; gap: 10px; min-width: 0; } .bdmg-list { max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; } .bdmg-r { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--line); cursor: pointer; margin: 0; } .bdmg-r:last-child { border-bottom: 0; } .bdmg-r.on { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.bdmg-k { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; } .bdmp-run { cursor: pointer; } .bdmp-main .cal-ev.bdmp-run { cursor: pointer; } .bdmp-run .ce-4 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bdmg-n { display: grid; min-width: 0; } .bdmg-n b, .bdmg-n small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; } .bdmg-n small { color: var(--muted); font-size: .74rem; font-weight: 400; } .bdmg-t { font-size: .76rem; color: var(--ok); font-weight: 600; white-space: nowrap; } .bdmg-r.on .bdmg-t { color: var(--accent); } .bdmg-r .bdmg-t.no { color: var(--due); } .bdmg .bdmp-form.four { grid-template-columns: 1.4fr 1fr 1fr 1fr; } .bdmp-kind { justify-self: start; } .bdmp-kind .seg-btn { padding: 6px 12px; font-size: .85rem; }
 .bdmp-form input, .bdmp-form select, .bdmp-box textarea, .bdmp-note textarea, #bdmpAbout, #bdmgQ, .bdmp-tray input[type="search"] { font: inherit; font-size: .88rem; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); box-sizing: border-box; } #bdmgQ { width: 100%; }
 .bdmp-form { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 8px; } .bdmp-form label, .bdmp-ab { display: grid; gap: 3px; min-width: 0; } .bdmp-form input, .bdmp-form select, .bdmp-ab textarea, .bdmp-note textarea, #bdmpAbout { width: 100%; min-width: 0; } .bdmp-box { display: grid; gap: 8px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; } .bdmp-box .bdmp-h { margin: 0; }
@@ -11275,7 +11276,7 @@ function bdmCalEl(L, today, d, busy, reread) {
       bdmCal.type && bdmPlanOn() ? h("button", { class: "btn small", type: "button", id: "bdmcGroup", title: "Its contacts: pick some and schedule them", onclick: () => bdmGroupDlg(L, bdmCal.type, today) }, `${bdmGroup(L, bdmCal.type).length} contacts`) : null),
     h("span", { class: "cal-right" },
       h("button", { class: "cal-icon", type: "button", id: "bdmRead", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: () => { bdmPlanLoad(); reread(); } }, busy ? "…" : "↻")),
-    bdmPlanOn() ? h("button", { class: "btn small primary", type: "button", id: "bdmpAdd", onclick: () => bdmPlanDlg({ d: at0 < today ? today : at0, t: 540, m: BDMP_LEN, k: bdmNewK() }, L) }, "+ Schedule") : null));
+    bdmPlanOn() ? h("button", { class: "btn small primary", type: "button", id: "bdmpAdd", onclick: () => bdmPlanDlg({ d: at0 < today ? today : at0, t: at0 > today ? 540 : bdmNextT(bdmNewK()), m: bdmLen0(bdmNewK()), k: bdmNewK() }, L) }, "+ Schedule") : null));
   if (bdmCal.over) {   // only the overdue ones, oldest first (the lead table, as Follow-ups)
     return [bar, h("section", { class: "dash-card titan-card cal-card-main bdm-fu", id: "bdmcOver" }, h("h3", { class: "jp-h bdmc-oh", text: `Overdue follow-ups · ${over.length}${bdmCal.type ? ` · ${bdmCal.type}` : ""}` }),
       over.length ? bdmLeadTable(over, today, true) : h("p", { class: "meta bdmc-oh", text: "Nothing overdue. 🎉" }))];
@@ -11316,8 +11317,13 @@ function bdmCalEl(L, today, d, busy, reread) {
    Hub for everyone with BDM (the sheet's "BDM schedule" tab), nothing written to ServiceTitan. One: { id, l (lead # or ""),
    n (its name), d (day), t (minutes from midnight), m (how long), src ("v|day": the card it was made from, not shown twice),
    x (what it's about), k ("v" in person, "c" a call), by }. A contact's notes on what happened: { id, l, x, at, by, u (whose) }, on the "BDM notes" tab. ---- */
-const BDM_PLAN_API = 421, BDMP_H = 56, BDMP_SNAP = 15, BDMP_LEN = 30, BDMP_KIND = { v: ["In-person visit", "#1a73e8"], c: ["Call", "#0b8043"] };
-const bdmPlan = { list: [], notes: [], draft: {}, at: 0, busy: false, err: "", q: "", all: false, drag: null, wait: false, noClick: 0, top: null };
+// a visit: 30 minutes, moved by 15; a call: 5 (3 and up), moved by 5, any minute typed. bdmPlan.h: an hour's height (only
+// calls shown: tall, so each short one has its line)
+const BDM_PLAN_API = 421, BDM_CALL_API = 422, BDMP_HV = 56, BDMP_HC = 300, BDMP_SHORT = 15, BDMP_KIND = { v: ["In-person visit", "#1a73e8"], c: ["Call", "#0b8043"] };
+const bdmLen0 = k => (k === "c" ? 5 : 30), bdmSnap = k => (k === "c" ? 5 : 15);
+/** The next time today to start from (9 AM at the earliest, 8 PM at the latest). */
+const bdmNextT = k => { const d = new Date(), q = bdmSnap(k); return Math.min(1200, Math.max(540, Math.ceil((d.getHours() * 60 + d.getMinutes()) / q) * q)); };
+const bdmPlan = { h: BDMP_HV, list: [], notes: [], draft: {}, at: 0, busy: false, err: "", q: "", all: false, drag: null, wait: false, noClick: 0, top: null };
 /** In person or a call: as scheduled; a lead's by its tags (In-Person Visit; a call), else what its notes say; else in person. */
 const bdmPk = p => (p && p.k === "c" ? "c" : "v");
 function bdmLk(l) { if (l._k) return l._k; const g = (l.tags || []).join(" | "), f = bdmFacts(l).kinds;
@@ -11355,19 +11361,24 @@ function bdmKindEl(k) {
   let v = k === "c" ? "c" : "v"; const el = h("div", { class: "seg bdmp-kind", role: "group", "aria-label": "Visit or call" }, Object.keys(BDMP_KIND).map(q => h("button", { type: "button", class: "seg-btn", "data-k": q, "aria-pressed": String(q === v), onclick: e => { v = q; el.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget))); el.dispatchEvent(new Event("change")); } }, BDMP_KIND[q][0])));
   return { el, get: () => v };
 }
-/** The day, the time and how long, to pick. */
-function bdmWhenEls(p) {
-  const opts = (vals, at, f) => [...new Set(vals.concat(at))].sort((a, b) => a - b).map(v => h("option", { value: String(v), text: f(v), selected: v === at })), ts = [];
-  for (let t = 360; t <= 1260; t += BDMP_SNAP) ts.push(t);
-  return [h("input", { type: "date", id: "bdmpDay", value: p.d }), h("select", { id: "bdmpTime" }, opts(ts, p.t, bdmClock)), h("select", { id: "bdmpLen" }, opts([15, 30, 45, 60, 90, 120, 180, 240], p.m || BDMP_LEN, bdmLenT))];
+/** The day, the time (any minute) and how long, to pick. kd: visit or call; changed: the lengths that suit it. */
+function bdmWhenEls(p, kd) {
+  const len = h("select", { id: "bdmpLen", onchange: () => { mine = true; } }), time = h("input", { type: "time", id: "bdmpTime", value: `${String(Math.floor(p.t / 60)).padStart(2, "0")}:${String(p.t % 60).padStart(2, "0")}` }); let mine = false;
+  const fill = v => { const c = kd.get() === "c", low = !apiLevel || apiLevel >= BDM_CALL_API; time.step = c ? "60" : "300";
+    len.replaceChildren(...[...new Set((c ? [...(low ? [3] : []), 5, 10, 15, 20, 30, 45, 60] : [15, 30, 45, 60, 90, 120, 180, 240]).concat(v))].sort((x, y) => x - y).map(m => h("option", { value: String(m), text: bdmLenT(m), selected: m === v }))); };
+  fill(p.m || bdmLen0(kd.get())); kd.el.addEventListener("change", () => fill(mine ? Number(len.value) : bdmLen0(kd.get())));
+  return [h("input", { type: "date", id: "bdmpDay", value: p.d }), time, len];
 }
+/** "09:03" → minutes; nothing typed: NaN. */
+const bdmTv = el => { const x = /^(\d{2}):(\d{2})/.exec(el.value || ""); return x ? Number(x[1]) * 60 + Number(x[2]) : NaN; };
 /** In a contact's window: its day and time (set or changed here, no dragging) and what the visit is about. */
 function bdmPlanBox(l, o, kind, today, again) {
   const p0 = o.p ? bdmPlan.list.find(x => x.id === o.p.id) || null : bdmPlan.list.filter(x => x.l === l.id && x.d >= today).sort((a, b) => a.d.localeCompare(b.d) || a.t - b.t)[0] || null;
-  const src = !p0 && o.day && /^[vfm]$/.test(kind) ? `${kind}|${o.day}` : "", p = p0 || { l: l.id, n: l.cust || `Lead ${l.id}`, d: o.day && o.day >= today ? o.day : today, t: o.m && o.m.time ? bdmMin(o.m.time) : 540, m: BDMP_LEN, src, k: kind === "v" || kind === "m" ? o.k || bdmNewK() : bdmNewK() }, kd = bdmKindEl(p.k);
-  const [day, time, len] = bdmWhenEls(p), about = h("textarea", { id: "bdmpAbout", rows: "2", maxlength: "1000", placeholder: "What it's about, who to ask for…" }, p.x || ""), err = h("p", { class: "dlg-err", hidden: true });
+  const src = !p0 && o.day && /^[vfm]$/.test(kind) ? `${kind}|${o.day}` : "", p = p0 || { l: l.id, n: l.cust || `Lead ${l.id}`, d: o.day && o.day >= today ? o.day : today, t: o.m && o.m.time ? bdmMin(o.m.time) : o.day > today ? 540 : bdmNextT("v"), src, k: kind === "v" || kind === "m" ? o.k || bdmNewK() : bdmNewK() }, kd = bdmKindEl(p.k);
+  const [day, time, len] = bdmWhenEls(p, kd), about = h("textarea", { id: "bdmpAbout", rows: "2", maxlength: "1000", placeholder: "What it's about, who to ask for…" }, p.x || ""), err = h("p", { class: "dlg-err", hidden: true });
   const save = () => { if (!/^\d{4}-\d{2}-\d{2}$/.test(day.value)) { err.hidden = false; err.textContent = "Pick a day."; return; }
-    const q = Object.assign({}, p, { d: day.value, t: Number(time.value), m: Number(len.value), k: kd.get(), x: about.value.trim() }), id = q.id || (q.id = bdmPlanId());
+    if (!(bdmTv(time) >= 0)) { err.hidden = false; err.textContent = "Type a time."; time.focus(); return; }
+    const q = Object.assign({}, p, { d: day.value, t: bdmTv(time), m: Number(len.value), k: kd.get(), x: about.value.trim() }), id = q.id || (q.id = bdmPlanId());
     bdmPlanSave(q).then(ok => { if (ok) toast(`Scheduled: ${lbDayText(q.d)} · ${bdmClock(q.t)}`); }); again("p", { col: BDMP_KIND[kd.get()][1], p: bdmPlan.list.find(x => x.id === id) || q }); };
   return h("section", { class: "bdmp-box", id: "bdmpBox" }, h("h3", { class: "jp-h bdmp-h", text: p0 ? `Scheduled · ${lbDayText(p0.d)} · ${bdmClock(p0.t)}` : "Schedule a visit or a call" }), kd.el,
     h("div", { class: "bdmp-form" }, h("label", null, h("small", { text: "Day" }), day), h("label", null, h("small", { text: "Time" }), time), h("label", null, h("small", { text: "How long" }), len)),
@@ -11391,13 +11402,14 @@ async function bdmNoteDel(n, again) {
 function bdmPlanDlg(p, L) {
   const free = !p.l && !p.id, name = h("input", { type: "text", id: "bdmpName", maxlength: "80", list: "bdmpNames", value: p.n || "", placeholder: "A contact, or anything else (BNI breakfast)", autocomplete: "off" });
   const seen = new Set(), names = L.filter(l => l.st !== "dismissed" && l.cust && !seen.has(l.cust) && seen.add(l.cust)).sort((a, b) => a.cust.localeCompare(b.cust));
-  const kd = bdmKindEl(p.k), [day, time, len] = bdmWhenEls(p), about = h("textarea", { id: "bdmpAbout", rows: "3", maxlength: "1000", placeholder: "What it's about (optional)" }, p.x || ""), err = h("p", { class: "dlg-err", hidden: true });
+  const kd = bdmKindEl(p.k), [day, time, len] = bdmWhenEls(p, kd), about = h("textarea", { id: "bdmpAbout", rows: "3", maxlength: "1000", placeholder: "What it's about (optional)" }, p.x || ""), err = h("p", { class: "dlg-err", hidden: true });
   const go = () => {
     const n = name.value.trim(), l = p.l ? null : names.find(x => x.cust.toLowerCase() === n.toLowerCase());
     if (!n && !p.l) { err.hidden = false; err.textContent = "Who is it? Pick a contact or type a name."; name.focus(); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day.value)) { err.hidden = false; err.textContent = "Pick a day."; return; }
+    if (!(bdmTv(time) >= 0)) { err.hidden = false; err.textContent = "Type a time."; time.focus(); return; }
     closeDialog(); const x = $("bdmPop"); if (x) x.remove();
-    bdmPlanSave(Object.assign({}, p, { l: p.l || (l ? l.id : ""), n: p.l ? p.n : n, d: day.value, t: Number(time.value), m: Number(len.value), k: kd.get(), x: about.value.trim() }));
+    bdmPlanSave(Object.assign({}, p, { l: p.l || (l ? l.id : ""), n: p.l ? p.n : n, d: day.value, t: bdmTv(time), m: Number(len.value), k: kd.get(), x: about.value.trim() }));
   };
   openDialog(h("h3", { id: "dlgTitle", text: p.id ? "Change it" : "Schedule a visit or a call" }), kd.el,
     p.l ? h("p", null, h("b", { text: p.n || `Lead ${p.l}` })) : h("label", { class: "field" }, h("span", { text: "Who" }), name, h("datalist", { id: "bdmpNames" }, names.map(l => h("option", { value: l.cust })))),
@@ -11416,7 +11428,7 @@ async function bdmPlanMany(ps) {
 /** n hours on a day one after another from t, around what's there already: [minutes…] (fewer: the day is full by 9 PM). */
 function bdmSlots(d, t, m, gap, n) {
   const busy = bdmPlan.list.filter(p => p.d === d).sort((a, b) => a.t - b.t), out = [];
-  while (out.length < n) { const x = busy.find(p => p.t < t + m && p.t + p.m > t); if (x) { t = Math.ceil((x.t + x.m + gap) / 5) * 5; continue; } if (t + m > 1260) break; out.push(t); t += m + gap; }
+  while (out.length < n) { const x = busy.find(p => p.t < t + m && p.t + p.m > t); if (x) { t = x.t + x.m + gap; continue; } if (t + m > 1260) break; out.push(t); t += m + gap; }
   return out;
 }
 /** The contacts of a lead type (each once; not a dismissed or lost one): not scheduled first, then by name. */
@@ -11427,14 +11439,16 @@ function bdmGroup(L, type) {
 /** A lead type picked: its contacts in a window; tick some, a day, a start and how long: scheduled one after another. */
 function bdmGroupDlg(L, type, today) {
   const all = bdmGroup(L, type), pick = [], next = l => bdmPlan.list.filter(p => p.d >= today && (p.l === l.id || (p.n && l.cust && p.n.toLowerCase() === l.cust.toLowerCase()))).sort((a, b) => a.d.localeCompare(b.d) || a.t - b.t)[0];
-  const d0 = bdmCal.day > today ? bdmCal.day : today, now = new Date(), t0 = d0 === today ? Math.min(1200, Math.max(540, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 30) * 30)) : 540;
-  const kd = bdmKindEl(bdmNewK()), [day, time, len] = bdmWhenEls({ d: d0, t: t0, m: BDMP_LEN }), gap = h("select", { id: "bdmgGap" }, [0, 10, 15, 20, 30, 45, 60].map(v => h("option", { value: String(v), text: v ? `${v} min` : "None", selected: v === 15 })));
+  const d0 = bdmCal.day > today ? bdmCal.day : today, t0 = d0 === today ? bdmNextT("v") : 540;
+  const kd = bdmKindEl(bdmNewK()), [day, time, len] = bdmWhenEls({ d: d0, t: t0 }, kd), gap = h("select", { id: "bdmgGap" }, [0, 2, 5, 10, 15, 20, 30, 45, 60].map(v => h("option", { value: String(v), text: v ? `${v} min` : "None" })));
+  gap.value = kd.get() === "c" ? "0" : "15"; kd.el.addEventListener("change", () => { if (gap.value === "0" || gap.value === "15") gap.value = kd.get() === "c" ? "0" : "15"; paint(); });
   const q = h("input", { type: "search", id: "bdmgQ", placeholder: "Search", "aria-label": "Search these contacts", oninput: () => list() }), box = h("div", { class: "bdmg-list", id: "bdmgList" }), say = h("p", { class: "hint", id: "bdmgSay", role: "status", "aria-live": "polite" });
   const go = h("button", { class: "btn primary", type: "button", id: "bdmgGo" });
-  const slots = () => (/^\d{4}-\d{2}-\d{2}$/.test(day.value) ? bdmSlots(day.value, Number(time.value), Number(len.value), Number(gap.value), pick.length) : []);
+  const shown = () => [...box.querySelectorAll(".bdmg-r")].map(r => r.dataset.id), allB = h("button", { type: "button", class: "linkish", id: "bdmgAll", onclick: () => { const ids = shown(), off = ids.every(id => pick.includes(id)); ids.forEach(id => { const i = pick.indexOf(id); if (off) pick.splice(i, 1); else if (i < 0) pick.push(id); }); paint(); } });
+  const slots = () => (/^\d{4}-\d{2}-\d{2}$/.test(day.value) && bdmTv(time) >= 0 ? bdmSlots(day.value, bdmTv(time), Number(len.value), Number(gap.value), pick.length) : []);
   const paint = () => { const ts = slots(); box.querySelectorAll(".bdmg-r").forEach(r => { const i = pick.indexOf(r.dataset.id), on = i > -1; r.classList.toggle("on", on); r.querySelector("input").checked = on; const w = r.querySelector(".bdmg-t"); w.textContent = on ? (ts[i] != null ? bdmClock(ts[i]) : "no room") : w.dataset.was; w.classList.toggle("no", on && ts[i] == null); });
-    const n = pick.length; go.disabled = !n || ts.length < n; go.textContent = n ? `Schedule ${n}` : "Schedule";
-    say.className = n && ts.length < n ? "dlg-err" : "hint"; say.textContent = !day.value ? "Pick a day." : n && ts.length < n ? `Only ${ts.length} fit${ts.length === 1 ? "s" : ""} that day by 9 PM. Pick fewer, or an earlier start.` : n ? `${lbDayText(day.value)}: ${bdmClock(ts[0])} to ${bdmClock(ts[n - 1] + Number(len.value))}, in the order you ticked them. Hours already taken are skipped.` : "Tick the contacts, in the order you want to see them."; };
+    const n = pick.length, top = !apiLevel || apiLevel >= BDM_CALL_API ? 200 : 60; go.disabled = !n || ts.length < n || n > top; allB.textContent = shown().length && shown().every(id => pick.includes(id)) ? "Untick these" : "Tick all of these"; go.textContent = n ? `Schedule ${n}` : "Schedule";
+    say.className = n && (ts.length < n || n > top) ? "dlg-err" : "hint"; say.textContent = !day.value ? "Pick a day." : !(bdmTv(time) >= 0) ? "Type a start time." : n > top ? `${top} at a time at most.` : n && ts.length < n ? `Only ${ts.length} fit${ts.length === 1 ? "s" : ""} that day by 9 PM. Pick fewer, or an earlier start.` : n ? `${lbDayText(day.value)}: ${bdmClock(ts[0])} to ${bdmClock(ts[n - 1] + Number(len.value))}, in the order you ticked them. Hours already taken are skipped.` : "Tick the contacts, in the order you want to see them."; };
   const list = () => { const w = q.value.trim().toLowerCase(), rows = all.filter(l => !w || `${l.cust} ${l.addr || ""} ${bdmTypes(l).join(" ")}`.toLowerCase().includes(w)).map(l => [l, next(l)]).sort((a, b) => !!a[1] - !!b[1]);
     box.replaceChildren(...rows.map(([l, p]) => { const fu = l.st === "open" ? bdmFu(l) : "";
       return h("label", { class: "bdmg-r", "data-id": l.id }, h("input", { type: "checkbox", onchange: e => { const i = pick.indexOf(l.id); if (e.target.checked) { if (i < 0) pick.push(l.id); } else if (i > -1) pick.splice(i, 1); paint(); } }),
@@ -11445,7 +11459,7 @@ function bdmGroupDlg(L, type, today) {
   [day, time, len, gap].forEach(x => x.addEventListener("change", paint));
   go.onclick = () => { const ts = slots(), by = new Map(all.map(l => [l.id, l])); if (!pick.length || ts.length < pick.length) return; const d = day.value, k = kd.get(), m = Number(len.value);
     closeDialog(); bdmCal.day = d; if (k === "c") bdmCal.call = true; else bdmCal.vis = true; bdmPlanMany(pick.map((id, i) => ({ l: id, n: by.get(id).cust || `Lead ${id}`, d, t: ts[i], m, x: "", src: "", k }))); };
-  openDialog(h("h3", { id: "dlgTitle", text: `${type} · ${all.length} contact${all.length === 1 ? "" : "s"}` }), h("div", { class: "bdmg", "data-nodirty": "" }, q, box, kd.el,
+  openDialog(h("h3", { id: "dlgTitle", text: `${type} · ${all.length} contact${all.length === 1 ? "" : "s"}` }), h("div", { class: "bdmg", "data-nodirty": "" }, q, box, h("div", { class: "bdmg-k" }, kd.el, allB),
       h("div", { class: "bdmp-form four" }, h("label", null, h("small", { text: "Day" }), day), h("label", null, h("small", { text: "Start" }), time), h("label", null, h("small", { text: "Each" }), len), h("label", null, h("small", { text: "Between them" }), gap)), say),
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog() }, "Close"), go)));
   list();
@@ -11459,19 +11473,20 @@ function bdmPlanGrab(el, o) {
     let on = false, inside = false, ghost = null, spot = null, hit = null, hold = 0, raf = 0, last = e; const grabY = o.p.id && !o.size ? y0 - (el.closest(".bdmp-ev") || el).getBoundingClientRect().top : 8;
     const start = () => { on = true; bdmPlan.drag = o; document.body.classList.add("bdmp-dragging"); spot = h("div", { class: "bdmp-spot" });
       if (!o.size) { ghost = h("div", { class: "bdmp-ghost", style: `width:${Math.min(box.width, 220)}px` }, h("b", { text: o.p.n || "Visit" })); document.body.append(ghost); } if (touch && navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* ok */ } move(last); tick(); };
+    const SN = bdmSnap(bdmPk(o.p));
     const find = ev => {   // where it would land: { d, t, m } on the hours, { off } on the contacts, or null
       const sc = $("bdmpHours"); if (!sc) return null; const R = sc.getBoundingClientRect();
-      if (o.size) { const c = sc.querySelector(`.bdmp-col[data-day="${o.p.d}"]`), y = ev.clientY - c.getBoundingClientRect().top; return { d: o.p.d, t: o.p.t, m: Math.max(BDMP_SNAP, Math.min(720, Math.round((Number(sc.dataset.from) + y / BDMP_H * 60 - o.p.t) / BDMP_SNAP) * BDMP_SNAP)), c }; }
+      if (o.size) { const c = sc.querySelector(`.bdmp-col[data-day="${o.p.d}"]`), y = ev.clientY - c.getBoundingClientRect().top; return { d: o.p.d, t: o.p.t, m: Math.max(SN, Math.min(720, Math.round((Number(sc.dataset.from) + y / bdmPlan.h * 60 - o.p.t) / SN) * SN)), c }; }
       const tray = $("bdmpTray"), T = tray && tray.getBoundingClientRect();
       if (o.p.id && T && ev.clientX >= T.left && ev.clientX <= T.right && ev.clientY >= T.top && ev.clientY <= T.bottom) return { off: true };
       if (ev.clientY < R.top || ev.clientY > R.bottom || ev.clientX < R.left || ev.clientX > R.right) return null;
       const c = [...sc.querySelectorAll(".bdmp-col")].find(q => { const b = q.getBoundingClientRect(); return ev.clientX >= b.left && ev.clientX < b.right; }); if (!c) return null;
-      const m = o.p.m || BDMP_LEN, f = Number(sc.dataset.from), to = Number(sc.dataset.to), t = f + Math.round((ev.clientY - grabY - c.getBoundingClientRect().top) / BDMP_H * 60 / BDMP_SNAP) * BDMP_SNAP;
+      const m = o.p.m || bdmLen0(bdmPk(o.p)), f = Number(sc.dataset.from), to = Number(sc.dataset.to), t = f + Math.round((ev.clientY - grabY - c.getBoundingClientRect().top) / bdmPlan.h * 60 / SN) * SN;
       return { d: c.dataset.day, t: Math.max(f, Math.min(to - Math.min(m, 60), t)), m, c };
     };
     const move = ev => { last = ev; if (ghost) ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`; hit = find(ev);
       const tr = $("bdmpTray"); if (tr) tr.classList.toggle("drop", !!(hit && hit.off));
-      if (hit && hit.c) { const f = Number($("bdmpHours").dataset.from); spot.style.top = `${(hit.t - f) / 60 * BDMP_H}px`; spot.style.height = `${hit.m / 60 * BDMP_H - 2}px`; spot.classList.toggle("c", bdmPk(o.p) === "c"); spot.textContent = `${bdmClock(hit.t)} – ${bdmClock(hit.t + hit.m)}`; if (spot.parentNode !== hit.c) hit.c.append(spot); } else spot.remove(); };
+      if (hit && hit.c) { const f = Number($("bdmpHours").dataset.from); spot.style.top = `${(hit.t - f) / 60 * bdmPlan.h}px`; spot.style.height = `${Math.max(18, hit.m / 60 * bdmPlan.h - 2)}px`; spot.classList.toggle("c", bdmPk(o.p) === "c"); spot.textContent = `${bdmClock(hit.t)} – ${bdmClock(hit.t + hit.m)}`; if (spot.parentNode !== hit.c) hit.c.append(spot); } else spot.remove(); };
     const tick = () => { if (!on) return; const sc = $("bdmpHours"); if (sc) { const R = sc.getBoundingClientRect(), y = last.clientY; if (last.clientX > R.left && y > R.top + 40 && y < R.bottom - 40) inside = true;   // (it scrolls at the edges only once it has been in: not on its way in)
       if (!inside && !o.size) { /* on its way in */ } else if (last.clientX > R.left && y > R.top - 10 && y < R.top + 28) { sc.scrollTop -= 8; move(last); } else if (last.clientX > R.left && y > R.bottom - 28 && y < R.bottom + 40) { sc.scrollTop += 8; move(last); } } raf = requestAnimationFrame(tick); };
     const onMove = ev => { if (ev.pointerId !== e.pointerId) return; last = ev; if (on) { move(ev); return; } if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 5) { if (touch) end(); else start(); } };
@@ -11490,9 +11505,18 @@ function bdmPlanGrab(el, o) {
 }
 /** The day's timed ones side by side when they overlap: [{ t, m, … }] → each with .k (its column) and .of (how many). */
 function bdmLanes(list) {
+  const lo = 20 / bdmPlan.h * 60;   // (a short one is drawn 20 px tall at least)
   const out = list.slice().sort((a, b) => a.t - b.t || b.m - a.m); let grp = [], end = -1; const close = () => { const n = Math.max(0, ...grp.map(x => x.k)) + 1; grp.forEach(x => { x.of = n; }); grp = []; };
-  out.forEach(x => { if (x.t >= end) { close(); end = -1; } const used = grp.filter(y => y.t + Math.max(y.m, 25) > x.t).map(y => y.k); x.k = 0; while (used.includes(x.k)) x.k++; grp.push(x); end = Math.max(end, x.t + Math.max(x.m, 25)); });
+  out.forEach(x => { if (x.t >= end) { close(); end = -1; } const used = grp.filter(y => y.t + Math.max(y.m, lo) > x.t).map(y => y.k); x.k = 0; while (used.includes(x.k)) x.k++; grp.push(x); end = Math.max(end, x.t + Math.max(x.m, lo)); });
   close(); return out;
+}
+/** Short calls one after another (visits shown too: no room for a line each): one block that says how many. */
+function bdmCallRuns(list) {
+  const out = [], lo = 21 / bdmPlan.h * 60; let run = null;
+  const end = () => { if (run) out.push(run.calls.length > 1 ? run : run.calls[0]); run = null; };
+  list.slice().sort((a, b) => a.t - b.t).forEach(e => { if (!e.p || bdmPk(e.p) !== "c" || e.m >= BDMP_SHORT) { out.push(e); return; }
+    if (run && e.t < Math.max(run.t + run.m, run.calls[run.calls.length - 1].t + lo)) { run.calls.push(e); run.m = Math.max(run.t + run.m, e.t + e.m) - run.t; } else { end(); run = { t: e.t, m: e.m, calls: [e] }; } });
+  end(); return out;
 }
 /** The contacts to drag from: not scheduled yet (from today on) or all; the late follow-ups first, then the newest. */
 function bdmTray(L, today, typeOk) {
@@ -11508,7 +11532,7 @@ function bdmTray(L, today, typeOk) {
         onclick: () => { if (Date.now() - bdmPlan.noClick < 300) return; bdmPop(l, x.fu ? "f" : "v", { late, col: x.fu ? (late ? "#d93025" : "#e37400") : "#1a73e8" }, today); } },
       h("b", { text: l.cust || `Lead ${l.id}` }), h("small", { text: bdmTypes(l).filter(t => t !== BDM_NONE && !/^week of/i.test(t)).join(", ") }),
       x.p ? h("small", { class: "bdmp-on", text: `${lbDayText(x.p.d)} · ${bdmClock(x.p.t)}` }) : x.fu ? h("small", { class: late ? "late" : "", text: `Follow-up ${x.fu === today ? "today" : lbDayText(x.fu)}` }) : null);
-      bdmPlanGrab(el, { p: { l: l.id, n: l.cust || `Lead ${l.id}`, m: BDMP_LEN, k: bdmNewK() } }); return el; }),
+      bdmPlanGrab(el, { p: { l: l.id, n: l.cust || `Lead ${l.id}`, m: bdmLen0(bdmNewK()), k: bdmNewK() } }); return el; }),
       ...(list.length ? list.length > 200 ? [h("p", { class: "meta", text: `${list.length - 200} more: search for one` })] : [] : [h("p", { class: "meta", text: q ? "No contact found." : "Everyone is scheduled." })]));
   };
   paint();
@@ -11519,40 +11543,47 @@ function bdmTray(L, today, typeOk) {
 /** The week or the day with its hours down the left: the contacts to drag, the days on top, the ones with no time under
  *  them, then the hours. items(day) → [[lead, kind]]; info: what a card says. */
 function bdmHours(L, today, days, items, info, typeOk) {
-  const byId = new Map(L.map(l => [l.id, l])), wd = bdmWd, col = {};
+  const byId = new Map(L.map(l => [l.id, l])), wd = bdmWd, col = {}, onlyC = bdmCal.call && !bdmCal.vis, h0 = bdmPlan.h;
+  const mins = onlyC ? bdmPlan.list.filter(p => p.d >= days[0] && p.d <= days[days.length - 1] && bdmPk(p) === "c" && p.m < BDMP_SHORT).map(p => p.m) : [];
+  bdmPlan.h = !mins.length ? BDMP_HV : Math.min(...mins) < 5 ? 440 : BDMP_HC;
   days.forEach(x => {
     const none = [], timed = [];
     items(x).forEach(([l, k]) => { const o = info(l, k, x), t = k === "p" ? 0 : o.m && o.m.time ? bdmMin(o.m.time) : null; if (k !== "p") { if (t == null) none.push([l, k, o]); else timed.push({ t, m: 60, l, o, kind: k }); } });
     bdmPlan.list.filter(p => p.d === x && (bdmPk(p) === "c" ? bdmCal.call : bdmCal.vis)).forEach(p => timed.push({ t: p.t, m: p.m, p, l: byId.get(p.l) || null }));
-    col[x] = { none, timed: bdmLanes(timed) };
+    col[x] = { none, timed: bdmLanes(bdmPlan.h === BDMP_HV ? bdmCallRuns(timed) : timed) };
   });
-  const every = days.flatMap(x => col[x].timed), from = Math.min(420, ...every.map(e => Math.floor(e.t / 60) * 60)), to = Math.max(1140, ...every.map(e => Math.min(1440, Math.ceil((e.t + e.m) / 60) * 60))), H = (to - from) / 60 * BDMP_H;
+  const every = days.flatMap(x => col[x].timed), from = Math.min(420, ...every.map(e => Math.floor(e.t / 60) * 60)), to = Math.max(1140, ...every.map(e => Math.min(1440, Math.ceil((e.t + e.m) / 60) * 60))), H = (to - from) / 60 * bdmPlan.h;
   const click = f => e => { if (Date.now() - bdmPlan.noClick < 300) return; f(e); };
   const ev = e => {
-    const p = e.p, l = e.l, pc = p ? BDMP_KIND[bdmPk(p)] : null, hh = Math.max(20, e.m / 60 * BDMP_H - 2), name = p ? p.n || (l && l.cust) || "Visit" : l.cust || `Lead ${l.id}`, when = `${bdmClock(e.t)}${p ? ` – ${bdmClock(e.t + e.m)}` : ""}`, addr = l && l.addr;
+    if (e.calls) { const hh = Math.max(20, e.m / 60 * bdmPlan.h - 2), n = Math.floor((hh - 18) / 14), names = e.calls.map(c => c.p.n || "Call");
+      return h("button", { type: "button", class: "cal-ev bdmp-run bdmc-c p", "data-n": String(names.length), title: `${e.calls.map(c => `${bdmClock(c.t)} ${c.p.n}`).join("\n")}\nClick: only the calls, a line each`, style: `top:${(e.t - from) / 60 * bdmPlan.h}px;height:${hh}px;left:calc(${e.k / e.of * 100}% + 2px);width:calc(${100 / e.of}% - 4px);background:${BDMP_KIND.c[1]};color:#fff`,
+        onclick: click(() => { bdmCal.call = true; bdmCal.vis = false; bdmPlan.goto = e.t; bdmCalSave(); renderBdm(); }) }, h("span", { class: "ce-1" }, h("b", { text: `☎ ${names.length} calls · ${bdmClock(e.t)} – ${bdmClock(e.t + e.m)}` })), n > 0 ? names.slice(0, n).map(x => h("span", { class: "ce-4", text: x })) : null); }
+    const p = e.p, l = e.l, pc = p ? BDMP_KIND[bdmPk(p)] : null, hh = Math.max(20, e.m / 60 * bdmPlan.h - 2), name = p ? p.n || (l && l.cust) || "Visit" : l.cust || `Lead ${l.id}`, when = `${bdmClock(e.t)}${p ? ` – ${bdmClock(e.t + e.m)}` : ""}`, addr = l && l.addr;
     const el = h("button", { type: "button", class: `cal-ev bdmp-ev bdmc-c ${p ? "p" : e.kind}`, "data-id": p ? p.id : l.id, title: [name, p ? pc[0] : "", when, addr || "", (p && p.x) || "", p ? "Drag to move it, its bottom edge for how long. Click: its notes" : e.o.title].filter(Boolean).join("\n"),
-      style: `top:${(e.t - from) / 60 * BDMP_H}px;height:${hh}px;left:calc(${e.k / e.of * 100}% + 2px);width:calc(${100 / e.of}% - 4px);background:${p ? pc[1] : e.o.col};color:#fff`,
+      style: `top:${(e.t - from) / 60 * bdmPlan.h}px;height:${hh}px;left:calc(${e.k / e.of * 100}% + 2px);width:calc(${100 / e.of}% - 4px);background:${p ? pc[1] : e.o.col};color:#fff`,
       onclick: click(() => (p ? (l ? bdmPop(l, "p", { col: pc[1], p }, today) : bdmPlanDlg(p, L)) : bdmPop(l, e.kind, e.o, today))) },
       hh < 34 ? h("span", { class: "ce-1" }, h("b", { text: `${p && bdmPk(p) === "c" ? "☎ " : ""}${name} · ${bdmClock(e.t)}` })) : [h("span", { class: "ce-1" }, h("b", { text: `${p && bdmPk(p) === "c" ? "☎ " : ""}${name}` })), h("span", { class: "ce-3", text: p ? when : e.o.what }), hh > 50 && (p && p.x || addr) ? h("span", { class: "ce-4", text: (p && p.x) || addr }) : null],
       p ? (() => { const g = h("i", { class: "bdmp-size", title: "Drag: how long" }); bdmPlanGrab(g, { p, size: true }); return g; })() : null);
     bdmPlanGrab(el, { p: p || { l: l.id, n: name, m: e.m, k: e.o.k, src: `m|${bdmMeet(l).day}` } });
     return el;
   };
-  const line = []; for (let t = from; t < to; t += 30) line.push(t);
+  const line = [], ls = bdmPlan.h > BDMP_HV ? 15 : 30; for (let t = from; t < to; t += ls) line.push(t);
   const now = new Date(), nowT = now.getHours() * 60 + now.getMinutes();
   const grid = h("div", { class: "bdmp-main cal-grid", style: `--cols:${days.length};--gut:58px`, id: "bdmcGrid" },
     h("div", { class: "cal-head bdmp-row" }, h("div", { class: "cal-gut" }), days.map(x => h("div", { class: "cal-ch" + (x === today ? " today" : "") },
       h("small", { text: new Date(`${x}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" }) }), h("b", { text: x.slice(8) })))),
     days.some(x => col[x].none.length) ? h("div", { class: "bdmp-row bdmp-none", id: "bdmpNone" }, h("div", { class: "cal-gut bdmp-nl", text: "No time yet" }), days.map(x => h("div", { class: "bdmp-nc bdmc-d" + (wd(x) === 0 ? " off" : "") + (x === today ? " today" : ""), "data-day": x },
       col[x].none.map(([l, k, o]) => { const el = h("button", { type: "button", class: `cal-ev bdmc-c ${k}${o.late ? " late" : ""}` + (o.st ? " done" : ""), "data-id": l.id, title: `${o.title}\nDrag it to an hour`, style: o.st ? calDoneVars(o.col) : `background:${o.col};color:#fff`, onclick: click(() => bdmPop(l, k, o, today)) },
-        h("span", { class: "ce-1" }, h("b", { text: l.cust || `Lead ${l.id}` })), o.st || k !== "v" ? h("span", { class: "ce-4", text: o.st || o.what }) : null); if (l.st !== "dismissed") bdmPlanGrab(el, { p: { l: l.id, n: l.cust || `Lead ${l.id}`, m: BDMP_LEN, k: k === "f" ? bdmNewK() : o.k, src: `${k}|${x}` } }); return el; })))) : null,
+        h("span", { class: "ce-1" }, h("b", { text: l.cust || `Lead ${l.id}` })), o.st || k !== "v" ? h("span", { class: "ce-4", text: o.st || o.what }) : null); if (l.st !== "dismissed") bdmPlanGrab(el, { p: { l: l.id, n: l.cust || `Lead ${l.id}`, m: bdmLen0(k === "f" ? bdmNewK() : o.k), k: k === "f" ? bdmNewK() : o.k, src: `${k}|${x}` } }); return el; })))) : null,
     h("div", { class: "bdmp-hours", id: "bdmpHours", "data-from": String(from), "data-to": String(to) }, h("div", { class: "bdmp-row bdmp-hr", style: `height:${H}px` },
-      h("div", { class: "cal-gut" }, line.filter(t => t % 60 === 0).map(t => h("span", { class: "cal-hr", style: `top:${(t - from) / 60 * BDMP_H + (t === from ? 7 : 0)}px`, text: `${t / 60 % 12 || 12} ${t < 720 ? "AM" : "PM"}` }))),
+      h("div", { class: "cal-gut" }, line.filter(t => t % 60 === 0 || ls === 15).map(t => h("span", { class: "cal-hr", style: `top:${(t - from) / 60 * bdmPlan.h + (t === from ? 7 : 0)}px`, text: t % 60 ? `${Math.floor(t / 60) % 12 || 12}:${t % 60}` : `${t / 60 % 12 || 12} ${t < 720 ? "AM" : "PM"}` }))),
       days.map(x => h("div", { class: "cal-col bdmp-col" + (wd(x) === 0 ? " off" : "") + (x === today ? " today" : ""), "data-day": x,
-          onclick: e => { if (!e.target.classList.contains("bdmp-col") || Date.now() - bdmPlan.noClick < 300 || !bdmPlanOn()) return; bdmPlanDlg({ d: x, t: from + Math.floor((e.clientY - e.currentTarget.getBoundingClientRect().top) / BDMP_H * 2) * 30, m: BDMP_LEN, k: bdmNewK() }, L); } },
-        line.map(t => h("div", { class: "cal-line" + (t % 60 ? " half" : ""), style: `top:${(t - from) / 60 * BDMP_H}px` })), col[x].timed.map(ev), x === today && nowT > from && nowT < to ? h("div", { class: "cal-now", style: `top:${(nowT - from) / 60 * BDMP_H}px` }) : null)))));
+          onclick: e => { if (!e.target.classList.contains("bdmp-col") || Date.now() - bdmPlan.noClick < 300 || !bdmPlanOn()) return; bdmPlanDlg({ d: x, t: from + Math.floor((e.clientY - e.currentTarget.getBoundingClientRect().top) / bdmPlan.h * 2) * 30, m: bdmLen0(bdmNewK()), k: bdmNewK() }, L); } },
+        line.map(t => h("div", { class: "cal-line" + (t % 60 ? " half" : ""), style: `top:${(t - from) / 60 * bdmPlan.h}px` })), col[x].timed.map(ev), x === today && nowT > from && nowT < to ? h("div", { class: "cal-now", style: `top:${(nowT - from) / 60 * bdmPlan.h}px` }) : null)))));
   const keep = {}; ["bdmpHours", "bdmpNone", "bdmpList"].forEach(id => { const x = $(id); if (x) keep[id] = x.scrollTop; }); const typing = document.activeElement && document.activeElement.id === "bdmpQ";
-  queueMicrotask(() => { Object.keys(keep).forEach(id => { const x = $(id); if (x) x.scrollTop = keep[id]; }); const s = $("bdmpHours"); if (s && keep.bdmpHours === undefined) s.scrollTop = Math.max(0, (480 - from) / 60 * BDMP_H - 8); if (typing && $("bdmpQ")) { const q = $("bdmpQ"); q.focus({ preventScroll: true }); q.setSelectionRange(q.value.length, q.value.length); } });
+  queueMicrotask(() => { Object.keys(keep).forEach(id => { const x = $(id); if (x) x.scrollTop = keep[id]; }); const s = $("bdmpHours"); const first = Math.min(...every.map(e => e.t));   // (the hours' height changed: the calls clicked, else the first one; back: the same time)
+    if (s && (bdmPlan.goto != null || keep.bdmpHours === undefined || h0 !== bdmPlan.h)) s.scrollTop = Math.max(0, bdmPlan.goto != null ? (bdmPlan.goto - from) / 60 * bdmPlan.h - 12 : keep.bdmpHours === undefined || bdmPlan.h > BDMP_HV ? ((bdmPlan.h > BDMP_HV && isFinite(first) ? first : 480) - from) / 60 * bdmPlan.h - 12 : keep.bdmpHours * bdmPlan.h / h0);
+    bdmPlan.goto = null; if (typing && $("bdmpQ")) { const q = $("bdmpQ"); q.focus({ preventScroll: true }); q.setSelectionRange(q.value.length, q.value.length); } });
   return h("div", { class: "bdmp" }, bdmPlanOn() ? bdmTray(L, today, typeOk) : null, h("div", { class: "bdmp-x" }, grid));
 }
 /** BDM › Calendar: a lead tapped — a small window with what it is (visit or follow-up, its day), its status, types,
@@ -38754,7 +38785,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 822;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 823;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
