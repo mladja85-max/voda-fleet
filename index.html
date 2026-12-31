@@ -3836,6 +3836,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-act-i.k-p .jp-act-av { background: #e8f0fe; color: #174ea6; } .jp-act-i.k-i .jp-act-av { background: #e6f4ea; color: #137333; } .jp-act-i.k-n .jp-act-av { background: #fef7e0; color: #b06000; }
 :root[data-theme="dark"] .jp-act-av { background: rgba(255, 255, 255, .1); color: var(--ink); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .jp-act-av { background: rgba(255, 255, 255, .1); color: var(--ink); } }
+.jp-call-say { margin: 0 0 10px; padding: 7px 11px; border-radius: 8px; font-size: 13px; font-weight: 600; } .jp-call-say.y { background: var(--ok-bg); color: var(--ok); } .jp-call-say.n { background: var(--due-bg); color: var(--due); } #jpCallsOther .jp-act-vis { margin-left: 8px; } #jpCallsOther .jp-act-list { margin-top: 8px; }
 .jp-act-miss { margin-top: 8px; } .jp-act-about { margin-top: 8px; font-size: 12.5px; } .jp-act-about summary { cursor: pointer; color: var(--muted); }
 /* a job as a page (Housecall Pro's job page) */
 .jobpg { position: fixed; inset: 0; z-index: 900; background: #f6f7f9; display: flex; flex-direction: column; font-family: Roboto, "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: #202124; font-size: 13px; }
@@ -15160,7 +15161,25 @@ async function calActLoad(sys, job, fresh) {
   calJob.actBusy.delete(k);
   if ($("jobPg")) calJobDraw();
 }
-function calActEl(sys, job, notes, est, visits) {
+/* Activity › Calls: a visit shows the calls of its own day only (the project's visits share the customer's calls, so the
+   29th's call showed on the 31st too); the tab always there, (0) when no one called. Above them the answer: did one of its
+   technicians call before arriving. The rest under "on other days". */
+function calVisitCalls(calls, z, visits) {
+  const days = (z.days && z.days.length ? z.days : [z.day]).filter(Boolean), dayOf = c => calDayOf(c[0]);
+  const mine = calls.filter(c => days.includes(dayOf(c))), other = calls.filter(c => !days.includes(dayOf(c)));
+  const names = (z.techs || []).map(t => t[0]).filter(Boolean), byTech = mine.filter(c => /^Outbound/i.test(c[2]) && c[1] && jpTechNamed(c[1], names, names)).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const mins = t => { const m = /^(\d+):(\d+) (AM|PM)/.exec(t || ""); return m ? (Number(m[1]) % 12 + (m[3] === "PM" ? 12 : 0)) * 60 + Number(m[2]) : null; };
+  const at = c => { const d = new Date(c[0]); return d.getHours() * 60 + d.getMinutes(); }, arr = mins(z.arr), T = c => fmtTime(new Date(c[0]));
+  // (its first day's arrival: a job on several days has a visit for each)
+  const before = byTech.filter(c => arr == null || dayOf(c) < z.day || (dayOf(c) === z.day && at(c) <= arr)), one = before[before.length - 1], today = lbToday();
+  const say = one ? ["y", `${one[1]} called ${arr == null ? "the client" : "before arriving"} · ${T(one)}${arr == null ? "" : ` (arrived ${z.arr})`}`]
+    : !names.length || (z.day || "") > today || /cancel|hold/i.test(String(z.st || "")) ? null
+    : byTech.length ? ["n", `No call before arriving (arrived ${z.arr}) · ${byTech[0][1]} called after, ${T(byTech[0])}`]
+    : ["n", arr != null ? `No technician called before arriving (arrived ${z.arr})` : z.day === today ? "No technician has called yet" : "No technician called that day"];
+  const vOf = c => { const d = dayOf(c), v = (visits || []).find(x => x.day === d); return v && v.n ? `Visit ${v.n}` : ""; };
+  return { mine, other, say, vOf };
+}
+function calActEl(sys, job, notes, est, visits, z) {
   if (!job || (apiLevel && apiLevel < ACT_API)) return null;
   const k = `${sys}|${job}`, a = calJob.act[k], err = calJob.actErr[k], busy = calJob.actBusy.has(k);
   if (!a && !err && !busy) setTimeout(() => calActLoad(sys, job), 0);
@@ -15189,7 +15208,8 @@ function calActEl(sys, job, notes, est, visits) {
   (notes || []).forEach(n => { const t = calNoteAt(n[1]); putN(t ? t.toISOString() : "", n[0], n[2], null); });
   // (Housecall Pro's notes come with no date: before the rest, the newest first, this visit's before the others')
   const nd = x => (x[3] === "n" && !x[0] ? 1 : 0);
-  const list = list0.filter(x => x[3] !== "n").concat(notesAll).sort((p, q) => nd(q) - nd(p) || (p[0] < q[0] ? 1 : p[0] > q[0] ? -1 : 0)), kinds = new Set(list.map(x => x[3]));
+  const ownDay = sys === "st" && z && z.day && !est, cErr = !!(a && a.ok && (a.errs || []).includes("calls")), C = ownDay ? calVisitCalls(list0.filter(x => x[3] === "c"), z, vs) : null;
+  const list = list0.filter(x => x[3] !== "n" && !(C && C.other.includes(x))).concat(notesAll).sort((p, q) => nd(q) - nd(p) || (p[0] < q[0] ? 1 : p[0] > q[0] ? -1 : 0)), kinds = new Set(list.map(x => x[3]));
   const notesBusy = vs.some(v => calJob.actBusy.has(`${v.sys}|${v.job}`));
   // a tab's count: the things, not their events (an invoice sent twice: 1; an estimate made and changed: 1)
   const thingOf = x => (x[3] === "i" ? (/#\s?([\w-]+)/.exec(x[2]) || [])[1] || x[2]
@@ -15198,26 +15218,35 @@ function calActEl(sys, job, notes, est, visits) {
   // Insurance info: from the job's private notes (whole), else the notes in its Activity
   const ins = jpInsurance(notesAll.map(x => [x[1], x[0], x[2]]));
   if (ins) kinds.add("ins");
+  if (sys === "st" && a && a.ok) kinds.add("c");   // (always there: 0 says no one called; Housecall Pro sends no calls)
   const on = kinds.has(calJob.actKind) ? calJob.actKind : "all", shown = on === "all" ? list : list.filter(x => x[3] === on);
   const when = t => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()} ${fmtTime(d)}`; };
   const seen = a && a.seen && a.seen.history;
-  return h("section", { class: "jp-card jp-act", id: "jpAct" },
-    h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Activity${list.length ? ` · ${list.length}` : ""}` }),
-      h("button", { class: "btn small", type: "button", id: "jpActAgain", disabled: busy, onclick: () => calActLoad(sys, job, true) }, busy ? "Reading…" : "Read again")),
-    list.length ? h("div", { class: "jp-act-tabs", role: "tablist" }, ACT_KINDS.filter(([kk]) => kk === "all" || kinds.has(kk)).map(([kk, label]) =>
-      h("button", { type: "button", role: "tab", class: "jp-act-tab", "data-k": kk, "aria-selected": String(on === kk), onclick: () => { calJob.actKind = kk; calJobDraw(); } },
-        `${label} (${kk === "ins" ? 1 : kk === "all" ? list.length : countOf(kk)})`))) : null,   // (Insurance info: shown only when there is some)
-    !a && !err ? h("p", { class: "loading", text: "Reading everything that happened on this job…" })
-      : err ? h("p", { class: "dlg-err", text: err })
-      : !a.ok ? h("p", { class: "dlg-err", text: `It couldn't be read: ${titanErr(a)}` })
-      : !list.length ? h("p", { class: "meta", text: "Nothing yet." })
-      : on === "ins" ? jpInsEl(ins)
-      : h("ol", { class: "jp-act-list", id: "jpActList" }, shown.map(x => h("li", { class: `jp-act-i k-${x[3]}` },
+  const rowsEl = (l, tag) => h("ol", { class: "jp-act-list", id: tag ? null : "jpActList" }, l.map(x => h("li", { class: `jp-act-i k-${x[3]}` },
           h("span", { class: "jp-act-av", "aria-hidden": "true", text: x[1] ? x[1].split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase() : "·" }),
           x[3] === "n" ? h("div", { class: "jp-act-note" }, h("div", { class: "jp-act-nh" }, h("b", { text: x[1] || (x[0] ? "Office" : "Note") }), h("small", { class: "meta", title: x[0] ? null : "Housecall Pro sends only the note's words, not who wrote it or when", text: x[0] ? ` · ${when(x[0])}` : " · Housecall Pro doesn't say who or when" }),
               x[4] && vs.length > 1 ? h("span", { class: "jp-act-vis", text: `${x[4].n ? `Visit ${x[4].n}` : "Estimate visit"} · #${x[4].num || "–"}` }) : null),
             h("div", { class: "jp-act-ntext", text: x[2] }))
-          : h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }))))),
+          : h("div", null, h("div", null, x[1] ? h("b", { text: `${x[1]} ` }) : null, h("span", { text: x[2] })), h("small", { class: "meta", text: when(x[0]) }), tag && tag(x) ? h("span", { class: "jp-act-vis", text: tag(x) }) : null))));
+  return h("section", { class: "jp-card jp-act", id: "jpAct" },
+    h("div", { class: "jp-fhead" }, h("h3", { class: "jp-h", text: `Activity${list.length ? ` · ${list.length}` : ""}` }),
+      h("button", { class: "btn small", type: "button", id: "jpActAgain", disabled: busy, onclick: () => calActLoad(sys, job, true) }, busy ? "Reading…" : "Read again")),
+    kinds.size ? h("div", { class: "jp-act-tabs", role: "tablist" }, ACT_KINDS.filter(([kk]) => kk === "all" || kinds.has(kk)).map(([kk, label]) =>
+      h("button", { type: "button", role: "tab", class: "jp-act-tab", "data-k": kk, "aria-selected": String(on === kk), onclick: () => { calJob.actKind = kk; calJobDraw(); } },
+        `${label} (${kk === "ins" ? 1 : kk === "c" && cErr ? "?" : kk === "all" ? list.length : countOf(kk)})`))) : null,   // (Insurance info: shown only when there is some)
+    !a && !err ? h("p", { class: "loading", text: "Reading everything that happened on this job…" })
+      : err ? h("p", { class: "dlg-err", text: err })
+      : !a.ok ? h("p", { class: "dlg-err", text: `It couldn't be read: ${titanErr(a)}` })
+      : on === "c" ? h("div", { id: "jpCalls" },
+          cErr ? h("p", { class: "dlg-err", text: "Not all the calls could be read from ServiceTitan. Tap Read again." }) : null,
+          C && C.say && !(cErr && C.say[0] === "n") ? h("p", { class: `jp-call-say ${C.say[0]}`, id: "jpCallSay" }, h("span", { "aria-hidden": "true", text: C.say[0] === "y" ? "✓ " : "✕ " }), C.say[1]) : null,
+          shown.length ? rowsEl(shown) : cErr ? null : h("p", { class: "meta", text: C ? `No calls on ${lbDayText(z.day)}.` : "No calls." }),
+          C && C.other.length ? h("details", { class: "jp-act-about", id: "jpCallsOther", open: !!calJob.callsOther, ontoggle: e => { calJob.callsOther = e.currentTarget.open; } },
+            h("summary", { text: `${C.other.length} call${C.other.length === 1 ? "" : "s"} with this client on other days` }), rowsEl(C.other, C.vOf)) : null,
+          h("p", { class: "meta jp-act-miss", text: "Only calls made through ServiceTitan. A call from someone's own phone doesn't show here." }))
+      : !list.length ? h("p", { class: "meta", text: "Nothing yet." })
+      : on === "ins" ? jpInsEl(ins)
+      : rowsEl(shown),
     on === "n" && notesBusy ? h("p", { class: "meta", text: "Reading the other visits' notes…" }) : null,
     a && a.ok && (a.errs || []).length ? h("p", { class: "meta jp-act-miss", text: `Not read from ${sys === "st" ? "ServiceTitan" : "Housecall Pro"}: ${a.errs.map(e => ACT_ERRS[e] || e).join(", ")}.` }) : null,
     a && a.ok && sys === "st" ? h("details", { class: "jp-act-about" }, h("summary", { text: "What ServiceTitan sends" }),
@@ -15929,7 +15958,7 @@ function calJobDraw() {
       lines: ls.map(l => [`${l.code ? l.code + " " : ""}${l.name || ""}`.trim().slice(0, 120), l.qty == null || l.qty === "" ? null : Number(l.qty), Math.round(l.c || 0)]) }) : null;
     // the Activity (its Office/Tech Notes: every visit's notes and the private notes): the notes card only without it
     const actEl = EO ? jpEstOnlyAct(EO, d) : calActEl(d.sys, String((z && z.job) || d.job || (d.sys === "hc" ? d.id : "") || ""), d.notes, est,
-      shownV(V).map(([x, , n]) => ({ sys: x.sys || d.sys, job: String(x.job || ""), n, num: x.num || x.invNum || "" })));
+      shownV(V).map(([x, , n]) => ({ sys: x.sys || d.sys, job: String(x.job || ""), n, num: x.num || x.invNum || "", day: x.day || "" })), z);
     // the Hub's own notes and photos: on an estimate under its steps, on a job before its Activity
     const hk = hnOn() ? hnKeys(d, ev, V, est, estOpt, EF, PD) : null;
     const hub = hk ? hnEl(hnPage(hk, `${word} #${(!est && V.length > 1 && z && (z.num || z.invNum)) || num || "–"}`, d.client || ev[6] || "", !est)) : null;
@@ -39123,7 +39152,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 837;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 838;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
