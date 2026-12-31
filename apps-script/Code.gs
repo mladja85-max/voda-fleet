@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 422;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 423;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -616,7 +616,7 @@ function doPost(e) {
         return json_(withTabLock_(function () { return bdmPlanSave_(req, user); }));
       case "bdmPlanDel":
         if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
-        return json_(withTabLock_(function () { return bdmRowDel_(BDM_PLAN_SHEET, String(req.id || ""), null); }));
+        return json_(withTabLock_(function () { return Array.isArray(req.ids) ? bdmPlanDelMany_(req.ids) : bdmRowDel_(BDM_PLAN_SHEET, String(req.id || ""), null); }));
       case "bdmNoteSave":
         if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return bdmNoteSave_(req, user); }));
@@ -9743,6 +9743,17 @@ function bdmNoteSave_(req, user) {
   const n = { id: "n" + Utilities.getUuid().replace(/-/g, "").slice(0, 16), l: l, x: x, by: String(user.name || ""), u: String(user.id || ""), at: tmNow_().toISOString() };
   pcUpsert_(BDM_NOTE_SHEET, BDM_NOTE_COLS, [[n.id, l, bdmTxt_(req.n, 80), x, n.by, n.u, n.at]]);
   return { ok: true, note: n };
+}
+/** Several taken off the schedule (scheduled together, undone): 200 at most. */
+function bdmPlanDelMany_(ids) {
+  const want = {}; ids.slice(0, 200).forEach(function (id) { if (/^b[a-z0-9]{6,30}$/.test(String(id))) want[String(id)] = true; });
+  const rows = pcRows_(BDM_PLAN_SHEET, BDM_PLAN_COLS.length), sh = SpreadsheetApp.getActive().getSheetByName(BDM_PLAN_SHEET);
+  let n = 0, end = -1;   // from the bottom, a run of rows at a time (they were added together)
+  for (let i = rows.length - 1; i >= -1; i--) {
+    const hit = i >= 0 && want[String(rows[i][0])];
+    if (hit) { if (end < 0) end = i; n++; } else if (end >= 0) { sh.deleteRows(i + 3, end - i); end = -1; }
+  }
+  return { ok: true, n: n };
 }
 /** One taken off its tab by its id (gone already: fine). user: only whoever wrote it, or an Admin. */
 function bdmRowDel_(name, id, user) {
