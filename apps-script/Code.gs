@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 428;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 429;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8699,7 +8699,7 @@ const ACT_MAX = 400;
 function calActivity_(req) {
   const sys = req.sys === "st" ? "st" : req.sys === "hc" ? "hc" : "", id = String(req.job || "");
   if (!sys || !(sys === "st" ? /^\d{1,15}$/ : /^[A-Za-z0-9_-]{1,80}$/).test(id)) return { ok: false, error: "bad_request" };
-  const cache = CacheService.getScriptCache(), ck = "cact2_" + sys + "_" + id;
+  const cache = CacheService.getScriptCache(), ck = "cact3_" + sys + "_" + id;
   if (!req.fresh) { const c = cache.get(ck); if (c) { try { return JSON.parse(c); } catch (e) { /* read again */ } } }
   const out = sys === "st" ? calStActivity_(id) : calHcActivity_(id);
   if (out.ok) {
@@ -8823,6 +8823,20 @@ function calStActivity_(id) {
     const q = { createdOnOrAfter: new Date(t0 - 14 * 864e5).toISOString(), createdBefore: new Date(tEnd + 864e5).toISOString(), pageSize: 500 };
     let cr = titanAll_("/telecom/v3/tenant/{tenant}/calls", q, k, 6);
     if (cr.error === "st_not_found") cr = titanAll_("/telecom/v2/tenant/{tenant}/calls", q, k, 6);   // an older address for it
+    // more calls than one read takes (an old job, a busy phone): each visit's own day read by itself, so "0 calls" is true
+    if (!cr.error && cr.more) {
+      const ap = got[2] && got[2].data && Array.isArray(got[2].data.data) ? got[2].data.data : [], days = {};
+      ap.forEach(function (a) { const t = a && Date.parse(a.start || ""); if (t && t < Date.now() + 864e5) days[calIso_(a.start).slice(0, 10)] = t; });
+      let miss = !ap.length || Object.keys(days).length > 6;
+      Object.keys(days).sort().slice(-6).forEach(function (d) {
+        const dq = { createdOnOrAfter: new Date(days[d] - 16 * 36e5).toISOString(), createdBefore: new Date(days[d] + 16 * 36e5).toISOString(), pageSize: 500 };
+        let r = titanAll_("/telecom/v3/tenant/{tenant}/calls", dq, k, 4);
+        if (r.error === "st_not_found") r = titanAll_("/telecom/v2/tenant/{tenant}/calls", dq, k, 4);
+        if (r.error || r.more) miss = true;
+        if (r.list) Array.prototype.push.apply(cr.list, r.list);
+      });
+      if (miss) errs.push("calls");
+    }
     if (cr.error) errs.push("calls");
     else {
       const seenC = {}, TYPE = { b: "booked", u: "unbooked", a: "abandoned", n: "not a lead", x: "excused" };
