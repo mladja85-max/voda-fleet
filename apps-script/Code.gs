@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 429;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 430;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -8208,7 +8208,7 @@ function calHcColors_(fresh) {
 function titanCal_(req) {
   const tz = Session.getScriptTimeZone(), isDay = /^\d{4}-\d{2}-\d{2}$/, from = String(req.from || ""), to = String(req.to || "");
   if (!isDay.test(from) || !isDay.test(to) || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > CAL_MAX_DAYS) return { ok: false, error: "bad_request" };
-  const C = CacheService.getScriptCache(), ck = "cal8_" + from + "_" + to;
+  const C = CacheService.getScriptCache(), ck = "cal9_" + from + "_" + to;
   if (!req.fresh) { const c = pickCacheGet_(C, ck); if (c && c.ok) { delete c.tp; c.age = Math.max(0, Date.now() - Date.parse(c.at)); return c; } }   // (a month is often over 100 KB: zipped, in parts)
   if (req.quick && !req.fresh) { const q = calLast_(from, to, tz); if (q) return q; }   // (nothing on the screen yet: the last copy, at once)
   const t0 = Date.now(), out = { ok: true, from: from, to: to, ev: [], colors: {}, src: { st: 0, hc: 0 }, warn: {} };
@@ -8230,6 +8230,8 @@ function titanCal_(req) {
     if (ap.error) out.warn.st = ap.error;
     else {
       const live = ap.list.filter(function (a) { return a && a.id != null && !/cancel/i.test(String(a.status || "")); });
+      const gone = {};   // (the visits canceled in these days)
+      ap.list.forEach(function (a) { if (a && a.id != null && /cancel/i.test(String(a.status || ""))) gone[String(a.id)] = true; });
       const ids = live.map(function (a) { return String(a.id); });
       // the jobs, who's on each visit and what isn't a job: asked for side by side (each read below finds its answer here)
       const njQ = { startsOnOrAfter: titanUtc_(stFrom), startsBefore: titanUtc_(tmAddDays_(to, 1)), pageSize: 300 };
@@ -8288,6 +8290,9 @@ function titanCal_(req) {
           stText_(j.summary || "").slice(0, 400), (Array.isArray(j.tagTypeIds) ? j.tagTypeIds : []).map(function (t) { return tags[String(t)]; }).filter(Boolean), "", "", locFull[String(j.locationId || "")] || ""]);   // (the hover card: what, tags; the phone below)
         if (/^\d{1,15}$/.test(String(j.projectId || ""))) out.ev[out.ev.length - 1][29] = String(j.projectId);   // its project (the Hub's notes are kept under it)
         if (/hold/i.test(String(j.jobStatus || ""))) out.ev[out.ev.length - 1][25] = "h";   // the job on hold: marked on the calendar
+        // its money counts on the job's last visit (as Operations): this isn't it. That one canceled: not said
+        const la = String(j.lastAppointmentId || "");
+        if (la && la !== String(a.id) && !gone[la]) out.ev[out.ev.length - 1][30] = "x";
         if (j.campaignId != null && camp[String(j.campaignId)]) out.ev[out.ev.length - 1][26] = camp[String(j.campaignId)];
       });
       calStEstAmts_(out, jobs, k, !!req.fresh);

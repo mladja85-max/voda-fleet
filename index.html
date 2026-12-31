@@ -3532,7 +3532,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .cal-top:has(> .cal-asof) { position: relative; overflow: visible; } .cal-asof { position: absolute; top: 100%; right: 14px; margin: 1px 0 0; white-space: nowrap; font-size: 11px; line-height: 14px; pointer-events: none; }
 .cal-tgrid > * { padding: 7px 4px; text-align: center; font-size: .84rem; font-weight: 700; border-left: 1px solid var(--line); line-height: 1.3; } .cal-tgrid > .cal-tl { border-left: 0; padding: 7px 0 7px 6px; text-align: left; font-size: .72rem; color: var(--muted); align-self: center; }
 .cal-tgrid > .none { color: var(--muted); font-weight: 500; } .cal-tot .cal-tday { grid-column: 2 / -1; border-top: 1px solid var(--line); }
-.cal-cnt[data-d="c"] { color: #188038; } .cal-cnt[data-d="r"] { color: #c5221f; } .cal-cnt[data-d="p"] { color: #b06000; } .cal-kind { font: inherit; color: inherit; background: none; border: 0; padding: 2px 7px; margin: -2px -3px; border-radius: 999px; white-space: nowrap; cursor: pointer; }
+.cal-dayrev { display: block; font-size: 1.05rem; line-height: 1.25; font-variant-numeric: tabular-nums; } .cal-tday .cal-dayrev, .cal-lh .cal-dayrev { display: inline; margin-right: 10px; } .cal-cnt[data-d="c"] { color: #188038; } .cal-cnt[data-d="r"] { color: #c5221f; } .cal-cnt[data-d="p"] { color: #b06000; } .cal-kind { font: inherit; color: inherit; background: none; border: 0; padding: 2px 7px; margin: -2px -3px; border-radius: 999px; white-space: nowrap; cursor: pointer; }
 .cal-kind:hover:not(:disabled) { background: rgba(29, 78, 216, .12); } .cal-kind.on, .cal-kind.on:hover { background: #1d4ed8; color: #fff; } .cal-kind:disabled { cursor: default; }
 .cal-mtop .cal-kind { padding: 1px 4px; margin: -1px -2px; }
 .cal-mtop { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; } .cal-mtop .cal-cnt { font-size: .7rem; font-weight: 700; text-align: right; }
@@ -12494,8 +12494,26 @@ function calCount(evs) {
   }
   return { j: j.size, e: e.size };
 }
+/** A day's revenue on the calendar (cents): its jobs' invoices, not estimates, meals, time off or a job on hold. The
+ *  calendar shows a job's whole amount on each of its visits; it counts once, on its last visit, as Operations counts it
+ *  (ev[30] "x": its last visit is another one, maybe not in these days). For who sees Operations (its daily revenue). */
+let calRevLast = { d: null, m: null };
+function calDayRev(d, evs) {
+  if (calRevLast.d !== d) {
+    const m = new Map(); (d.ev || []).forEach(ev => { if (ev[30] === "x") return; const k = `${ev[0]}|${ev[2] || ev[1]}`, w = m.get(k); if (!w || Date.parse(w[4]) <= Date.parse(ev[4])) m.set(k, ev); });
+    calRevLast = { d, m };
+  }
+  let c = 0; const seen = new Set();
+  for (const ev of evs) { if (ev[10] === "n" || calIsEst(ev) || ev[25] === "h") continue; const k = `${ev[0]}|${ev[2] || ev[1]}`, w = calRevLast.m.get(k); if (!w || w[1] !== ev[1] || seen.has(k)) continue; seen.add(k); c += Number(ev[14]) || 0; }
+  return c;
+}
+/** …with that day's count: "$12,345" (the department picked, who's picked: only theirs); no job that day: nothing. */
+function calRevEl(d, evs) {
+  if (!d || !canSee("revenue") || !calCount(evs).j) return null;
+  return h("b", { class: "cal-dayrev", title: "The revenue of the jobs shown that day: each job's invoice, once, on its last visit. Not estimates or jobs on hold.", text: calRevTxt(calDayRev(d, evs)) });
+}
 /** "9 jobs · 5 estimates" (short: "9 jobs · 5 est."), in the department picked's colour; nothing that day: "–". */
-function calCntEl(evs, tag, short) {
+function calCntEl(evs, tag, short, d) {   // (d: with the day's revenue)
   const n = calCount(evs);
   if (!n.j && !n.e) return h(tag, { class: "cal-cnt none", text: "–" });
   const day = calDayOf(evs[0][4]), on = titanCal.kind.get(day) || "";
@@ -12503,17 +12521,17 @@ function calCntEl(evs, tag, short) {
   const one = (k, num, text, what) => h("button", { type: "button", class: "cal-kind" + (on === k ? " on" : ""), "data-k": k, "aria-pressed": String(on === k), disabled: !num && on !== k,
     title: on === k ? "Show everything that day" : num ? `Only the ${what} that day` : null,
     onclick: e => { e.stopPropagation(); if (on === k) titanCal.kind.delete(day); else titanCal.kind.set(day, k); renderTitan(); } }, text);
-  return h(tag, { class: "cal-cnt", "data-d": titanCal.dept || null, title: `${n.j} job${n.j === 1 ? "" : "s"}, ${n.e} estimate${n.e === 1 ? "" : "s"}` },
+  return h(tag, { class: "cal-cnt", "data-d": titanCal.dept || null, title: `${n.j} job${n.j === 1 ? "" : "s"}, ${n.e} estimate${n.e === 1 ? "" : "s"}` }, d ? calRevEl(d, evs) : null,
     one("j", n.j, `${n.j} job${n.j === 1 ? "" : "s"}`, "jobs"), " · ", one("e", n.e, short ? `${n.e} est.` : `${n.e} estimate${n.e === 1 ? "" : "s"}`, "estimates"));
 }
 /** Of a day with its jobs only or its estimates only (its count clicked): is this visit shown? */
 function calKindOk(ev) { const k = titanCal.kind.get(calDayOf(ev[4])); return !k || (ev[10] !== "n" && calIsEst(ev) === (k === "e")); }
 /** Under the week: each day's jobs and estimates, of what's shown (the department, who, the filters). A day by
  *  technician: each one's, then the day's (a job two are on counts once there). Slides sideways with the calendar. */
-function calTotals(cols, list, wrap) {
+function calTotals(cols, list, wrap, d) {
   const day = titanCal.view === "day", tot = h("div", { class: "cal-tot", id: "calTot" }, h("div", { class: "cal-tgrid", style: `--cols:${cols.length}${day ? ";--colw:150px" : ""}` },
-    h("div", { class: "cal-tl", text: day ? "Each" : titanCal.dept === "c" ? "Cleaning" : titanCal.dept === "r" ? "Restor." : titanCal.dept === "p" ? "Repairs" : "Total" }), cols.map(c => calCntEl(list.filter(c.has), "div", true)),
-    day ? [h("div", { class: "cal-tl", text: "The day" }), (x => { x.classList.add("cal-tday"); return x; })(calCntEl(list.filter(ev => cols.some(c => c.has(ev))), "div"))] : null));
+    h("div", { class: "cal-tl", text: day ? "Each" : titanCal.dept === "c" ? "Cleaning" : titanCal.dept === "r" ? "Restor." : titanCal.dept === "p" ? "Repairs" : "Total" }), cols.map(c => calCntEl(list.filter(c.has), "div", true, day ? null : d)),
+    day ? [h("div", { class: "cal-tl", text: "The day" }), (x => { x.classList.add("cal-tday"); return x; })(calCntEl(list.filter(ev => cols.some(c => c.has(ev))), "div", false, d))] : null));
   wrap.addEventListener("scroll", () => { tot.scrollLeft = wrap.scrollLeft; }, { passive: true });
   return tot;
 }
@@ -12536,7 +12554,7 @@ function calMonth(d, r, list) {
 function calList(d, days, list) {
   return h("div", { class: "cal-list" }, days.map(day => {
     const evs = list.filter(ev => calDayOf(ev[4]) === day);
-    return h("div", { class: "cal-lday" + (day === lbToday() ? " today" : "") }, h("div", { class: "cal-lh" }, h("b", { text: lbDayText(day) }), evs.length ? calCntEl(evs, "small") : h("small", { class: "meta", text: "nothing" })),
+    return h("div", { class: "cal-lday" + (day === lbToday() ? " today" : "") }, h("div", { class: "cal-lh" }, h("b", { text: lbDayText(day) }), evs.length ? calCntEl(evs, "small", false, d) : h("small", { class: "meta", text: "nothing" })),
       evs.filter(calKindOk).map(ev => h("button", { type: "button", class: "cal-li" + (ev[9] === "c" ? " done" : "") + (titanCal.plan.has(calKey(ev)) ? " planned" : "") + (titanCal.pick.has(calKey(ev)) ? " picked" : "") + calTagCls(ev), "data-k": calKey(ev), style: ev[9] === "c" && ev[10] !== "n" ? calDoneVars(calColor(d, ev)) : null, onclick: () => calTap(d, ev) },
         h("span", { class: "cal-bar", style: `background:${calColor(d, ev)}` }),
         h("span", { class: "cal-lt", text: calDayOnly(ev) ? "No time" : `${calT(calMin(ev[4]))}–${calT(calEnd(ev))}` }),
@@ -16721,7 +16739,7 @@ function renderTitanCal(box) {
         .concat(list.some(ev => calDayOf(ev[4]) === r.from && !calTechs(ev).length) ? [{ head: "Not assigned", today: false, has: ev => calDayOf(ev[4]) === r.from && !calTechs(ev).length }] : [])
       : days.map(x => ({ head: [h("small", { text: new Date(`${x}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" }) }), h("b", { text: x.slice(8) })], today: x === today, off: wd(x) === 0, has: ev => calDayOf(ev[4]) === x }));
     const wrap = cols.length ? h("div", { class: "lb-scroll cal-wrap" + (titanCal.view === "day" ? " byt" : "") }, calGrid(d, cols, list, hStart, hEnd)) : null;
-    body = wrap ? [wrap, calTotals(cols, list, wrap)] : h("p", { class: "meta", text: "Nothing on the calendar that day." });
+    body = wrap ? [wrap, calTotals(cols, list, wrap, d)] : h("p", { class: "meta", text: "Nothing on the calendar that day." });
   }
   const bare = d ? techs.filter(t => !(d.colors && d.colors[t])) : [];
   const note = bare.length && titanCal.by === "emp" ? h("p", { class: "meta cal-note", id: "calNote" }, `${bare.length} without a colour, shown in Housecall Pro's blue: `, h("b", { text: bare.slice(0, 6).join(", ") + (bare.length > 6 ? "…" : "") }),
@@ -39259,7 +39277,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 844;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 845;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
