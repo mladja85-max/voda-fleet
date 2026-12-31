@@ -7612,7 +7612,7 @@ function themeSet(t) {
   document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.content = VODA_TITLEBAR; });   // the title bar stays VODA blue in both
   return dark;
 }
-/* ---------- the app's size on big screens ----------
+/* ---------- the app's size on big and small screens ----------
    The app is drawn for a window about UIZ_BASE wide. A wider window (a 24", 30" or 40" screen): everything drawn bigger
    to fill it (Auto), so it's never a narrow column you zoom by hand. Each window works it out from its own width, again
    when it's resized or moved to another screen. A size picked in Settings is kept for screens about that wide (rounded
@@ -7620,7 +7620,14 @@ function themeSet(t) {
 const K_UIZ = "voda.uiZoom", UIZ_BASE = 1840, UIZ_STEP = 160, UIZ_MAX = 2.5, UIZ_MIN_W = 1300;
 let UIZ = 1;
 const uiZBucket = w => String(Math.round(w / UIZ_STEP) * UIZ_STEP);
-const uiZAuto = w => (w <= UIZ_BASE ? 1 : Math.min(UIZ_MAX, w / UIZ_BASE));
+/* A smaller computer window: everything drawn smaller, so as much fits as on a big screen (not squeezed), but never below
+   80%, nor letters under 90% of the screen's own dots (a plain screen with no Windows or browser zoom: 90%). A touch
+   screen, or a window under 1100: as it is. */
+const uiZAuto = w => {
+  if (w > UIZ_BASE) return Math.min(UIZ_MAX, w / UIZ_BASE);
+  if (w < 1100 || window.matchMedia("(pointer: coarse)").matches) return 1;
+  return Math.min(1, Math.max(w / UIZ_BASE, 0.8, 0.9 / (window.devicePixelRatio || 1)));
+};
 function uiZoomApply() {
   const w = window.innerWidth, set = Number((store.get(K_UIZ) || {})[uiZBucket(w)]) || 0;
   let z = set ? set / 100 : uiZAuto(w);
@@ -7657,7 +7664,7 @@ uiZoomApply();
 { let t = 0; window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(uiZoomApply, 120); }); }
 function uiZoomRow() {
   const w = window.innerWidth, cur = Number((store.get(K_UIZ) || {})[uiZBucket(w)]) || 0, auto = Math.floor(uiZAuto(w) * 100);
-  const opts = [0, 90, 100, 110, 125, 150, 175, 200, 250];
+  const opts = [0, 80, 90, 100, 110, 125, 150, 175, 200, 250];
   return h("div", { class: "st-row st-theme", id: "st-uiz", role: "group", "aria-label": "Screen size" },
     h("span", { class: "st-ttl" }, h("b", { text: "Screen size" }), h("small", { id: "st-uizw", text: `This screen (about ${w} wide) · Auto is ${auto}% · kept for screens this wide on this computer` })),
     h("select", { id: "st-uizsel", "aria-label": "Screen size", onchange: e => {
@@ -20845,7 +20852,7 @@ function fmapTechNames(d, list) {
 function fmapFolFit(d) {
   const b = d && d.querySelector(".fmap-fol-box"); if (!b) return;
   b.style.left = "0px"; const r = b.getBoundingClientRect(), over = r.right - (Math.min(document.documentElement.clientWidth, document.body.clientWidth || 1e6) - 8);
-  if (over > 0) b.style.left = `${-Math.min(over, r.left - 8)}px`;
+  if (over > 0) b.style.left = `${-Math.min(over, r.left - 8) / UIZ}px`;
 }
 /** "Who is driving? ▾": one box, trucks on the left; on the right, the ones with a different driver that day. A truck
  *  clicked: everyone drops down under it, to tick who's in it, saved at each tick. The box stays open for the next truck;
@@ -20891,9 +20898,9 @@ function fmapWhoEl(list) {
   const place = () => {   // under its truck, as wide as the trucks; over it when there's more room there
     const b = document.querySelector("#fmapFol .fmap-fol-box"), t = b && b.querySelector(".fmap-tk"), rw = t && b.querySelector(`#fmapFolTrucks [data-id="${CSS.escape(t.dataset.id)}"]`); if (!rw) return;
     const B = b.getBoundingClientRect(), R = rw.getBoundingClientRect(), l = t.querySelector(".fmap-tk-l"); t.style.maxHeight = "none";
-    const H = t.offsetHeight, below = window.innerHeight - R.bottom - 12, above = R.top - B.top - 6, up = below < H && above > below;
-    t.style.left = `${R.left - B.left - 1}px`; t.style.width = `${R.width + 2}px`; t.style.maxHeight = `${Math.max(180, up ? above : below)}px`;
-    if (up) { t.style.top = "auto"; t.style.bottom = `${B.bottom - R.top + 1}px`; } else { t.style.bottom = "auto"; t.style.top = `${R.bottom - B.top + 1}px`; }
+    const H = t.offsetHeight * UIZ, below = window.innerHeight - R.bottom - 12, above = R.top - B.top - 6, up = below < H && above > below;
+    t.style.left = `${(R.left - B.left) / UIZ - 1}px`; t.style.width = `${R.width / UIZ + 2}px`; t.style.maxHeight = `${Math.max(180, (up ? above : below) / UIZ)}px`;   // (the app's own size divided back)
+    if (up) { t.style.top = "auto"; t.style.bottom = `${(B.bottom - R.top) / UIZ + 1}px`; } else { t.style.bottom = "auto"; t.style.top = `${(R.bottom - B.top) / UIZ + 1}px`; }
     l.scrollTop = top0; };
   const l0 = document.querySelector("#fmapTick .fmap-tk-l"), top0 = l0 && fx && l0.parentNode.dataset.id === String(fx.t.id) ? l0.scrollTop : 0;
   const box = h("details", { class: "fmap-fol", id: "fmapFol", onclick: e => e.stopPropagation(), ontoggle: e => { fmap.folOpen = e.target.open; if (e.target.open) fmapFolFit(e.target); else { fmap.copyAsk = false; fmap.asg = ""; const t = document.getElementById("fmapTick"); if (t) t.remove(); } } },
@@ -22606,7 +22613,7 @@ function renderLeaderboard() {
   box.replaceChildren(...[top, tabs, ...body, lbErr ? h("p", { class: "dlg-err", text: lbErr }) : null].filter(Boolean));
   if (lbView.tab === "enter") lbShowSave();
   const pay = lbView.tab === "payroll" && document.querySelector("#lbPay thead tr");
-  if (pay) pay.closest("table").style.setProperty("--pay-h1", `${pay.getBoundingClientRect().height}px`);
+  if (pay) pay.closest("table").style.setProperty("--pay-h1", `${pay.getBoundingClientRect().height / UIZ}px`);
   const g = lbView.tab === "performance" && document.querySelector("#lbGrid tbody td.today");
   if (g) { const sc = g.closest(".lb-scroll"); if (sc && g.offsetLeft > sc.clientWidth - 40) sc.scrollLeft = g.offsetLeft - sc.clientWidth + 60; }
 }
@@ -39277,7 +39284,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 845;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 846;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
