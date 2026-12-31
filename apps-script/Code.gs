@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 425;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 426;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -4185,7 +4185,13 @@ function fleetPeople_(o, swap) {
   Object.keys(swap).forEach(function (tid) { fleetCrew_(swap[tid]).forEach(function (p) {
     Object.keys(person).forEach(function (q) { if (q !== tid && !swap[q] && stopNameHit_(person[q], p)) delete person[q]; }); }); });
   Object.keys(swap).forEach(function (tid) { const ps = fleetCrew_(swap[tid]); crew[tid] = ps; if (ps.length) person[tid] = ps.join(", "); else delete person[tid]; });
-  return Object.assign(o, { swap: swap, person: person, crew: crew });
+  // who rides in it every day (fleetAlways_), with its driver: not on a truck set by hand that day, nor someone put in another
+  const always = fleetAlways_(o.day);
+  Object.keys(always).forEach(function (tid) {
+    const l = swap[tid] ? [] : fleetEvery_(always, swap, tid); if (!l.length) return;
+    crew[tid] = (person[tid] ? [person[tid]] : []).concat(l); person[tid] = crew[tid].join(", ");
+  });
+  return Object.assign(o, { swap: swap, always: always, person: person, crew: crew });
 }
 /** A day's stops of every truck, straight from One Step (every tracker at once): { truck: [[from, to, lat, lng, address]] }. */
 function fleetStops_(devs, day) {
@@ -4236,6 +4242,31 @@ function fleetSwapKeep_(days) {
   PropertiesService.getScriptProperties().setProperties(o);
 }
 function fleetSwaps_(day) { const all = fleetSwapAll_(); return all[day] && typeof all[day] === "object" ? all[day] : {}; }
+/** Who's in a truck every day until it's changed: [{ t: truck, n: name, f: from this day, z: to that one ("": still) }]. */
+const FMAP_ALWAYS = "FMAP_ALWAYS";
+function fleetAlwaysAll_() { try { const v = JSON.parse(PropertiesService.getScriptProperties().getProperty(FMAP_ALWAYS) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+/** That day's: { truck: [names] }. */
+function fleetAlways_(day, list) {
+  const out = {};
+  (list || fleetAlwaysAll_()).forEach(function (x) { if (x && x.t && x.n && String(x.f || "") <= day && (!x.z || day <= x.z)) (out[x.t] = out[x.t] || []).push(String(x.n)); });
+  return out;
+}
+/** Of a truck's, the ones not put by hand in another truck that day. */
+function fleetEvery_(always, swap, tid) {
+  return (always[tid] || []).filter(function (p) { return !Object.keys(swap).some(function (o) { return o !== tid && fleetCrew_(swap[o]).some(function (q) { return stopNameHit_(q, p); }); }); });
+}
+/** One put in a truck every day from today on (out of the one he was in every day), or not anymore. The days before stay. */
+function fleetAlwaysPut_(tid, name, on) {
+  const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), yday = tmAddDays_(today, -1), old = tmAddDays_(today, -400);
+  const n = String(name || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!n) return { ok: false, error: "bad_request" };
+  const list = fleetAlwaysAll_().map(function (x) { return !x.z && stopNameHit_(x.n, n) ? Object.assign({}, x, { z: yday }) : x; }).filter(function (x) { return !x.z || (x.z >= x.f && x.z >= old); });
+  if (on) list.push({ t: tid, n: n, f: today, z: "" });
+  const s = JSON.stringify(list);
+  if (s.length > 8500) return { ok: false, error: "too_many" };
+  PropertiesService.getScriptProperties().setProperty(FMAP_ALWAYS, s);
+  return { ok: true, always: fleetAlways_(today, list) };
+}
 /** A swap's techs: ps (several), else p (one, as first kept). */
 function fleetCrew_(x) { return x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []; }
 /** { truck, day (today if none), people: [names] ([]: nobody; null: back to its usual driver) } (or person: one name; or
@@ -4248,6 +4279,7 @@ function fleetSwap_(req, user) {
   if (day > today || day < tmAddDays_(today, -FMAP_DAYS)) return { ok: false, error: "bad_request" };
   const ids = readTrucks_().map(function (x) { return String(x.truck.id); }), who = String((user && user.name) || "").slice(0, 40);
   if (!req.copy && ids.indexOf(tid) < 0) return { ok: false, error: "not_found" };
+  if (req.always !== undefined) return fleetAlwaysPut_(tid, req.always, !!req.on);   // (every day, until it's changed)
   const all = fleetSwapAll_();
   let by = all[day] || {}, from = "";
   if (req.copy) {   // as the working day before (Sundays are off): that day's changes in place of this one's
@@ -4265,7 +4297,7 @@ function fleetSwap_(req, user) {
     readTrucks_().forEach(function (x) { const t = x.truck, p = String(prefs.person[t.id] !== undefined ? prefs.person[t.id] : t.driver || "").trim(); if (p) usual[String(t.id)] = p; });
   }
   const isIn = function (p, but) { return Object.keys(by).some(function (o) { return o !== but && fleetCrew_(by[o]).some(function (q) { return stopNameHit_(q, p); }); }); };
-  const own = function (o) { by[o] = { ps: [usual[o]], p: usual[o], by: who, at: new Date().toISOString() }; };
+  const own = function (o) { by[o] = { ps: [usual[o]].concat(fleetEvery_(fleetAlways_(day), by, o)), p: usual[o], by: who, at: new Date().toISOString() }; };
   if (req.copy) { /* done */ }
   else if (raw === null) { delete by[tid]; if (usual[tid] && isIn(usual[tid], tid)) own(tid); }
   else {
@@ -11654,7 +11686,9 @@ function titanTimeTrucks_(req) {
     stays[key][t] = out;
   }); });
   days.forEach(function (d) { const by = all[d]; if (!by || typeof by !== "object") return; Object.keys(by).forEach(function (t) { (swap[d] || (swap[d] = {}))[t] = fleetCrew_(by[t]); }); });
-  return { ok: true, stays: stays, usual: usual, swap: swap };
+  const every = fleetAlwaysAll_(), always = {};
+  if (every.length) days.forEach(function (d) { const a = fleetAlways_(d, every); if (Object.keys(a).length) always[d] = a; });
+  return { ok: true, stays: stays, usual: usual, swap: swap, always: always };
 }
 /** Timesheets: the people an Admin took off (not counted anywhere on the page): their names, as ServiceTitan writes them. */
 function tsSkip_() {

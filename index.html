@@ -3681,7 +3681,8 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .fmap-tk { position: absolute; z-index: 2; display: flex; flex-direction: column; background: var(--surface); border: 1px solid #1d4ed8; border-radius: 9px; box-shadow: 0 8px 22px rgba(0,0,0,.22); padding: 6px 8px; box-sizing: border-box; } .fmap-tk-f { display: flex; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .fmap-tk-l { overflow: auto; min-height: 0; } .fmap-tk-l label { display: flex; align-items: center; gap: 8px; min-height: 26px; min-width: 0; padding: 0 4px; font-size: .86rem; cursor: pointer; border-radius: 5px; } .fmap-tk-l label:hover { background: var(--surface-2); } .fmap-tk-l input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: #1d4ed8; } .fmap-tk-l span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fmap-tk-l small { margin-left: auto; padding-left: 6px; flex: none; font-size: .72rem; color: var(--muted); }
 .fmap-df { display: grid; gap: 1px; width: 100%; text-align: left; border: 0; background: none; padding: 5px 6px; border-radius: 6px; font: inherit; font-size: .86rem; color: inherit; cursor: pointer; } .fmap-df:hover { background: var(--surface-2); } .fmap-df b { font-weight: 600; } .fmap-df > span { display: flex; align-items: center; gap: 7px; } .fmap-df small { color: var(--muted); font-size: .76rem; padding-left: 16px; } .fmap-df .fmap-dot { width: 9px; height: 9px; flex: none; margin: 0; }
-@media (max-width: 560px) { .fmap-tk-l label { min-height: 38px; } }
+.fmap-ev { margin-left: auto; flex: none; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 1px 8px; font: inherit; font-size: .7rem; font-weight: 600; cursor: pointer; } .fmap-ev:hover { border-color: #1d4ed8; color: #1d4ed8; } .fmap-ev.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; } .fmap-ev-n { color: #1d4ed8; font-weight: 600; }
+@media (max-width: 560px) { .fmap-tk-l label { min-height: 38px; } .fmap-ev { padding: 6px 10px; } }
 .fmap-fol-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 7px; font-size: .8rem; } .fmap-fol-foot button { border: 0; background: none; padding: 4px; color: #1d4ed8; font: inherit; text-decoration: underline; cursor: pointer; }
 .fmap-crew { position: relative; } .fmap-crew > summary { list-style: none; } .fmap-crew > summary::-webkit-details-marker { display: none; }
 .fmap-t .fmap-crew { margin-top: 6px; } .fmap-t .fmap-crew > summary { font-size: .78rem; min-height: 26px; }
@@ -18061,7 +18062,7 @@ function titanFix(d, g, today) {
   const trucksOf = (who, day) => {   // that day's trucks he was in
     if (!crew[day]) {
       const sw = {}; Object.entries((g.swap || {})[day] || {}).forEach(([t, ps]) => { sw[t] = { ps }; });
-      const person = fmapPeople({ usual: g.usual || {}, swap: sw }).person, techs = [...by.keys()].filter(k => k.endsWith(`|${day}`)).map(k => k.slice(0, -11));
+      const person = fmapPeople({ usual: g.usual || {}, swap: sw, always: (g.always || {})[day] || {} }).person, techs = [...by.keys()].filter(k => k.endsWith(`|${day}`)).map(k => k.slice(0, -11));
       crew[day] = {}; for (const [t, ps] of Object.entries(person)) for (const p of String(ps).split(",")) { const n = jpTechNamed(p, techs, known); if (n) (crew[day][n] = crew[day][n] || []).push(t); }
     }
     return crew[day][who] || [];
@@ -19739,7 +19740,7 @@ noteSupplies(store.get(K_SUP));
 const FMAP_API = 358, FMAP_EVERY = 120e3, FMAP_NEAR_M = 200, FMAP_GRACE = 15, FMAP_MISSED = 180;
 const FMAP_LEAFLET = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/";
 const fmap = { data: null, busy: false, err: "", f: "all", sel: "", asg: "", map: null, layer: null, fitted: false, timer: 0, lib: null, libErr: false };
-const FMAP_SWAP_API = 360, FMAP_DAY_API = 362, FMAP_COPY_API = 407, FMAP_KEEP_API = 408;
+const FMAP_SWAP_API = 360, FMAP_DAY_API = 362, FMAP_COPY_API = 407, FMAP_KEEP_API = 408, FMAP_ALWAYS_API = 426;
 const FMAP_K = { late: ["Late", "#E24B4A"], on: ["On job", "#1D9E75"], drv: ["Driving", "#378ADD"], park: ["Parked", "#64748b"], shop: ["At the shop", "#9aa0a6"], off: ["Offline", "#BA7517"] };
 // Map › a truck's "Techs today" box: a press anywhere outside it (the map, the list, the bar) or Esc closes it, nothing
 // saved (as pressing its button again). Caught before the map's own handlers, which keep presses on the map to itself.
@@ -19811,8 +19812,13 @@ function fmapPeople(d) {
   const person = Object.assign({}, d.usual), crew = {}, swap = d.swap || {}, ps = x => (x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []);
   Object.keys(swap).forEach(tid => ps(swap[tid]).forEach(p => Object.keys(person).forEach(q => { if (q !== tid && !swap[q] && fmapHit(person[q], p)) delete person[q]; })));
   Object.keys(swap).forEach(tid => { const l = ps(swap[tid]); crew[tid] = l; if (l.length) person[tid] = l.join(", "); else delete person[tid]; });
+  // who rides in a truck every day until it's changed (d.always: { truck: [names] }): with its driver, unless that truck is
+  // set by hand that day or he's put in another one
+  Object.keys(d.always || {}).forEach(tid => { const l = fmapEvery(d, tid); if (swap[tid] || !l.length) return; crew[tid] = (person[tid] ? [person[tid]] : []).concat(l); person[tid] = crew[tid].join(", "); });
   return fmapAuto(Object.assign(d, { person, crew, auto: {} }));
 }
+/** Who rides in that truck every day, but anyone put by hand in another one that day. */
+const fmapEvery = (d, tid) => (((d && d.always) || {})[tid] || []).filter(p => !Object.keys(d.swap || {}).some(o => o !== String(tid) && fmapPs(d.swap[o]).some(q => fmapHit(q, p))));
 /** Who's in which truck by the GPS itself: a truck at a visit's address that none of the people in it have a visit at is
  *  the one its assigned tech came in, when his own isn't there (nor out on the road without him): he's in it that day, in
  *  place of its usual driver, with nothing set by hand. Someone assigned with no truck of his own rode in the one that's
@@ -19841,6 +19847,7 @@ function fmapAuto(d) {
     if (!there.length) continue;
     const free = there.filter(([o]) => !swap[o] && !known(o, a));
     for (const w of a.who) {
+      if (Object.values(d.always || {}).some(l => l.some(p => fmapHit(w, p)))) continue;   // (with a truck every day: there until it's changed)
       const own = trucksOf(w);
       if (own.some(o => there.some(x => x[0] === o))) continue;
       const mine = free.filter(([, iv]) => !own.some(o => out(o, iv, w)));
@@ -20386,7 +20393,7 @@ async function fmapSwap(tid, people) {
   const psOf = x => (x && Array.isArray(x.ps) ? x.ps.filter(Boolean) : x && x.p ? [x.p] : []);
   // (someone put in a truck stays in the others he's in: one driver, several trucks that day; as the server does)
   const keep = !apiLevel || apiLevel >= FMAP_KEEP_API, usual = d.usual || {}, isIn = (p, but) => Object.keys(next).some(o => o !== but && psOf(next[o]).some(q => fmapHit(q, p)));
-  const ownIt = o => { next[o] = { ps: [usual[o]], p: usual[o], by: (session && session.name) || "", at: new Date().toISOString() }; };
+  const ownIt = o => { next[o] = { ps: [usual[o]].concat(fmapEvery({ always: d.always, swap: next }, o)), p: usual[o], by: (session && session.name) || "", at: new Date().toISOString() }; };
   if (people === null) { delete next[tid]; if (keep && usual[tid] && isIn(usual[tid], tid)) ownIt(tid); }
   else {
     if (keep) Object.keys(usual).filter(o => o !== tid && !next[o] && usual[o] && !isIn(usual[o], "") && people.some(p => fmapHit(usual[o], p))).forEach(ownIt);
@@ -20405,6 +20412,25 @@ async function fmapSwap(tid, people) {
       if (!day) { calLate.at = 0; if (calLate.d) { calLate.d.swap = r.swap || {}; fmapPeople(calLate.d); } } }   // (the Calendar's Late and the job pages: at once)
     else throw r;
   } catch (e) { if (turn !== fmap.swN) fmapLoad(true); else if (fmap.data === d) { d.swap = was; fmapPeople(d); renderFmap(); } toast(`Not saved: ${errText(e, "try again")}`); } finally { done(); }
+}
+/** Someone in a truck every day from today on (with its usual driver), or not anymore: for everyone. The days before stay
+ *  as they were, and a day set by hand wins. */
+async function fmapAlways(tid, name, on) {
+  const d = fmap.data; if (!d || fmap.day) return;
+  const was = JSON.parse(JSON.stringify(d.always || {})), next = {};
+  Object.keys(was).forEach(o => { const l = was[o].filter(p => !fmapHit(p, name)); if (l.length) next[o] = l; });   // (one truck every day)
+  if (on) next[tid] = (next[tid] || []).concat([name]);
+  const put = a => { [d, calLate.d].forEach(x => { if (x) { x.always = a; fmapPeople(x); } }); renderFmap(); };
+  const turn = fmap.swN = (fmap.swN || 0) + 1, before = fmap.swQ || Promise.resolve();
+  let done; fmap.swQ = new Promise(ok => { done = ok; });
+  put(next); toast(on ? `${name}: in it every day, until you change it` : `${name}: not in it every day anymore`);
+  try {
+    await before;
+    const r = await api("fleetSwap", { truck: tid, always: name, on: on ? 1 : 0 }, 60000);
+    if (!r || !r.ok) throw r;
+    if (turn === fmap.swN && fmap.data === d) put(r.always || {});
+    calLate.at = 0;
+  } catch (e) { if (fmap.data === d) put(was); toast(`Not saved: ${errText(e, "try again")}`); } finally { done(); }
 }
 /** Every truck as the working day before. */
 async function fmapSwapCopy() {
@@ -20485,7 +20511,7 @@ function renderFmap() {
  *  truck card's short name ("Alex") left out when a full name ("Alexis Guevara") is the same person — it starts the
  *  same and is in the same truck (or the short one is in none). */
 function fmapTechNames(d, list) {
-  const all = [...new Set([].concat(...((d.appts || []).map(a => a.who || [])), Object.values(d.usual || (d.person || {})), ...Object.values(d.crew || {})).map(n => String(n).replace(/\s+/g, " ").trim()).filter(Boolean))];
+  const all = [...new Set([].concat(...((d.appts || []).map(a => a.who || [])), Object.values(d.usual || (d.person || {})), ...Object.values(d.crew || {}), ...Object.values(d.always || {})).map(n => String(n).replace(/\s+/g, " ").trim()).filter(Boolean))];
   const truckOf = n => list.find(x => { const c = d.crew && d.crew[x.t.id] ? d.crew[x.t.id] : d.person && d.person[x.t.id] ? [d.person[x.t.id]] : []; return c.some(p => fmapHit(p, n)); });
   const keep = all.filter(n => !(n.indexOf(" ") < 0 && all.some(m => m !== n && m.indexOf(" ") > 0 && fmapHit(m, n) && (!truckOf(n) || truckOf(n) === truckOf(m)))));
   return { names: keep.sort((a, b) => a.localeCompare(b)), truckOf };
@@ -20505,17 +20531,19 @@ function fmapWhoEl(list) {
   const go = id => { fmap.asg = fmap.asg === id ? "" : id; renderFmap(); };
   const full = n => (names.includes(n) ? n : names.find(m => fmapHit(m, n)) || n);
   const crew = t => (d.crew && d.crew[t.id] ? d.crew[t.id] : d.person && d.person[t.id] ? [d.person[t.id]] : []).map(full), usual = t => full((d.usual || {})[t.id] || "");
-  // only its usual driver in it: as usual (nothing kept for that day)
-  const set = (t, ps) => { const id = String(t.id), u = usual(t), else1 = Object.keys(d.swap || {}).some(k => k !== id && fmapPs(d.swap[k]).some(p => fmapHit(p, u)));
-    fmapSwap(id, ps.length === 1 && u && ps[0] === u && !else1 && !(d.auto || {})[id] ? null : ps); };
+  // its usual driver, and whoever rides with him every day
+  const evOf = t => ((d.always || {})[t.id] || []).map(full), stdOf = t => [usual(t)].filter(Boolean).concat(evOf(t).filter(n => n !== usual(t))), sameAs = (a, b) => a.length === b.length && a.every(n => b.includes(n));
+  // only them in it: as usual (nothing kept for that day)
+  const set = (t, ps) => { const id = String(t.id), u = usual(t), std = stdOf(t), else1 = Object.keys(d.swap || {}).some(k => k !== id && fmapPs(d.swap[k]).some(p => std.some(q => fmapHit(p, q))));
+    fmapSwap(id, u && sameAs(ps, std) && !else1 && !(d.auto || {})[id] ? null : ps); };
   // the trucks by their own names (its card's driver), the same whoever is in it today: who's in which is the Techs column
   const own = x => String(x.t.driver || x.t.unit || "").trim() || label(x.t);
   const trucksCol = list.slice().sort((a, b) => own(a).localeCompare(own(b), "en", { numeric: true }) || String(a.t.plate || "").localeCompare(String(b.t.plate || ""), "en", { numeric: true })).map(x => h("button", { type: "button", class: "fmap-fol-i" + (String(x.t.id) === fmap.asg ? " on" : ""), "data-id": x.t.id,
     title: `${own(x)} · ${fmapTruck(x.t)}${fmapWho(x) && !fmapHit(fmapWho(x), own(x)) ? ` · today: ${fmapWho(x)}` : ""}`, onclick: () => go(String(x.t.id)) }, h("i", { class: "fmap-dot", style: `background:${fmapTc(x.t)}` }),
-    h("span", { class: "fmap-fol-n", text: own(x) }), h("b", { class: "fmap-fol-tag", text: String(x.t.plate || x.t.unit || "").trim() })));
+    h("span", { class: "fmap-fol-n" }, own(x), evOf(x.t).length ? h("small", { class: "fmap-ev-n", title: "Every day", text: ` + ${evOf(x.t).map(n => n.split(" ")[0]).join(" + ")}` }) : null), h("b", { class: "fmap-fol-tag", text: String(x.t.plate || x.t.unit || "").trim() })));
   const names1 = ps => ps.join(" + ") || "Nobody";
   // the trucks whose usual driver isn't the only one in them that day (someone else, a helper with him, or nobody)
-  const diff = list.filter(x => { const ps = crew(x.t), u = usual(x.t); return u ? !(ps.length === 1 && ps[0] === u) : !!ps.length; }).sort((a, b) => own(a).localeCompare(own(b), "en", { numeric: true }));
+  const diff = list.filter(x => { const ps = crew(x.t); return !sameAs(ps, stdOf(x.t)); }).sort((a, b) => own(a).localeCompare(own(b), "en", { numeric: true }));
   const none = names.filter(n => !truckOf(n)), tagOf = x => String(x.t.plate || x.t.unit || "").trim(), allOf = n => list.filter(x => crew(x.t).includes(n));
   const diffCol = diff.map(x => { const u = usual(x.t), ps = crew(x.t), o = u && !ps.includes(u) ? truckOf(u) : null;
     return h("button", { type: "button", class: "fmap-df", "data-diff": x.t.id, title: "Change who's in it", onclick: () => { if (fmap.asg !== String(x.t.id)) go(String(x.t.id)); } },
@@ -20524,12 +20552,15 @@ function fmapWhoEl(list) {
   const past = !!fmap.day, day = fmap.day || lbToday(), y1 = lbAddDays(day, -1), prev = new Date(y1 + "T12:00:00").getDay() === 0 ? lbAddDays(y1, -1) : y1;
   const copyTxt = fmap.copying ? "Saving…" : fmap.copyAsk ? "Replace the changes made here?" : !past && prev === y1 ? "Same as yesterday" : `Same as ${lbDayText(prev)}`;
   const q = past ? "Who was driving?" : "Who is driving?";
+  const canEvery = !past && apiLevel >= FMAP_ALWAYS_API;
   let drop = null;
   if (fx) {
-    const ps = crew(fx.t), u = usual(fx.t), all = [...new Set([u].filter(Boolean).concat(names))], was = (d.swap || {})[fx.t.id];
+    const ps = crew(fx.t), u = usual(fx.t), all = [...new Set(stdOf(fx.t).concat(names))], evs = evOf(fx.t), canEv = canEvery, was = (d.swap || {})[fx.t.id];
     drop = h("div", { class: "fmap-tk", id: "fmapTick", "data-id": fx.t.id },
       h("div", { class: "fmap-tk-l" }, all.map(n => { const inn = ps.includes(n), xs = allOf(n).filter(y => y !== fx), tags = xs.map(tagOf).join(", ");
-        return h("label", { title: tags ? `${n}: ${inn ? "also" : "now"} in ${tags}` : n }, h("input", { type: "checkbox", value: n, checked: ps.includes(n), onchange: e => set(fx.t, e.target.checked ? crew(fx.t).filter(p => p !== n).concat([n]) : crew(fx.t).filter(p => p !== n)) }), h("span", { text: n }), h("small", { text: tags ? `${inn ? "+ " : ""}${tags}` : n === u ? "usual" : "" })); })),
+        return h("label", { title: tags ? `${n}: ${inn ? "also" : "now"} in ${tags}` : n }, h("input", { type: "checkbox", value: n, checked: ps.includes(n), onchange: e => set(fx.t, e.target.checked ? crew(fx.t).filter(p => p !== n).concat([n]) : crew(fx.t).filter(p => p !== n)) }), h("span", { text: n }), canEv && n !== u && (inn || evs.includes(n)) ? h("button", { type: "button", class: "fmap-ev" + (evs.includes(n) ? " on" : ""), "aria-pressed": String(evs.includes(n)), "data-n": n,
+            title: evs.includes(n) ? `${n} is in this truck every day. Click: not anymore` : `Keep ${n} in this truck every day, until you change it`, onclick: e => { e.preventDefault(); e.stopPropagation(); fmapAlways(String(fx.t.id), n, !evs.includes(n)); } }, "Every day")
+            : h("small", { text: tags ? `${inn ? "+ " : ""}${tags}` : n === u ? "usual" : "" })); })),
       h("div", { class: "fmap-tk-f" }, h("button", { type: "button", class: "btn small primary", id: "fmapTickOk", onclick: () => go(fmap.asg) }, "Done"), was ? h("button", { type: "button", class: "btn small", id: "fmapTickUsual", onclick: () => fmapSwap(String(fx.t.id), null) }, "Back to usual") : null));
   }
   const place = () => {   // under its truck, as wide as the trucks; over it when there's more room there
@@ -20548,7 +20579,7 @@ function fmapWhoEl(list) {
         h("div", { class: "fmap-fol-col", id: "fmapFolTrucks" }, h("h4", { text: `Trucks (${list.length})` }), ...trucksCol),
         h("div", { class: "fmap-fol-col", id: "fmapFolTechs" }, h("h4", { text: `Different drivers ${past ? "that day" : "today"} (${diff.length})` }), ...(!d.usual ? [h("p", { class: "meta", text: "Reading…" })] : diffCol.length ? diffCol : [h("p", { class: "meta", text: "None: everyone is in their usual truck." })]),
           none.length && d.usual ? h("p", { class: "meta fmap-fol-no", id: "fmapNoTruck", text: `In no truck: ${none.join(", ")}` }) : null)),
-      h("div", { class: "fmap-fol-foot" }, h("span", { class: "meta", text: "Click a truck, then tick who's in it. One person can be in several." }),
+      h("div", { class: "fmap-fol-foot" }, h("span", { class: "meta", text: canEvery ? "Click a truck, then tick who's in it today. Every day: he stays in it until you change it." : "Click a truck, then tick who's in it. One person can be in several." }),
         d.usual && apiLevel >= FMAP_COPY_API ? h("button", { type: "button", id: "fmapCopy", disabled: !!fmap.copying, title: "Who was in each truck that day, copied to this one", onclick: () => { if (Object.keys(d.swap || {}).length && !fmap.copyAsk) { fmap.copyAsk = true; renderFmap(); } else fmapSwapCopy(); } }, copyTxt) : null), drop));
   const cols = document.querySelectorAll("#fmapFol .fmap-fol-col"), tops = [...cols].map(c => c.scrollTop);
   if (fmap.folOpen) { box.open = true; setTimeout(() => { fmapFolFit(box); box.querySelectorAll(".fmap-fol-col").forEach((c, i) => { c.scrollTop = tops[i] || 0; }); place(); }, 0); }
@@ -20562,7 +20593,7 @@ function fmapCrewEl(x, id) {
   // its usual driver first, then everyone that day (each once: a card's short name and the full one are one person)
   const list0 = trucks.map(t => ({ t })), all = fmapTechNames(d, list0).names;
   const u0 = (d.usual && d.usual[x.t.id]) || x.t.driver || "", usual = all.includes(u0) ? u0 : all.find(m => fmapHit(m, u0)) || u0;
-  const cur = sw ? fmapPs(sw) : usual && !fmapMoved(x.t) ? [usual] : [];   // (its usual driver in another truck that day: nobody)
+  const cur = sw ? fmapPs(sw) : (usual && !fmapMoved(x.t) ? [usual] : []).concat(fmapEvery(d, x.t.id).map(n => all.find(m => fmapHit(m, n)) || n).filter(n => n !== usual));   // (its usual driver in another truck that day: nobody)
   const names = [...new Set([usual].filter(Boolean).concat([...sched].filter(n => all.includes(n)).sort((a, b) => a.localeCompare(b)), all))];
   const picked = new Set(cur);
   const box = h("details", { class: "fmap-crew", id, onclick: e => e.stopPropagation(), ontoggle: e => { fmap.crewOpen = e.target.open ? id : ""; } },
@@ -38914,7 +38945,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 830;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 831;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
