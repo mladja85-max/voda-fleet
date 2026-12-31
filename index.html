@@ -3797,7 +3797,7 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 @media (max-width: 760px) { .bdm-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .bdm-tw { overflow-x: auto; } .bdm-tbl { width: 100%; border-collapse: collapse; font-size: 13px; } .bdm-tbl th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .bdm-tbl td { padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; } .bdm-tbl .n { text-align: right; white-space: nowrap; }
-.bdm-tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; } .bdm-tt-h { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; } .bdm-tt-h h3 { margin: 0; } .bdm-tt-h .linkish, .bdm-tt-h .btn { margin-left: auto; }
+.bdm-tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 8px; } .bdm-tt-h { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; } .bdm-tt-h h3 { margin: 0; } .bdm-tdir { margin-left: auto; display: flex; align-items: center; gap: 12px; } .bdm-tdir .seg-btn { padding: 5px 12px; font-size: .82rem; } .bdm-tgrid.cols { align-items: stretch; } .bdm-tcol { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-radius: 10px; } .bdmp-dragging .bdm-tcol { padding-bottom: 64px; background: color-mix(in srgb, var(--accent) 5%, transparent); } .bdm-tt-h .linkish, .bdm-tt-h .btn { margin-left: auto; }
 .bdm-tt { display: grid; gap: 1px; align-content: start; text-align: left; font: inherit; color: inherit; padding: 7px 12px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; min-width: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .bdm-tt:hover { border-color: var(--accent); } .bdm-tt.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); } .bdm-tt-n { font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bdm-tt-m { display: flex; align-items: baseline; gap: 8px; min-width: 0; } .bdm-tt-m b { font-size: 1.45rem; font-weight: 700; line-height: 1.15; color: var(--ink); } .bdm-tt-m span { font-size: .8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bdm-tt.moving { opacity: .35; border-style: dashed; } .bdm-tt-ghost { position: fixed; left: 0; top: 0; z-index: 950; pointer-events: none; box-shadow: 0 12px 30px rgba(0,0,0,.25); border-color: var(--accent); } #bdmTypeList { scroll-margin-top: 90px; } #bdmTypeList .bdm-tt-h { margin-bottom: 8px; }
@@ -11834,16 +11834,48 @@ function bdmOrdered(names, key, kind) {
   names.forEach((n, i) => { if (out.includes(n)) return; const nx = names.slice(i + 1).find(q => kind(q) === kind(n) && out.includes(q)); if (nx) out.splice(out.indexOf(nx), 0, n); else out.push(n); });
   return out;
 }
+/* By type's tiles in columns (the Rows / Columns switch): any tile under any other, each person's own, on this device. */
+const bdmDirK = () => `voda.bdmTileDir.${(session && session.id) || ""}`, bdmColsK = () => `voda.bdmCols.${(session && session.id) || ""}`;
+const bdmWk = n => { const m = /^week of\s+([a-z]{3})[a-z]*\.?\s+(\d{1,2})/i.exec(n); return m ? (BDM_MON[m[1].toLowerCase()] || 0) * 100 + Number(m[2]) : 0; };
+/** names (the usual order) → [[names]…], a column each; fit: how many columns the screen holds. Not arranged yet: the types
+ *  5 deep (more if they don't fit), the weeks in a column of their own. A new week goes above the older ones; a new type under the last ones. */
+function bdmColsOf(names, fit) {
+  const o = store.get(bdmColsK()), weeks = names.filter(bdmWk).sort((a, b) => bdmWk(b) - bdmWk(a)), rest = names.filter(n => !bdmWk(n)); let cols = [];
+  if (Array.isArray(o) && o.length) {
+    cols = o.map(c => (Array.isArray(c) ? c.map(String).filter(n => names.includes(n)) : [])); const on = new Set(cols.flat());
+    weeks.filter(n => !on.has(n)).forEach(n => { const c = cols.find(q => q.some(bdmWk)); if (!c) { cols.push([n]); return; } const k = c.findIndex(q => bdmWk(q) && bdmWk(q) < bdmWk(n)); c.splice(k < 0 ? c.length : k, 0, n); });
+    rest.filter(n => !on.has(n)).forEach(n => { const c = cols.filter(q => q.length && !q.some(bdmWk)).pop(); if (c) c.push(n); else cols.unshift([n]); });
+  } else {
+    const per = Math.max(5, Math.ceil(rest.length / Math.max(1, fit - (weeks.length ? 1 : 0)))); for (let i = 0; i < rest.length; i += per) cols.push(rest.slice(i, i + per));
+    if (weeks.length) cols.push(weeks);
+  }
+  while (cols.length < fit) cols.push([]);
+  return cols;
+}
+/** The columns as dragged; a type not on screen now keeps its column. */
+function bdmColsPut(cols) {
+  const was = store.get(bdmColsK()), on = new Set(cols.flat()), out = cols.map(c => c.slice());
+  if (Array.isArray(was)) was.forEach((c, i) => (Array.isArray(c) ? c : []).forEach(n => { if (on.has(n)) return; while (out.length <= i) out.push([]); out[i].push(n); }));
+  while (out.length && !out[out.length - 1].length) out.pop();
+  store.set(bdmColsK(), out);
+}
 let bdmTileAt = 0;   // when one was dropped (its click doesn't open it)
 /** A tile dragged (a finger: held a moment first): the others make room; dropped, or Esc: as before. */
 function bdmTileDrag(grid, o9) {
-  const O = Object.assign({ sel: ".bdm-tt", put: bdmOrderPut, home: null, scroll: null, begin: null, end: null, out: null }, o9), kids = () => [...grid.children].filter(q => q.matches(O.sel));
+  const O = Object.assign({ sel: ".bdm-tt", put: bdmOrderPut, home: null, scroll: null, begin: null, end: null, out: null, cols: false }, o9), kids = () => [...grid.querySelectorAll(O.sel)];
+  // cols: the tiles in columns (each child of the grid is one), put(): [[names]…]
+  const shot = () => (O.cols ? [...grid.children].map(c => [...c.children]) : [[...grid.children]]), same = (a, b) => a.every((c, i) => c.length === b[i].length && c.every((q, j) => q === b[i][j]));
   grid.addEventListener("dragstart", e => e.preventDefault());
   grid.addEventListener("pointerdown", e => {
     const el = e.target.closest(O.sel); if (!el || e.button) return;
     bdmPress();
-    const touch = e.pointerType === "touch", R = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, was = [...grid.children]; let on = false, ghost = null, hold = 0, raf = 0, last = e;
+    const touch = e.pointerType === "touch", R = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, was = shot(); let on = false, ghost = null, hold = 0, raf = 0, last = e;
     const place = () => { ghost.style.transform = `translate(${(last.clientX - (x0 - R.left)) / UIZ}px, ${(last.clientY - (y0 - R.top)) / UIZ}px)`;
+      if (O.cols) {   // the column under the pointer (below its last tile too), above the first tile whose middle is lower
+        const cs = [...grid.children].map(c => [c, c.getBoundingClientRect()]).filter(([, b]) => last.clientX >= b.left - 4 && last.clientX <= b.right + 4), hit = cs.find(([, b]) => last.clientY >= b.top && last.clientY <= b.bottom) || cs.filter(([, b]) => b.top <= last.clientY).pop() || cs[0]; if (!hit) return;
+        const all = [...hit[0].children], at = all.indexOf(el), up = at < 0 ? 0 : el.getBoundingClientRect().height + 8 * UIZ;   // (as if it weren't there: the ones it pushed down count where they were)
+        const nx = all.find((q, i) => { if (q === el) return false; const b = q.getBoundingClientRect(); return last.clientY < b.top - (at >= 0 && i > at ? up : 0) + b.height / 2; }) || null;
+        if (el.parentNode !== hit[0] || (nx ? el.nextElementSibling !== nx : el.nextElementSibling)) hit[0].insertBefore(el, nx); return; }
       const o = kids().find(q => { if (q === el) return false; const b = q.getBoundingClientRect(); return last.clientX >= b.left && last.clientX <= b.right && last.clientY >= b.top && last.clientY <= b.bottom; }); if (!o) return;
       // (past its middle, the way it's going: it doesn't jump back and forth)
       const b = o.getBoundingClientRect(), k = [...grid.children], after = k.indexOf(el) < k.indexOf(o), mid = last.clientX > b.left + b.width / 2; if (after === mid || Math.abs(el.getBoundingClientRect().top - b.top) > 4) grid.insertBefore(el, after ? o.nextSibling : o); };
@@ -11855,8 +11887,8 @@ function bdmTileDrag(grid, o9) {
       document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); document.removeEventListener("pointercancel", cancel); document.removeEventListener("touchmove", stop); document.removeEventListener("keydown", key, true);
       if (!o) return;
       // (hardly moved and still in its place: the hand slipped while clicking; the click counts)
-      if (!keep || Math.hypot(last.clientX - x0, last.clientY - y0) > 20 || [...grid.children].some((q, i) => q !== was[i])) bdmTileAt = Date.now();
-      if (keep && O.out && O.out(last, el)) keep = false; if (keep) { const ns = kids().map(q => q.dataset.t), w0 = was.filter(q => q.matches(O.sel)); if (ns.some((n, i) => n !== w0[i].dataset.t)) { O.put(ns); setTimeout(renderBdm, 0); } } else grid.replaceChildren(...was); if (O.end) O.end(); };
+      if (!keep || Math.hypot(last.clientX - x0, last.clientY - y0) > 20 || !same(shot(), was)) bdmTileAt = Date.now();
+      if (keep && O.out && O.out(last, el)) keep = false; if (keep) { if (!same(shot(), was)) { O.put(O.cols ? shot().map(c => c.map(q => q.dataset.t)) : kids().map(q => q.dataset.t)); setTimeout(renderBdm, 0); } } else if (O.cols) [...grid.children].forEach((c, i) => c.replaceChildren(...was[i])); else grid.replaceChildren(...was[0]); if (O.end) O.end(); };
     const up = ev => { if (ev.pointerId === e.pointerId) end(true); }, cancel = ev => { if (ev.pointerId === e.pointerId) end(false); }, key = ev => { if (ev.key === "Escape" && on) { ev.preventDefault(); ev.stopPropagation(); end(false); } };
     document.addEventListener("pointermove", move); document.addEventListener("pointerup", up); document.addEventListener("pointercancel", cancel); document.addEventListener("touchmove", stop, { passive: false }); document.addEventListener("keydown", key, true);
     if (touch) hold = setTimeout(start, 320);
@@ -11935,13 +11967,18 @@ function renderBdm() {
     // a tile a type, in the order this person dragged them to; one clicked: its leads under them
     const ord = bdmOrder(), at = n => { const k = ord.indexOf(n); return k < 0 ? 1e6 : k; }, list = ord.length ? rows.slice().sort((a, b) => at(a[0]) - at(b[0])) : rows, cur = list.find(([n]) => n === bdm.open);
     const tapT = n => { const on = bdm.open === n; bdm.open = on ? "" : n; renderBdm(); if (!on) { const x = $("bdmTypeList"); if (x && x.getBoundingClientRect().top > window.innerHeight - 160) x.scrollIntoView({ block: "start", behavior: "smooth" }); } };
-    const grid = h("div", { class: "bdm-tgrid", id: "bdmTypes" }, list.map(([n, x]) => { const op = x.list.filter(l => l.st === "open").length, on = bdm.open === n, c = bdmPlan.colors[n] || "";
+    const inCols = store.get(bdmDirK()) === "c", fit = window.innerWidth <= 760 ? 2 : Math.max(2, Math.floor(((box.clientWidth || window.innerWidth) + 8) / 193)), cols = inCols ? bdmColsOf(rows.map(q => q[0]), fit) : null;
+    const tileT = ([n, x]) => { const op = x.list.filter(l => l.st === "open").length, on = bdm.open === n, c = bdmPlan.colors[n] || "";
       return h("button", { type: "button", class: "bdm-tt" + (on ? " on" : ""), "data-t": n, "aria-expanded": String(on), style: c ? `border-left:6px solid ${c}` : null, title: `${n} · ${bdmPct(x.won, x.n)} won rate\n${n === BDM_NONE ? "Tag the customer in ServiceTitan (Edit Customer › Tags), then Read again. " : ""}Click: its leads. Drag: move the tile`,
-          onclick: () => { if (Date.now() - bdmTileAt < 300) return; tapT(n); }, onkeydown: e => { if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); const ns = list.map(q => q[0]), k = ns.indexOf(n), to = k + (e.key === "ArrowLeft" ? -1 : 1); if (to < 0 || to >= ns.length) return; ns.splice(to, 0, ns.splice(k, 1)[0]); bdmOrderPut(ns); renderBdm(); const b = document.querySelector(`#bdmTypes [data-t="${CSS.escape(n)}"]`); if (b) b.focus(); } } },
-        h("small", { class: "bdm-tt-n", text: n }), h("span", { class: "bdm-tt-m" }, h("b", { text: fmt(x.n) }), h("span", { text: `${fmt(op)} open${x.won ? ` · ${fmt(x.won)} won${x.cents ? ` ${bdmMoney(x.cents)}` : ""}` : ""} · ${fmt(x.notes)} note${x.notes === 1 ? "" : "s"}` }))); }));
-    bdmTileDrag(grid);
+          onclick: () => { if (Date.now() - bdmTileAt < 300) return; tapT(n); }, onkeydown: e => { if (inCols) { const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]; if (!e.altKey || !d) return; e.preventDefault(); const c = cols.findIndex(q => q.includes(n)), k = cols[c].indexOf(n), c2 = c + d[0], k2 = k + d[1]; if (c2 < 0 || c2 >= cols.length || k2 < 0 || (!d[0] && k2 >= cols[c].length)) return; cols[c].splice(k, 1); cols[c2].splice(k2, 0, n); bdmColsPut(cols); renderBdm(); const b = document.querySelector(`#bdmTypes [data-t="${CSS.escape(n)}"]`); if (b) b.focus(); return; }
+            if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); const ns = list.map(q => q[0]), k = ns.indexOf(n), to = k + (e.key === "ArrowLeft" ? -1 : 1); if (to < 0 || to >= ns.length) return; ns.splice(to, 0, ns.splice(k, 1)[0]); bdmOrderPut(ns); renderBdm(); const b = document.querySelector(`#bdmTypes [data-t="${CSS.escape(n)}"]`); if (b) b.focus(); } } },
+        h("small", { class: "bdm-tt-n", text: n }), h("span", { class: "bdm-tt-m" }, h("b", { text: fmt(x.n) }), h("span", { text: `${fmt(op)} open${x.won ? ` · ${fmt(x.won)} won${x.cents ? ` ${bdmMoney(x.cents)}` : ""}` : ""} · ${fmt(x.notes)} note${x.notes === 1 ? "" : "s"}` }))); };
+    const byN = new Map(list), grid = inCols ? h("div", { class: "bdm-tgrid cols", id: "bdmTypes" }, cols.map(c => h("div", { class: "bdm-tcol" }, c.map(n => tileT([n, byN.get(n)]))))) : h("div", { class: "bdm-tgrid", id: "bdmTypes" }, list.map(tileT));
+    bdmTileDrag(grid, inCols ? { cols: true, put: bdmColsPut } : null);
+    const moved = inCols ? !!store.get(bdmColsK()) : !!ord.length;
     const tbl = [h("div", { class: "bdm-tt-h" }, h("h3", { class: "dash-k", text: "Lead types" }), h("small", { class: "meta", text: `click one for its leads · drag to rearrange${L.some(l => (l.tags || []).length > 1) ? " · a lead with two tags counts under each" : ""}` }),
-        ord.length ? h("button", { type: "button", class: "linkish", id: "bdmOrder0", title: "The most leads first", onclick: () => { bdmOrderPut([]); renderBdm(); } }, "Usual order") : null),
+        h("span", { class: "bdm-tdir" }, moved ? h("button", { type: "button", class: "linkish", id: "bdmOrder0", title: inCols ? "The types, then the weeks" : "The most leads first", onclick: () => { if (inCols) store.del(bdmColsK()); else bdmOrderPut([]); renderBdm(); } }, "Usual order") : null,
+          h("span", { class: "seg", role: "group", "aria-label": "How the tiles are arranged" }, [["r", "Rows", "Side by side"], ["c", "Columns", "One under another: drag any tile under any other"]].map(([k, t, tt]) => h("button", { type: "button", class: "seg-btn", id: `bdmDir-${k}`, title: tt, "aria-pressed": String((k === "c") === inCols), onclick: () => { if (k === "c") store.set(bdmDirK(), "c"); else store.del(bdmDirK()); renderBdm(); } }, t))))),
       list.length ? grid : h("p", { class: "meta", text: L.length ? "None of these leads." : "No leads made in these days." }),
       cur ? h("section", { class: "panel bdm-types", id: "bdmTypeList" }, h("div", { class: "bdm-tt-h" }, h("h3", { class: "jp-h", text: `${cur[0]} · ${fmt(cur[1].n)} lead${cur[1].n === 1 ? "" : "s"}` }), h("button", { type: "button", class: "btn small", id: "bdmTypeX", "aria-label": "Close", onclick: () => { bdm.open = ""; renderBdm(); } }, "✕")),
         bdmLeadTable(cur[1].list, today)) : null];
@@ -39215,7 +39252,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 841;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 842;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
