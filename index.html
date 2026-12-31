@@ -3594,8 +3594,8 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .bdmp-th { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; } .bdmp-tray input[type="search"] { width: 100%; padding: 6px 9px; font-size: .85rem; } .bdmp-all { font-size: .78rem; gap: 6px; margin: 0; } .bdmp-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; padding-right: 2px; }
 .bdmp-c { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px; align-items: start; margin-left: 8px; font-size: .78rem; line-height: 1.3; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-left: 3px solid #1a73e8; border-radius: 6px; padding: 5px 8px; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .bdmp-c:hover { border-color: var(--accent); } .bdmp-c.on { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 .bdmp-cb { display: grid; gap: 1px; min-width: 0; border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: grab; } .bdmp-tray input[type="checkbox"] { width: 16px; height: 16px; margin: 1px 0 0; flex: none; cursor: pointer; }
-.bdmp-g { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .bdmp-g:hover { border-color: var(--accent); }
-.bdmp-gb { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; font: inherit; font-size: .84rem; font-weight: 600; color: inherit; text-align: left; cursor: grab; } .bdmp-gb span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bdmp-gb i { font-style: normal; font-size: .72rem; background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 1px 7px; } .bdmp-gb em { font-style: normal; color: var(--muted); }
+.bdmp-g { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--accent) 6%, var(--surface)); cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } .bdmp-g:hover { border-color: var(--accent); }
+.bdmp-gb { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; font: inherit; font-size: .84rem; font-weight: 600; color: inherit; text-align: left; cursor: pointer; } .bdmp-gb span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bdmp-gb i { font-style: normal; font-size: .72rem; background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 1px 7px; } .bdmp-gb em { font-style: normal; color: var(--muted); }
 .bdmp-mon .bdmp-x { overflow-y: auto; } .bdmp-mon .cal-month { min-height: 100%; } .bdmp-mon .cal-md { cursor: pointer; } .bdmp-mon .cal-md:hover { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); } .bdmp-mon .cal-mev { cursor: grab; user-select: none; -webkit-user-select: none; } .cal-mev.bdmp-src { outline: 3px solid #f59e0b; } .bdmp-spot.mon { position: static; margin: 2px; white-space: nowrap; text-overflow: ellipsis; }
 .cal-mev.noh { color: var(--muted) !important; } .cal-mev.noh .cal-dot { opacity: .45; }
 .bdmc-f.h .cal-opn { background: #b06000; } .bdmc-f.h.on, .bdmc-f.h.on:hover { background: #b06000; border-color: #b06000; } .bdmc-f.h.on .cal-opn { background: #fff; color: #8a4b00; }
@@ -11535,13 +11535,18 @@ function bdmGroupDlg(L, type, today, o = {}) {
     h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog() }, "Close"), go)));
   list();
 }
+/** The mouse (a finger) down on the contacts: nothing is drawn again until it's up, so its click isn't lost. */
+function bdmPress() {
+  const ends = ["pointerup", "pointercancel", "blur"], off = () => { ends.forEach(k => window.removeEventListener(k, off, true)); bdmPlan.down = false; setTimeout(() => { if (bdmPlan.wait && !bdmPlan.drag && !bdmPlan.down) { bdmPlan.wait = false; renderBdm(); } }, 0); };
+  bdmPlan.down = true; ends.forEach(k => window.addEventListener(k, off, true));
+}
 /** A group can't be dragged, only its contacts one by one: tried, it says so and opens (open()). */
 function bdmNoGrab(el, open) {
   el.addEventListener("dragstart", e => e.preventDefault());
   el.addEventListener("pointerdown", e => {
     if (e.button || e.pointerType === "touch" || e.target.closest("input")) return;
     const off = () => { document.removeEventListener("pointermove", mv); document.removeEventListener("pointerup", off); document.removeEventListener("pointercancel", off); };
-    const mv = ev => { if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 12) return; off(); document.addEventListener("pointerup", () => { bdmPlan.noClick = Date.now(); }, { once: true }); toast("One contact at a time: a whole group can't be dragged."); open(); };
+    const mv = ev => { if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 24) return; off(); toast("One contact at a time: a whole group can't be dragged."); open(); };
     document.addEventListener("pointermove", mv); document.addEventListener("pointerup", off); document.addEventListener("pointercancel", off);
   });
 }
@@ -11579,7 +11584,7 @@ function bdmPlanGrab(el, o) {
       if (hit && hit.mon) { spot.className = `bdmp-spot mon${bdmPk(o.p) === "c" ? " c" : ""}`; spot.textContent = `${o.p.n || "Visit"} · ${bdmClock(hit.t)}`; if (spot.parentNode !== hit.c) hit.c.append(spot); } else if (hit && hit.c) { const f = Number($("bdmpHours").dataset.from); spot.style.top = `${(hit.t - f) / 60 * bdmPlan.h}px`; spot.style.height = `${Math.max(18, hit.m / 60 * bdmPlan.h - 2)}px`; spot.classList.toggle("c", bdmPk(o.p) === "c"); spot.textContent = o.size ? `${bdmClock(hit.t)} – ${bdmClock(hit.t + hit.m)}` : `${o.p.n || "Visit"} · ${bdmClock(hit.t)}`; if (spot.parentNode !== hit.c) hit.c.append(spot); } else spot.remove(); };
     const tick = () => { if (!on) return; const sc = $("bdmpHours"); if (sc) { const R = sc.getBoundingClientRect(), y = last.clientY; if (last.clientX > R.left && y > R.top + 40 && y < R.bottom - 40) inside = true;   // (it scrolls at the edges only once it has been in: not on its way in)
       if (!inside && !o.size) { /* on its way in */ } else if (last.clientX > R.left && y > R.top - 10 && y < R.top + 28) { sc.scrollTop -= 8; move(last); } else if (last.clientX > R.left && y > R.bottom - 28 && y < R.bottom + 40) { sc.scrollTop += 8; move(last); } } raf = requestAnimationFrame(tick); };
-    const onMove = ev => { if (ev.pointerId !== e.pointerId) return; last = ev; if (on) { move(ev); return; } if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 5) { if (touch) end(); else start(); } };
+    const onMove = ev => { if (ev.pointerId !== e.pointerId) return; last = ev; if (on) { move(ev); return; } if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > (el.closest(".bdmp-tray") ? 8 : 5)) { if (touch) end(); else start(); } };
     const noScroll = ev => { if (on) ev.preventDefault(); };
     const end = () => { clearTimeout(hold); cancelAnimationFrame(raf); const was = on; on = false; if (ghost) ghost.remove(); if (spot) spot.remove(); src.forEach(x => x.classList.remove("bdmp-src")); const tr = $("bdmpTray"); if (tr) tr.classList.remove("drop"); document.body.classList.remove("bdmp-dragging");
       document.removeEventListener("pointermove", onMove); document.removeEventListener("pointerup", up); document.removeEventListener("pointercancel", cancel); document.removeEventListener("touchmove", noScroll); document.removeEventListener("keydown", key, true);
@@ -11626,9 +11631,10 @@ function bdmTray(L, today, typeOk) {
     foot.hidden = !P.size; foot.replaceChildren(h("b", { text: `${P.size} ticked` }), h("button", { type: "button", class: "linkish", id: "bdmpNone0", onclick: () => { P.clear(); ticks(); } }, "Clear"),
       h("button", { type: "button", class: "btn small primary", id: "bdmpSched", onclick: () => { const ls = [...P].map(id => known.get(id)); bdmGroupDlg(L, "", today, { list: ls, pick: ls.map(l => l.id) }); } }, `Schedule ${P.size}`));
   };
-  const card = x => { const l = x.l, late = x.fu && x.fu < today, lc = bdmLc(l), el = h("div", { class: "bdmp-c", "data-id": l.id, style: lc ? `border-left-color:${lc};border-left-width:6px` : null, title: "Drag it to a day and an hour. Click its name: its notes" },
+  const card = x => { const l = x.l, late = x.fu && x.fu < today, lc = bdmLc(l), el = h("div", { class: "bdmp-c", "data-id": l.id, style: lc ? `border-left-color:${lc};border-left-width:6px` : null, title: "Drag it to a day and an hour. Click: its notes",
+        onclick: e => { if (e.target.closest("input") || Date.now() - bdmPlan.noClick < 300) return; bdmPop(l, x.fu ? "f" : "v", { late, col: x.fu ? (late ? "#d93025" : "#e37400") : "#1a73e8" }, today); } },
       h("input", { type: "checkbox", "aria-label": `Tick ${l.cust || l.id}`, onchange: e => { if (e.target.checked) P.add(l.id); else P.delete(l.id); ticks(); } }),
-      h("button", { type: "button", class: "bdmp-cb", onclick: () => { if (Date.now() - bdmPlan.noClick < 300) return; bdmPop(l, x.fu ? "f" : "v", { late, col: x.fu ? (late ? "#d93025" : "#e37400") : "#1a73e8" }, today); } },
+      h("button", { type: "button", class: "bdmp-cb" },
         h("b", { text: l.cust || `Lead ${l.id}` }), h("small", { text: bdmTypes(l).filter(t => t !== BDM_NONE && !week(t)).join(", ") }), l.st === "open" && bdmFacts(l).lost ? h("small", { class: "late", title: `A note says: "${bdmFacts(l).lost}"`, text: "Lost?" }) : null,
         x.p ? h("small", { class: "bdmp-on", text: `${lbDayText(x.p.d)} · ${bdmClock(x.p.t)}` }) : x.m ? h("small", { class: "meet", text: `Meeting ${x.m === today ? "today" : lbDayText(x.m)} · no hour yet` }) : x.fu ? h("small", { class: late ? "late" : "", text: `Follow-up ${x.fu === today ? "today" : lbDayText(x.fu)}` }) : null));
     bdmPlanGrab(el, one(l)); return el; };
@@ -11643,9 +11649,10 @@ const done = all.length - left.length;
       const pal = !picking ? null : h("div", { class: "bdmp-pal", role: "group", "aria-label": `The color of ${g}` }, BDM_COLORS.map(c => h("button", { type: "button", class: "bdmp-sw" + (c === gc ? " on" : ""), "data-c": c, style: `background:${c}`, "aria-label": `Color ${c}`, "aria-pressed": String(c === gc), onclick: () => done(c) })),
         h("label", { class: "bdmp-any", title: "Any other color" }, h("input", { type: "color", value: gc || "#1a73e8", onchange: e => done(e.target.value.toLowerCase()) }), h("span", { text: "Other" })),
         gc ? h("button", { type: "button", class: "linkish", onclick: () => done("") }, "No color") : null);
-      const hd = h("div", { class: "bdmp-g" + (open ? " open" : ""), style: gc ? `border-left:6px solid ${gc};background:color-mix(in srgb, ${gc} 14%, var(--surface))` : null, "data-g": g, title: "Click: its contacts, to drag one at a time" },
+      const hd = h("div", { class: "bdmp-g" + (open ? " open" : ""), style: gc ? `border-left:6px solid ${gc};background:color-mix(in srgb, ${gc} 14%, var(--surface))` : null, "data-g": g, title: "Click: its contacts, to drag one at a time",
+          onclick: e => { if (e.target.closest("input, .bdmp-dot")) return; if (bdmPlan.open.has(g)) bdmPlan.open.delete(g); else bdmPlan.open.add(g); paint(); } },   // (anywhere on the row)
         h("input", { type: "checkbox", "aria-label": `Tick all of ${g}`, onchange: e => { ids.forEach(id => (e.target.checked ? P.add(id) : P.delete(id))); ticks(); } }),
-        h("button", { type: "button", class: "bdmp-gb", "aria-expanded": String(open), onclick: () => { if (Date.now() - bdmPlan.noClick < 300) return; if (bdmPlan.open.has(g)) bdmPlan.open.delete(g); else bdmPlan.open.add(g); paint(); } }, h("span", { text: g }), h("i", { text: String(xs.length) }), h("em", { text: open ? "▾" : "▸" })),
+        h("button", { type: "button", class: "bdmp-gb", "aria-expanded": String(open) }, h("span", { text: g }), h("i", { text: String(xs.length) }), h("em", { text: open ? "▾" : "▸" })),
         canC ? h("button", { type: "button", class: "bdmp-dot" + (gc ? "" : " none"), style: gc ? `background:${gc}` : null, title: `The color of ${g}`, "aria-label": `Pick the color of ${g}`, "aria-expanded": String(picking), onclick: () => { if (Date.now() - bdmPlan.noClick < 300) return; bdmPlan.colorOf = picking ? "" : g; paint(); const pl = box.querySelector(".bdmp-pal"); if (pl) pl.scrollIntoView({ block: "nearest" }); } }) : null);
       hd._ids = ids; bdmNoGrab(hd, () => { if (!bdmPlan.open.has(g)) { bdmPlan.open.add(g); paint(); } });
       return [hd, ...(pal ? [pal] : []), ...(open ? xs.map(card) : [])]; }), ...(list.length ? [] : [h("p", { class: "meta", text: q ? "No contact found." : "Everyone is scheduled." })]));
@@ -11654,7 +11661,7 @@ const done = all.length - left.length;
   paint();
   const old = $("bdmpList"), top0 = old ? old.scrollTop : 0, typing = document.activeElement && document.activeElement.id === "bdmpQ";
   queueMicrotask(() => { const x = $("bdmpList"), q = $("bdmpQ"); if (x && top0) x.scrollTop = top0; if (typing && q && document.activeElement !== q) { q.focus({ preventScroll: true }); q.setSelectionRange(q.value.length, q.value.length); } });
-  return h("aside", { class: "bdmp-tray", id: "bdmpTray", "data-nodirty": "" }, h("div", { class: "bdmp-th" }, h("b", { text: "Contacts by tag" }), n),
+  return h("aside", { class: "bdmp-tray", id: "bdmpTray", "data-nodirty": "", onpointerdown: bdmPress }, h("div", { class: "bdmp-th" }, h("b", { text: "Contacts by tag" }), n),
     h("input", { type: "search", id: "bdmpQ", placeholder: "Search a contact or a tag", "aria-label": "Search the contacts", value: bdmPlan.q, oninput: e => { bdmPlan.q = e.target.value; paint(); } }), box, foot);
 }
 /** The week or the day with its hours down the left: the contacts to drag, the days on top, the ones with no time under
@@ -11754,7 +11761,7 @@ function renderBdm() {
   const box = $("bdmView");
   if (!box || view.tab !== "bdm" || !session) return;
   if (lbHoldForDate(box, renderBdm)) return;
-  if (bdmPlan.drag) { bdmPlan.wait = true; return; }   // (one is being dragged: drawn when it's dropped)
+  if (bdmPlan.drag || bdmPlan.down) { bdmPlan.wait = true; return; }   // (one is being dragged: drawn when it's dropped)
   if (apiLevel && apiLevel < BDM_API) { box.replaceChildren(h("p", { class: "meta", text: "BDM needs the latest Code.gs: Deploy > Manage deployments > New version." })); return; }
   const r = bdmRange(), key = `${r.from}|${r.to}`, d = bdm.data[key], err = bdm.err[key], busy = bdm.busy.has(key), today = lbToday();
   if (!d && !err && !busy) setTimeout(() => bdmLoad(r), 0);
@@ -38905,7 +38912,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 828;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 829;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
