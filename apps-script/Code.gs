@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 426;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 427;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -364,6 +364,9 @@ function doPost(e) {
       case "fleetEta":     // Warehouse › Map: how far each truck is from its next stop, driving (Google's directions)
         if (!canSee_(user, "trucks") && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });   // (Calendar › Late too)
         return json_(fleetEta_(req));
+      case "fleetNear":    // a job's page › Who is the closest?: where its address is, and a day to come's visits
+        if (!canSee_(user, "trucks") && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(fleetNear_(req));
       case "fleetAddr":    // Warehouse › Map: the street address where a truck is
         if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
         return json_(fleetAddr_(req));
@@ -4167,6 +4170,25 @@ function fleetEta_(req) {
     if (v) { const p = String(v).split("|"); eta[l.k] = [Number(p[0]), Number(p[1])]; }
   });
   if (off) out.off = true;
+  return out;
+}
+/** { q: an address, day } → { ok, lat, lng, exact }, Google's lookup (kept 6 hours); a day to come (60 at most): appts too,
+ *  that day's visits: [{ id, job, client, who, time, end, lat, lng }]. */
+function fleetNear_(req) {
+  const tz = Session.getScriptTimeZone(), today = Utilities.formatDate(tmNow_(), tz, "yyyy-MM-dd"), q = String(req.q || "").replace(/\s+/g, " ").trim().slice(0, 200), day = String(req.day || "");
+  if (q.length < 6 || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day < today || day > tmAddDays_(today, 60)) return { ok: false, error: "bad_request" };
+  let g = null; try { g = ghPlace_(q); } catch (e) { g = null; }
+  if (!g || !isFinite(g.lat) || !isFinite(g.lng)) return { ok: false, error: "no_place" };
+  const out = { ok: true, lat: g.lat, lng: g.lng, exact: !!g.exact };
+  if (day === today) return out;
+  let ap = { days: {} }, n = 15;
+  try { ap = stopAppts_(day, day, tz, {}, false); } catch (e) { return { ok: false, error: "st_unreachable" }; }
+  out.appts = (ap.days[day] || []).filter(function (a) { return a && !a.gone && (a.who || []).length; }).map(function (a) {
+    let lat = a.lat, lng = a.lng;
+    if (!(isFinite(lat) && isFinite(lng) && lat !== null) && a.addr && n > 0) { n--; try { const p = ghPlace_(a.addr); if (p) { lat = p.lat; lng = p.lng; } } catch (e) { /* no spot */ } }
+    const m = /^st-(\d+)a/.exec(String(a.id || "")), ok = isFinite(lat) && isFinite(lng) && lat !== null;
+    return { id: String(a.id), job: m ? m[1] : "", client: String(a.client || ""), who: a.who, time: a.time || "", end: a.end || "", lat: ok ? Math.round(lat * 1e5) / 1e5 : null, lng: ok ? Math.round(lng * 1e5) / 1e5 : null };
+  });
   return out;
 }
 /** { at: [lat, lng] } → { ok, a: the street address there ("" : none) }, Google's lookup (kept 6 hours); { off } when
