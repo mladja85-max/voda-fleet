@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 423;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 424;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -617,6 +617,9 @@ function doPost(e) {
       case "bdmPlanDel":
         if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return Array.isArray(req.ids) ? bdmPlanDelMany_(req.ids) : bdmRowDel_(BDM_PLAN_SHEET, String(req.id || ""), null); }));
+      case "bdmColorPut":   // a group's color
+        if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
+        return json_(withLock_(function () { return bdmColorPut_(req); }));
       case "bdmNoteSave":
         if (!canBdm_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(withTabLock_(function () { return bdmNoteSave_(req, user); }));
@@ -9722,7 +9725,22 @@ function bdmPlan_() {
     .map(function (r) { return { id: s(r[0]), l: s(r[1]), n: s(r[2]), d: s(r[3]), t: Number(r[4]) || 0, m: Number(r[5]) || 30, x: s(r[6]), src: s(r[7]), by: s(r[8]), k: s(r[10]) === "Call" ? "c" : "v" }; });
   const notes = pcRows_(BDM_NOTE_SHEET, BDM_NOTE_COLS.length).filter(function (r) { return r[0]; }).slice(-3000).reverse()
     .map(function (r) { return { id: s(r[0]), l: s(r[1]), x: s(r[3]), by: s(r[4]), u: s(r[5]), at: r[6] instanceof Date ? r[6].toISOString() : s(r[6]) }; });
-  return { ok: true, list: list, notes: notes };
+  return { ok: true, list: list, notes: notes, colors: bdmColors_() };
+}
+/** The groups' colors (a lead's tag → "#rrggbb"), picked in the app, the same for everyone with BDM. */
+const BDM_COLORS_PROP = "BDM_COLORS";
+function bdmColors_() {
+  try { const c = JSON.parse(PropertiesService.getScriptProperties().getProperty(BDM_COLORS_PROP) || "{}"); return c && typeof c === "object" && !Array.isArray(c) ? c : {}; } catch (e) { return {}; }
+}
+/** { g: the tag, c: its color, "" for none } */
+function bdmColorPut_(req) {
+  const g = bdmTxt_(req.g, 80), c = String(req.c || "").toLowerCase(), all = bdmColors_();
+  if (!g || (c && !/^#[0-9a-f]{6}$/.test(c))) return { ok: false, error: "bad_request" };
+  if (c) all[g] = c; else delete all[g];
+  const t = JSON.stringify(all);
+  if (t.length > 8000) return { ok: false, error: "too_many" };
+  PropertiesService.getScriptProperties().setProperty(BDM_COLORS_PROP, t);
+  return { ok: true, colors: all };
 }
 /** { p: one } or { ps: several (200 at most) }: all of them, or none when one isn't right. */
 function bdmPlanSave_(req, user) {
