@@ -3592,6 +3592,12 @@ a { -webkit-user-drag: none; } a:not(.btn) { -webkit-user-select: text; user-sel
 .bdmc-n { align-self: flex-end; font-size: .68rem; color: #70757a; margin: -2px 2px 0; }
 .cal-mev.bdmc-c { text-decoration: none; } .cal-md.out { opacity: .5; } a.cal-li { text-decoration: none; color: inherit; }
 .bdmc-foot { margin: 8px 14px 4px; }
+.bdm-gear { position: relative; display: inline-grid; } .bdm-gearw { position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 290px; display: grid; gap: 10px; padding: 14px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .22); font-size: 13px; }
+.bdm-gear2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .bdm-gear2 label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; } .bdm-gear2 select { width: 100%; min-height: 34px; } .bdm-gear2 .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.bdm-ask { width: min(400px, calc(100vw - 24px)); padding: 20px; display: grid; gap: 14px; justify-items: center; text-align: center; } .bdm-ask h3, .bdm-ask p { margin: 0; } .bdm-ask p { display: grid; gap: 2px; } .bdm-ask-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
+.bdm-ask-b { display: grid; justify-items: center; gap: 4px; font: inherit; font-weight: 700; padding: 14px 8px; border-radius: 12px; border: 2px solid var(--k); background: color-mix(in srgb, var(--k) 10%, var(--surface)); color: var(--ink); cursor: pointer; } .bdm-ask-b i { font-style: normal; font-size: 22px; line-height: 1; color: var(--k); } .bdm-ask-b:hover, .bdm-ask-b:focus-visible { background: var(--k); color: #fff; outline: none; } .bdm-ask-b:hover i, .bdm-ask-b:focus-visible i { color: #fff; }
+.bdmp-list.ord > :not(.bdmp-g) { display: none; } .bdmp-g.moving { opacity: .35; border-style: dashed; }
+.bdmc-5 { touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } .bdmc-5.moving { opacity: .35; }
 /* the BDM's schedule: the contacts at the left, the days on top, "no time yet", then the hours */
 .bdmp { display: grid; grid-template-columns: 250px minmax(0, 1fr); height: max(560px, calc(100vh / var(--uiz, 1) - 262px)); } .bdmp:not(:has(.bdmp-tray)) { grid-template-columns: 1fr; } .bdmp-x { overflow-x: auto; overflow-y: hidden; min-width: 0; }
 .bdmp-tray { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-right: 1px solid var(--line); min-height: 0; } .bdmp-tray.drop { background: color-mix(in srgb, var(--due) 12%, transparent); outline: 2px dashed var(--due); outline-offset: -4px; } .bdmp-tray.drop::after { content: "Drop here to take it off the schedule"; font-size: .8rem; font-weight: 600; color: var(--due); text-align: center; }
@@ -11314,6 +11320,16 @@ function bdmCalEl(L, today, d, busy, reread) {
   const sel = (id, label, opts, val, on) => h("label", { class: "cal-pick" }, h("select", { id, "aria-label": label, onchange: e => on(e.target.value) },
     opts.map(([v, t]) => h("option", { value: v, text: t, selected: v === val }))));
   const typeSel = sel("bdmcType", "Lead type", [["", phone ? "Lead types" : "All lead types"]].concat(types.map(t => [t, t])), bdmCal.type, v => { bdmCal.type = v; bdmCal.old = bdmPicked(); re(); });   // (at the right by ↻; on a phone the last tile)
+  // the five buttons, in the order this person dragged them to (on a phone: held a moment, then dragged)
+  const five = [["vis", kTog("vis", phone ? "Visits" : "In-person visits", "v")], ["call", kTog("call", "Calls", "c")], ["fu", tog("fu", "Follow-ups", fus.length, "f")], ["over", tog("over", "Overdue", over.length, "x")],
+    // only the high value contacts (a "High Value" tag on the customer in ServiceTitan)
+    ["high", h("button", { class: "cal-open bdmc-f h" + (bdmCal.high ? " on" : ""), type: "button", id: "bdmc-high", "aria-pressed": String(!!bdmCal.high), title: bdmCal.high ? "Back to everyone" : "Only the high value contacts",
+        onclick: () => { if (!bdmCal.high && !nHigh) { toast(`No high value contact${bdmCal.type ? ` in ${bdmCal.type}` : ""} yet: in ServiceTitan, Edit Customer › Tags › High Value, then tap ↻ here.`); return; }
+          bdmCal.high = !bdmCal.high; bdmCal.old = bdmPicked(); re(); } }, "High value", h("i", { class: "cal-opn", text: String(nHigh) }))]];
+  const bo = store.get(bdmBtnK()), at5 = k => { const n = Array.isArray(bo) ? bo.indexOf(k) : -1; return n < 0 ? 99 : n; };
+  five.sort((x, y) => at5(x[0]) - at5(y[0])).forEach(([k, el]) => { el.dataset.t = k; el.classList.add("bdmc-5"); });
+  const flt = h("span", { class: "cal-flt" }, five.map(x => x[1]), mon0 ? h("button", { class: "cal-open bdmc-f o" + (bdmCal.old ? " on" : ""), type: "button", id: "bdmc-old", "aria-pressed": String(!!bdmCal.old), title: `${bdmCal.old ? "Hide" : "Show"} every lead on the day it was added in ServiceTitan, and the meetings with no hour`, onclick: () => { bdmCal.old = !bdmCal.old; re(); } }, "No hour", h("i", { class: "cal-opn", text: String(nOld()) })) : null, phone ? typeSel : null);
+  flt.addEventListener("click", e => { if (Date.now() - bdmTileAt < 300) { e.stopPropagation(); e.preventDefault(); } }, true);   // (just dropped: not a click)
   const bar = h("section", { class: "dash-card titan-card cal-top" + (bdmCal.type ? " typed" : ""), id: "bdmCalBar" }, h("div", { class: "cal-tools cal-one" },
     // Today / Day / Week / Month (Today: the day view, on today), then ‹ the days ▾ › (tap: pick the day or the month)
     sel("bdmcView", "Show", [["today", "Today"], ["day", "Day"], ["week", "Week"], ["month", "Month"]], bdmCal.view === "day" && at0 === today ? "today" : bdmCal.view,
@@ -11323,15 +11339,12 @@ function bdmCalEl(L, today, d, busy, reread) {
     h("span", { class: "cal-lwrap" }, h("button", { class: "cal-label", type: "button", id: "bdmcLabel", title: mon ? "Pick a month" : "Pick a day", onclick: () => { try { pickDay.showPicker(); } catch (e) { pickDay.focus(); pickDay.click(); } } },
       bdmCal.over ? (phone ? "Overdue" : "Overdue follow-ups") : phone ? (mon ? r.label.replace(/^([A-Za-z]{3})[a-z]*/, "$1") : r.label.replace(/, \d{4}/g, "")) : r.label, h("i", { class: "cal-caret", text: "▾" })), pickDay),
     h("button", { class: "cal-arrow", type: "button", "aria-label": "After", onclick: () => step(1) }, "›"),
-    h("span", { class: "cal-flt" }, kTog("vis", phone ? "Visits" : "In-person visits", "v"), kTog("call", "Calls", "c"), tog("fu", "Follow-ups", fus.length, "f"), mon0 ? h("button", { class: "cal-open bdmc-f o" + (bdmCal.old ? " on" : ""), type: "button", id: "bdmc-old", "aria-pressed": String(!!bdmCal.old), title: `${bdmCal.old ? "Hide" : "Show"} every lead on the day it was added in ServiceTitan, and the meetings with no hour`, onclick: () => { bdmCal.old = !bdmCal.old; re(); } }, "No hour", h("i", { class: "cal-opn", text: String(nOld()) })) : null, tog("over", "Overdue", over.length, "x"),
-      // only the high value contacts (a "High Value" tag on the customer in ServiceTitan)
-      h("button", { class: "cal-open bdmc-f h" + (bdmCal.high ? " on" : ""), type: "button", id: "bdmc-high", "aria-pressed": String(!!bdmCal.high), title: bdmCal.high ? "Back to everyone" : "Only the high value contacts",
-        onclick: () => { if (!bdmCal.high && !nHigh) { toast(`No high value contact${bdmCal.type ? ` in ${bdmCal.type}` : ""} yet: in ServiceTitan, Edit Customer › Tags › High Value, then tap ↻ here.`); return; }
-          bdmCal.high = !bdmCal.high; bdmCal.old = bdmPicked(); re(); } }, "High value", h("i", { class: "cal-opn", text: String(nHigh) })),
-      phone ? typeSel : null),
+    flt,
     h("span", { class: "cal-right" }, phone ? null : typeSel,
-      h("button", { class: "cal-icon", type: "button", id: "bdmRead", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: () => { bdmPlanLoad(); reread(); } }, busy ? "…" : "↻")),
+      h("button", { class: "cal-icon", type: "button", id: "bdmRead", title: "Read again", "aria-label": "Read again", disabled: busy, onclick: () => { bdmPlanLoad(); reread(); } }, busy ? "…" : "↻"),
+      !phone && !mon && !bdmCal.over ? bdmGear() : null),
     bdmPlan.undo ? h("button", { class: "btn small", type: "button", id: "bdmpUndo", title: "Take off the ones just scheduled together", onclick: bdmPlanUndo }, `↩ Undo ${bdmPlan.undo.ids.length}`) : null));
+  bdmTileDrag(flt, { sel: ".bdmc-5", home: bar, put: ns => bdmOrdPut(bdmBtnK(), ns) });
   if (bdmCal.over) {   // only the overdue ones, oldest first (the lead table, as Follow-ups)
     return [bar, h("section", { class: "dash-card titan-card cal-card-main bdm-fu", id: "bdmcOver" }, h("h3", { class: "jp-h bdmc-oh", text: `Overdue follow-ups · ${over.length}${bdmCal.type ? ` · ${bdmCal.type}` : ""}` }),
       over.length ? bdmLeadTable(over, today, true) : h("p", { class: "meta bdmc-oh", text: "Nothing overdue. 🎉" }))];
@@ -11379,7 +11392,7 @@ function bdmCalEl(L, today, d, busy, reread) {
    x (what it's about), k ("v" in person, "c" a call), by }. A contact's notes on what happened: { id, l, x, at, by, u (whose) }, on the "BDM notes" tab. ---- */
 // a visit: 30 minutes, moved by 15; a call: 5 (3 and up), moved by 5, any minute typed. bdmPlan.h: an hour's height (only
 // calls shown: tall, so each short one has its line)
-const BDM_PLAN_API = 421, BDM_CALL_API = 422, BDM_MANY_API = 423, BDMP_HV = 56, BDMP_FROM = 480, BDMP_TO = 1020, BDMP_HC = 300, BDMP_SHORT = 15, BDMP_KIND = { v: ["In-person visit", "#1a73e8"], c: ["Call", "#0b8043"] };
+const BDM_PLAN_API = 421, BDM_CALL_API = 422, BDM_MANY_API = 423, BDMP_HV = 56, BDMP_FROM = 420, BDMP_TO = 1080, BDMP_HC = 300, BDMP_SHORT = 15, BDMP_KIND = { v: ["In-person visit", "#1a73e8"], c: ["Call", "#0b8043"] };
 /* a group (tag) in a color of her choosing: its contacts have it in the list and on the calendar, for everyone with BDM. In
    two colored groups: the smaller one's (Hotel before In-Person Visit). */
 const BDM_COLOR_API = 424, BDM_COLORS = ["#d93025", "#e8710a", "#f9ab00", "#0b8043", "#00897b", "#1a73e8", "#3949ab", "#8e24aa", "#d81b60", "#6d4c41", "#546e7a"];
@@ -11391,7 +11404,7 @@ const bdmHi = l => !!l && (bdmHiTag(l) || !!(l.cust && bdmPlan.hiN.has(l.cust.to
 async function bdmColorSet(g, c) {
   const was = bdmPlan.colors[g] || ""; if (was === c) { renderBdm(); return; }
   bdmPlan.n = (bdmPlan.n || 0) + 1; if (c) bdmPlan.colors[g] = c; else delete bdmPlan.colors[g]; renderBdm();
-  try { await api("bdmColorPut", { g, c }, 60000); } catch (e) { if (was) bdmPlan.colors[g] = was; else delete bdmPlan.colors[g]; renderBdm(); toast(`The color wasn't saved. ${bdmErrT(e)}`); }
+  try { await bdmWrite("bdmColorPut", { g, c }, 60000); } catch (e) { if (was) bdmPlan.colors[g] = was; else delete bdmPlan.colors[g]; renderBdm(); toast(`The color wasn't saved. ${bdmErrT(e)}`); }
 }
 const bdmLen0 = k => (k === "c" ? 5 : 30), bdmSnap = k => (k === "c" ? 5 : 15);
 /** The next time today to start from (9 AM at the earliest, 8 PM at the latest). */
@@ -11408,13 +11421,36 @@ const bdmClock = t => `${Math.floor(t / 60) % 12 || 12}:${String(t % 60).padStar
 const bdmLenT = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
 const bdmErrT = e => (e && e.error === "offline" ? "You're offline: try again when you're back." : e && e.error === "not_allowed" ? "BDM isn't switched on for you." : errText(e, "It"));
 const bdmPlanId = () => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+/** Every change to the schedule goes through here. The schedule is never read while one is being saved: read a moment
+ *  too early, the sheet doesn't have it yet, and what was just dropped went off the screen again. Read right after. */
+async function bdmWrite(x, body, ms) {
+  bdmPlan.wr = (bdmPlan.wr || 0) + 1;
+  try { return await api(x, body, ms); }
+  finally { bdmPlan.wr--; if (!bdmPlan.wr && bdmPlan.later) setTimeout(bdmPlanLoad, 0); }
+}
 async function bdmPlanLoad() {
   if (bdmPlan.busy || !bdmPlanOn()) return;
+  if (bdmPlan.wr) { bdmPlan.later = true; return; }
+  bdmPlan.later = false;
   bdmPlan.busy = true; bdmPlan.at = Date.now();
   const n = bdmPlan.n = (bdmPlan.n || 0) + 1;
-  try { const r = await api("bdmPlan", {}, 60000); if (bdmPlan.n === n) { bdmPlan.list = r.list || []; bdmPlan.notes = r.notes || []; bdmPlan.colors = Object.assign({}, r.colors); bdmPlan.err = ""; } }
+  try { const r = await api("bdmPlan", {}, 60000); if (bdmPlan.n === n) { bdmPlan.list = r.list || []; bdmPlan.notes = r.notes || []; bdmPlan.colors = Object.assign({}, r.colors); bdmPlan.err = ""; } else bdmPlan.later = true; }
   catch (e) { bdmPlan.err = bdmErrT(e); }
   bdmPlan.busy = false; if (view.tab === "bdm" && bdm.sub === "cal") renderBdm();
+  if (bdmPlan.later && !bdmPlan.wr) setTimeout(bdmPlanLoad, 0);   // (something changed while it was read: again)
+}
+/** What's just been scheduled is shown: Visits or Calls hidden, that button comes on. */
+function bdmShowK(ps) { let on = false; ps.forEach(p => { const k = bdmPk(p) === "c" ? "call" : "vis"; if (!bdmCal[k]) { bdmCal[k] = on = true; } }); if (on) bdmCalSave(); }
+/** A contact dropped on the calendar: an in-person visit or a call? Only then it's scheduled. Cancel or Esc: nothing. */
+function bdmAsk(p, at) {
+  const old = $("bdmAsk"); if (old) old.remove();
+  const close = () => { const x = $("bdmAsk"); if (x) x.remove(); document.removeEventListener("keydown", key, true); }, key = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+  const go = k => { close(); bdmPlanSave(Object.assign({}, p, { d: at.d, t: at.t, k, m: k === bdmPk(p) ? at.m : bdmLen0(k) })); };
+  const btn = k => h("button", { type: "button", class: "bdm-ask-b", "data-k": k, style: `--k:${BDMP_KIND[k][1]}`, onclick: () => go(k) }, h("i", { "aria-hidden": "true", text: k === "c" ? "\u260E\uFE0E" : "\u{1F464}\uFE0E" }), BDMP_KIND[k][0]);
+  document.body.appendChild(h("div", { class: "cal-pop hub-ov", id: "bdmAsk" }, h("div", { class: "cal-card bdm-ask", role: "dialog", "aria-modal": "true", "aria-labelledby": "bdmAskT" },
+    h("h3", { id: "bdmAskT", text: "In-person visit or a call?" }), h("p", null, h("b", { text: p.n }), h("small", { class: "meta", text: `${lbDayText(at.d)} · ${bdmClock(at.t)}` })),
+    h("div", { class: "bdm-ask-2" }, btn("v"), btn("c")), h("button", { type: "button", class: "linkish", id: "bdmAskX", onclick: close }, "Cancel, don't schedule it"))));
+  document.addEventListener("keydown", key, true); const f = document.querySelector(`#bdmAsk [data-k="${bdmPk(p)}"]`); if (f) f.focus();
 }
 /** One put on the schedule, moved or changed: shown at once, kept in the sheet; not kept: put back, and said. */
 async function bdmPlanSave(p) {
@@ -11422,13 +11458,13 @@ async function bdmPlanSave(p) {
   const hid = bdmPicked() ? bdmPlan.list.find(x => x.id !== id && x.d === now.d && x.t < now.t + now.m && x.t + x.m > now.t) : null;
   if (hid) setTimeout(() => toast(`Same time as ${hid.n || "another one"} (${bdmClock(hid.t)})`), 400);   // (it may not be on the screen: another lead type)
   bdmPlan.n = (bdmPlan.n || 0) + 1;   // (a list being read now is from before this)
-  bdmPlan.list = bdmPlan.list.filter(x => x.id !== id).concat(now); renderBdm();
-  try { await api("bdmPlanSave", { p: now }, 60000); return true; }
+  bdmPlan.list = bdmPlan.list.filter(x => x.id !== id).concat(now); bdmShowK([now]); renderBdm();
+  try { await bdmWrite("bdmPlanSave", { p: now }, 60000); return true; }
   catch (e) { bdmPlan.list = bdmPlan.list.filter(x => x !== now && x.id !== id).concat(was || []); renderBdm(); toast(`Not saved. ${bdmErrT(e)}`); return false; }
 }
 async function bdmPlanDel(p) {
   bdmPlan.n = (bdmPlan.n || 0) + 1; bdmPlan.list = bdmPlan.list.filter(x => x.id !== p.id); renderBdm();
-  try { await api("bdmPlanDel", { id: p.id }, 60000); toast("Taken off the schedule"); }
+  try { await bdmWrite("bdmPlanDel", { id: p.id }, 60000); toast("Taken off the schedule"); }
   catch (e) { bdmPlan.list = bdmPlan.list.concat(p); renderBdm(); toast(`Not taken off. ${bdmErrT(e)}`); }
 }
 /** In-person visit | Call: { el, get }. */
@@ -11465,13 +11501,13 @@ function bdmPlanBox(l, o, kind, today, again) {
 function bdmNoteBox(l, again) {
   const ta = h("textarea", { id: "bdmpNote", rows: "3", maxlength: "2000", placeholder: "What happened at the last meeting? Next step?", oninput: () => { bdmPlan.draft[l.id] = ta.value; } }, bdmPlan.draft[l.id] || ""), err = h("p", { class: "dlg-err", hidden: true }), b = h("button", { class: "btn small primary", type: "button", id: "bdmpNoteSave" }, "Save note");
   b.onclick = async () => { const x = ta.value.trim(); if (!x || b.disabled) { ta.focus(); return; } b.disabled = true; b.textContent = "Saving…"; err.hidden = true;
-    try { const r = await api("bdmNoteSave", { l: l.id, n: l.cust || "", x }, 60000); bdmPlan.n = (bdmPlan.n || 0) + 1; bdmPlan.notes = [r.note].concat(bdmPlan.notes); if ((bdmPlan.draft[l.id] || "").trim() === x) delete bdmPlan.draft[l.id]; toast("Note saved"); if (ta.isConnected) again(); }
+    try { const r = await bdmWrite("bdmNoteSave", { l: l.id, n: l.cust || "", x }, 60000); bdmPlan.n = (bdmPlan.n || 0) + 1; bdmPlan.notes = [r.note].concat(bdmPlan.notes); if ((bdmPlan.draft[l.id] || "").trim() === x) delete bdmPlan.draft[l.id]; toast("Note saved"); if (ta.isConnected) again(); }
     catch (e) { b.disabled = false; b.textContent = "Save note"; err.hidden = false; err.textContent = `Not saved. ${bdmErrT(e)}`; } };
   return h("div", { class: "bdmp-note" }, ta, err, h("div", { class: "bdmp-btns" }, b));
 }
 async function bdmNoteDel(n, again) {
   if (!confirm("Delete this note?")) return;
-  try { await api("bdmNoteDel", { id: n.id }, 60000); bdmPlan.n = (bdmPlan.n || 0) + 1; bdmPlan.notes = bdmPlan.notes.filter(x => x.id !== n.id); again(); } catch (e) { toast(`Not deleted. ${bdmErrT(e)}`); }
+  try { await bdmWrite("bdmNoteDel", { id: n.id }, 60000); bdmPlan.n = (bdmPlan.n || 0) + 1; bdmPlan.notes = bdmPlan.notes.filter(x => x.id !== n.id); again(); } catch (e) { toast(`Not deleted. ${bdmErrT(e)}`); }
 }
 /** The day, time and length typed (a phone; a change without dragging; one that isn't a contact in ServiceTitan). */
 function bdmPlanDlg(p, L) {
@@ -11498,14 +11534,14 @@ function bdmPlanDlg(p, L) {
 async function bdmPlanMany(ps) {
   const add = ps.map(p => Object.assign({ id: bdmPlanId() }, p)), ids = new Set(add.map(p => p.id));
   bdmPlan.n = (bdmPlan.n || 0) + 1; bdmPlan.list = bdmPlan.list.concat(add);
-  add.forEach(p => bdmPlan.pick.delete(p.l)); const u = bdmPlan.undo = { ids: [...ids], at: Date.now() }; renderBdm();
-  try { await api("bdmPlanSave", { ps: add }, 120000); toast(`${add.length} scheduled · ${lbDayText(add[0].d)}${add[add.length - 1].d !== add[0].d ? ` to ${lbDayText(add[add.length - 1].d)}` : ""}`); setTimeout(() => { if (bdmPlan.undo === u) { bdmPlan.undo = null; if (view.tab === "bdm" && bdm.sub === "cal") renderBdm(); } }, 120000); return true; }
+  add.forEach(p => bdmPlan.pick.delete(p.l)); const u = bdmPlan.undo = { ids: [...ids], at: Date.now() }; bdmShowK(add); renderBdm();
+  try { await bdmWrite("bdmPlanSave", { ps: add }, 120000); toast(`${add.length} scheduled · ${lbDayText(add[0].d)}${add[add.length - 1].d !== add[0].d ? ` to ${lbDayText(add[add.length - 1].d)}` : ""}`); setTimeout(() => { if (bdmPlan.undo === u) { bdmPlan.undo = null; if (view.tab === "bdm" && bdm.sub === "cal") renderBdm(); } }, 120000); return true; }
   catch (e) { bdmPlan.list = bdmPlan.list.filter(p => !ids.has(p.id)); add.forEach(p => bdmPlan.pick.add(p.l)); bdmPlan.undo = null; renderBdm(); toast(`Not saved. ${bdmErrT(e)}`); return false; }
 }
 /** The ones just scheduled together: all off again. */
 async function bdmPlanUndo() {
   const u = bdmPlan.undo; if (!u) return; const was = bdmPlan.list.filter(p => u.ids.includes(p.id)); bdmPlan.undo = null; bdmPlan.n = (bdmPlan.n || 0) + 1; bdmPlan.list = bdmPlan.list.filter(p => !u.ids.includes(p.id)); renderBdm();
-  try { if (!apiLevel || apiLevel >= BDM_MANY_API) await api("bdmPlanDel", { ids: u.ids }, 120000); else for (const id of u.ids) await api("bdmPlanDel", { id }, 60000); toast(`${was.length} taken off the schedule`); }
+  try { if (!apiLevel || apiLevel >= BDM_MANY_API) await bdmWrite("bdmPlanDel", { ids: u.ids }, 120000); else for (const id of u.ids) await bdmWrite("bdmPlanDel", { id }, 60000); toast(`${was.length} taken off the schedule`); }
   catch (e) { toast(`Not all taken off. ${bdmErrT(e)}`); bdmPlanLoad(); }
 }
 /** n hours on a day one after another from t, around what's there already: [minutes…] (fewer: the day is full by 9 PM). */
@@ -11553,16 +11589,6 @@ function bdmPress() {
   const ends = ["pointerup", "pointercancel", "blur"], off = () => { ends.forEach(k => window.removeEventListener(k, off, true)); bdmPlan.down = false; setTimeout(() => { if (bdmPlan.wait && !bdmPlan.drag && !bdmPlan.down) { bdmPlan.wait = false; renderBdm(); } }, 0); };
   bdmPlan.down = true; ends.forEach(k => window.addEventListener(k, off, true));
 }
-/** A group can't be dragged, only its contacts one by one: tried, it says so and opens (open()). */
-function bdmNoGrab(el, open) {
-  el.addEventListener("dragstart", e => e.preventDefault());
-  el.addEventListener("pointerdown", e => {
-    if (e.button || e.pointerType === "touch" || e.target.closest("input")) return;
-    const off = () => { document.removeEventListener("pointermove", mv); document.removeEventListener("pointerup", off); document.removeEventListener("pointercancel", off); };
-    const mv = ev => { if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 24) return; off(); toast("One contact at a time: a whole group can't be dragged."); open(); };
-    document.addEventListener("pointermove", mv); document.addEventListener("pointerup", off); document.addEventListener("pointercancel", off);
-  });
-}
 /** Dragging: press and move (a finger: hold a moment first). o: { p (what's kept when dropped), size: only its length }. */
 function bdmPlanGrab(el, o) {
   el.addEventListener("pointerdown", e => {
@@ -11603,7 +11629,7 @@ function bdmPlanGrab(el, o) {
       document.removeEventListener("pointermove", onMove); document.removeEventListener("pointerup", up); document.removeEventListener("pointercancel", cancel); document.removeEventListener("touchmove", noScroll); document.removeEventListener("keydown", key, true);
       bdmPlan.drag = null; if (was) bdmPlan.noClick = Date.now(); return was; };
     const up = ev => { if (ev.pointerId !== e.pointerId) return; if (on) move(ev); const x = hit; if (!end()) return;
-      const p = o.p; if (x && x.off) bdmPlanDel(p); else if (x && (!p.id || x.d !== p.d || x.t !== p.t || x.m !== p.m)) bdmPlanSave(Object.assign({}, p, { d: x.d, t: x.t, m: x.m })); else if (bdmPlan.wait) renderBdm(); bdmPlan.wait = false; };
+      const p = o.p; if (x && x.off) bdmPlanDel(p); else if (x && !p.id) { bdmAsk(p, { d: x.d, t: x.t, m: x.m }); if (bdmPlan.wait) renderBdm(); } else if (x && ( x.d !== p.d || x.t !== p.t || x.m !== p.m)) bdmPlanSave(Object.assign({}, p, { d: x.d, t: x.t, m: x.m })); else if (bdmPlan.wait) renderBdm(); bdmPlan.wait = false; };
     const cancel = ev => { if (ev.pointerId !== e.pointerId) return; end(); if (bdmPlan.wait) { bdmPlan.wait = false; renderBdm(); } };
     const key = ev => { if (ev.key === "Escape" && on) { ev.preventDefault(); ev.stopPropagation(); end(); if (bdmPlan.wait) { bdmPlan.wait = false; renderBdm(); } } };
     document.addEventListener("pointermove", onMove); document.addEventListener("pointerup", up); document.addEventListener("pointercancel", cancel); document.addEventListener("touchmove", noScroll, { passive: false }); document.addEventListener("keydown", key, true);
@@ -11654,24 +11680,29 @@ function bdmTray(L, today, typeOk) {
   const paint = () => {
     const q = bdmPlan.q.trim().toLowerCase(), src = bdmPlan.all || q ? all : left, list = src.filter(x => !q || `${x.l.cust} ${bdmTypes(x.l).join(" ")} ${x.l.addr || ""}`.toLowerCase().includes(q));
 const done = all.length - left.length;
-    n.replaceChildren(bdmPlan.all ? `${fmt(all.length)} contacts${done ? ` · ${fmt(done)} scheduled` : ""} · ` : `${fmt(left.length)} not scheduled · `, h("button", { type: "button", class: "linkish", id: "bdmpAllB", title: bdmPlan.all ? "Only the ones not on the schedule from today on" : "Every contact, the scheduled ones too", onclick: () => { bdmPlan.all = !bdmPlan.all; paint(); } }, bdmPlan.all ? "Only not scheduled" : "Show all"));
+    n.replaceChildren(bdmPlan.all ? `${fmt(all.length)} contacts${done ? ` · ${fmt(done)} scheduled` : ""} · ` : `${fmt(left.length)} not scheduled · `, h("button", { type: "button", class: "linkish", id: "bdmpAllB", title: bdmPlan.all ? "Only the ones not on the schedule from today on" : "Every contact, the scheduled ones too", onclick: () => { bdmPlan.all = !bdmPlan.all; paint(); } }, bdmPlan.all ? "Only not scheduled" : "Show all"), ...(store.get(bdmGrpK()) ? [" · ", h("button", { type: "button", class: "linkish", id: "bdmpOrd0", title: "The groups by name again", onclick: () => { store.del(bdmGrpK()); paint(); } }, "Usual order")] : []));
     const G = new Map(); list.forEach(x => bdmTypes(x.l).forEach(g => { if (!G.has(g)) G.set(g, []); G.get(g).push(x); }));
-    const names = [...G.keys()].sort((a, b) => (a === BDM_NONE) - (b === BDM_NONE) || week(a) - week(b) || (week(a) ? wk(b) - wk(a) : a.localeCompare(b)));
+    const names = bdmOrdered([...G.keys()].sort((a, b) => (a === BDM_NONE) - (b === BDM_NONE) || week(a) - week(b) || (week(a) ? wk(b) - wk(a) : a.localeCompare(b))), bdmGrpK(), week);
     box.replaceChildren(...names.flatMap(g => { const xs = G.get(g), open = q ? names.length < 4 || bdmPlan.open.has(g) : bdmPlan.open.has(g), lf = xs.filter(x => !x.p), ys = lf.length ? lf : xs, ids = ys.map(x => x.l.id);   // (the whole group ticked or dragged: the ones not scheduled yet; all of it when every one is)
       const gc = bdmPlan.colors[g] || "", canC = !apiLevel || apiLevel >= BDM_COLOR_API, picking = canC && bdmPlan.colorOf === g, done = c => { bdmPlan.colorOf = ""; bdmColorSet(g, c); };
       const pal = !picking ? null : h("div", { class: "bdmp-pal", role: "group", "aria-label": `The color of ${g}` }, BDM_COLORS.map(c => h("button", { type: "button", class: "bdmp-sw" + (c === gc ? " on" : ""), "data-c": c, style: `background:${c}`, "aria-label": `Color ${c}`, "aria-pressed": String(c === gc), onclick: () => done(c) })),
         h("label", { class: "bdmp-any", title: "Any other color" }, h("input", { type: "color", value: gc || "#1a73e8", onchange: e => done(e.target.value.toLowerCase()) }), h("span", { text: "Other" })),
         gc ? h("button", { type: "button", class: "linkish", onclick: () => done("") }, "No color") : null);
-      const hd = h("div", { class: "bdmp-g" + (open ? " open" : ""), style: gc ? `border-left:6px solid ${gc};background:color-mix(in srgb, ${gc} 14%, var(--surface))` : null, "data-g": g, title: "Click: its contacts, to drag one at a time",
+      const hd = h("div", { class: "bdmp-g" + (open ? " open" : ""), style: gc ? `border-left:6px solid ${gc};background:color-mix(in srgb, ${gc} 14%, var(--surface))` : null, "data-g": g, title: "Click: its contacts, to drag one at a time. Drag it up or down: its place in this list",
           onclick: e => { if (e.target.closest("input, .bdmp-dot")) return; if (bdmPlan.open.has(g)) bdmPlan.open.delete(g); else bdmPlan.open.add(g); paint(); } },   // (anywhere on the row)
         h("input", { type: "checkbox", "aria-label": `Tick all of ${g}`, onchange: e => { ids.forEach(id => (e.target.checked ? P.add(id) : P.delete(id))); ticks(); } }),
         h("button", { type: "button", class: "bdmp-gb", "aria-expanded": String(open) }, h("span", { text: g }), h("i", { text: String(xs.length) }), h("em", { text: open ? "▾" : "▸" })),
         canC ? h("button", { type: "button", class: "bdmp-dot" + (gc ? "" : " none"), style: gc ? `background:${gc}` : null, title: `The color of ${g}`, "aria-label": `Pick the color of ${g}`, "aria-expanded": String(picking), onclick: () => { if (Date.now() - bdmPlan.noClick < 300) return; bdmPlan.colorOf = picking ? "" : g; paint(); const pl = box.querySelector(".bdmp-pal"); if (pl) pl.scrollIntoView({ block: "nearest" }); } }) : null);
-      hd._ids = ids; bdmNoGrab(hd, () => { if (!bdmPlan.open.has(g)) { bdmPlan.open.add(g); paint(); } });
+      hd._ids = ids; hd.dataset.t = g;
       return [hd, ...(pal ? [pal] : []), ...(open ? xs.map(card) : [])]; }), ...(list.length ? [] : [h("p", { class: "meta", text: q ? "No contact found." : "Everyone is scheduled." })]));
     ticks();
   };
   paint();
+  // a group dragged up or down: its place in the list (only the groups show while it moves). Never onto the calendar.
+  let sc0 = 0;
+  bdmTileDrag(box, { sel: ".bdmp-g", scroll: box, put: ns => bdmOrdPut(bdmGrpK(), ns), begin: () => { sc0 = box.scrollTop; box.classList.add("ord"); }, end: () => { box.classList.remove("ord"); box.scrollTop = sc0; },
+    out: (ev, el) => { const t = $("bdmpTray"), b = t && t.getBoundingClientRect(); if (!b || (ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom)) return false; bdmPlan.open.add(el.dataset.t); toast("One contact at a time: a whole group can't go on the calendar."); setTimeout(paint, 0); return true; } });
+  box.addEventListener("click", e => { if (Date.now() - bdmTileAt < 300) { e.stopPropagation(); e.preventDefault(); } }, true);   // (just dropped: not a click)
   const old = $("bdmpList"), top0 = old ? old.scrollTop : 0, typing = document.activeElement && document.activeElement.id === "bdmpQ";
   queueMicrotask(() => { const x = $("bdmpList"), q = $("bdmpQ"); if (x && top0) x.scrollTop = top0; if (typing && q && document.activeElement !== q) { q.focus({ preventScroll: true }); q.setSelectionRange(q.value.length, q.value.length); } });
   return h("aside", { class: "bdmp-tray", id: "bdmpTray", "data-nodirty": "", onpointerdown: bdmPress }, h("div", { class: "bdmp-th" }, h("b", { text: "Contacts by tag" }), n),
@@ -11688,8 +11719,8 @@ function bdmHours(L, today, days, items, info, typeOk) {
     bdmPlan.list.filter(p => p.d === x && (bdmPk(p) === "c" ? bdmCal.call : bdmCal.vis) && (!bdmPicked() || (byId.has(p.l) && typeOk(byId.get(p.l))))).forEach(p => timed.push({ t: p.t, m: p.m, p, l: byId.get(p.l) || null }));
     col[x] = { none, timed };
   });
-  // her hours: 8 to 5, longer only for something earlier or later; those hours fill the screen
-  const every = days.flatMap(x => col[x].timed), from = Math.min(BDMP_FROM, ...every.map(e => Math.floor(e.t / 60) * 60)), to = Math.max(BDMP_TO, ...every.map(e => Math.min(1440, Math.ceil((e.t + e.m) / 60) * 60)));
+  // the hours picked at the gear (7 to 6 at first), longer only for something earlier or later; those hours fill the screen
+  const [hrA, hrB] = bdmHrs(), every = days.flatMap(x => col[x].timed), from = Math.min(hrA, ...every.map(e => Math.floor(e.t / 60) * 60)), to = Math.max(hrB, ...every.map(e => Math.min(1440, Math.ceil((e.t + e.m) / 60) * 60)));
   const room = Math.max(560, window.innerHeight / UIZ - 262) - 64 - (days.some(x => col[x].none.length) ? 30 : 0);
   bdmPlan.h = !tight ? Math.max(50, Math.min(110, Math.floor(room / ((to - from) / 60)))) : Math.min(...mins.map(p => p.m)) < 5 ? 440 : BDMP_HC;
   const H = (to - from) / 60 * bdmPlan.h; days.forEach(x => { col[x].timed = bdmLanes(tight ? col[x].timed : bdmCallRuns(col[x].timed)); });
@@ -11722,8 +11753,9 @@ function bdmHours(L, today, days, items, info, typeOk) {
         line.map(t => h("div", { class: "cal-line" + (t % 60 ? " half" : ""), style: `top:${(t - from) / 60 * bdmPlan.h}px` })), col[x].timed.map(ev), x === today && nowT > from && nowT < to ? h("div", { class: "cal-now", style: `top:${(nowT - from) / 60 * bdmPlan.h}px` }) : null)))));
   const keep = {}; ["bdmpHours", "bdmpNone", "bdmpList"].forEach(id => { const x = $(id); if (x) keep[id] = x.scrollTop; }); const typing = document.activeElement && document.activeElement.id === "bdmpQ";
   queueMicrotask(() => { Object.keys(keep).forEach(id => { const x = $(id); if (x) x.scrollTop = keep[id]; }); const s = $("bdmpHours"); const first = Math.min(...every.map(e => e.t));   // (the hours' height changed: the calls clicked, else the first one; back: the same time)
-    if (s && (bdmPlan.goto != null || keep.bdmpHours === undefined || h0 !== bdmPlan.h)) s.scrollTop = Math.max(0, bdmPlan.goto != null ? (bdmPlan.goto - from) / 60 * bdmPlan.h - 12 : keep.bdmpHours === undefined || tight ? ((tight && isFinite(first) ? first : 480) - from) / 60 * bdmPlan.h - 12 : keep.bdmpHours * bdmPlan.h / h0);
-    bdmPlan.goto = null; if (typing && $("bdmpQ")) { const q = $("bdmpQ"); q.focus({ preventScroll: true }); q.setSelectionRange(q.value.length, q.value.length); } });
+    if (s && bdmPlan.hrTop) s.scrollTop = 0;   // (other hours just picked: from their start)
+    else if (s && (bdmPlan.goto != null || keep.bdmpHours === undefined || h0 !== bdmPlan.h)) s.scrollTop = Math.max(0, bdmPlan.goto != null ? (bdmPlan.goto - from) / 60 * bdmPlan.h - 12 : keep.bdmpHours === undefined || tight ? ((tight && isFinite(first) ? first : 480) - from) / 60 * bdmPlan.h - 12 : keep.bdmpHours * bdmPlan.h / h0);
+    bdmPlan.hrTop = false; bdmPlan.goto = null; if (typing && $("bdmpQ")) { const q = $("bdmpQ"); q.focus({ preventScroll: true }); q.setSelectionRange(q.value.length, q.value.length); } });
   return h("div", { class: "bdmp" }, bdmPlanOn() ? bdmTray(L, today, typeOk) : null, h("div", { class: "bdmp-x" }, grid));
 }
 /** BDM › Calendar: a lead tapped — a small window with what it is (visit or follow-up, its day), its status, types,
@@ -11765,32 +11797,65 @@ function bdmPop(l, kind, o, today) {
       l.notes > notes.length ? h("p", { class: "meta", text: `The newest ${notes.length} of ${l.notes}: the rest in ServiceTitan.` }) : null)));
   setTimeout(() => { const b = $("bdmPopX"); if (b) b.focus(); }, 0);
 }
+/* BDM › Calendar: the hours shown (the gear by ↻: any hours, midnight to midnight too) and the order of its five buttons
+   (dragged), each person's own, on this device. */
+const bdmHrsK = () => `voda.bdmHrs.${(session && session.id) || ""}`, bdmBtnK = () => `voda.bdmBtns.${(session && session.id) || ""}`;
+function bdmHrs() { const v = store.get(bdmHrsK()); return Array.isArray(v) && v.every(x => Number.isInteger(x) && x >= 0 && x <= 1440 && x % 60 === 0) && v.length === 2 && v[0] < v[1] ? v : [BDMP_FROM, BDMP_TO]; }
+function bdmHrsPut(a, b) { if (a === BDMP_FROM && b === BDMP_TO) store.del(bdmHrsK()); else store.set(bdmHrsK(), [a, b]); bdmPlan.hrTop = true; renderBdm(); }
+const bdmHrT = m => (m === 0 || m === 1440 ? "12 AM (midnight)" : m === 720 ? "12 PM (noon)" : `${m / 60 % 12} ${m < 720 ? "AM" : "PM"}`);
+/** The gear and its small window: From, To, the usual hours, all day. A click outside or Esc closes it. */
+function bdmGear() {
+  const [a, b] = bdmHrs(), shut = () => { bdmPlan.gear = false; document.removeEventListener("pointerdown", out, true); document.removeEventListener("keydown", key, true); },
+    out = e => { if (!e.target.closest(".bdm-gear")) { shut(); setTimeout(renderBdm, 0); } }, key = e => { if (e.key === "Escape") { e.stopPropagation(); shut(); renderBdm(); } };
+  if (bdmPlan.gearOff) { bdmPlan.gearOff(); bdmPlan.gearOff = null; }
+  if (bdmPlan.gear) { document.addEventListener("pointerdown", out, true); document.addEventListener("keydown", key, true); bdmPlan.gearOff = () => { document.removeEventListener("pointerdown", out, true); document.removeEventListener("keydown", key, true); }; }
+  const pick = (id, label, from, to, val, on) => h("label", null, h("span", { text: label }), h("select", { id, onchange: e => on(Number(e.target.value)) }, Array.from({ length: (to - from) / 60 + 1 }, (_, i) => from + i * 60).map(m => h("option", { value: String(m), text: bdmHrT(m), selected: m === val }))));
+  const quick = (id, t, x, y) => h("button", { type: "button", class: "btn small", id, "aria-pressed": String(a === x && b === y), onclick: () => bdmHrsPut(x, y) }, t);
+  return h("span", { class: "bdm-gear" }, h("button", { class: "cal-icon" + (bdmPlan.gear ? " on" : ""), type: "button", id: "bdmGear", title: "The hours shown on the calendar", "aria-label": "The hours shown on the calendar", "aria-expanded": String(!!bdmPlan.gear), onclick: () => { bdmPlan.gear = !bdmPlan.gear; renderBdm(); } }, "\u2699\uFE0E"),
+    bdmPlan.gear ? h("div", { class: "bdm-gearw", id: "bdmGearW", role: "dialog", "aria-label": "Hours shown" }, h("b", { text: "Hours shown" }),
+      h("div", { class: "bdm-gear2" }, pick("bdmHrA", "From", 0, 1380, a, v => bdmHrsPut(v, Math.max(b, v + 60))), pick("bdmHrB", "To", a + 60, 1440, b, v => bdmHrsPut(a, v))),
+      h("div", { class: "bdm-gear2" }, quick("bdmHr0", "7 AM – 6 PM", BDMP_FROM, BDMP_TO), quick("bdmHr24", "All 24 hours", 0, 1440)),
+      store.get(bdmBtnK()) ? h("button", { type: "button", class: "linkish", id: "bdmBtn0", onclick: () => { store.del(bdmBtnK()); renderBdm(); } }, "Put the buttons back in the usual order") : null,
+      h("small", { class: "meta", text: "Something scheduled outside these hours still shows: the calendar stretches to it." })) : null);
+}
 /* By type's tiles: the order each person dragged them to, on this device. */
 const bdmOrdK = () => `voda.bdmTiles.${(session && session.id) || ""}`, bdmOrder = () => { const o = store.get(bdmOrdK()); return Array.isArray(o) ? o.map(String) : []; };
-/** names: the tiles on screen, in their new order; a type with no leads in these days keeps its place. [] : the usual order. */
-function bdmOrderPut(names) {
-  if (!names.length) { store.del(bdmOrdK()); return; }
-  const on = new Set(names); let i = 0; const out = bdmOrder().map(n => (on.has(n) ? names[i++] : n)); store.set(bdmOrdK(), out.concat(names.slice(i)).slice(0, 200));
+/** names: the ones on screen, in their new order; one not on screen now (no leads in these days, a search) keeps its place. */
+function bdmOrdPut(key, names) {
+  const was = store.get(key), on = new Set(names); let i = 0; const out = (Array.isArray(was) ? was.map(String) : []).map(n => (on.has(n) ? names[i++] : n)); store.set(key, out.concat(names.slice(i)).slice(0, 200));
+}
+function bdmOrderPut(names) { if (names.length) bdmOrdPut(bdmOrdK(), names); else store.del(bdmOrdK()); }   // ([]: the usual order)
+/** The groups in the order this person dragged them to; a new one goes before the next of its kind (weeks with weeks), else last. */
+const bdmGrpK = () => `voda.bdmGroups.${(session && session.id) || ""}`;
+function bdmOrdered(names, key, kind) {
+  const o = store.get(key); if (!Array.isArray(o) || !o.length) return names;
+  const out = o.map(String).filter(n => names.includes(n));
+  names.forEach((n, i) => { if (out.includes(n)) return; const nx = names.slice(i + 1).find(q => kind(q) === kind(n) && out.includes(q)); if (nx) out.splice(out.indexOf(nx), 0, n); else out.push(n); });
+  return out;
 }
 let bdmTileAt = 0;   // when one was dropped (its click doesn't open it)
 /** A tile dragged (a finger: held a moment first): the others make room; dropped, or Esc: as before. */
-function bdmTileDrag(grid) {
+function bdmTileDrag(grid, o9) {
+  const O = Object.assign({ sel: ".bdm-tt", put: bdmOrderPut, home: null, scroll: null, begin: null, end: null, out: null }, o9), kids = () => [...grid.children].filter(q => q.matches(O.sel));
   grid.addEventListener("dragstart", e => e.preventDefault());
   grid.addEventListener("pointerdown", e => {
-    const el = e.target.closest(".bdm-tt"); if (!el || e.button) return;
+    const el = e.target.closest(O.sel); if (!el || e.button) return;
     bdmPress();
     const touch = e.pointerType === "touch", R = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, was = [...grid.children]; let on = false, ghost = null, hold = 0, raf = 0, last = e;
     const place = () => { ghost.style.transform = `translate(${(last.clientX - (x0 - R.left)) / UIZ}px, ${(last.clientY - (y0 - R.top)) / UIZ}px)`;
-      const o = [...grid.children].find(q => { if (q === el) return false; const b = q.getBoundingClientRect(); return last.clientX >= b.left && last.clientX <= b.right && last.clientY >= b.top && last.clientY <= b.bottom; }); if (!o) return;
+      const o = kids().find(q => { if (q === el) return false; const b = q.getBoundingClientRect(); return last.clientX >= b.left && last.clientX <= b.right && last.clientY >= b.top && last.clientY <= b.bottom; }); if (!o) return;
       // (past its middle, the way it's going: it doesn't jump back and forth)
       const b = o.getBoundingClientRect(), k = [...grid.children], after = k.indexOf(el) < k.indexOf(o), mid = last.clientX > b.left + b.width / 2; if (after === mid || Math.abs(el.getBoundingClientRect().top - b.top) > 4) grid.insertBefore(el, after ? o.nextSibling : o); };
-    const start = () => { on = true; ghost = el.cloneNode(true); ghost.removeAttribute("data-t"); ghost.className = "bdm-tt bdm-tt-ghost"; ghost.style.width = `${R.width / UIZ}px`; document.body.append(ghost); el.classList.add("moving"); document.body.classList.add("bdmp-dragging"); if (touch && navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* ok */ } place(); tick(); };
-    const tick = () => { if (!on) return; const y = last.clientY; if (y > window.innerHeight - 50) { window.scrollBy(0, 10); place(); } else if (y < 90) { window.scrollBy(0, -10); place(); } raf = requestAnimationFrame(tick); };
+    const start = () => { on = true; if (O.begin) O.begin(); ghost = el.cloneNode(true); ghost.removeAttribute("data-t"); ghost.removeAttribute("id"); ghost.classList.add("bdm-tt-ghost"); ghost.classList.remove("moving"); ghost.style.width = `${R.width / UIZ}px`; (O.home || document.body).append(ghost); el.classList.add("moving"); document.body.classList.add("bdmp-dragging"); if (touch && navigator.vibrate) try { navigator.vibrate(15); } catch (er) { /* ok */ } place(); tick(); };
+    const tick = () => { if (!on) return; const y = last.clientY; if (O.scroll) { const b = O.scroll.getBoundingClientRect(), n = y > b.bottom - 24 ? 8 : y < b.top + 24 ? -8 : 0; if (n && last.clientX <= b.right) { O.scroll.scrollTop += n; place(); } } else if (y > window.innerHeight - 50) { window.scrollBy(0, 10); place(); } else if (y < 90) { window.scrollBy(0, -10); place(); } raf = requestAnimationFrame(tick); };
     const move = ev => { if (ev.pointerId !== e.pointerId) return; last = ev; if (on) { place(); return; } if (Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) { if (touch) end(); else start(); } };
     const stop = ev => { if (on) ev.preventDefault(); };
     const end = keep => { clearTimeout(hold); cancelAnimationFrame(raf); const o = on; on = false; if (ghost) ghost.remove(); el.classList.remove("moving"); document.body.classList.remove("bdmp-dragging");
       document.removeEventListener("pointermove", move); document.removeEventListener("pointerup", up); document.removeEventListener("pointercancel", cancel); document.removeEventListener("touchmove", stop); document.removeEventListener("keydown", key, true);
-      if (!o) return; bdmTileAt = Date.now(); if (keep) { const ns = [...grid.children].map(q => q.dataset.t); if (ns.some((n, i) => n !== was[i].dataset.t)) { bdmOrderPut(ns); setTimeout(renderBdm, 0); } } else grid.replaceChildren(...was); };
+      if (!o) return;
+      // (hardly moved and still in its place: the hand slipped while clicking; the click counts)
+      if (!keep || Math.hypot(last.clientX - x0, last.clientY - y0) > 20 || [...grid.children].some((q, i) => q !== was[i])) bdmTileAt = Date.now();
+      if (keep && O.out && O.out(last, el)) keep = false; if (keep) { const ns = kids().map(q => q.dataset.t), w0 = was.filter(q => q.matches(O.sel)); if (ns.some((n, i) => n !== w0[i].dataset.t)) { O.put(ns); setTimeout(renderBdm, 0); } } else grid.replaceChildren(...was); if (O.end) O.end(); };
     const up = ev => { if (ev.pointerId === e.pointerId) end(true); }, cancel = ev => { if (ev.pointerId === e.pointerId) end(false); }, key = ev => { if (ev.key === "Escape" && on) { ev.preventDefault(); ev.stopPropagation(); end(false); } };
     document.addEventListener("pointermove", move); document.addEventListener("pointerup", up); document.addEventListener("pointercancel", cancel); document.addEventListener("touchmove", stop, { passive: false }); document.addEventListener("keydown", key, true);
     if (touch) hold = setTimeout(start, 320);
@@ -39149,7 +39214,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 839;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 840;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
