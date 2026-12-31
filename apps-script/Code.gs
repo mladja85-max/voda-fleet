@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 424;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 425;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -12803,15 +12803,17 @@ function invSentPut_(rows) {
    ({ServiceLocation} in its subject, ServiceTitan › Settings › Invoicing › Email › Project). Every invoice of the project
    whose job was there by then is kept as sent, that day ("proj"). Read with the estimates' report every 10 minutes in the
    day, and when a client's page opens; each email once, noted on the "Project invoice emails" tab (one whose project
-   can't be told: said there, nothing marked). ---- */
-const PROJ_MAIL_SHEET = "Project invoice emails", PROJ_MAIL_COLS = ["Email id", "Sent", "To", "Project", "Invoices", "Note"];
+   can't be told: said there, nothing marked), and with Check again on Invoices not sent. ---- */
+const PROJ_MAIL_SHEET = "Project invoice emails", PROJ_MAIL_COLS = ["Email id", "Sent", "To", "Project", "Invoices", "Note"], PROJ_MAIL_V = " · v2";
 function projMailRead_(k) {
   const cache = CacheService.getScriptCache();
   if (cache.get("projmail")) return 0;
   cache.put("projmail", "1", 120);
-  const done = {}; pcRows_(PROJ_MAIL_SHEET, PROJ_MAIL_COLS.length).forEach(function (r) { if (r[0]) done[String(r[0])] = true; });
+  // (one whose project couldn't be told is tried again when this reads them better: PROJ_MAIL_V, at its note's end)
+  const done = {}; pcRows_(PROJ_MAIL_SHEET, PROJ_MAIL_COLS.length).forEach(function (r) { if (r[0] && (r[3] || String(r[5] || "").slice(-PROJ_MAIL_V.length) === PROJ_MAIL_V)) done[String(r[0])] = true; });
+  const tried = pcRows_(PROJ_MAIL_SHEET, 1).length > 0;
   const msgs = [], from = stFrom_().replace(/-/g, "/");
-  GmailApp.search('from:onservicetitan.com "project invoice" ' + (Object.keys(done).length ? "newer_than:4d" : "after:" + from), 0, 100).forEach(function (t) {
+  GmailApp.search('from:onservicetitan.com "project invoice" ' + (tried && Object.keys(done).length ? "newer_than:10d" : "after:" + from), 0, 100).forEach(function (t) {
     t.getMessages().forEach(function (m) { if (!done[m.getId()] && stMailFrom_(m) && /project invoice/i.test(String(m.getSubject() || "") + "\n" + String(m.getPlainBody() || ""))) { done[m.getId()] = true; msgs.push(m); } });
   });
   msgs.sort(function (a, b) { return a.getDate().getTime() - b.getDate().getTime(); });
@@ -12824,7 +12826,7 @@ function projMailRead_(k) {
       if (!j || j.invoiceId == null || String(j.invoiceId) === "0" || /cancel/i.test(String(j.jobStatus || "")) || !(Date.parse(j.createdOn || "") <= m.getDate().getTime())) return;
       sent.push([invSentSt_(j.invoiceId), "st", String(j.jobNumber || ""), String(j.id), "proj", "", at]); n++;
     });
-    rows.push([m.getId(), at, to, p.id || "", n, p.why || ""]);
+    rows.push([m.getId(), at, to, p.id || "", n, p.why ? p.why + PROJ_MAIL_V : ""]);
   });
   if (sent.length) invSentPut_(sent);
   if (rows.length) withTabLock_(function () { appendRows_(pcSheet_(PROJ_MAIL_SHEET, PROJ_MAIL_COLS), PROJ_MAIL_COLS.length, rows); });
@@ -12848,12 +12850,14 @@ function projOfMail_(m, k) {
   const sentAt = m.getDate().getTime(), houses = [], proj = function (j) { return j && j.projectId && String(j.projectId) !== "0" && Date.parse(j.createdOn || "") <= sentAt; };
   body.replace(/(^|[^\w-])(?=\d{1,6}[a-z]?\s+[a-z0-9])/gi, function (s, p, at) { const h = fxHouse_(body.slice(at + s.length, at + s.length + 80).replace(/\s+/g, " ")); if (h && !houses.some(function (x) { return x.n === h.n && x.name === h.name; })) houses.push(h); return s; });
   const at = function (street) { const h = fxHouse_(street); return houses.some(function (x) { return fxHouseIs_(Object.assign({}, x, { end: false }), h); }); }, LOC = "/crm/v2/tenant/{tenant}/locations";
-  const g = /(?:^|\n)\s*(?:hello|hi|dear)[ ,]+([^\n,!:]{3,80})/i.exec(body), plain = function (v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
+  // the name it greets: its line up to a comma, or all of it ("Made Homes, LLC,"; a long one broken over two lines)
+  const g = /(?:^|\n)\s*(?:hello|hi|dear)[ ,]+([^\n,!:]{3,80})([^\n]{0,80})(?:\r?\n([^\n]{1,80}))?/i.exec(body), plain = function (v) { return String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); };
   const to = (String(m.getTo() || "") + "," + String(m.getCc() || "")).toLowerCase().match(/[^\s<>,;"]+@[^\s<>,;"]+/g) || [], who = [];
   let named = [];
   if (g) {
-    const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { name: g[1].trim(), pageSize: 25, active: "Any" }, k, 1); if (cr.error) return cr;
-    named = cr.list.filter(function (c) { return c && c.id != null && plain(c.name) === plain(g[1]); }).slice(0, 8).map(function (c) { return String(c.id); });
+    const cr = titanAll_("/crm/v2/tenant/{tenant}/customers", { name: g[1].trim(), pageSize: 50, active: "Any" }, k, 1); if (cr.error) return cr;
+    const says = [g[1], g[1] + g[2], g[1] + g[2] + " " + (g[3] || "")].map(plain);
+    named = cr.list.filter(function (c) { return c && c.id != null && says.indexOf(plain(c.name)) > -1; }).slice(0, 8).map(function (c) { return String(c.id); });
     for (let i = 0; i < named.length && to.length; i++) {
       const ct = titanAll_("/crm/v2/tenant/{tenant}/customers/" + named[i] + "/contacts", { pageSize: 50 }, k, 1); if (ct.error) return ct;
       if (ct.list.some(function (x) { return x && to.indexOf(String(x.value || "").trim().toLowerCase()) > -1; })) who.push(named[i]);
@@ -12861,6 +12865,21 @@ function projOfMail_(m, k) {
   }
   // sent to someone else (an adjuster, a manager): the client by name alone counts only with the address
   const ask = who.length ? who : houses.length ? named : [], by = {};
+  // no client by its name (it greets a person): by the address alone, when one project is there
+  if (!ask.length && houses.length) {
+    const ps = {};
+    for (let i = 0; i < Math.min(houses.length, 4); i++) {
+      const lr = titanAll_(LOC, { street: houses[i].n + " " + (houses[i].dir ? houses[i].dir + " " : "") + houses[i].name, pageSize: 25, active: "Any" }, k, 1); if (lr.error) return lr;
+      const here = lr.list.filter(function (l) { return l && l.id != null && at(l.address && l.address.street); }).slice(0, 5);
+      for (let n = 0; n < here.length; n++) {
+        const jr = titanAll_(JOBS, { locationId: String(here[n].id), pageSize: 100, sort: "-CreatedOn" }, k, 1); if (jr.error) return jr;
+        jr.list.filter(proj).forEach(function (j) { if (String(j.locationId || "") === String(here[n].id)) ps[String(j.projectId)] = true; });
+      }
+    }
+    const one = Object.keys(ps);
+    if (one.length === 1) return jobsOf(one[0]);
+    if (one.length) return { why: one.length + " projects at that address, and it doesn't say which" };
+  }
   if (!ask.length) return { why: g ? "no client with that name and email" : "no project number, no client's name in it" };
   for (let i = 0; i < ask.length; i++) {
     const jr = titanAll_("/jpm/v2/tenant/{tenant}/jobs", { customerId: ask[i], pageSize: 100, sort: "-CreatedOn" }, k, 2); if (jr.error) return jr;
@@ -13584,6 +13603,7 @@ function unsentRead_(req) {
   // ServiceTitan's (from the switch on), next to Housecall Pro's; one failing doesn't hide the other
   const k = titanKeys_(), key = hcpKey_();
   let st = null, hc = null;
+  if (!k.missing.length) { try { projMailRead_(k); } catch (e) { /* no Gmail, or the next time */ } }   // (a project's invoice just emailed: off the list now)
   if (!k.missing.length) { try { st = unsentSt_(k); } catch (e) { st = { error: "st_unreachable", why: String(e && e.message || e).slice(0, 120), area: "invoices" }; } }
   if (!key && (!st || st.error)) return st ? { ok: false, error: st.error, status: st.status || 0, why: st.why || "", area: st.area } : { ok: false, error: "no_key" };
   const quick = ok && !req.full && (!key || !!was.hc);
