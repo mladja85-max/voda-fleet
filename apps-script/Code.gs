@@ -151,7 +151,7 @@ const TRUCK_COLS = ["id", "order", "unit", "driver", "vehicle", "year", "plate",
 // Set only by this script, never taken from what the app sends: when TM hrs were last entered by a person, by whom,
 // and the Monday of a week the truck was marked "not available" for the TM hrs check (a Tuesday before the check moved).
 const SERVER_OWNED = ["hrsAt", "hrsBy", "tmSkip"];
-const API_VERSION = 427;        // the app warns when the deployed web app is older than it expects
+const API_VERSION = 428;        // the app warns when the deployed web app is older than it expects
 const ADDED_COLS_FROM = 28;   // columns after AB were added later (division, vin, color, hrsAt, hrsBy, tmSkip, tier200); older sheets get them automatically
 const CHECK_DAY = 1;          // TM hrs are checked every Monday (0 = Sunday); Tuesday when that Monday is a closed day
 const APP_URL = "https://mladja85-max.github.io/voda-fleet/";
@@ -307,6 +307,9 @@ function doPost(e) {
       case "list": {
         const seesTrucks = canSee_(user, "trucks");
         const trucks = seesTrucks ? readTrucks_().map(function (x) { return x.truck; }) : [];
+        // the Map without Trucks (or the full Calendar's Late): which truck is which, nothing of their service
+        let mapTrucks;
+        if (!seesTrucks && (canMap_(user) || canCalFull_(user))) { try { mapTrucks = readTrucks_().map(function (x) { const t = x.truck; return { id: t.id, unit: t.unit, plate: t.plate, driver: t.driver, color: t.color, division: t.division }; }); } catch (e) { mapTrucks = undefined; } }
         let gps = null;
         if (seesTrucks) { try { gps = gpsForApp_(trucks); } catch (e) { gps = null; } }   // GPS details never stop the list from loading
         let supplies = null;
@@ -315,7 +318,7 @@ function doPost(e) {
         if (canDocs_(user) || canDocsOwn_(user)) { try { docs = docSummary_(user); } catch (e) { docs = undefined; } }
         let ui = {};
         try { const v = JSON.parse(reqProp_("UI_" + user.id) || "{}"); ui = v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch (e) { ui = {}; }
-        return json_({ ok: true, trucks: trucks, gps: gps, supplies: supplies, docs: docs, me: Object.assign(publicUser_(user), { owner: reqProp_("SETTINGS_OWNER") || "", ui: ui }), serverTime: new Date().toISOString() });
+        return json_({ ok: true, trucks: trucks, mapTrucks: mapTrucks, gps: gps, supplies: supplies, docs: docs, me: Object.assign(publicUser_(user), { owner: reqProp_("SETTINGS_OWNER") || "", ui: ui }), serverTime: new Date().toISOString() });
       }
       case "saveTruck":
         return json_(withLock_(function () { return saveTruck_(req); }));
@@ -358,20 +361,20 @@ function doPost(e) {
       case "setShop":
         return json_(setShop_(req));
       case "fleetMap":     // Warehouse › Map: every truck's spot now and today's visits (who, where, when): admins and whoever has Trucks
-        if (!canSee_(user, "trucks") && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });   // (Calendar › Late too)
+        if (!canMap_(user) && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });   // (Calendar › Late too)
         warmUsed_("map");
         return json_(fleetMap_(req));
       case "fleetEta":     // Warehouse › Map: how far each truck is from its next stop, driving (Google's directions)
-        if (!canSee_(user, "trucks") && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });   // (Calendar › Late too)
+        if (!canMap_(user) && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });   // (Calendar › Late too)
         return json_(fleetEta_(req));
       case "fleetNear":    // a job's page › Who is the closest?: where its address is, and a day to come's visits
-        if (!canSee_(user, "trucks") && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
+        if (!canMap_(user) && !canCalFull_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(fleetNear_(req));
       case "fleetAddr":    // Warehouse › Map: the street address where a truck is
-        if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
+        if (!canMap_(user)) return json_({ ok: false, error: "not_allowed" });
         return json_(fleetAddr_(req));
       case "fleetSwap":    // Warehouse › Map: who's in a truck today (a tech sent in another truck); for today only
-        if (!canSee_(user, "trucks")) return json_({ ok: false, error: "not_allowed" });
+        if (!canSee_(user, "trucks") && !(canMap_(user) && canSee_(user, MAP_EDIT))) return json_({ ok: false, error: "not_allowed" });
         return json_(withLock_(function () { return fleetSwap_(req, user); }));
       case "gpsStops":     // a truck's stops vs the schedule: admins, and whoever has Truck stops
         if (!canSee_(user, TRUCK_STOPS)) return json_({ ok: false, error: "not_allowed" });
@@ -6008,12 +6011,16 @@ function canCal_(user) { return !!user && (user.role === "admin" || parseAccess_
  *  technicians' sales, a client counted from Housecall Pro only, and the trucks at an address. */
 const CAL_FULL = "calendar-full";
 function canCalFull_(user) { return !!user && (user.role === "admin" || (canCal_(user) && parseAccess_(user.access).indexOf(CAL_FULL) !== -1)); }
+/** The Map (Users › Map): to see where the trucks are and today's visits, without Trucks; with MAP_EDIT, who's driving
+ *  too. Whoever has Trucks has all of it. */
+const MAP_ACC = "map", MAP_EDIT = "map-edit";
+function canMap_(user) { return canSee_(user, "trucks") || canSee_(user, MAP_ACC); }
 function canSee_(user, section) { return !!user && (user.role === "admin" || parseAccess_(user.access).indexOf(section) !== -1); }
 /** Only "trucks", the leaderboard and checklists that exist. */
 function cleanAccess_(raw) {
   if (!Array.isArray(raw)) return null;
   const lists = supLists_(supSheets_().l).map(function (l) { return l.id; });
-  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || x === BDM_ACC || x === TS_ACC || x === TITAN_FULL || x === CAL_FULL || x === RP_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
+  return raw.map(String).filter(function (x, i, a) { return (x === "trucks" || x === MAP_ACC || x === MAP_EDIT || x === TRUCK_STOPS || x === "office" || x === OF_EDIT || x === "attendance" || x === "revenue" || x === "repairs" || x === "marketing" || x === "contractors" || x === KPI || x === CAL_ACC || x === BDM_ACC || x === TS_ACC || x === TITAN_FULL || x === CAL_FULL || x === RP_ACC || EST_ACCESS.indexOf(x) !== -1 || LB_ACCESS.indexOf(x) !== -1 || lists.indexOf(x) !== -1) && a.indexOf(x) === i; });
 }
 
 /* ---------------- leaderboard ---------------- */
