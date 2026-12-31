@@ -3818,6 +3818,10 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-tt-trk { color: var(--muted); font-size: 11.5px; } .jp-tt-st { margin-left: auto; font-size: 11px; color: var(--muted); } .jp-tt-st.w { color: var(--ok); font-weight: 600; } .jp-tt-st.o, .jp-tt-eta { color: var(--accent); font-weight: 600; } .jp-tt-st.l { color: var(--due); font-weight: 700; }
 .jp-tt .jp-tt-no { color: var(--muted); font-size: 11.5px; white-space: normal; } .jp-tt-tot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; padding: 10px 0 2px; font-size: 12.5px; } .jp-tt-tot b:first-child { grid-column: 1 / 3; } .jp-tt-tot small { display: block; font-weight: 400; font-size: 10.5px; color: var(--muted); }
 .jp-inum { color: #1d4ed8; text-decoration: none; }
+.jp-invdl { margin-left: auto; font-size: 12.5px; font-weight: 600; } .jp-h:has(.jp-invdl) { flex-wrap: wrap; } .jp-estlink + .jp-invdl { margin-left: 0; }
+dialog.inv-wide { width: min(860px, calc(100vw - 24px)); max-width: none; } .inv-dlg { display: grid; gap: 12px; min-width: 0; } .inv-opts { display: flex; flex-wrap: wrap; gap: 10px 18px; } .inv-opts > div { display: grid; gap: 4px; }
+.inv-chk { display: flex; flex-wrap: wrap; gap: 6px 18px; } .inv-chk:not(:has(label:not([hidden]))) { display: none; } .inv-chk label[hidden] { display: none; } .inv-head summary { cursor: pointer; font-size: 13px; color: var(--accent); } .inv-head textarea { width: 100%; margin-top: 6px; }
+.inv-pics { display: grid; gap: 8px; max-height: 34vh; overflow-y: auto; padding: 2px; } .inv-pics .ff-tile .jp-fchk { opacity: 1; } .inv-dlg .hint:empty { display: none; }
 .jp-lines { display: grid; gap: 10px; } .jp-li { border: 1px solid #e3e5e8; border-radius: 4px; padding: 10px 12px; display: grid; gap: 8px; } .jp-li.zero { background: #fafafa; }
 .jp-lrow { display: grid; grid-template-columns: minmax(0, 1fr) 64px 96px 100px; gap: 10px; align-items: end; } .jp-lname { font-weight: 500; overflow-wrap: anywhere; }
 .jp-lnum { display: grid; text-align: right; font-variant-numeric: tabular-nums; } .jp-lnum small { font-size: 10px; color: #80868b; } .jp-lamt { font-weight: 600; }
@@ -7776,7 +7780,7 @@ const isBusy = e => !!(e && e.error === "server" && /lock timeout|holding the lo
    What one window saves, the others show by themselves, without Update. Typed Leaderboard numbers arrive as the sheet
    saved them; any other change just tells the other windows to load again, quietly. Nothing is sent to another
    login: a window signed in as someone else ignores it. */
-const API_READS = new Set(["finderSent", "estOrder", "calNotes", "kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "finderCal", "estPdfs", "estPdf", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
+const API_READS = new Set(["finderSent", "invHead", "estOrder", "calNotes", "kpiSync", "kpiStNames", "hubNotes", "hubNoteFile", "hubNoteSave", "hubNoteDel", "fleetEta", "fleetAddr", "finderHere", "finderCal", "estPdfs", "estPdf", "list", "leaderboard", "office", "attendance", "payRead", "users", "me", "history", "milesUse", "yearBuilt", "yearBuiltAuto", "jobLog", "services", "login", "signup", "hcpTest", "titanTest", "titanDay", "titanProd", "finderPiece", "finderSearch", "finderClient", "finderInvoice", "finderFiles", "finderFile", "titanEst", "titanTime", "titanCalls", "hcpFirstDay", "revenue", "revSync", "repairs", "repSync", "marketing", "kpiRead"]);
 let peers = null;
 try { peers = typeof BroadcastChannel === "function" ? new BroadcastChannel("voda-prime") : null; } catch (e) { peers = null; }
 function tellPeers(msg) { try { if (peers && session) peers.postMessage(Object.assign({ user: session.id }, msg)); } catch (e) { /* this window still has it */ } }
@@ -12937,6 +12941,7 @@ function calJobFiles(d, z, V, key, own) {
     if (miss.length && !calJob.fAsked.has(ask)) { calJob.fAsked.add(ask); setTimeout(() => findFilesLoad(g, false, [...jobs].map(id => ({ id, proj: d.project || "" }))), 0); }
   }
   const proj = own ? own : all && all.ok ? (all.files || []).filter(f => f[0] === d.sys && (jobs.has(String(f[7] || "")) || (d.sys === "st" && d.project && f[8] === String(d.project)))) : [];
+  calJob.invFiles = { key, list: proj, reading: !all || findFilesBusy.has(fk) };   // (the PDF's photos)
   const vDays = v => new Set([v.day, ...(v.days || [])].filter(Boolean));
   const visitOf = f => V.find(v => v.part && String(v.job || "") === String(f[7] || "") && v.day === f[5]) || V.filter(v => String(v.job || "") === String(f[7] || "")).pop() || V.find(v => vDays(v).has(f[5])) || null;
   const mine = own ? own : proj.filter(f => visitOf(f) === z);
@@ -13018,6 +13023,259 @@ function jpFilesBar(list, pick, d, top, more) {
     h("div", { class: "jp-fpick" }, n ? h("span", { class: "jp-fn" }, h("b", { text: `${n} of ${list.length} selected` })) : h("span", { class: "meta", text: "Tick the box on a photo to pick it" }),
       h("button", { class: "linkish", type: "button", id: `jpFilesAll${sfx}`, onclick: () => { if (n === list.length) pick.clear(); else list.forEach(f => pick.add(jpFileKey(f))); calJobDraw(); } }, n === list.length ? "Unselect all" : "Select all")),
     h("div", { class: "jp-facts" }, h("button", { class: "btn small primary", type: "button", id: `jpFilesDl${sfx}`, disabled: !!busy, onclick: go }, busy || (n ? `⬇ Download ${n}` : `⬇ Download all ${list.length}`)), more || null));
+}
+/* ---- Invoice / estimate PDF (a job's page › Download PDF): laid out as ServiceTitan's — the logo, bill to, the number and
+   date, task, description, qty, price, total, what's paid and due, the lines to sign, the terms — with the photos picked
+   inside, made here on the device (nothing is put online). The company's text (its address and phone, what's signed, the
+   terms) is pasted once by an Admin and kept in the script (INV_HEAD): never in the code. The font and the logo are in
+   pdf-kit.json, read only when a PDF is made. ---- */
+const INV_HEAD_API = 420, INV_NAME = "VODA Cleaning & Restoration";
+const INV_W = (() => {   // Helvetica's letter widths (regular, bold), WinAnsi 32–126 then 160–255
+  const p = t => t.split(" ").map(Number);
+  return [p("278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584"),
+    p("278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584")];
+})();
+const INV_CP = { "€": 128, "‚": 130, "„": 132, "…": 133, "‰": 137, "‹": 139, "‘": 145, "’": 146, "“": 147, "”": 148, "•": 149, "–": 150, "—": 151, "™": 153, "›": 155 };
+const INV_CPW = { 128: 556, 130: 222, 132: 333, 133: 1000, 137: 1000, 139: 333, 145: 222, 146: 222, 147: 333, 148: 333, 149: 350, 150: 556, 151: 1000, 153: 1000, 155: 333 };
+/** The text as the PDF's letters can show it (an accent kept; an emoji or another alphabet: left out). */
+const invTxt = v => [...String(v == null ? "" : v).normalize("NFC").replace(/[\u2010\u2011\u2212]/g, "-").replace(/[\u00a0\u2002-\u200a\u202f\t]/g, " ").replace(/[\u25cf\u25aa\u2022]/g, "•").replace(/≥/g, ">=").replace(/≤/g, "<=").replace(/✓|✔/g, "•")]
+  .map(c => { const n = c.codePointAt(0); return n === 10 || (n >= 32 && n < 127) || (n >= 161 && n < 256) ? c : INV_CP[c] ? String.fromCharCode(INV_CP[c]) : c.normalize("NFD").replace(/[^\x20-\x7e]/g, ""); }).join("");
+let invFont = null;   // the font and logo (pdf-kit.json), read when the first PDF is made
+const invWide = (t, size, bold) => { const K = invFont && invFont.fonts[bold ? 1 : 0].w, W = INV_W[bold ? 1 : 0]; let n = 0; if (K) { for (let i = 0; i < t.length; i++) n += K[t.charCodeAt(i) - 32] || 0; return n * size / 1000; } for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 127 ? W[c - 32] || 0 : INV_CPW[c] || (c >= 192 && c < 224 ? 722 : 600); } return n * size / 1000; };
+/** The text in lines no wider than w (already through invTxt); a word longer than that is cut. */
+function invWrap(t, w, size, bold) {
+  const out = [];
+  for (const para of String(t).split("\n")) {
+    let cur = "";
+    for (let word of para.split(/ +/).filter(Boolean)) {
+      if (cur && invWide(`${cur} ${word}`, size, bold) <= w) { cur += ` ${word}`; continue; }
+      if (cur) out.push(cur);
+      while (invWide(word, size, bold) > w && word.length > 1) { let k = word.length - 1; while (k > 1 && invWide(word.slice(0, k), size, bold) > w) k--; out.push(word.slice(0, k)); word = word.slice(k); }
+      cur = word;
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+/** A line item's name for the client: "($10.04) TCR - TCR - PPE - Coveralls" → "PPE - Coveralls" (no price or code in front). */
+function invName(l) {
+  let p = String(l.name || "").replace(/^\s*\(\$?[\d.,]+\)\s*/, "").split(/\s+-\s+/).map(x => x.trim()).filter(Boolean);
+  const code = String(l.code || "").trim().toLowerCase(), isCode = x => /^[A-Z0-9][A-Z0-9>&+./]{1,14}$/.test(x);
+  p = p.filter((x, i) => (p.length < 2 || x.toLowerCase() !== code) && p.findIndex(y => y.toLowerCase() === x.toLowerCase()) === i);
+  while (p.length > 1 && (p[0] === "VODA" || (!code && isCode(p[0]) && !/^(PPE|HVAC|HEPA)$/.test(p[0])))) p.shift();
+  return deEnt(p.join(" - ") || l.name || l.code || "Service");
+}
+/** A small PDF writer: Letter pages, text in the kit's font (Helvetica without it), boxes, lines and JPEG pictures. y goes down from the top. */
+function invPdf(title, kit) {
+  const PW = 612, PH = 792, pages = [], n2 = v => String(Math.round(v * 100) / 100), rgb = c => [1, 3, 5].map(i => n2(parseInt(c.slice(i, i + 2), 16) / 255)).join(" ");
+  const esc = t => t.replace(/[\\()]/g, c => "\\" + c), latin = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; };
+  let pg = null;
+  const P = { PW, PH, pages, page() { pg = { ops: [], imgs: [] }; pages.push(pg); return pg; }, on(p) { pg = p; },
+    text(t, x, y, size, o = {}) { t = o.raw ? t : invTxt(t).replace(/\n/g, " "); if (!t) return; const w = o.align ? invWide(t, size, o.bold) + (o.sp || 0) * (t.length - 1) : 0; pg.ops.push(`BT /${o.bold ? "F2" : "F1"} ${n2(size)} Tf ${o.sp || 0} Tc ${rgb(o.color || "#333333")} rg ${n2(o.align === "r" ? x - w : o.align === "c" ? x - w / 2 : x)} ${n2(PH - y)} Td (${esc(t)}) Tj ET`); },
+    rect(x, y, w, hh, fill, line, lw) { pg.ops.push(`${fill ? rgb(fill) + " rg " : ""}${line ? `${rgb(line)} RG ${lw || 0.75} w ` : ""}${n2(x)} ${n2(PH - y - hh)} ${n2(w)} ${n2(hh)} re ${fill && line ? "B" : fill ? "f" : "S"}`); },
+    line(x1, y1, x2, y2, c, w) { pg.ops.push(`${rgb(c)} RG ${n2(w || 0.75)} w ${n2(x1)} ${n2(PH - y1)} m ${n2(x2)} ${n2(PH - y2)} l S`); },
+    image(im, x, y, w, hh) { pg.imgs.push(im); pg.ops.push(`q ${n2(w)} 0 0 ${n2(hh)} ${n2(x)} ${n2(PH - y - hh)} cm /I${pg.imgs.length - 1} Do Q`); },
+    bytes() {
+      const enc = new TextEncoder(), parts = [], offs = []; let len = 0, next = 10;
+      const add = x => { const u = typeof x === "string" ? enc.encode(x) : x; parts.push(u); len += u.length; };
+      const obj = (n, body, stream) => { offs[n] = len; add(`${n} 0 obj\n${body}\n`); if (stream) { add("stream\n"); add(stream); add("\nendstream\n"); } add("endobj\n"); };
+      const ids = pages.map(p => ({ page: next++, body: next++, im: p.imgs.map(() => next++) }));
+      add(new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52, 10, 37, 226, 227, 207, 211, 10]));
+      obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+      obj(2, `<< /Type /Pages /Kids [${ids.map(a => `${a.page} 0 R`).join(" ")}] /Count ${pages.length} >>`);
+      obj(3, `<< /Title (${esc(String(title).replace(/[^\x20-\x7e]/g, "-"))}) /Producer (VODA Hub) >>`);
+      [0, 1].forEach(i => { const f = kit && kit.fonts[i], n = 4 + i * 3;
+        if (!f) { obj(n, `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica${i ? "-Bold" : ""} /Encoding /WinAnsiEncoding >>`); obj(n + 1, "null"); obj(n + 2, "null"); return; }
+        obj(n, `<< /Type /Font /Subtype /TrueType /BaseFont /${f.name} /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 255 /Widths [${f.w.join(" ")}] /FontDescriptor ${n + 1} 0 R >>`);
+        obj(n + 1, `<< /Type /FontDescriptor /FontName /${f.name} /Flags 32 /FontBBox [${f.box.join(" ")}] /ItalicAngle 0 /Ascent ${f.asc} /Descent ${f.desc} /CapHeight 640 /StemV ${i ? 120 : 80} /FontFile2 ${n + 2} 0 R >>`);
+        const s = latin(atob(f.ttf)); obj(n + 2, `<< /Length ${s.length} /Length1 ${s.length} >>`, s); });
+      pages.forEach((p, i) => { const a = ids[i], s = latin(p.ops.join("\n"));
+        obj(a.page, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 4 0 R /F2 7 0 R >>${a.im.length ? ` /XObject << ${a.im.map((n, j) => `/I${j} ${n} 0 R`).join(" ")} >>` : ""} >> /Contents ${a.body} 0 R >>`);
+        obj(a.body, `<< /Length ${s.length} >>`, s);
+        p.imgs.forEach((im, j) => obj(a.im[j], `<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>`, im.data)); });
+      const xref = len;
+      add(`xref\n0 ${next}\n0000000000 65535 f \n` + offs.slice(1).map(o => `${String(o).padStart(10, "0")} 00000 n \n`).join(""));
+      add(`trailer\n<< /Size ${next} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+      return lbConcat(parts);
+    } };
+  return P;
+}
+const invDay = k => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(k || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : ""; };
+const invDay2 = k => { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(k || ""); return m ? `${m[2]}/${m[3]}/${m[1]}` : ""; };
+/** The company's text, one box: its lines (top right), then "=== UNDER THE TOTAL" (thank you, what's signed; a line
+ *  "[sign]" is a line to sign), then "=== TERMS" (a page of its own at the end). */
+function invParts(t) {
+  const o = { top: "", under: "", terms: "" }; let k = "top";
+  String(t || "").replace(/\r/g, "").split("\n").forEach(l => { const m = /^\s*={3,}\s*(.*?)\s*=*\s*$/.exec(l); if (m) { k = /term/i.test(m[1]) ? "terms" : /under|total|sign/i.test(m[1]) ? "under" : "top"; return; } o[k] += `${l}\n`; });
+  Object.keys(o).forEach(q => { o[q] = o[q].trim(); }); return o;
+}
+/** The PDF's bytes, laid out as ServiceTitan's. m: { text (the company's), title, foot, boxes: [[label, value] × 2], info: [[label, value]], client, addr,
+ *  phone, email, lines, sub, other, total, paid, due, est, wait }; pics: [{ data, w, h, day }]; o: { desc, big, sign, terms }. */
+function invMake(m, pics, o, kit) {
+  invFont = kit; const P = invPdf(m.title, kit), L = 54, R = P.PW - 54, W = R - L, BOT = P.PH - 58, RED = "#d9534f", DK = "#333333", MUT = "#666666", S = 9.75, LH = 13.2;
+  const money = c => { const n = Math.abs((c || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); return `${c < 0 ? "-" : ""}$${n}`; }, qty = v => (Number(v) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  let y = 0; const T = invParts(m.text), top = () => { P.page(); y = 54; };
+  top();
+  if (kit && kit.logo) P.image({ data: Uint8Array.from(atob(kit.logo.jpg), c => c.charCodeAt(0)), w: kit.logo.w, h: kit.logo.h }, L, 50, 150, 150 * kit.logo.h / kit.logo.w); else P.text("VODA", L, 90, 34, { bold: true, color: "#00103f" });
+  (T.top || INV_NAME).split("\n").map(x => x.trim()).filter(Boolean).slice(0, 7).forEach((t, i) => P.text(t, R, 62 + i * LH, S, { align: "r", color: MUT }));
+  const block = (x, w, hd, ls, sp) => { P.text(hd, x, y, S, { bold: true, sp }); y += LH; ls.filter(Boolean).forEach(t => invWrap(invTxt(t), w, S).forEach(q => { P.text(q, x, y, S, { raw: true }); y += LH; })); };
+  y = 174; block(L, 300, "BILL TO", [m.client, m.phone ? titanPhone(m.phone) || m.phone : "", m.email]);
+  y = Math.max(y + 8, 226); P.line(L, y, R, y, DK, 1);
+  P.rect(R - 198, y, 100, 39, "#ffffff", DK, 1); P.rect(R - 98, y - 0.5, 98, 40, DK);
+  m.boxes.forEach(([k, v], i) => { const cx = i ? R - 49 : R - 148, c = i ? "#ffffff" : DK; P.text(k, cx, y + 15, 7.6, { bold: true, align: "c", color: c }); P.text(v, cx, y + 29, S, { align: "c", color: c }); });
+  y += 68; const y0 = y;
+  // the address: its street, then the city (as ServiceTitan)
+  const ad = /^(.*?),\s*(.*)$/.exec(m.addr || "");
+  block(L, 270, "JOB ADDRESS", [m.client].concat(ad ? [ad[1], ad[2]] : [m.addr]), 1.8); const y1 = y;
+  y = y0; m.info.filter(a => a[1]).forEach(([k, v]) => { const kw = invWide(`${k}: `, S, true); P.text(`${k}: `, R - 186, y, S, { bold: true }); invWrap(invTxt(v), 186 - kw, S).slice(0, 3).forEach(q => { P.text(q, R - 186 + kw, y, S, { raw: true }); y += LH; }); });
+  y = Math.max(y1, y) + 18;
+  const cD = L + 78, dW = R - 146 - cD, cQ = R - 109, cP = R - 54;
+  const th = () => { const a = { bold: true, color: RED, sp: 1.6 }, b = { ...a, align: "r" }; P.text("TASK", L, y, S, a); P.text("DESCRIPTION", cD, y, S, a); P.text("QTY", cQ, y, S, b); P.text("PRICE", cP, y, S, b); P.text("TOTAL", R, y, S, b); y += 9; P.line(L, y, R, y, "#888888", 1); y += 4; };
+  if (y > BOT - 60) top(); th();
+  if (!m.lines.length) { y += 12; P.text("No line items.", cD, y, S, { color: MUT }); y += 6; }
+  m.lines.forEach((l, li) => {
+    const nm = invName(l), hasD = o.desc && l.desc && l.desc !== l.name, task = hasD ? invWrap(invTxt(nm + (l.n > 1 ? ` × ${l.n}` : "")), 70, S) : [], ds = hasD ? invWrap(invTxt(deEnt(l.desc)), dW, S) : invWrap(invTxt(nm + (l.n > 1 ? ` × ${l.n}` : "")), cQ - 34 - L, S);
+    if (y + 10 + Math.min(4, Math.max(task.length, ds.length)) * LH > BOT) top();
+    y += 11; const p0 = P.pages.length;
+    P.text(qty(l.qty), cQ, y, S, { align: "r" }); P.text(money(l.unit), cP, y, S, { align: "r" }); P.text(money(l.c), R, y, S, { align: "r" });
+    for (let i = 0; i < Math.max(task.length, ds.length); i++) { if (i) y += LH; if (y > BOT) { top(); y += 8; } if (task[i]) P.text(task[i], L, y, S, { raw: true }); if (ds[i]) P.text(ds[i], hasD ? cD : L, y, S, { raw: true }); }
+    y += 6; P.line(L, y, R, y, "#bbbbbb", 0.75); y += 2;
+  });
+  // the totals, kept together
+  const tot = [["SUB-TOTAL", m.sub], Math.abs(m.other) > 1 ? ["TAX & DISCOUNTS", m.other] : null, [m.est ? "TOTAL" : "TOTAL DUE", m.total, m.est], m.est ? null : m.paid > 0 ? ["PAYMENT", m.paid] : null, m.est ? null : [m.wait ? "BALANCE (DUE WHEN DONE)" : "BALANCE DUE", m.due, true]].filter(Boolean);
+  if (y + tot.length * 25 + 20 > BOT) top(); y += 14;
+  tot.forEach(([k, v, red]) => { y += 25; P.text(k, R - 100, y, S, { bold: true, align: "r" }); P.text(money(v), R - 4, y, S, { align: "r", bold: !!red, color: red ? RED : DK }); });
+  // the company's words under the total, and the lines to sign
+  const words = t => { let para = false; const L2 = t.split("\n").map(x => x.trim()); L2.forEach((t2, i) => {
+    if (/^\[\s*sign\b.*\]$/i.test(t2)) { if (y + 48 > BOT) top(); y += 34; P.text("Sign here", L, y, S, { color: "#888888" }); P.text("Date", L + W * 0.44, y, S, { color: "#888888" }); y += 6; P.line(L, y, R, y, "#888888", 1); y += 8; return; }
+    if (!t2) { y += 9; return; }
+    const hd = /[A-Z]/.test(t2) && t2 === t2.toUpperCase() && t2.length < 60, q = invWrap(invTxt(t2), W, S, hd);
+    if (hd && y + 60 > BOT) top(); if (hd) y += 5;
+    q.forEach(z2 => { y += LH; if (y > BOT) top(); P.text(z2, L, y, S, { raw: true, bold: hd, color: hd ? RED : DK }); }); if (hd) y += 2; }); };
+  // (no signature lines: only what's before the first heading, the thank you)
+  const under = o.sign ? T.under : T.under.split("\n").slice(0, Math.max(0, T.under.split("\n").concat("END").findIndex(q => /[A-Z]/.test(q) && q === q.toUpperCase()))).join("\n").trim();
+  if (under) { y += 10; words(under); }
+  // the photos picked: 6 to a page, or 2 large ones
+  if (pics.length) {
+    const cols = o.big ? 1 : 2, rows = o.big ? 2 : 3, gap = 12, cw = (W - gap * (cols - 1)) / cols, py = 78, ch = (BOT - py - gap * (rows - 1)) / rows - 14;
+    pics.forEach((p, i) => {
+      const k = i % (cols * rows);
+      if (!k) { P.page(); P.text(`PHOTOS${i ? " (CONTINUED)" : ""}`, L, 60, S, { bold: true, color: RED, sp: 1.6 }); P.line(L, 69, R, 69, "#888888", 1); }
+      const cx = L + (k % cols) * (cw + gap), cy = py + Math.floor(k / cols) * (ch + 14 + gap), s = Math.min(cw / p.w, ch / p.h), w = p.w * s, hh = p.h * s;
+      P.image(p, cx + (cw - w) / 2, cy + (ch - hh) / 2, w, hh);
+      P.text(p.day ? `Photo ${i + 1} - ${invDay(p.day)}` : `Photo ${i + 1}`, cx + cw / 2, cy + ch + 11, 8.5, { color: MUT, align: "c" });
+    });
+  }
+  // the terms, a page of their own at the end: the first line its title, a line ending in ":" in capitals a heading
+  if (T.terms && o.terms) {
+    top(); const L3 = T.terms.split("\n").map(x => x.trim());
+    L3.forEach((t, i) => { const hd = !i || (t === t.toUpperCase() && /[A-Z]/.test(t) && t.length < 80), sz = !i ? 14 : hd ? 9.2 : 8.4, lh = !i ? 18 : 11.6;
+      if (!t) { y += 5; return; } if (hd && i) y += 5; if (hd && y + 40 > BOT) top();
+      invWrap(invTxt(t), W, sz, hd).forEach(q => { y += lh; if (y > BOT) { top(); y += lh; } P.text(q, L, y, sz, { raw: true, bold: hd, color: hd ? "#17405a" : DK }); }); if (hd) y += 2; });
+  }
+  P.pages.forEach((p, i) => { P.on(p); P.line(L, P.PH - 46, R, P.PH - 46, DK, 0.75); P.text(m.foot, L, P.PH - 34, 9.5); P.text(`Page ${i + 1} of ${P.pages.length}`, R, P.PH - 34, 9.5, { align: "r" }); });
+  return P.bytes();
+}
+/** A photo as the PDF takes it: a JPEG no bigger than it needs to be, the right way up. */
+async function invPic(b64, mime, side) {
+  const blob = await (await fetch(`data:${mime || "image/jpeg"};base64,${b64}`)).blob();
+  let img, url = "";
+  try { img = await createImageBitmap(blob); }
+  catch (e) { url = URL.createObjectURL(blob); img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; }); }
+  try {
+    const w = img.width, hh = img.height, s = Math.min(1, side / Math.max(w, hh)), cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(w * s)); cv.height = Math.max(1, Math.round(hh * s));
+    const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    const t = atob(cv.toDataURL("image/jpeg", 0.8).split(",")[1] || ""), a = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) a[i] = t.charCodeAt(i);
+    if (!a.length) throw new Error("empty");
+    return { data: a, w: cv.width, h: cv.height };
+  } finally { if (url) URL.revokeObjectURL(url); if (img && img.close) img.close(); }
+}
+/** The photos picked, read a few at a time: Map(key → picture); bad: the ones that couldn't be. */
+async function invPics(files, side, say, live) {
+  const out = new Map(), bad = [], queue = []; let done = 0, fails = 0;
+  const all = files.map(f => [jpFileKey(f), [f[0], f[1], f[2], f[0] === "hc" ? f[4] : ""]]);
+  for (let i = 0; i < all.length; i += DL_CHUNK) queue.push(all.slice(i, i + DL_CHUNK));
+  const worker = async () => {
+    while (queue.length && live()) {
+      const part = queue.shift(); let r;
+      try { r = await api("finderZip", { files: part.map(x => x[1]), each: true, par: true }, 330000); }
+      catch (e) { if (["bad_code", "signed_out", "not_allowed", "st_no_keys", "offline"].includes(e && e.error)) throw e; if (++fails > 4) { bad.push(...part.map(x => x[0])); done += part.length; continue; } queue.push(part); continue; }
+      for (const [i] of r.skipped || []) if (part[i]) { bad.push(part[i][0]); done++; }
+      for (let j = 0; j < (r.files || []).length; j++) { const x = part[(r.done || [])[j]]; if (!x) continue; try { out.set(x[0], await invPic(r.files[j][2], r.files[j][1], side)); } catch (e) { bad.push(x[0]); } done++; say(done); }
+      const left = (r.left || []).map(i => part[i]).filter(Boolean);
+      if (left.length) { if ((r.files || []).length) queue.unshift(left); else { bad.push(...left.map(x => x[0])); done += left.length; } }
+      say(done);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DL_PAR, queue.length) }, worker));
+  return { out, bad };
+}
+const invHeadKept = () => { try { return localStorage.getItem("voda.invHead") || ""; } catch (e) { return ""; } };
+let invHead = null;   // the company's lines, once read
+let invKitP = null;
+const invKit = () => (invKitP = invKitP || fetch("pdf-kit.json").then(r => { if (!r.ok) throw new Error("kit"); return r.json(); }).catch(() => { invKitP = null; return null; }));
+/** The window: this visit or the whole project, descriptions or not, the photos; then Download. x: what the job page has. */
+function invDlg(x) {
+  const st = { whole: false, desc: true, big: false, sign: true, terms: true, pick: new Set([...x.picked]), busy: false }, admin = isAdmin(), srv = !apiLevel || apiLevel >= INV_HEAD_API;
+  const seg = (id, opts, get, set) => h("div", { class: "seg inv-seg", role: "group", id }, opts.map(([v, t]) => h("button", { type: "button", class: "seg-btn", "data-v": String(v), "aria-pressed": String(get() === v), onclick: e => { set(v); e.currentTarget.parentNode.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === e.currentTarget))); } }, t)));
+  const say = h("p", { class: "hint", id: "invSay", role: "status", "aria-live": "polite" }), count = h("b", { id: "invCount" }), allB = h("button", { type: "button", class: "linkish", id: "invAll" });
+  const grid = h("div", { class: "inv-pics", id: "invPics" }), tiles = new Map();
+  const go = h("button", { class: "btn primary", type: "button", id: "invGo", onclick: () => run() }, "⬇ Download PDF");
+  const order = x.photos.slice().sort((a, b) => String(a[5] || "").localeCompare(String(b[5] || "")));
+  const paint = () => { count.textContent = `${st.pick.size} of ${order.length} photo${order.length === 1 ? "" : "s"} picked`; allB.textContent = order.length && st.pick.size === order.length ? "Unselect all" : "Select all";
+    tiles.forEach((t, k) => { const on = st.pick.has(k); t.classList.toggle("jp-picked", on); t.setAttribute("aria-pressed", String(on)); const c = t.querySelector(".jp-fchk"); c.classList.toggle("on", on); c.textContent = on ? "✓" : ""; }); };
+  allB.onclick = () => { if (st.busy) return; if (st.pick.size === order.length) st.pick.clear(); else order.forEach(f => st.pick.add(jpFileKey(f))); paint(); };
+  const days = new Map(); order.forEach(f => { const k = f[5] || ""; if (!days.has(k)) days.set(k, []); days.get(k).push(f); });
+  [...st.pick].forEach(k => { if (!order.some(f => jpFileKey(f) === k)) st.pick.delete(k); });
+  days.forEach((fs, day) => grid.append(h("div", { class: "jp-fdh" }, h("b", { text: day ? lbDayText(day) : "No date" }), h("small", { class: "meta", text: ` · ${fs.length} ` }),
+      h("button", { type: "button", class: "linkish", onclick: () => { if (st.busy) return; const ks = fs.map(jpFileKey), on = ks.every(k => st.pick.has(k)); ks.forEach(k => (on ? st.pick.delete(k) : st.pick.add(k))); paint(); } }, "All of this day")),
+    h("div", { class: "ff-grid jp-picking" }, fs.map(f => { const k = jpFileKey(f), im = h("img", { alt: "", loading: "lazy", decoding: "async" }); if (f[0] === "hc") im.src = f[4]; else findThumb(im, f);
+      const t = h("button", { type: "button", class: "ff-tile ff-img", title: f[2], "aria-label": `Photo ${f[2]}`, onclick: () => { if (st.busy) return; if (!st.pick.delete(k)) st.pick.add(k); paint(); } }, im, h("span", { class: "jp-fchk" })); tiles.set(k, t); return t; }))));
+  // the company's lines: an Admin types them once, for everyone
+  const ta = h("textarea", { id: "invHead", rows: "7", maxlength: "12000", placeholder: `${INV_NAME}\nStreet, City, State ZIP\nPhone\n=== UNDER THE TOTAL\nThank you…\n[sign]\n=== TERMS\nTerms & Conditions…`, readonly: !admin }), hs = h("summary", { text: "The company's text" }), hd = h("details", { class: "inv-head" }, hs, ta);
+  const chk = (id, k, t) => { const i = h("input", { type: "checkbox", id, checked: st[k], onchange: e => { st[k] = e.target.checked; } }); return h("label", { class: "check", hidden: true }, i, h("span", { text: t })); };
+  const cS = chk("invSign", "sign", "Signature lines"), cT = chk("invTerms", "terms", "Terms & Conditions");
+  const setHead = t => { ta.value = t || ""; const p = invParts(t); cS.hidden = !p.under; cT.hidden = !p.terms; const has = p.top.includes("\n"); hs.textContent = has ? `The company's text: address and phone${p.under ? ", signature" : ""}${p.terms ? ", terms" : ""}${admin ? " (change)" : ""}` : "The company's address, signature and terms: not pasted in yet"; if (admin && !has) hd.open = true; };
+  ta.addEventListener("input", () => { const p = invParts(ta.value); cS.hidden = !p.under; cT.hidden = !p.terms; });
+  if (invHead != null) setHead(invHead);
+  else if (!srv) setHead(invHead = invHeadKept());
+  else { hs.textContent = "Reading the company's details…"; api("invHead", {}).then(r => { invHead = String(r.text || "") || invHeadKept(); if (!ta.value) setHead(invHead); }).catch(() => { if (!ta.value) setHead(invHeadKept()); }); }
+  const run = async () => {
+    if (st.busy) return;
+    const files = order.filter(f => st.pick.has(jpFileKey(f))), live = () => dlg.open && say.isConnected;
+    st.busy = true; go.disabled = true; say.className = "hint";
+    try {
+      const text = ta.value.replace(/\r/g, "").trim();
+      if (admin && text && text !== invHead) {   // kept for the next ones (everyone's), or on this device with an older script
+        try { localStorage.setItem("voda.invHead", text); } catch (e) { /* not kept here */ }
+        if (srv) await api("invHeadPut", { text }); invHead = text;
+      }
+      let got = { out: new Map(), bad: [] };
+      if (files.length) { say.textContent = `Getting the photos… 0 of ${files.length}`; got = await invPics(files, st.big ? 1700 : files.length > 40 ? 1100 : 1400, n => { say.textContent = `Getting the photos… ${n} of ${files.length}`; }, live); }
+      if (!live()) return;
+      say.textContent = "Making the PDF…"; await new Promise(r => setTimeout(r, 20));
+      const kit = await invKit(), m = x.model(st.whole); m.text = text;
+      const pics = files.map(f => { const p = got.out.get(jpFileKey(f)); return p ? { ...p, day: f[5] } : null; }).filter(Boolean), bytes = invMake(m, pics, st, kit), mb = bytes.length / 1048576;
+      downloadFile(`${m.title} - ${m.client || "client"}.pdf`.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " "), bytes, "application/pdf");
+      const size = mb < 0.95 ? "" : ` · ${mb.toFixed(1)} MB${mb > 20 ? " (too big for most emails: pick fewer photos)" : ""}`;
+      if (got.bad.length) { say.className = "dlg-err"; say.textContent = `Downloaded with ${pics.length} photo${pics.length === 1 ? "" : "s"}${size}. ${got.bad.length} couldn't be added: ${files.filter(f => got.bad.includes(jpFileKey(f))).map(f => f[2]).slice(0, 5).join(", ")}${got.bad.length > 5 ? "…" : ""}`; }
+      else { say.textContent = `Downloaded${pics.length ? ` with ${pics.length} photo${pics.length === 1 ? "" : "s"}` : ""}${size}.`; toast("PDF downloaded"); }
+    } catch (e) { if (live()) { say.className = "dlg-err"; say.textContent = `Not downloaded. ${e && e.error ? titanErr(e) : "The PDF couldn't be made: try again."}`; } }
+    finally { st.busy = false; go.disabled = false; }
+  };
+  openDialog(h("h3", { id: "dlgTitle", text: `${x.est ? "Estimate" : "Invoice"} PDF · #${x.num}` }),
+    h("div", { class: "inv-dlg", "data-nodirty": "" },
+      h("div", { class: "inv-opts" },
+        x.multi ? h("div", null, h("small", { class: "meta", text: "What" }), seg("invWhat", [[false, "This visit"], [true, `Whole project · ${x.multi} visits`]], () => st.whole, v => { st.whole = v; })) : null,
+        h("div", null, h("small", { class: "meta", text: "Services" }), seg("invDesc", [[true, "With descriptions"], [false, "Names only"]], () => st.desc, v => { st.desc = v; })),
+        h("div", null, h("small", { class: "meta", text: "Photos" }), seg("invSize", [[false, "6 on a page"], [true, "2 large"]], () => st.big, v => { st.big = v; }))),
+      h("div", { class: "inv-chk" }, cS, cT), hd,
+      h("div", { class: "jp-fpick" }, count, allB),
+      order.length ? grid : h("p", { class: "meta", id: "invNoPics", text: x.reading ? "The job's photos are still being found: close this and open it again in a moment to add them." : "No photos on this job. The PDF can still be downloaded." }), say),
+    h("div", { class: "dlg-foot" }, h("div", { class: "right" }, h("button", { class: "btn", type: "button", onclick: () => closeDialog() }, "Close"), go)));
+  dlg.classList.add("inv-wide"); dlg.addEventListener("close", () => dlg.classList.remove("inv-wide"), { once: true });
+  paint();
 }
 /* ---- Download, fast: a few files to each ask, several asks at once (the script reads each ask's files side by side),
    each file saved as soon as it's in. It goes on when the job's page is closed (while VODA Hub stays open): the box at
@@ -15018,15 +15276,36 @@ function calJobDraw() {
     const optTabs = O.length < 2 ? null : h("div", { class: "jp-tabs jp-otabs" + (tabs ? " under" : ""), role: "tablist", id: "jpOpts", "aria-label": "The estimate's options" }, O.map((o, i) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === oi ? " on" : ""), "aria-selected": String(i === oi), "data-o": i,
       onclick: () => { calJob.opt = Object.assign(calJob.opt || {}, { [key]: i }); calJobDraw(); const c = document.querySelector("#jobPg [data-opt]"); if (c) { const q = c.getBoundingClientRect(); if (q.top < 120 || q.top > innerHeight * .6) c.scrollIntoView({ block: "center" }); } } },
       h("span", { class: "jp-tday", text: d.sys === "hc" ? o.name : `Estimate ${i + 1}` }), h("span", { class: "jp-tnum" }, money(o.cents), " ", h("span", { class: `jp-pill ${o.st === "s" ? "ok" : o.st === "d" ? "x" : "s"}`, text: o.st === "s" ? (d.estJob ? "Sold" : "Approved") : o.st === "d" ? (d.estJob ? "Dismissed" : "Declined") : "Open" })))));
+    // what the PDF needs from this page: this visit's invoice, the whole project's, or an estimate
+    const pdfBtn = of => h("button", { type: "button", class: "btn small jp-invdl", id: "jpInvPdf", title: "As a PDF like ServiceTitan's, with the photos you pick", onclick: () => invDlg(of()) }, "⬇ Download PDF");
+    const pdfPics = () => { const F = calJob.invFiles && calJob.invFiles.key === key ? calJob.invFiles : { list: [], reading: !!files }, isPic = f => f[3] === "img" || (f[3] === "file" && /\.(jpe?g|png|heic|heif|gif|webp|bmp)$/i.test(f[2] || ""));
+      return { photos: F.list.filter(isPic), reading: F.reading, picked: calJob.fpick && calJob.fpick.key === key ? calJob.fpick.set : new Set() }; };
+    const pdfWho = () => ({ client: d.client || ev[6] || "", addr, phone: tel, email: d.email || "" }), sumC = a => a.reduce((q, l) => q + (l.c || 0), 0), techsOf = vs => [...new Set(vs.flatMap(v => (v.techs || []).map(t => t[0])).filter(Boolean))].join(", ");
+    const estOf = o => { const l = findInvLines(o.lines || []), no = String((d.sys === "st" && o.id) || (String(o.num || "").length > 3 ? o.num : "") || d.num || num || ""), sub = sumC(l), total = o.cents || sub;
+      return { est: true, num: no, multi: 0, ...pdfPics(), model: () => Object.assign(pdfWho(), { est: true, title: `Estimate ${no}`, foot: `Estimate #${no}`, boxes: [["ESTIMATE", no], ["ESTIMATE DATE", invDay(d.day || z.day)]], info: [["Estimate", /^(option|estimate)\b\W*\d*$/i.test(o.name || "") ? "" : o.name], ["Technician", techsOf([z])]],
+        lines: l, sub, other: total - sub, total, paid: 0, due: 0 }) }; };
+    const invOf = () => {
+      const linesOf = v => findInvLines(v.cur && d.lines && d.lines.length ? d.lines : v.lines || []), no = String(z.invNum || z.num || num);
+      const done = (lines, total, due, wait) => ({ lines, sub: sumC(lines), other: total - sumC(lines), total, due, paid: Math.max(0, total - due), wait });
+      return { num: no, multi: multi && realV > 1 ? realV : 0, ...pdfPics(), model: whole => {
+          if (!whole) { const l = linesOf(z), day = (z.cur && d.day) || z.day; return Object.assign(pdfWho(), { title: `Invoice ${no}`, foot: `Invoice #${no}`, boxes: [["INVOICE", no], ["INVOICE DATE", invDay(day)]], info: [["Completed Date", /complet|done|closed/i.test(String(z.st || "")) ? invDay2(z.day) : ""], ["Technician", techsOf([z])], ["Payment Term", d.terms || ""]] },
+            done(l, z.cents || sumC(l), Math.max(0, z.due || 0), jpDueLater(z) > 0)); }
+          const vs = shownV(V).map(a => a[0]).filter(v => linesOf(v).length || v.cents), ds = vs.map(v => v.day).filter(Boolean).sort(), last = ds[ds.length - 1], pn = String(d.project || no), nowD = V.reduce((q, v) => q + jpDueNow(v), 0), latD = V.reduce((q, v) => q + jpDueLater(v), 0);
+          return Object.assign(pdfWho(), { title: `Project invoice ${pn}`, foot: `Project #${pn}`, boxes: [["PROJECT", pn], ["INVOICE DATE", invDay(last)]], info: [["Completed Date", latD > 0 ? "" : invDay2(last)], ["Technician", techsOf(vs)], ["Payment Term", d.terms || ""]] },
+            done(vs.flatMap(linesOf), P.cents || 0, Math.max(P.due || 0, nowD + latD), latD > 0 && !nowD));
+        } };
+    };
     const work = est
       ? O.map((o, i) => O.length > 1 && i !== oi ? null : h("section", { class: "jp-card", "data-opt": i }, h("h3", { class: "jp-h" }, `${d.estJob ? "Estimate: " : ""}${o.name}${o.num ? ` #${o.num}` : ""}`, " ",
           h("span", { class: `jp-pill ${o.st === "s" ? "ok" : o.st === "d" ? "x" : "s"}`, text: o.st === "s" ? (d.estJob ? "Sold" : "Approved") : o.st === "d" ? (d.estJob ? "Dismissed" : "Declined") : "Open" }),
           o.draft ? h("span", { class: "jp-pill x", text: "Draft" }) : null, o.sold ? h("small", { class: "meta", text: `sold ${lbDayText(o.sold)}` }) : null,
-          d.estJob && o.id ? h("a", { class: "jp-inum jp-estlink", href: titanHref(`estimate/${o.id}`), target: titanTarget(), rel: "noopener noreferrer", text: "Open in ServiceTitan ↗" }) : null),
+          d.estJob && o.id ? h("a", { class: "jp-inum jp-estlink", href: titanHref(`estimate/${o.id}`), target: titanTarget(), rel: "noopener noreferrer", text: "Open in ServiceTitan ↗" }) : null,
+          (o.lines || []).length || o.cents ? pdfBtn(() => estOf(o)) : null),
         estOrdEl(d, o), linesEl(findInvLines(o.lines || [])), o.linesErr ? h("p", { class: "meta jp-lshort", text: "Some line items couldn't be read from Housecall Pro. Tap Read again." }) : null, o.msg ? h("div", { class: "jp-ldesc", text: deEnt(o.msg) }) : null, money3("Total", money(o.cents), "jp-tot")))
       : [h("section", { class: "jp-card", id: "jpInv" }, h("h3", { class: "jp-h" }, "Invoice ", z.inv ? h("a", { href: z.sys === "hc" ? findHcUrl("jobs", z.inv) : titanHref(`EditInvoice/${z.inv}`), target: z.sys === "hc" ? "_blank" : titanTarget(), rel: "noopener noreferrer", class: "jp-inum", text: `#${z.invNum || z.num}` }) : h("span", { class: "meta", text: "not yet" }),
             jpDueLater(z) ? h("span", { class: "jp-pill x", id: "jpDueLater", text: `${money(z.due)} ${jpLaterWord(z) === "job canceled" ? "· job canceled" : "due when done"}` }) : z.due > 0 ? h("span", { class: "jp-pill d", text: `Due ${money(z.due)}` }) : z.inv && z.cents ? h("span", { class: "jp-pill ok", text: "Paid" }) : null,
-            sentKnown && !sent ? h("span", { class: "jp-pill x", id: "jpNotSent", text: "Not sent" }) : null),
+            sentKnown && !sent ? h("span", { class: "jp-pill x", id: "jpNotSent", text: "Not sent" }) : null,
+            ls.length || z.cents || (multi && P.cents) ? pdfBtn(() => invOf()) : null),
           mHas && mi !== vi && !(z.cents || sub) ? h("button", { type: "button", class: "jp-moneyat", id: "jpMoneyAt", onclick: () => { calJob.vi[key] = mi; calJobDraw(); } },
             `This visit's invoice is $0 · ${money(V[mi].cents)} is on #${V[mi].num || V[mi].invNum || "–"} (${mmddyy(V[mi].day)}) ›`) : null,
           h("h4", { class: "jp-sub", text: "Line items" }), linesEl(ls, saleFor),
@@ -38199,7 +38478,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 820;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 821;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
