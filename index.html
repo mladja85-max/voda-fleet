@@ -12667,10 +12667,10 @@ function jpEstOnlyAct(EO, d) {
     h("p", { class: "meta jp-actnote", text: "ServiceTitan keeps more (each edit, each email and whether it was opened, follow-ups) on the estimate's page there: Open in ServiceTitan." }));
 }
 /** On the estimate's page (opened from a job's Estimate tab): who went out to estimate it, and what was sold. */
-function jpEstWhoEl(EF) {
+function jpEstWhoEl(EF, visit) {
   const sold = (EF.ests || []).filter(e => e.st === "s");
   return h("p", { class: "jp-efwho", id: "jpEstWho" }, h("b", { text: "On the estimate: " }), (EF.techs || []).length ? EF.techs.join(", ") : EF.how === "opp" ? "no visit (made at the address, in the office)" : "nobody assigned on its visit",
-    sold.length ? h("span", { class: "meta", text: ` · sold: ${sold.map(e => `${e.name} ${lbCash((e.cents || 0) / 100)}${e.soldBy ? ` by ${e.soldBy}` : ""}${e.soldAt ? ` · ${lbDayText(e.soldAt)}` : ""}`).join("; ")}` }) : null);
+    sold.length ? h("span", { class: "meta", text: ` · sold: ${sold.map(e => `${e.name} ${lbCash((e.cents || 0) / 100)}${e.soldBy ? ` by ${e.soldBy}` : ""}${e.soldAt ? ` · ${lbDayText(e.soldAt)}` : ""}`).join("; ")}` }) : null, visit ? h("span", null, " · ", visit) : null);
 }
 /** A tech's own status on a visit ([name, minutes, d / w / o / a]); an older Google script: the visit's. */
 /** The signs a CRM writes as codes in its texts ("&ndash;" → "–"). */
@@ -15555,21 +15555,23 @@ function calJobDraw() {
     // its #: the estimate's own (the sold one, else the first); not known: the visit's job
     const efNum = !EF ? "" : EF.how !== "opp" && (EF.ests || []).length ? String(((EF.ests.find(e => e.st === "s") || EF.ests[0]).id) || EF.num) : EF.num;
     const PV = back ? (PD && PD.ok && PD.proj && Array.isArray(PD.proj.visits) && PD.proj.visits.length ? PD.proj.visits : back.V || []) : V;
-    const efTab = EF ? h("button", { type: "button", role: "tab", class: "jp-tab jp-etab" + (back ? " on" : ""), id: "jpEstTab", "aria-selected": String(!!back), title: "The estimate this job came from",
+    // the visit that was only there to make the estimate (the estimate's own job, no money, no line items): no tab of its
+    // own (Dec 31, 2026): it's under the Estimate tab, a line on its page opens it; Visit 1 is where the work starts. No
+    // Production for it
+    const estVisit = x => !!(EF && !(x && x.part) && EF.how !== "opp" && x && String(x.job || "") === String(EF.job) && !(x.cents || 0) && !(x.lines || []).some(l => Number(l && l[4]) || 0));
+    const onEv = !back && !est && estVisit(z), evAt0 = back ? PV.findIndex(estVisit) : -1;
+    const efTab = EF ? h("button", { type: "button", role: "tab", class: "jp-tab jp-etab" + (back || onEv ? " on" : ""), id: "jpEstTab", "aria-selected": String(!!back || onEv), title: onEv ? "The estimate this visit was for" : "The estimate this job came from, and its visit",
       onclick: () => { if (back) return; if (calEstIsJob(ev, d) && !calJob.data[`ste_${EF.job}`]) calJob.data[`ste_${EF.job}`] = d;   // (its page: read already)
         calJob.back = { job: EF.job, key, ev, EF, V }; calJobOpen(["st", "", EF.job, d.custId || ev[3] || "", "", "", d.client || ev[6] || "", EF.type || "Estimate", EF.techs || [], "", "e", ev[11] || "", EF.num, (EF.est || []).join(",")]); } },
       h("span", { class: "jp-tday", text: `Estimate${EF.at && !isNaN(new Date(EF.at)) ? ` · ${mmddyy(calDayOf(EF.at))}` : EF.day ? ` · ${mmddyy(EF.day)}` : ""}` }),   // (its day here, Eastern)
       h("span", { class: "jp-tnum" }, `#${efNum}`, " ", h("i", { class: "jp-pill ok jp-epill", text: (EF.ests || []).some(e => e.st === "s") ? "Sold" : "Estimate" }))) : null;
-    const efCard = back ? jpEstWhoEl(EF) : null;
-    // the visit that was only there to make the estimate (the estimate's own job, no money, no line items): a job of the
-    // project with a tab of its own, "Estimate visit", beside the estimate; not numbered: Visit 1 is where the work starts
-    // (Dec 30, 2026); no Production for it
-    const estVisit = x => !!(EF && !(x && x.part) && EF.how !== "opp" && x && String(x.job || "") === String(EF.job) && !(x.cents || 0) && !(x.lines || []).some(l => Number(l && l[4]) || 0));
-    const shownV = list => { let n = 0; const l = list.map((x, i) => [x, i, estVisit(x) ? 0 : ++n]); return l.filter(a => !a[2]).concat(l.filter(a => a[2])); };   // [visit, where it is, its number (0: the estimate's)]
-    const vName = n => (n ? `Visit ${n}` : "Estimate visit"), realV = V.filter(x => !estVisit(x)).length, multi = !est && (realV > 1 || (realV > 0 && estVisit(z)));   // multi: the project's total beside this visit's
-    const tabs = back ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, shownV(PV).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (n ? "" : " jp-etab"), "aria-selected": "false", "data-i": i,
-        onclick: () => { calJob.vi[back.key] = i; const b = back; calJob.back = null; calJob.ev = b.ev; calJobOpen(b.ev); } }, h("span", { class: "jp-tday", text: `${vName(n)} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st)))))
-      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, jpHcpTabs(d, ev), jpStCopyTab(ev), shownV(V).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : "") + (n ? "" : " jp-etab"), "aria-selected": String(i === vi), "data-i": i,
+    const toVisit = i => { calJob.vi[back.key] = i; const b = back; calJob.back = null; calJob.ev = b.ev; calJobOpen(b.ev); };
+    const evV = evAt0 > -1 ? PV[evAt0] : null, efCard = back ? jpEstWhoEl(EF, evV && h("button", { type: "button", class: "linkish", id: "jpEstVisit", title: "Its times, technicians, photos and notes", onclick: () => toVisit(evAt0) }, `Estimate visit · ${mmddyy(evV.day)} · #${evV.num || evV.invNum || "–"} ›`)) : null;
+    const shownV = list => { let n = 0; const l = list.map((x, i) => [x, i, estVisit(x) ? 0 : ++n]); return l.filter(a => a[2]); };   // [visit, where it is, its number], without the estimate's own
+    const vName = n => `Visit ${n}`, realV = V.filter(x => !estVisit(x)).length, multi = !est && (realV > 1 || (realV > 0 && estVisit(z)));   // multi: the project's total beside this visit's
+    const tabs = back ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, shownV(PV).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab", "aria-selected": "false", "data-i": i,
+        onclick: () => toVisit(i) }, h("span", { class: "jp-tday", text: `${vName(n)} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st)))))
+      : V.length > 1 || !est ? h("div", { class: "jp-tabs", role: "tablist", id: "jpTabs" }, efTab, jpHcpTabs(d, ev), jpStCopyTab(ev), shownV(V).map(([x, i, n]) => h("button", { type: "button", role: "tab", class: "jp-tab" + (i === vi ? " on" : ""), "aria-selected": String(i === vi), "data-i": i,
       onclick: () => { calJob.vi[key] = i; calJobDraw(); } }, h("span", { class: "jp-tday", text: `${vName(n)} · ${mmddyy(x.day)}` }), h("span", { class: "jp-tnum" }, `#${x.num || x.invNum || "–"}`, " ", pill(x.st))))) : null;
     // the client
     const tel = String(d.phone || ev[18] || ""), digits = tel.replace(/[^\d+]/g, ""), addr = d.address || ev[20] || ev[11] || "";
@@ -38912,7 +38914,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 829;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 830;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
