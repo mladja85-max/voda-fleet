@@ -13515,8 +13515,9 @@ function calJobProd(z, more) {
     return h("section", { class: "jp-card jp-prod", id: "jpProd" },
       h("div", { class: "jp-prod-band" }, h("h3", { class: "jp-h" }, calIco("k"), h("span", { class: "jp-prod-t", text: "Production" }), h("small", { text: ` · ${lbDayText(day)}`, title: "As on the Leaderboard" })), bar),
       h("div", { class: "jp-prod-body" }, ...kids)); };
-  if (!lbData) { setTimeout(() => lbLoad(), 0); return box(h("p", { class: "meta", text: "Reading the Leaderboard…" })); }
-  if (String(lbYear()) !== day.slice(0, 4)) return box(h("p", { class: "meta", text: `This visit is in ${day.slice(0, 4)}: type its numbers on the Leaderboard, with ${day.slice(0, 4)} picked.` }));
+  lbJobY = lbYof(day);   // (a visit last year: last year's numbers, till the job is closed)
+  if (lbData && lbData.year !== lbJobY) lbSwap(lbJobY);
+  if (!lbData || lbData.year !== lbJobY) { setTimeout(() => lbLoad(), 0); return box(h("p", { class: "meta", text: lbErr || "Reading the Leaderboard…" })); }
   const cfg = lbCfg(), roster = cfg.teams.concat(cfg.reviewers || []), seen = new Set();
   const jk = jpByJob() && z.sys && z.job ? `${z.sys}:${z.job}` : "";   // by job: each person's line for this job only
   // a card for everyone on the visit, whatever their role (a technician, an assistant, anyone assigned): the
@@ -15410,7 +15411,7 @@ function calJobReopen() {
   if (o.back && Array.isArray(o.back.ev)) { calJob.back = { job: o.back.job, key: o.back.key, ev: o.back.ev, EF: o.back.EF, V: o.back.V || [] }; calJob.vi[o.back.key] = o.back.vi || 0; }
   calJobOpen(o.ev);
 }
-function calJobClose() { calJob.actNow = null; calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); hnLeft(); } prec.ctx = null; calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
+function calJobClose() { calJob.actNow = null; calJob.from = null; calJob.fromAuto = false; calJob.stay = ""; const x = $("jobPg"); if (x) { if (x.querySelector("#jpProd")) { lbFlush(); if (prec.ctx) precSave(prec.ctx, true); } x.remove(); hnLeft(); } prec.ctx = null; lbJobY = 0; try { lbHome(); } catch (e) { /* (not made yet) */ } calJob.moneyFirst = ""; calJob.back = null; calJob.shut = true; try { sessionStorage.removeItem(K_JOB_OPEN); } catch (e) { /* none */ } }   // (shut: a read landing after it was closed doesn't open it again)
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("jobPg") && !(ffv.box && ffv.box.isConnected) && !document.querySelector(".hub-ov:not(#jobPg) ~ *, #calPop")) calJobClose(); });
 /* ---- Call a client (the phone icon, on a job's page and the Calendar's small window). On a computer, a ServiceTitan
    client: straight to the client's page there (one click on the number calls it, recorded; nothing outside ServiceTitan
@@ -18052,7 +18053,8 @@ function titanLbName(stName, roster) {
 /** What's typed on the Leaderboard for those days, by its name: { jobs, days, rev } (helping on a shared job counted in). */
 function titanTyped(from, to) {
   if (!lbData) { if (typeof canSeeLb === "function" && canSeeLb()) lbLoad(); return null; }
-  const months = Object.assign({}, ...Object.values(lbYearCache).map(c => (c && c.months) || {}), lbData.months || {}), cfg = lbCfg();
+  lbNeed(from, to);
+  const months = lbMonthsAll(), cfg = lbCfg();
   const roster = cfg.teams.concat(cfg.reviewers || []), out = {};
   for (let day = from; day <= to; day = lbAddDays(day, 1)) {
     const d = ((months[day.slice(0, 7)] || {}).days || {})[day];
@@ -18704,6 +18706,7 @@ function renderTitanTime(box) {
   // split evenly between the technicians on it; anyone else (an assistant, an estimator, a supervisor, the office) has
   // only what's typed for him on that job's page (Production), else nothing shown ("–"). Typed numbers win for anyone.
   if (!lbData && revD && ((typeof canSeeLb === "function" && canSeeLb()) || (typeof jobProdOn === "function" && jobProdOn()))) setTimeout(() => lbLoad(), 0);
+  if (lbData && dSpan.length) lbNeed(dSpan[0], dSpan[dSpan.length - 1]);   // (days of last year: its typed numbers too)
   const tsCfg = lbData ? lbCfg() : null, tsRoster = tsCfg ? tsCfg.teams.concat(tsCfg.reviewers || []) : [];
   const tsLb = n => (tsRoster.length && titanLbName(n, tsRoster)) || n;
   const tsTech = n => { const r = tsCfg ? lbRoleOf(tsLb(n)) : ""; return !r || /^(clean|rest)\d$/.test(r); };
@@ -21371,6 +21374,7 @@ function setTab(tab, sub) {
   if ((view.tab === "trucks" || view.tab === "supplies") && loaded && Date.now() - listAt > 90e3) setTimeout(() => refresh(true), 0);
 }
 function applyTab() {
+  try { lbHome(); } catch (e) { /* (not made yet) */ }
   const tabs = allowedTabs();
   $("askBtn").hidden = !askQuestions().length;
   if (view.tab === "contractors" && !tabs.includes("contractors") && tabs.includes("repairs")) view.tab = "repairs";   // the email's link: it's in Repairs Payroll
@@ -22279,7 +22283,9 @@ const LB_DAYHELP_API = 36;                             // ... and keeping who he
 const LB_RVONLY_API = 37;                              // ... and someone who types only the 5-star reviews
 const LB_ACCESS_KEYS = ["leaderboard", "leaderboard-import", "leaderboard-reviews"];   // sees the standings; types the numbers; types the 5-star reviews
 const K_LB = "voda.lb2", K_LB_VIEW = "voda.lbView2";
-let lbData = store.get(K_LB);                          // { config, months: { "2026-11": doc }, names, canEdit, year, at }
+let lbData0 = store.get(K_LB);
+let lbData = lbData0 && lbData0.year === new Date().getFullYear() ? lbData0 : null;   // (on Jan 1 what this device kept is last year's: read again)
+                         // { config, months: { "2026-11": doc }, names, canEdit, year, at }
 let lbLoading = false, lbErr = "", lbOld = false;
 const lbView = Object.assign({ tab: "performance", per: "month", group: "Cleaning", month: 0, open: "", day: "", part: "trucks", fshut: false, ssort: {}, funit: "Cleaning", pper: "week", pday: "", pfrom: "", pto: "" }, store.get(K_LB_VIEW) || {});
 // a view saved before Standings and Status became Performance
@@ -22296,8 +22302,55 @@ const lbSeesBoard = () => isAdmin() || userAccess().some(a => a === "leaderboard
 /** Types only the 5-star reviews (ticked for Leaderboard reviews, not Leaderboard numbers): Production shows Reviews alone. */
 const lbRvTyper = () => !(canEditLb() && (!lbData || lbData.canEdit !== false)) && userAccess().includes("leaderboard-reviews");
 const lbNowYear = () => clockNow().getFullYear();
-/** The year on screen: a past year picked in Performance (Enter numbers is always this year). */
-const lbYear = () => (lbView.year && lbView.year < lbNowYear() && lbView.tab !== "enter" && lbView.tab !== "payroll" ? lbView.year : lbNowYear());
+/* The Leaderboard is read and kept a year at a time. On Jan 1 the days just gone by are in another year, and they're still
+   typed, paid and looked at: Production goes by the day open on it, a job's page by its visit's day, a pay week or a
+   Performance week over New Year's reads both years. */
+const lbYof = d => Number(String(d).slice(0, 4));
+let lbJobY = 0;   // the year of the job page's Production, while it's open
+/** The year on screen: the job page's; Production's day's; a past year picked in Performance; else this year. */
+const lbYear = () => {
+  if (lbJobY) return lbJobY;
+  if (view.tab === "leaderboard" && lbView.tab === "enter" && lbIsDay(lbView.day)) return Math.min(lbYof(lbView.day), lbNowYear());
+  return lbView.year && lbView.year < lbNowYear() && lbView.tab !== "enter" && lbView.tab !== "payroll" ? lbView.year : lbNowYear();
+};
+/** A year's numbers as this window has them, or null. */
+const lbYD = y => (lbData && lbData.year === y ? lbData : lbYearCache[y] || null);
+/** That year's on screen (when it's been read); the one that was there is kept. */
+function lbSwap(y) {
+  const d = lbYD(y); if (!d || d === lbData) return !!d;
+  if (lbData) lbYearCache[lbData.year] = lbData;
+  lbData = d; lbCache = null; return true;
+}
+/** Back from another year's day (the tab left, the job closed): the year everything else goes by. */
+function lbHome() { if (!lbData || lbData.year === lbYear()) return; if (!lbSwap(lbYear())) { lbYearCache[lbData.year] = lbData; lbData = null; lbCache = null; } }
+/** Every month read so far, whatever its year. */
+const lbMonthsAll = () => Object.assign({}, ...Object.values(lbYearCache).map(c => (c && c.months) || {}), (lbData && lbData.months) || {});
+/** The years from..to touch: true when they've all been read, else they're read now (one at a time) and the screen is
+ *  drawn again. */
+const lbNeedBusy = new Set(), lbNeedErr = {};
+function lbNeed(from, to) {
+  let all = true;
+  for (let y = lbYof(from); y <= Math.min(lbYof(to), lbNowYear()); y++) {
+    if (lbYD(y)) continue;
+    all = false;
+    if (lbNeedBusy.has(y) || !session || !(canSeeLb() || jobProdOn()) || Date.now() - (lbNeedErr[y] || 0) < 20e3) continue;
+    lbNeedBusy.add(y);
+    setTimeout(async () => {
+      const seq = lbSaveSeq;
+      try { const out = await api("leaderboard", { year: y }); if (!lbYD(y)) { lbYearCache[y] = lbGot(out, y); if (seq !== lbSaveSeq) lbYearCache[y].at = ""; } delete lbNeedErr[y]; }
+      catch (e) { lbNeedErr[y] = Date.now(); setTimeout(() => lbNeedDraw(), 21e3); }
+      lbNeedBusy.delete(y); lbNeedDraw();
+    }, 0);
+  }
+  return all;
+}
+function lbNeedDraw() { if (!session) return; if (view.tab === "leaderboard") { if (lbData) { lbData.v = (lbData.v || 0) + 1; lbCache = null; } lbShowFresh(); } else if (view.tab === "titan") renderTitan(); }
+/** What the sheet answers for a year, as it's kept, with this window's typing that isn't saved yet over it. */
+function lbGot(out, y) {
+  const months = out.months || {};
+  for (const k of new Set(Object.keys(lbPending).concat(Object.keys(lbSending)))) if (lbYof(k) === y) months[k] = lbOver(k, months[k]);
+  return { config: out.config || { teams: [] }, months, names: out.names || {}, canEdit: !!out.canEdit, year: y, at: new Date().toISOString(), v: 0, stamp: out.stamp || "" };
+}
 const lbPast = () => lbYear() < lbNowYear();
 /** "Today" for the year on screen: the real today, or Dec 31 of a past year (the whole year is in). */
 const lbAsOf = () => (lbPast() ? `${lbYear()}-12-31` : lbToday());
@@ -22340,9 +22393,9 @@ let lbCache = null;
 function lbB() {
   if (!lbData) return null;
   const today = lbAsOf();
-  if (lbCache && lbCache.src === lbData && lbCache.today === today && lbCache.v === lbData.v) return lbCache;
+  if (lbCache && lbCache.src === lbData && lbCache.today === today && lbCache.v === lbData.v && lbCache.yr === lbYear()) return lbCache;
   const b = lbBuild(lbData.config, lbData.months, lbYear(), { today, now: lbPast() ? lbToday() : "" });
-  lbCache = Object.assign(b, { src: lbData, today, v: lbData.v, ago: undefined });
+  lbCache = Object.assign(b, { src: lbData, today, v: lbData.v, yr: lbYear(), ago: undefined });
   return lbCache;
 }
 const lbRecords = () => (lbB() ? lbB().records : []);
@@ -22453,7 +22506,8 @@ function lbFromPeer(months, part) {
   let got = false;
   for (const [k, d] of Object.entries(months && typeof months === "object" ? months : {})) {
     if (!lbYm(k) || !d || typeof d !== "object") continue;
-    if (Number(k.slice(0, 4)) !== now) { delete lbYearCache[Number(k.slice(0, 4))]; continue; }   // a past year: loaded again when it's opened
+    const y = lbYof(k), old = y !== now ? lbYD(y) : null;
+    if (y !== now) { if (old) { old.months[k] = lbOver(k, part && part[k] ? lbPatched(old.months[k], d) : d); if (old === lbData) { lbTouch(); lbShowFresh(); } } continue; }   // another year's day
     if (mine) { mine.months[k] = lbOver(k, part && part[k] ? lbPatched(mine.months[k], d) : d); got = true; }
   }
   if (got && mine === lbData) { lbActiveAt = performance.now(); lbTouch(); lbShowFresh(); }   // a past year on screen: this year's numbers are there when it's back
@@ -22479,8 +22533,9 @@ const lbCanAskSince = () => apiLevel >= LB_FAST_API && lbFresh && !!lbData && lb
 async function lbLoad(whole) {
   if (lbLoading || !session || !(canSeeLb() || jobProdOn()) || !retryDue("lb")) return;
   const want = lbYear(), kept = lbYearCache[want];
-  if (kept && lbData !== kept) { lbData = kept; lbCache = null; if (view.tab === "leaderboard" && !lbTyping()) renderLeaderboard(); }
-  if (kept && want < lbNowYear()) return;   // this year is shown at once and then loaded fresh
+  if (kept && lbData !== kept) { lbSwap(want); if (view.tab === "leaderboard" && !lbTyping()) renderLeaderboard(); }
+  // this year is shown at once and then loaded fresh; so is a past year's day being typed in (others type there too)
+  if (kept && want < lbNowYear() && (!(lbJobY || lbView.tab === "enter") || Date.now() - Date.parse(kept.at || 0) < 60e3)) return;
   const since = !whole && lbCanAskSince() ? lbData.stamp : "";
   const busy = () => lbSaving || Object.keys(lbPending).length > 0;
   if (since && busy()) { lbAskAgain = true; return; }   // its answer could be older than what's being saved: after the save
@@ -22503,13 +22558,11 @@ async function lbLoad(whole) {
         }
       }
     } else {
-      const months = out.months || {};
-      if (want === lbNowYear()) for (const k of new Set(Object.keys(lbPending).concat(Object.keys(lbSending)))) months[k] = lbOver(k, months[k]);   // keep what's still being saved
-      const got = { config: out.config || { teams: [] }, months, names: out.names || {}, canEdit: !!out.canEdit, year: want, at: new Date().toISOString(), v: 0, stamp: out.stamp || "" };
-      if (want < lbNowYear()) lbYearCache[want] = got;
+      const got = lbGot(out, want), late = want < lbNowYear() && !!kept && seq !== lbSaveSeq;   // (late: something was saved meanwhile, this answer may not have it)
       for (const c of Object.values(lbYearCache)) c.config = got.config;   // one roster for every year
-      if (want === lbYear()) { lbData = got; lbCache = null; }
-      else if (want === lbNowYear()) lbYearCache[want] = got;
+      if (late) { lbAskAgain = true; }
+      else if (want === lbYear()) { if (lbData && lbData.year !== want) lbYearCache[lbData.year] = lbData; if (want < lbNowYear()) lbYearCache[want] = got; lbData = got; lbCache = null; }
+      else lbYearCache[want] = got;
       if (want === lbNowYear()) lbFresh = true;
       lbTouch();
       changed = true;
@@ -22530,7 +22583,7 @@ async function lbLoad(whole) {
     else if (view.tab === "leaderboard" && !lbTyping()) renderLeaderboard();
     // a job's page waiting for the Leaderboard (its Production box): drawn now
     const pg = document.getElementById("jobPg");
-    if (lbData && pg && pg.querySelector("#jpProd") && !pg.querySelector("#jpProd .lb-card")) calJobDraw();
+    if (lbData && pg && (lbData.year === lbYear() || want !== lbYear()) && pg.querySelector("#jpProd") && !pg.querySelector("#jpProd .lb-card")) calJobDraw();
   }
 }
 /* While the Leaderboard is on screen it keeps itself current: it asks the sheet for what changed every 20 seconds
@@ -22550,7 +22603,8 @@ const lbTyping = () => { const a = document.activeElement; return !!(a && (a.tag
 /** Typed numbers are saved by themselves a moment after the last key, the way a Google Sheet does. */
 function lbQueue(key, patch) {
   if (!lbData) return;
-  lbData.months[key] = lbMerge(lbData.months[key] || {}, lbClone(patch));
+  const yd = lbYD(lbYof(key));   // (the day's own year)
+  if (yd) yd.months[key] = lbMerge(yd.months[key] || {}, lbClone(patch));
   lbPending[key] = lbMerge(lbPending[key] || {}, lbClone(patch));
   lbTouch();
   lbSaveState = "pending";
@@ -22566,9 +22620,9 @@ async function lbFlush() {
   lbSending = Object.fromEntries(writes.map(w => [w.key, w.patch]));
   lbSaving = true; lbSaveSeq++; lbSaveState = "saving"; lbShowSave();
   try {
-    const out = await api("lbPut", Object.assign({ year: lbYear(), writes }, apiLevel >= LB_FAST_API ? { lean: true } : {}));
-    for (const [k, d] of Object.entries(out.months || {})) lbData.months[k] = lbMerge(out.part && out.part[k] ? lbPatched(lbData.months[k], d) : lbClone(d), lbClone(lbPending[k] || {}));
-    if (out.names) lbData.names = Object.assign(lbData.names || {}, out.names);
+    const out = await api("lbPut", Object.assign({ year: lbYof(writes[0].key), writes }, apiLevel >= LB_FAST_API ? { lean: true } : {}));
+    for (const [k, d] of Object.entries(out.months || {})) { const yd = lbYD(lbYof(k)); if (yd) yd.months[k] = lbMerge(out.part && out.part[k] ? lbPatched(yd.months[k], d) : lbClone(d), lbClone(lbPending[k] || {})); }
+    if (out.names && lbData) lbData.names = Object.assign(lbData.names || {}, out.names);
     lbSaveState = Object.keys(lbPending).length ? "pending" : "saved"; lbSaveErr = "";
   } catch (e) {
     for (const w of writes) lbPending[w.key] = lbMerge(w.patch, lbPending[w.key] || {});
@@ -22602,6 +22656,7 @@ function renderLeaderboard() {
       h("p", { class: "meta", text: "The Leaderboard needs the newest Google script. In the app's Google Sheet: Extensions > Apps Script. Paste the latest Code.gs from GitHub (apps-script/Code.gs) and press Ctrl+S. Then Deploy > Manage deployments > pencil > Version: New version > Deploy. Refresh the app after that." })));
     return;
   }
+  if (lbData && lbData.year !== lbYear()) lbSwap(lbYear());
   if (!lbData || lbData.year !== lbYear()) {
     box.replaceChildren(h("p", { class: "loading", text: lbErr || (offline ? "The Leaderboard needs a connection the first time. Try again when you're back online." : "Loading the leaderboard…") }));
     if (!lbLoading && !lbErr) lbLoad();
@@ -22837,7 +22892,7 @@ function lbYtdText(month) {
 }
 /** A week's ranking: revenue alone, inside the unit picked or across the company. */
 function lbWeekRank(start, group) {
-  const all = lbWeek(lbB().weeks, start);
+  const all = lbWeek(lbWeeksAll(), start);
   const list = group === "Company" ? all : all.filter(r => r.group === group);
   if (!list.length) return h("p", { class: "meta", id: "lbWeek", text: all.length ? `No ${group} trucks on the leaderboard that week.`
     : `Nothing typed for the week of ${lbWeekText(start)}${start === lbThisWeekStart() ? " yet" : ""}. A week is ranked from the trucks' days under Production.` });
@@ -22889,12 +22944,14 @@ function lbWdMark(el, day, pk) {
   return el;
 }
 function lbEnterDay() {
-  const y = lbYear(), today = lbToday();
-  let d = lbIsDay(lbView.day) ? lbView.day : (today.startsWith(y + "-") ? today : `${y}-12-31`);
-  if (!d.startsWith(y + "-")) d = `${y}-01-01`;
+  const last = `${lbNowYear()}-12-31`, first = lbFirstDay();
+  let d = lbIsDay(lbView.day) ? lbView.day : lbToday();
+  if (d > last) d = last; else if (d < first) d = first;
   return (lbView.day = d);
 }
-const lbDayDoc = day => { const d = ((lbData.months[day.slice(0, 7)] || {}).days || {})[day]; return d && typeof d === "object" ? d : {}; };
+/** The first day Production and Payroll go back to: the first year with anyone on a truck (last year at least). */
+const lbFirstDay = () => `${Math.min(lbNowYear() - 1, lbYearsWith()[0] || lbNowYear())}-01-01`;
+const lbDayDoc = day => { const yd = lbYD(lbYof(day)), d = (((yd && yd.months[day.slice(0, 7)]) || {}).days || {})[day]; return d && typeof d === "object" ? d : {}; };
 const lbHasPart = (day, part) => Object.values(lbDayDoc(day)[part] || {}).some(a => lbEntry(a, LB_PART_LEN[part] || 1).length);
 /** The teams to show for a day: the month's board, then anyone else with numbers that day (so they can be cleared). */
 /** Enter numbers' cards: everyone on the board that month in the order set in Employees (↑ ↓), then anyone else with
@@ -22913,27 +22970,30 @@ function lbCardsLeft() {
 function lbGoDay(day) {
   lbFlush();
   lbCardsLeft();
+  const y = lbYear();
   lbView.day = day;
   renderLeaderboard();
+  if (lbYear() !== y && !lbLoading) lbLoad();   // (another year: what others typed there since)
 }
 function lbEnterEl() {
-  const P = lbRvTyper() ? { reviews: LB_PARTS.reviews } : lbParts(), y = lbYear(), part = P[lbView.part] ? lbView.part : Object.keys(P)[0];
+  const P = lbRvTyper() ? { reviews: LB_PARTS.reviews } : lbParts(), part = P[lbView.part] ? lbView.part : Object.keys(P)[0];   // (any day, last year's too)
   const day = lbEnterDay(), key = day.slice(0, 7), month = Number(key.slice(5));
   const parts = lbSeg(Object.entries(P).map(([k, t]) => [k, lbTabText(t)]), part, k => { lbFlush(); lbCardsLeft(); lbView.part = k; lbSaveView(); renderLeaderboard(); }, "What to enter");
   parts.classList.add("lb-parts");
   const out = [h("div", { class: "lb-bar" }, parts)];
   {
-    const first = `${y}-01-01`, last = `${y}-12-31`;
-    const mon = lbWeekStart(day);   // the week on the strip: Sunday to Saturday
+    const first = lbFirstDay(), last = `${lbNowYear()}-12-31`;
+    const mon = lbWeekStart(day);   // the week on the strip: Sunday to Saturday (over New Year's: both years')
+    lbNeed(mon < first ? first : mon, lbAddDays(mon, 6));
     const pk = part === "trucks" ? "t" : part === "sales" ? "s" : "r";
     out.push(h("div", { class: "lb-daybar" },
       h("button", { class: "btn small", type: "button", id: "lbPrevDay", "aria-label": "Previous day", disabled: day <= first, onclick: () => lbGoDay(lbAddDays(day, -1)) }, "‹"),
       lbDateInput({ id: "lbDay", value: day, min: first, max: last, "aria-label": "Day" }, v => lbGoDay(v), first, last),
       h("button", { class: "btn small", type: "button", id: "lbNextDay", "aria-label": "Next day", disabled: day >= last, onclick: () => lbGoDay(lbAddDays(day, 1)) }, "›"),
-      day !== lbToday() && lbToday().startsWith(y + "-") ? h("button", { class: "btn ghost small", type: "button", onclick: () => lbGoDay(lbToday()) }, "Today") : null),
+      day !== lbToday() ? h("button", { class: "btn ghost small", type: "button", onclick: () => lbGoDay(lbToday()) }, "Today") : null),
       h("div", { class: "lb-week lb-wk2", role: "group", "aria-label": "This week" }, Array.from({ length: 7 }, (_, i) => {
         const d = lbAddDays(mon, i), dt = lbDate(d);
-        if (!d.startsWith(y + "-")) return h("span");
+        if (d < first || d > last) return h("span");
         return lbWdMark(h("button", { type: "button", class: "lb-wd" + (d === day ? " on" : ""), "data-day": d, "aria-pressed": String(d === day), onclick: () => lbGoDay(d) },
           h("small", { text: LB_WD[dt.getDay()] }), String(dt.getDate())), d, pk);
       })));
@@ -23765,7 +23825,7 @@ function lbPayrollEl() {
   const step = n => per === "custom" ? custom(lbAddDays(r.from, len * n), lbAddDays(r.to, len * n))
     : go(per === "month" ? (() => { const k = r.from.slice(0, 7), yy = Number(k.slice(0, 4)), mm = Number(k.slice(5)) + n; const t = yy * 12 + mm - 1; return `${lbMonthKey(Math.floor(t / 12), (t % 12) + 1)}-01`; })() : lbAddDays(r.from, (per === "two" ? 14 : 7) * n));
   // the numbers: this year's, and last year's if it's been opened (a week that starts in December)
-  const months = Object.assign({}, ...Object.values(lbYearCache).map(c => (c && c.months) || {}), lbData.months || {});
+  const whole = lbNeed(r.from < lbFirstDay() ? lbFirstDay() : r.from, r.to), months = lbMonthsAll();   // (a pay week over New Year's: both years)
   // a day's [jobs, work days, revenue, sales, # of techs] with the shared jobs counted in: a job (and a work day, when
   // his own has none) for each one he helped on, his share of split revenue in, the shares his truck gave out.
   // Sales: what he sold that day (up sale + add-on + rugs in plant + additional service), with his share of a split
@@ -23826,18 +23886,19 @@ function lbPayrollEl() {
     h("tfoot", null,
       h("tr", { class: "tot" }, h("th", { text: "Total" }), tot.map(a => cells(a))))));
   const label = per === "month" ? `${lbMonthLong(Number(r.from.slice(5, 7)))} ${r.from.slice(0, 4)}` : lbSpanText(r.from, r.to);
-  const dateBox = (id, value, aria, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: aria }),
-    lbDateInput({ id, value, min: `${y}-01-01`, max: `${y}-12-31`, "aria-label": aria }, onpick, `${y}-01-01`, `${y}-12-31`));
+  const payMin = lbFirstDay(), dateBox = (id, value, aria, onpick) => h("label", { class: "lb-paydate" }, h("span", { text: aria }),
+    lbDateInput({ id, value, min: payMin, max: `${y}-12-31`, "aria-label": aria }, onpick, payMin, `${y}-12-31`));
   return [
     h("div", { class: "lb-bar" },
       // a period starts from the From day shown; any day typed in From or To makes it From – To (no button lit then)
       lbSeg(LB_PAY_BTNS.map(k => [k, LB_PAY[k]]), per, k => { lbView.pper = k; lbView.pday = r.from; lbSaveView(); renderLeaderboard(); }, "Pay period"),
       h("div", { class: "lb-daybar lb-payrange" },
-        h("button", { class: "btn small", type: "button", id: "lbPayPrev", "aria-label": "Earlier", disabled: r.from <= `${y}-01-01`, onclick: () => step(-1) }, "‹"),
+        h("button", { class: "btn small", type: "button", id: "lbPayPrev", "aria-label": "Earlier", disabled: r.from <= payMin, onclick: () => step(-1) }, "‹"),
         dateBox("lbPayFrom", r.from, "From", v => custom(v, v > r.to ? lbAddDays(v, len - 1) : r.to)),
         dateBox("lbPayTo", r.to, "To", v => custom(v < r.from ? v : r.from, v)),
         h("button", { class: "btn small", type: "button", id: "lbPayNext", "aria-label": "Later", disabled: r.to >= `${y}-12-31`, onclick: () => step(1) }, "›")),
       h("button", { class: "btn lb-stubs-btn", type: "button", id: "lbStubsBtn", onclick: () => openPayStubs() }, "Payroll stubs")),
+    whole ? null : h("p", { class: "loading", id: "lbPayWait", text: `Reading ${lbYof(r.from)}'s days too: these totals aren't whole yet…` }),
     h("p", { class: "lb-sub", id: "lbPaySpan" }, h("strong", { text: label }), spanText ? ` · ${spanText}` : "", capText,
       h("span", { class: "pay-nums", text: ` · ${fmt(all.jobs)} jobs · ${fmt(all.days)} work days · ${lbMoney(all.rev)} revenue · ${lbMoney(all.sales)} sales` })),
     // a phone: the same four numbers in one thin row (the tiles would push the table down)
@@ -23850,7 +23911,7 @@ function lbPayrollEl() {
       [["Revenue", lbMoney(all.rev)], ["Sales", lbMoney(all.sales)], ["Jobs", fmt(all.jobs)], ["Work days", fmt(all.days)]].map(([k, v]) =>
         h("div", { class: "pay-kpi", "data-k": k.toLowerCase().replace(" ", "") }, h("small", { text: k }), h("b", { text: v })))),
     teams.length ? h("div", { class: "panel lb-paypanel" }, grid)
-      : h("p", { class: "meta", text: "No teams on a truck then." })];
+      : h("p", { class: "meta", text: "No teams on a truck then." })].filter(Boolean);
 }
 
 /* ---- payroll stubs (Payroll admins): each person's pay for a pay period, day by day, from Production and Pay rates ----
@@ -24685,15 +24746,29 @@ function openJobHistory(range) {
 /** Everything built from the days from..to only. withReviews: true brings each month's typed review total (from before
  *  reviews were typed by day); "whole" brings it only for a month picked from its first day to its last. */
 function lbSpanBuild(from, to, withReviews) {
-  const docs = {};
-  for (const [k, d] of Object.entries(lbData.months || {})) {
-    if (k < from.slice(0, 7) || k > to.slice(0, 7)) continue;
-    const days = {};
-    for (const [day, x] of Object.entries((d && d.days) || {})) if (day >= from && day <= to) days[day] = x;
-    const whole = from <= `${k}-01` && to >= `${k}-${String(lbDaysIn(k)).padStart(2, "0")}`;
-    docs[k] = { days, reviews: withReviews === true || (withReviews === "whole" && whole) ? (d && d.reviews) || {} : {} };
-  }
-  return lbBuild(lbData.config, docs, lbYear(), { today: to, now: lbPast() ? lbToday() : "" });
+  const one = y => {
+    const docs = {}, yd = lbYD(y), a = from > `${y}-01-01` ? from : `${y}-01-01`, z = to < `${y}-12-31` ? to : `${y}-12-31`;
+    for (const [k, d] of Object.entries((yd && yd.months) || {})) {
+      if (k < a.slice(0, 7) || k > z.slice(0, 7)) continue;
+      const days = {};
+      for (const [day, x] of Object.entries((d && d.days) || {})) if (day >= a && day <= z) days[day] = x;
+      const whole = a <= `${k}-01` && z >= `${k}-${String(lbDaysIn(k)).padStart(2, "0")}`;
+      docs[k] = { days, reviews: withReviews === true || (withReviews === "whole" && whole) ? (d && d.reviews) || {} : {} };
+    }
+    return lbBuild(lbData.config, docs, y, { today: z, now: y < lbNowYear() ? lbToday() : "" });
+  };
+  let b = one(lbYof(from));
+  for (let y = lbYof(from) + 1; y <= lbYof(to); y++) { const c = one(y); b = Object.assign({}, c, { records: b.records.concat(c.records), weeks: b.weeks.concat(c.weeks), newest: c.newest || b.newest }); }   // (a week over New Year's)
+  return b;
+}
+/** The weeks to rank: the year's; in January the last weeks of December too (the week New Year's is in, whole). */
+function lbWeeksAll() {
+  const b = lbB(); if (!b) return [];
+  const y = lbYear(), t = lbToday(), from = lbAddDays(lbWeekStart(t), -7);
+  if (lbPast() || lbYof(from) === y) return b.weeks;
+  lbNeed(from, t);
+  if (!lbYD(y - 1)) return b.weeks;
+  return lbSpanBuild(from, `${y - 1}-12-31`).weeks.concat(b.weeks);
 }
 function lbSpanRecs(from, to, withReviews, built) {
   const b = built || lbSpanBuild(from, to, withReviews);
@@ -24766,7 +24841,7 @@ function lbPerformanceEl() {
   const span = per === "ytd" ? { from: `${y}-01-01`, to: today } : per === "wtd" ? { from: sunday, to: lbToday() } : per === "lastweek" ? { from: lbAddDays(sunday, -7), to: lbAddDays(sunday, -1) }
     : per === "custom" ? lbPerfRange(y) : null;
   const custom = per === "custom", len = span ? lbDayCount(span.from, span.to) : 0;
-  let recOf, board, days, off = [], helpers = [], built = null, agg = null;
+  let recOf, board, days, off = [], helpers = [], built = null, agg = null, spanWait = false;
   if (!span) {
     const recs = lbRecords().filter(r => r.month === key);
     helpers = lbHelperRows(cfg, recs);
@@ -24775,12 +24850,13 @@ function lbPerformanceEl() {
     off = recs.filter(r => !r.group && !lbReviewerOf(cfg, r.team) && (r.revenue || r.jobs || r.workDays || r.sales || r.reviews));
     days = Array.from({ length: lbDaysIn(key) }, (_, i) => `${key}-${String(i + 1).padStart(2, "0")}`);
   } else {
+    spanWait = !lbNeed(span.from, span.to);
     built = lbSpanBuild(span.from, span.to, per === "ytd" || (custom && "whole"));
     agg = lbSpanRecs(span.from, span.to, per === "ytd" || (custom && "whole"), built);
     helpers = lbHelperRows(cfg, built.records.filter(r => r.month >= span.from.slice(0, 7) && r.month <= span.to.slice(0, 7)));
     const keys = [...new Set([span.from.slice(0, 7), span.to.slice(0, 7)])];
     // the teams on a truck during it (the whole year: everyone who had one), in roster order
-    board = cfg.teams.filter(t => agg[t.name] || keys.some(k => lbOnBoard(t, k) && k.startsWith(y + "-")) && !(lbPast() && !agg[t.name]));
+    board = cfg.teams.filter(t => agg[t.name] || keys.some(k => lbOnBoard(t, k) && (custom || per !== "ytd" || k.startsWith(y + "-"))) && !(lbPast() && !agg[t.name]));
     board = LB_GROUPS.flatMap(g => board.filter(t => t.unit === g));
     recOf = name => agg[name] || zero;
     // the days typed squares: a week, or From – To up to a month long
@@ -24922,7 +24998,7 @@ function lbPerformanceEl() {
     dateBox("lbRangeTo", shown.to, "To", v => setRange(v < shown.from ? v : shown.from, v)),
     h("button", { class: "btn small", type: "button", id: "lbRangeNext", "aria-label": "Later", disabled: !canNext, onclick: () => step(1) }, "›"));
 
-  const sub = h("p", { class: "lb-sub", id: "lbSub" }, spanEl, spanEl ? " · " : null,
+  const sub = h("p", { class: "lb-sub", id: "lbSub" }, spanWait ? h("b", { text: `Reading ${lbYof(span.from)}'s days too… ` }) : null, spanEl, spanEl ? " · " : null,
     ...(b.newest ? ["Numbers through ", h("strong", { text: lbDayText(b.newest) }),
       last.at ? ` · saved ${fmtWhen(last.at)} ${fmtTime(new Date(last.at))}${lbWho(last.by) ? " by " + lbWho(last.by) : ""}` : null]
       : [lbPast() ? `No numbers for ${y}.` : "No numbers typed yet this year."]).filter(Boolean));
@@ -33817,7 +33893,7 @@ async function ofLoad(year) {
     const out = await api("office", { year: y });
     if (y === ofThisYear()) {
       const months = out.months || {};
-      for (const [k, p] of Object.entries(ofPending)) months[k] = lbMerge(months[k] || {}, lbClone(p));   // keep what's still being saved
+      for (const [k, p] of Object.entries(ofPending)) if (lbYof(k) === y) months[k] = lbMerge(months[k] || {}, lbClone(p));   // keep what's still being saved
       ofData = { config: out.config || { people: [] }, months, year: y, admin: !!out.admin, me: out.me || "", at: new Date().toISOString(),
         estOk: out.estOk !== false, estWho: Array.isArray(out.estWho) ? out.estWho : [],   // who follows up Office › Estimates
         pcAuto: lbIsDay(out.pcAuto) ? out.pcAuto : "",   // from this day: Past clients' numbers counted, not typed
@@ -33835,6 +33911,9 @@ async function ofLoad(year) {
     if (view.tab === "office" && !ofTypingNow()) renderOffice();
   }
 }
+/** The months of a day's (or month's) own year, or null when it hasn't been read; every month read so far. */
+const ofHolder = k => (ofData && lbYof(k) === ofData.year ? ofData.months : (ofYears[lbYof(k)] || {}).months || null);
+const ofMsNow = () => Object.assign({}, ...Object.values(ofYears).map(x => x.months), ofData ? ofData.months : {});
 /** Every month from..to touches, this year's and other years' (null while another year is still loading). */
 function ofMonthsFor(from, to) {
   const out = {};
@@ -33847,7 +33926,7 @@ function ofMonthsFor(from, to) {
 }
 function ofQueue(key, patch) {
   if (!ofData) return;
-  ofData.months[key] = lbMerge(ofData.months[key] || {}, lbClone(patch));
+  const hd = ofHolder(key); if (hd) hd[key] = lbMerge(hd[key] || {}, lbClone(patch));   // (the day's own year)
   ofPending[key] = lbMerge(ofPending[key] || {}, lbClone(patch));
   store.set(K_OF, ofData);
   ofSaveState = "pending"; ofShowSave();
@@ -33862,7 +33941,7 @@ async function ofFlush() {
   ofSaving = true; ofSaveState = "saving"; ofShowSave();
   try {
     const out = await api("ofPut", { writes });
-    for (const [k, d] of Object.entries(out.months || {})) ofData.months[k] = lbMerge(lbClone(d), lbClone(ofPending[k] || {}));
+    for (const [k, d] of Object.entries(out.months || {})) { const hd = ofHolder(k); if (hd) hd[k] = lbMerge(lbClone(d), lbClone(ofPending[k] || {})); }
     ofSaveState = Object.keys(ofPending).length ? "pending" : "saved"; ofSaveErr = "";
   } catch (e) {
     if (e && (e.error === "only_today" || e.error === "after_hours")) {
@@ -36689,7 +36768,8 @@ function ofPcPatch(of) {
 function ofTodayEl() {
   const cfg = ofCfg(), admin = isAdmin(), editor = ofEditor(), y = ofData.year;
   const today = ofToday(), late = ofLate();   // the company's day (New York), whatever the computer's clock says
-  const day = lbIsDay(ofView.day) && ofView.day.startsWith(y + "-") ? ofView.day : today.startsWith(y + "-") ? today : `${y}-12-31`;
+  const first = `${y - 2}-01-01`, last = `${y}-12-31`;   // (last year's days too)
+  const day = lbIsDay(ofView.day) && ofView.day >= first && ofView.day <= last ? ofView.day : today <= last ? today : last;
   const key = day.slice(0, 7);
   const people = cfg.people.filter(p => lbOnBoard(p, key));
   let p = editor ? (people.find(x => x.name === ofView.who) || people[0] || null) : ofMe();
@@ -36700,21 +36780,22 @@ function ofTodayEl() {
       h("p", { class: "meta", text: editor ? (admin ? "Check the months in People." : "Ask Mike to check the months in Office > People.") : "Ask Mike to pick your login next to your name in Office > People. Until then you can see everyone under Office Scorecard." })));
     return out;
   }
-  const first = `${y}-01-01`, last = `${y}-12-31`, mon = lbWeekStart(day);
+  const mon = lbWeekStart(day), ms = ofMonthsFor(mon < first ? first : mon, lbAddDays(mon, 6) > last ? last : lbAddDays(mon, 6)) || (ofHolder(day) ? ofMsNow() : null);   // (a week over New Year's: both years)
   if (editor) out.push(h("div", { class: "lb-bar" }, lbSeg(people.map(x => [x.name, x.name]), p.name, k => { ofFlush(); ofView.who = k; ofSaveView(); renderOffice(); }, "Who")));
   out.push(h("div", { class: "of-dayrow" }, h("div", { class: "lb-daybar" },
     h("button", { class: "btn small", type: "button", id: "ofPrevDay", "aria-label": "Previous day", disabled: day <= first, onclick: () => go(lbAddDays(day, -1)) }, "‹"),
     lbDateInput({ id: "ofDay", value: day, min: first, max: last, "aria-label": "Day" }, v => go(v), first, last),
     h("button", { class: "btn small", type: "button", id: "ofNextDay", "aria-label": "Next day", disabled: day >= last, onclick: () => go(lbAddDays(day, 1)) }, "›"),
-    day !== today && today.startsWith(y + "-") ? h("button", { class: "btn ghost small", type: "button", onclick: () => go(today) }, "Today") : null),
+    day !== today ? h("button", { class: "btn ghost small", type: "button", onclick: () => go(today) }, "Today") : null),
     h("div", { class: "lb-week", role: "group", "aria-label": "This week" }, Array.from({ length: 7 }, (_, i) => {
       const d = lbAddDays(mon, i), dt = lbDate(d);
-      if (!d.startsWith(y + "-")) return h("span");
-      const e = ofEntry(ofData.months, d, p.name);
+      if (d < first || d > last) return h("span");
+      const e = ofEntry(ms, d, p.name);
       return h("button", { type: "button", class: "lb-wd" + (d === day ? " on" : "") + (ofTyped(p, e) ? " has" : ""), "data-day": d, "aria-pressed": String(d === day), onclick: () => go(d) },
         h("small", { text: LB_WD[dt.getDay()] }), String(dt.getDate()));
     }))));
-  const e = ofEntry(ofData.months, day, p.name) || {};
+  if (!ms) { out.push(h("p", { class: "loading", text: ofErr || `Reading ${day.slice(0, 4)}…` })); return out; }
+  const e = ofEntry(ms, day, p.name) || {};
   const goal = cfg.goal, work = ofWorkDay(day);
   const locked = !editor && (day !== today || late);   // another day, or today after 6 PM: only Admins and Office (any day) change it
   const box = (f, i, row) => {
@@ -36754,7 +36835,7 @@ function ofTodayEl() {
 function ofRefreshDay(day, p) {
   const card = $("ofDayCard");
   if (!card) return;
-  const cfg = ofCfg(), e = ofEntry(ofData.months, day, p.name) || {};
+  const cfg = ofCfg(), e = ofEntry(ofMsNow(), day, p.name) || {};
   const o = ofOut(p, e), goal = cfg.goal;
   $("ofOutNum").textContent = fmt(o);
   $("ofOutGoal").textContent = ofWorkDay(day) ? `of ${goal} · ${o >= goal ? "goal reached" : `${goal - o} to go`}` : "no goal today";
@@ -36771,7 +36852,7 @@ function ofRefreshDay(day, p) {
     const a = ofNum(e[f.id]), b = ofNum(e[f.of]);
     el.textContent = a != null && b ? `${ofPct(a / b)} ${ofRatioWord(f)}` : "";   // it sits beside its calls
   }
-  const mon = lbWeekStart(day), sw = ofSummary(cfg, ofData.months, p, mon, lbAddDays(mon, 6) > lbToday() ? lbToday() : lbAddDays(mon, 6));
+  const mon = lbWeekStart(day), sw = ofSummary(cfg, ofMsNow(), p, mon, lbAddDays(mon, 6) > lbToday() ? lbToday() : lbAddDays(mon, 6));
   $("ofWeekFoot").textContent = `Week of ${lbWeekText(mon)}: ${fmt(sw.out)} outgoing calls · ${goal} reached on ${sw.hit} of ${sw.worked} day${sw.worked === 1 ? "" : "s"} worked`;
 }
 function ofTypedBox(day, p, input) {
@@ -36782,7 +36863,7 @@ function ofTypedBox(day, p, input) {
   ofQueue(day.slice(0, 7), { days: { [day]: { [p.name]: { [input.dataset.f]: v === "" ? null : Number(v) } } } });
   ofRefreshDay(day, p);
   const wd = document.querySelector(`#ofView .lb-wd[data-day="${day}"]`);
-  if (wd) wd.classList.toggle("has", ofTyped(p, ofEntry(ofData.months, day, p.name)));
+  if (wd) wd.classList.toggle("has", ofTyped(p, ofEntry(ofMsNow(), day, p.name)));
 }
 
 /* ---- the scorecard: everyone, for a day, a week, a month or the year ---- */
@@ -38440,7 +38521,7 @@ function lbSlides() {
   const st = lbStandings(recs, y, month);
   const mname = `${lbMonthLong(month)} ${y}`;
   const slides = [];
-  const wk = lbPast() ? "" : lbLatestWeek(b.weeks, lbToday());
+  const wk = lbPast() ? "" : lbLatestWeek(lbWeeksAll(), lbToday());
   slides.push(() => h("section", { class: "lbs-slide lbs-title" },
     lbSvg(LB_LOGO), h("h1", null, "VODA", h("br"), "Leaderboard"),
     h("p", { text: wk ? `Week of ${lbWeekText(wk)}, ${y}` : mname }),
@@ -38494,7 +38575,7 @@ function lbPodiumPair(byUnit, per, kicker, key) {
       h("h3", { text: g }), ...lbPodiumParts(byUnit[g], per, g, key)))),
     h("div"));
 }
-const lbWeekSlide = start => lbRevSlide(lbWeek(lbB().weeks, start), `Week of ${lbWeekText(start)}`, "Revenue this week");
+const lbWeekSlide = start => lbRevSlide(lbWeek(lbWeeksAll(), start), `Week of ${lbWeekText(start)}`, "Revenue this week");
 /** Each unit's people with a bar for their revenue (highest first), their jobs and revenue per job. The bars are
  *  measured within the unit (its best is the full bar): Cleaning is compared with Cleaning, Restoration with Restoration. */
 function lbRevSlide(rows, kicker, title) {
@@ -39301,7 +39382,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 847;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 848;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
