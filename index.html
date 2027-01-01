@@ -3878,7 +3878,7 @@ button.bdm-kpi { font: inherit; text-align: left; cursor: pointer; color: inheri
 .jp-tbl td { padding: 8px; border-bottom: 1px solid #f1f3f4; } .jp-tbl .n { text-align: right; } .jp-tbl .cal-dot { width: 8px; height: 8px; margin-right: 8px; }
 .jp-tp { padding: 10px 0 11px; border-bottom: 1px solid #e3e5e8; font-size: 12.5px; } .jp-tp:first-of-type { padding-top: 2px; } .jp-tp-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; margin-bottom: 6px; } .jp-tp-h b { font-weight: 600; } .jp-tp-h .cal-dot { width: 8px; height: 8px; margin-right: 1px; }
 .jp-tp-g { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; } .jp-tt > em { display: block; font-style: normal; font-size: 11px; color: var(--muted); margin-bottom: 1px; } .jp-tt > span, .jp-tt > b { display: block; white-space: nowrap; } .jp-tt small { display: block; font-size: 10.5px; line-height: 1.3; color: var(--muted); }
-.jp-tt-trk { color: var(--muted); font-size: 11.5px; } .jp-tt-st { margin-left: auto; font-size: 11px; color: var(--muted); } .jp-tt-st.w { color: var(--ok); font-weight: 600; } .jp-tt-st.m { color: #b45309; font-weight: 600; } .jp-tt-st.o, .jp-tt-eta { color: var(--accent); font-weight: 600; } .jp-tt-st.l { color: var(--due); font-weight: 700; }
+.jp-tt-trk { color: var(--muted); font-size: 11.5px; } .jp-tt-go { font: inherit; padding: 2px 0; } .fmap-fbar button.fmap-jobback { width: auto; height: 34px; font-size: 13px; border: 1px solid var(--line); padding: 0 10px; white-space: nowrap; } .jp-tt-st { margin-left: auto; font-size: 11px; color: var(--muted); } .jp-tt-st.w { color: var(--ok); font-weight: 600; } .jp-tt-st.m { color: #b45309; font-weight: 600; } .jp-tt-st.o, .jp-tt-eta { color: var(--accent); font-weight: 600; } .jp-tt-st.l { color: var(--due); font-weight: 700; }
 .jp-tt .jp-tt-no { color: var(--muted); font-size: 11.5px; white-space: normal; } .jp-tt-tot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; padding: 10px 0 2px; font-size: 12.5px; } .jp-tt-tot b:first-child { grid-column: 1 / 3; } .jp-tt-tot small { display: block; font-weight: 400; font-size: 10.5px; color: var(--muted); }
 .jp-inum { color: #1d4ed8; text-decoration: none; }
 .jp-invdl { margin-left: auto; font-size: 12.5px; font-weight: 600; } .jp-h:has(.jp-invdl) { flex-wrap: wrap; } .jp-estlink + .jp-invdl { margin-left: 0; }
@@ -8460,7 +8460,7 @@ function showSignIn(message, mode) {
 }
 
 function signOut(message) {
-  session = null; calLate.d = null; calLate.at = 0; titanCal.late = false; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); store.del(K_CALQ_R); calQClear(); hnForget(); cashForget(); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.full = false; fmap.days = {}; fmap.eta = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
+  session = null; calLate.d = null; calLate.at = 0; titanCal.late = false; store.del(K_SESSION); store.del(K_TITAN_CAL_D); store.del(K_CALJOB_D); store.del(K_FMAP); store.del(K_CALQ_R); calQClear(); hnForget(); cashForget(); Object.keys(textsOf).forEach(k => { delete textsOf[k]; }); fmap.data = null; fmap.job = null; fmap.full = false; fmap.days = {}; fmap.eta = {}; fmap.day = ""; titanCal.data = {}; calJob.data = {}; loaded = false; trucks = [];
   emData = null; emAt = 0; cnote.by = {}; lbForget(); revForget(); repForget(); mktForget(); cpForget(); estForget(); ofEstForget(); mktAsked = false;
   for (const k of Object.keys(svcCache)) delete svcCache[k];
   for (const k of Object.keys(historyCache)) delete historyCache[k];
@@ -12971,6 +12971,7 @@ function jpTechsEl(z, addr, sib) {
   const cell = (name, big, sub, tip) => h("div", { class: "jp-tt", "data-c": name, title: tip || null }, h("em", { text: name }), typeof big === "string" ? h("span", { text: big }) : big, sub ? h("small", { text: sub }) : null);
   const none = () => h("span", { class: "meta", text: "–" }), no = t => h("span", { class: "jp-tt-no", text: t });
   if (isToday && calLateCan() && !off && !over && now - calLate.at > CAL_LATE_EVERY) setTimeout(calLateLoad, 0);
+  const goMap = fmapCan() && z.day >= lbAddDays(today, -62);   // (the Map goes back that far)
   const crew = { n: 0, min: 0, on: false };   // everyone's time added up
   return box(...z.techs.map(t => {
       const [n, mins, k, arr, dn, open] = t, amb = !off && close(n), s = off || (amb && arr) ? null : stay(n), going = k === "o" && isToday && !over && !off, e = !arr && !s && (going || (k === "a" && began && isToday && !over && !off)) ? eta(n) : null, on = !!open && isToday && !over && !off;
@@ -12986,7 +12987,7 @@ function jpTechsEl(z, addr, sib) {
       const total = byTruck ? trk : tapped, still = !!total && isToday && !off && (byTruck ? !!s && s.there && (!dn || !(amb || sib.length)) : !dn && !over && on);
       if (total) { crew.n++; crew.min += total; crew.on = crew.on || still; }
       // the truck the Hub follows for him today (a wrong one is seen at once: changed on the Map)
-      const rides = !off && (isToday ? states.length : siteOf(n).length) ? (l => { if (!isToday) return siteOf(n); const m = l.filter(id => states.some(y => String(y.t.id) === id && (y.visits || []).some(v => mine.has(v.a.id)))); return m.length ? m : l; })([...(own.get(n) || [])]).map(id => fmTrucks().find(q => String(q.id) === id)).filter(Boolean).map(q => (q.unit ? `${q.unit}'s truck` : String(q.plate || ""))).filter(Boolean).slice(0, 2).join(", ") : "";
+      const rides = !off && (isToday ? states.length : siteOf(n).length) ? (l => { if (!isToday) return siteOf(n); const m = l.filter(id => states.some(y => String(y.t.id) === id && (y.visits || []).some(v => mine.has(v.a.id)))); return m.length ? m : l; })([...(own.get(n) || [])]).map(id => fmTrucks().find(q => String(q.id) === id)).filter(Boolean).map(q => ({ id: String(q.id), txt: q.unit ? `${q.unit}'s truck` : String(q.plate || "") })).filter(q => q.txt).slice(0, 2) : [];
       const gpsIn = `When his truck got to the address (its GPS). Arrive in ServiceTitan: ${arr ? T(arr) : "not tapped"}`, gpsOut = `When his truck left the address (its GPS). Done in ServiceTitan: ${dn ? T(dn) : "not tapped"}`, byTap = "The truck's GPS can't tell here: as tapped in ServiceTitan";
       const cIn = s ? (s.in ? cell("Arrived", T(s.in), "", gpsIn) : cell("Arrived", "There now", "", gpsIn))
         : arr ? cell("Arrived", T(arr), "tapped", byTap)
@@ -12997,10 +12998,22 @@ function jpTechsEl(z, addr, sib) {
       const cOut = gone ? cell("Left", T(s.out), "", gpsOut) : s ? cell("Left", no("Still there"), "", gpsOut) : dn ? cell("Left", T(dn), "tapped", byTap) : cell("Left", none());
       const cJob = cell("On job", total ? h("b", { text: findVisitTime(total) }) : none(), [byTruck ? "by truck" : "", still ? "so far" : ""].filter(Boolean).join(", "),
         byTruck ? `His truck's time at the address. Tapped: ${tapped ? findVisitTime(tapped) : arr && dn ? "Arrive and Done at the same time" : "not both"}` : total ? "Arrive to Done, as tapped" : "");
-      return h("div", { class: "jp-tp", "data-tech": n }, h("div", { class: "jp-tp-h" }, dot(n), h("b", { text: n }), rides ? h("span", { class: "jp-tt-trk", title: isToday ? "His truck today: the one its GPS puts at his job, else his usual one (or the one set on the Map, Who is driving?)" : "The truck that was at the address that day (its GPS)", text: `(${rides})` }) : null,
+      return h("div", { class: "jp-tp", "data-tech": n }, h("div", { class: "jp-tp-h" }, dot(n), h("b", { text: n }), rides.length ? h("span", { class: "jp-tt-trk", title: isToday ? "His truck today: the one its GPS puts at his job, else his usual one (or the one set on the Map, Who is driving?)" : "The truck that was at the address that day (its GPS)" }, "(", rides.flatMap((q, qi) => [qi ? ", " : "", goMap ? h("button", { type: "button", class: "linkish jp-tt-go", "data-truck": q.id, title: `See it on the Map${isToday ? "" : `, on ${lbDayText(z.day)}`}`, onclick: () => jpTruckMap(q.id, z.day) }, q.txt) : q.txt]), ")") : null,
         word && h("span", { class: "jp-tt-st " + (word === "Working" || word === "On job" ? "w" : word === "On the way" ? "o" : word === "Late" ? "l" : word === "May be late" ? "m" : ""), title: s ? `From his truck. His last tap in ServiceTitan: ${tap}` : "His last tap in ServiceTitan", text: word })), h("div", { class: "jp-tp-g" }, cIn, cOut, cJob));
     }), crew.n > 1 ? h("div", { class: "jp-tt-tot", id: "jpTechsTot" }, h("b", { text: "Total" }), h("b", null, findVisitTime(crew.min), crew.on ? h("small", { text: "so far" }) : null)) : null);
 }
+/** A truck's name by the tech, clicked: the Map on that truck (its card open), today, or as it was on the visit's day. The
+ *  job is left; "‹ Back to the job" on the Map opens it again, where it was opened from. */
+function jpTruckMap(id, day) {
+  const ev = calJob.ev, from = view.tab, today = lbToday(), want = day && day < today ? day : "";
+  calJobClose();
+  const t = fmTrucks().find(q => String(q.id) === String(id)), g = fmapDep(); if (g && t && t.division !== g) store.del(K_FMAP_DEP);   // (a button hiding it: off)
+  if (fmap.day !== want) { fmap.day = want; fmap.data = null; fmap.err = ""; fmap.busy = false; fmap.zoomed = false; fmap.spread = ""; }
+  Object.assign(fmap, { f: "all", sel: String(id), centerOn: String(id), goSel: String(id) });
+  setTab("map"); fmap.job = ev ? { ev, from } : null; fmapFullOpen(); renderFmap();
+}
+function fmapJobBack() { const o = fmap.job; fmap.job = null; if (!o) return; fmap.full = false; setTab(o.from === "map" ? "calendar" : o.from); calJobOpen(o.ev); }
+const fmapJobEl = id => (fmap.job ? h("button", { type: "button", class: "btn small fmap-jobback", id, onclick: fmapJobBack }, "‹ Back to the job") : null);
 /* ---- Who is the closest? (between the customer and the assigned techs; folded: nothing is read till it's opened). Today:
    where each truck is now, by its GPS, and what its people have today: the drive to this address, the closest first, and
    who to send: the one who can be here first (on a job: once it's over). A day to come: from that day's schedule, whose
@@ -20240,7 +20253,7 @@ function fmapSheet(list) {
   body.classList.toggle("full", full); body.classList.toggle("has-card", !!x);
   // ⛶: full screen, every truck in view (as One Step's); already full screen: every truck again
   $("fmapBig").onclick = () => { fmap.sel = ""; fmap.fitted = false; fmapFullOpen(); renderFmap(); };
-  $("fmapFbar").replaceChildren(...(full ? [h("button", { type: "button", id: "fmapFback", "aria-label": "Back to the list", onclick: fmapFullClose }, "←"), h("b", { text: x ? fmapName(x) : fmap.day ? `Map · ${lbDayText(fmap.day)}` : "Map" }),
+  $("fmapFbar").replaceChildren(...(full ? [h("button", { type: "button", id: "fmapFback", "aria-label": "Back to the list", onclick: fmapFullClose }, "←"), ...(fmap.job ? [fmapJobEl("fmapJobBack2")] : []), h("b", { text: x ? fmapName(x) : fmap.day ? `Map · ${lbDayText(fmap.day)}` : "Map" }),
     h("small", { class: "meta", text: fmap.data && !fmap.day ? fmtTime(new Date(fmap.data.at)) : "" })] : []));
   box.hidden = !x;
   if (!x) { box.replaceChildren(); box.dataset.id = ""; if (full) try { fmap.map.invalidateSize({ animate: false }); } catch (e) { /* no map */ } return; }
@@ -20804,7 +20817,7 @@ function renderFmap() {
     onclick: () => { if (dep === g) store.del(K_FMAP_DEP); else store.set(K_FMAP_DEP, g); renderFmap(); } }, g, h("i", { class: "cal-opn", text: String(list.filter(x => x.t.division === g).length) }));
   const chip = (k, txt, c) => h("button", { type: "button", class: "cal-open fmap-f" + (isOn(k) ? " on" : ""), "data-k": k, id: `fmapF-${k}`, "aria-pressed": String(isOn(k)),
     onclick: () => { if (k === "all") store.del(K_FMAP_DEP); fmap.f = fmap.f === k && k !== "all" ? "all" : k; renderFmap(); } }, txt, h("i", { class: "cal-opn", style: c && !isOn(k) ? `background:${c}` : null, text: String(k === "all" ? list.length : n(k)) }));
-  $("fmapBar").replaceChildren(h("section", { class: "dash-card titan-card cal-top fmap-bar" }, h("div", { class: "cal-tools cal-one" },
+  $("fmapBar").replaceChildren(h("section", { class: "dash-card titan-card cal-top fmap-bar" }, h("div", { class: "cal-tools cal-one" }, fmapJobEl("fmapJobBack"),
     dateEl, chip("all", "All", "#1d4ed8"), ...(past ? ["on", "late", "park", "off"] : ["on", "late", "may", "drv", "shop", "park", "off"]).map(k => chip(k, fmapK(k)[0], fmapK(k)[1])),
     fmapWhoCan() ? fmapWhoEl(list) : null, h("span", { class: "cal-flt fmap-deps", role: "group", "aria-label": "Department" }, depChip("Cleaning"), depChip("Restoration")),
     h("span", { class: "cal-right" }, h("span", { class: "meta", id: "fmapAt", text: fmap.busy ? (d && !past ? `Live · ${fmtTime(new Date(d.at))} · updating…` : "Reading…") : d ? (past ? "Where they stopped that day" : `Live · ${fmtTime(new Date(d.at))}`) : "" }),
@@ -21036,6 +21049,9 @@ function fmapDraw(list) {
       setTimeout(() => { try { if (center) fmapCenterOn(m, [x.pos.lat, x.pos.lng]); else if (fmap.popOn) m.openPopup(); } catch (e) { /* ok */ } }, 0);
     }
   });
+  // (opened on one truck, from a job's page: the map stays on it)
+  if (!fmap.fitted && pts.length && d && fmap.goSel && fmap.goSel === fmap.sel && list.some(x => String(x.t.id) === fmap.sel && x.pos)) fmap.fitted = true;
+  if (d) fmap.goSel = "";
   if (!fmap.fitted && pts.length && d) { fmap.fitted = true; try { fmap.map.fitBounds(L.latLngBounds(pts).pad(0.15), { maxZoom: 13 }); } catch (e) { /* as it is */ } }
   fmapLabels();
 }
@@ -21347,6 +21363,7 @@ function setTab(tab, sub) {
   if (view.tab === "map" || view.tab === "trucks" || view.tab === "supplies" || view.tab === "equipment") view.whSide = view.tab;
   if (view.tab === "office" || view.tab === "attendance" || view.tab === "marketing") view.ofSide = view.tab;   // Office's tab opens where you were
   if (sub) view.supTab = sub;
+  fmap.job = null;   // ("Back to the job" on the Map: only while on it)
   saveView();
   applyTab();
   window.scrollTo(0, 0);
@@ -39284,7 +39301,7 @@ function docAddMany() {
    version is published (sw.js, a tiny file). Newer than this copy: the app reloads itself onto it, at once if nothing
    is being typed, open or saved, else as soon as that's done (after 5 minutes a bar offers it, and it updates the next
    time the app comes back on screen). Each phone and computer, once a day. ---------- */
-const APP_BUILD = 846;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
+const APP_BUILD = 847;                   // the same number as sw.js's CACHE ("voda-fleet-v490"): both go up with every change
 const UPD = { idle: 8000, poll: 3000, give: 5 * 60e3, again: 10 * 60e3 };   // quiet for 8 s; check every 3 s; a bar after 5 min; a 2nd try after 10 min
 let updBusy = false, updWant = 0, updTries = 0, updInputAt = 0;   // updWant: the version waiting to be put on
 ["pointerdown", "keydown"].forEach(t => document.addEventListener(t, () => { updInputAt = Date.now(); }, true));
